@@ -1,0 +1,19 @@
+# The five synthetic key sentinels in test/run.mjs are not credentials: they are
+# what proves a real model key never reaches a status document, an error message
+# or a log line. They are allowlisted by path and by value, never by pattern
+# weakening: a live key shape anywhere else still fails the scan.
+title = "bb-plugin-provider-pi-durable"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "bb-plugin-fake-key-sentinels"
+description = "Synthetic provider-key sentinels used to prove the key never leaks"
+regex = '''sk-(test|refuse|echo)-[0-9a-z]+'''
+[rules.allowlist]
+paths = ['''test/run\.mjs$''']
+
+[[rules.allowlist]]
+regexTarget = "line"
+regexes = ['''sk-0123456789abcdef''']
+paths = ['''test/run\.mjs$''']

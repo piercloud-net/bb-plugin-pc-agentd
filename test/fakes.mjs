@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Pier Carlo Cadoppi
+// Fakes for the bb-plugin-provider-pi-durable tests: a pc-agentd that speaks
+// protocol/pc-agent-1.json and a pc-model-relay admin socket that speaks
+// the model relay's admin contract.
+import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const MAX_FRAME = 1024 * 1024;
+
+// The caps pc-agentd's own decoder enforces on a request's string fields (the
+// protocol.ts requireString, from protocol/pc-agent-1.json's maxLength). A frame
+// that breaks one is answered bad-frame and the connection ends, which is why
+// the plugin has to refuse such a frame on its own side.
+const FIELD_CAPS = {
+  create: { thread: 256, workspace: 4096 },
+  submit: { conversation: 256, requestId: 256, text: 262144 },
+  watch: { conversation: 256 },
+  abort: { conversation: 256 },
+  respond: { conversation: 256, requestId: 256, name: 128, hash: 64 },
+};
+
+// respond is the one frame whose hash may be empty (disable, uninstall and a
+// declined request stage nothing), the same exception pc-agentd's decoder has.
+const EMPTY_ALLOWED = { respond: ["hash"] };
+
+function brokenCap(frame) {
+  for (const [field, limit] of Object.entries(FIELD_CAPS[frame.op] ?? {})) {
+    const value = frame[field];
+    const emptyAllowed = (EMPTY_ALLOWED[frame.op] ?? []).includes(field);
+    if (typeof value !== "string" || (value.length === 0 && !emptyAllowed) || value.length > limit) {
+      return "'" + field + "' must be a " + (emptyAllowed ? "" : "non-empty ") + "string of at most " + String(limit) + " characters";
+    }
+  }
+  return null;
+}
+
+function encode(value) {
+  const body = Buffer.from(JSON.stringify(value), "utf8");
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(body.length, 0);
+  return Buffer.concat([head, body]);
+}
+
+export function tempSocketDir(prefix) {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+// The two daemon answers the plugin never asks for: hello and list are the
+// operator's verbs, so nothing in the bridge exercises them. The fake and the
+// suite share these builders, and the suite validates them against
+// protocol/pc-agent-1.json's declared results, so the shapes are pinned
+// without a hand-written copy of them in the test.
+export function helloResult(state) {
+  return { proto: 1, harness: "fake", conversations: state.conversations.size };
+}
+
+export function listResult(state) {
+  return {
+    conversations: [...state.conversations.entries()].map(([conversation, record]) => ({
+      conversation,
+      thread: record.thread,
+      lastSeq: record.lastSeq,
+    })),
+  };
+}
+
+// fakeAgentd is the daemon stand-in: six verbs, idempotent create per thread,
+// submit deduplicated by requestId, a watch that replays committed events and
+// streams the scripted turn, and abort that ends the turn as interrupted.
+export function fakeAgentd(options = {}) {
+  const dir = tempSocketDir("j4c-agent-");
+  const socketPath = join(dir, "agent.sock");
+  const state = {
+    conversations: new Map(), // conversation -> { thread, seq, events: [], lastSeq }
+    byThread: new Map(),
+    requestIds: new Set(),
+    runs: 0,
+    aborted: 0,
+    hold: options.hold === true,
+    holdTurn: null,
+    frames: [],
+    emitted: [],
+    // The respond frames the bridge wrote, in order, and the requestIds already
+    // answered: the daemon's own dedup, so a second answer is duplicate=true.
+    responses: [],
+    responded: new Set(),
+    // Test waiters on the respond count: resolved by the push itself, so a
+    // wait for "the Nth respond" is an event and not a poll with a deadline.
+    respondWaiters: [],
+    // The plugin.request the next turn emits; a test sets it per scenario.
+    pluginRequest: options.pluginRequest ?? null,
+    dropped: false,
+    nextId: 1,
+    connections: 0,
+    closed: 0,
+  };
+  const script = options.script ?? ["Hello", " world"];
+  const sockets = new Set(); // insertion order is connection order
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    state.connections += 1;
+    socket.on("close", () => { state.closed += 1; sockets.delete(socket); });
+    socket.on("error", () => {});
+    let buffer = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4) {
+        const size = buffer.readUInt32BE(0);
+        if (size > MAX_FRAME) { socket.destroy(); return; }
+        if (buffer.length < 4 + size) return;
+        const body = buffer.subarray(4, 4 + size);
+        buffer = buffer.subarray(4 + size);
+        let frame;
+        try { frame = JSON.parse(body.toString("utf8")); } catch { socket.destroy(); return; }
+        state.frames.push(frame);
+        handle(socket, frame);
+      }
+    });
+  });
+
+  // Every frame the daemon writes is recorded so a test can validate the whole
+  // wire surface against protocol/pc-agent-1.json. dropAfter kills every open
+  // socket at that frame, which is what a pc-agentd restart looks like to the
+  // client: the frame is lost and the reconnect has to replay it.
+  function send(socket, value) {
+    state.emitted.push(value);
+    if (options.dropAfter !== undefined && !state.dropped && state.emitted.length >= options.dropAfter) {
+      state.dropped = true;
+      for (const open of sockets) open.destroy();
+      sockets.clear();
+      for (const record of state.conversations.values()) record.watchers = new Set();
+      return;
+    }
+    // delay holds every answer back, so a test can act while requests are still
+    // in flight. Equal delays fire in creation order, so frames stay ordered.
+    if (options.delay === undefined) { socket.write(encode(value)); return; }
+    setTimeout(() => { if (!socket.destroyed) socket.write(encode(value)); }, options.delay);
+  }
+  function reply(socket, id, result) { send(socket, { v: "pc-agent/1", id, ok: true, result }); }
+  function refuse(socket, id, code, message) { send(socket, { v: "pc-agent/1", id, ok: false, error: { code, message } }); }
+  function emit(conversation, event) {
+    const record = state.conversations.get(conversation);
+    record.lastSeq += 1;
+    const frame = { v: "pc-agent/1", watch: record.watchId ?? 1, seq: record.lastSeq, event };
+    record.events.push(frame);
+    for (const watcher of record.watchers ?? []) send(watcher, frame);
+  }
+  function finish(conversation, turnId, status) {
+    const record = state.conversations.get(conversation);
+    emit(conversation, { type: "turn.completed", turn: turnId, status });
+    emit(conversation, { type: "state", state: "idle" });
+    // keepWatch is the real daemon's behaviour: a watcher lives until the client
+    // closes the connection or the stream ends, not until the turn does.
+    if (options.keepWatch === true) return;
+    for (const watcher of record.watchers ?? []) send(watcher, { v: "pc-agent/1", watch: record.watchId ?? 1, done: true });
+    record.watchers = new Set();
+  }
+  function turn(conversation, requestId) {
+    const record = state.conversations.get(conversation);
+    const turnId = "turn-" + String(state.runs);
+    state.runs += 1;
+    emit(conversation, { type: "state", state: "running" });
+    emit(conversation, { type: "turn.started", turn: turnId, requestId });
+    // A plugin request the agent's bb_plugin call committed: the event the
+    // bridge stages and asks the owner about (W3).
+    if (state.pluginRequest) emit(conversation, { type: "plugin.request", turn: turnId, ...state.pluginRequest });
+    // The turn's display events (#349): the thinking part and the call are
+    // parts of the same committed assistant entry, so they land together,
+    // before the call's own result entry.
+    if (options.display) {
+      emit(conversation, { type: "reasoning", turn: turnId, text: "the answer needs a tool call" });
+      emit(conversation, { type: "tool.started", turn: turnId, call: "call-1", tool: "bash", args: JSON.stringify({ command: "echo hi" }) });
+    }
+    const rest = () => {
+      if (options.display) {
+        emit(conversation, { type: "tool.completed", turn: turnId, call: "call-1", tool: "bash", isError: false, output: "hi" });
+      }
+      // A tool call a pc-agentd restart cut: the harness never re-sends it, so
+      // the bridge has to close it as interrupted or bb shows it forever.
+      if (options.toolInterrupted) {
+        emit(conversation, { type: "tool.interrupted", turn: turnId, call: "call-1", tool: "bash" });
+      }
+      emit(conversation, { type: "assistant.completed", turn: turnId, text: script.join("") });
+      if (state.hold) {
+        state.holdTurn = { conversation, turnId };
+        return;
+      }
+      finish(conversation, turnId, "completed");
+    };
+    if (options.gap === undefined) {
+      for (const text of script) emit(conversation, { type: "assistant.delta", turn: turnId, text });
+      rest();
+      return;
+    }
+    // A scripted turn that streams over time, so two threads can interleave.
+    let index = 0;
+    const tick = () => {
+      if (index >= script.length) { rest(); return; }
+      emit(conversation, { type: "assistant.delta", turn: turnId, text: script[index] });
+      index += 1;
+      setTimeout(tick, options.gap);
+    };
+    setTimeout(tick, options.gap);
+  }
+  function handle(socket, frame) {
+    const id = frame.id;
+    // The daemon's own decoder: a bad frame is refused and the connection ends.
+    const broken = brokenCap(frame);
+    if (broken !== null) {
+      refuse(socket, id, "bad-frame", "pc-agent/1: " + broken);
+      socket.end();
+      return;
+    }
+    // A live-but-silent daemon: it accepts the connection and reads, and never
+    // writes a byte. "silent" answers nothing at all, not even the hello
+    // handshake; "silentAfterHello" completes the handshake and then goes
+    // quiet, which is the wedge no handshake can catch — only the per-request
+    // bound can.
+    if (options.silent === true) return;
+    if (options.silentAfterHello === true && frame.op !== "hello") return;
+    switch (frame.op) {
+      case "hello":
+        // proto is 1 in protocol/pc-agent-1.json; a daemon that answers
+        // anything else is a different protocol wearing the same socket.
+        return reply(socket, id, options.proto === undefined
+          ? helloResult(state)
+          : { proto: options.proto, harness: "fake", conversations: 0 });
+      case "list": return reply(socket, id, listResult(state));
+      case "create": {
+        if (options.escapedKey) {
+          // A duplicate JSON.parse would accept: the second key is the same
+          // field spelled with an escape, so a raw-text compare sees no repeat
+          // and JSON.parse keeps the second value ("conv-b").
+          const raw = '{"v":"pc-agent/1","id":' + String(id)
+            + ',"ok":true,"result":{"conversation":"conv-a","\\u0063onversation":"conv-b"}}';
+          const body = Buffer.from(raw, "utf8");
+          const head = Buffer.alloc(4);
+          head.writeUInt32BE(body.length, 0);
+          socket.write(Buffer.concat([head, body]));
+          return;
+        }
+        if (options.badFrame) {
+          // A frame JSON.parse would accept: the same key twice.
+          const raw = '{"v":"pc-agent/1","id":' + String(id) + ',"ok":true,"ok":false}';
+          const body = Buffer.from(raw, "utf8");
+          const head = Buffer.alloc(4);
+          head.writeUInt32BE(body.length, 0);
+          socket.write(Buffer.concat([head, body]));
+          return;
+        }
+        if (options.oversize) {
+          const head = Buffer.alloc(4);
+          head.writeUInt32BE(options.oversizeBytes ?? 2 * MAX_FRAME, 0);
+          socket.write(head);
+          return;
+        }
+        const existing = state.byThread.get(frame.thread);
+        if (existing) return reply(socket, id, { conversation: existing, thread: frame.thread, lastSeq: state.conversations.get(existing).lastSeq, created: false });
+        const conversation = "conv-" + String(state.conversations.size + 1);
+        state.byThread.set(frame.thread, conversation);
+        state.conversations.set(conversation, { thread: frame.thread, lastSeq: 0, events: [], watchers: new Set() });
+        return reply(socket, id, { conversation, thread: frame.thread, lastSeq: 0, created: true });
+      }
+      case "submit": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        if (options.refuseSubmit) return refuse(socket, id, "internal", "the harness is not accepting turns");
+        if (state.requestIds.has(frame.conversation + "\u001f" + frame.requestId)) {
+          return reply(socket, id, { accepted: true, duplicate: true, seq: record.lastSeq });
+        }
+        state.requestIds.add(frame.conversation + "\u001f" + frame.requestId);
+        reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq });
+        setImmediate(() => turn(frame.conversation, frame.requestId));
+        return;
+      }
+      case "watch": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        record.watchId = id;
+        reply(socket, id, { watching: true });
+        record.watchers.add(socket);
+        for (const event of record.events) if (event.seq > frame.fromSeq) send(socket, { ...event, watch: id });
+        return;
+      }
+      case "respond": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        if (state.responded.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.responded.add(key);
+        state.responses.push(frame);
+        for (const waiter of state.respondWaiters.splice(0)) {
+          if (state.responses.length >= waiter.count) waiter.resolve();
+          else state.respondWaiters.push(waiter);
+        }
+        return reply(socket, id, { accepted: true, duplicate: false });
+      }
+      case "abort": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        state.aborted += 1;
+        if (state.holdTurn && state.holdTurn.conversation === frame.conversation) {
+          const held = state.holdTurn;
+          state.holdTurn = null;
+          reply(socket, id, { aborted: true });
+          setImmediate(() => finish(held.conversation, held.turnId, "interrupted"));
+          return;
+        }
+        return reply(socket, id, { aborted: true });
+      }
+      default:
+        return refuse(socket, id, "unknown-op", "unknown op");
+    }
+  }
+
+  return {
+    state,
+    socketPath,
+    // respondsAtLeast resolves when the daemon has recorded count respond
+    // frames. The wait is the event, so no loaded box can turn a real answer
+    // into a timeout: the deadline a poll carried was measuring the machine,
+    // not the bridge.
+    respondsAtLeast: (count) => {
+      if (state.responses.length >= count) return Promise.resolve();
+      return new Promise((resolve) => state.respondWaiters.push({ count, resolve }));
+    },
+    // push writes one frame to every open socket, unrecorded: a frame the
+    // client must refuse because the watch it names is closed.
+    push: (value) => { for (const socket of sockets) socket.write(encode(value)); },
+    // destroyStale tears down every accepted connection but the newest: what a
+    // client that dialled once per request leaves behind, and what its close
+    // handler used to do to the requests owed an answer on the live one.
+    destroyStale: () => {
+      const all = [...sockets];
+      for (const socket of all.slice(0, Math.max(0, all.length - 1))) socket.destroy();
+    },
+    listen: () => new Promise((resolve) => server.listen(socketPath, resolve)),
+    close: () => new Promise((resolve) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve(); });
+    }),
+  };
+}
+
+// The provider rows the fake relay offers: the fields the real table carries,
+// plus one field no real row has — the plugin's provider view is an allowlist,
+// so even a row field named "key" must never reach bb.
+const PRESET_ROWS = [
+  {
+    id: "mistral",
+    label: "Mistral",
+    upstream: "https://api.mistral.ai/v1",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "mistral-conversations",
+    default_model: "deepseek-v4-1-flash-1017",
+    thinking_level: "max",
+    context_window: 262144,
+    max_tokens: 32768,
+    key: "row-leak-value",
+  },
+  {
+    id: "opencode-go",
+    label: "OpenCode Go",
+    upstream: "https://opencode.ai/inference/go/openai/v1",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "deepseek-v4.1-flash",
+    thinking_level: "max",
+    context_window: 131072,
+    max_tokens: 16384,
+  },
+];
+
+function rowHost(row) {
+  try {
+    return new URL(row.upstream).host;
+  } catch {
+    return "";
+  }
+}
+
+// fakeAdminRelay implements the relay's admin socket: PUT and DELETE on
+// /v1/model and GET on /v1/status and /v1/providers. It records every byte it
+// answers so a test can prove the key never travels back.
+export function fakeAdminRelay(options = {}) {
+  const dir = tempSocketDir("j4c-relay-");
+  const socketPath = join(dir, "admin.sock");
+  const state = { key: null, provider: "", kvVersion: 0, bodies: [], status: options.status ?? null, requests: [], refusals: 0 };
+  const server = createHttpServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      state.requests.push({ method: req.method, path: req.url, body });
+      const send = (code, value) => {
+        const text = value === undefined ? "" : JSON.stringify(value);
+        state.bodies.push(text);
+        res.writeHead(code, { "Content-Type": "application/json" });
+        res.end(text);
+      };
+      if (req.method === "PUT" && req.url === "/v1/model") {
+        // A relay whose refusal text echoes what it was sent: the plugin must
+        // not forward that text, so this answer is the test's whole point.
+        if (options.refusePut === true) {
+          state.refusals += 1;
+          return send(400, { type: "error", error: { type: "invalid_key", message: "rejected key " + body } });
+        }
+        let model = null;
+        try { model = JSON.parse(body); } catch { model = null; }
+        const row = model && PRESET_ROWS.find((entry) => entry.id === model.provider);
+        if (!row) return send(400, { type: "error", error: { type: "invalid_provider", message: "the provider is not offered here" } });
+        state.key = model.key;
+        state.provider = row.id;
+        state.kvVersion += 1;
+        return send(200, { provider: row.id, kv_version: state.kvVersion, host: rowHost(row) });
+      }
+      if (req.method === "DELETE" && req.url === "/v1/model") {
+        state.key = null;
+        state.provider = "";
+        state.kvVersion = 0;
+        return send(200, { deleted: true });
+      }
+      if (req.method === "GET" && req.url === "/v1/status") {
+        const row = PRESET_ROWS.find((entry) => entry.id === state.provider);
+        return send(200, state.status ?? {
+          provider: state.key !== null ? state.provider : "",
+          upstream: state.key !== null && row ? row.upstream : "",
+          key_set: state.key !== null,
+          store_ok: true,
+          kv_version: state.kvVersion,
+          requests: { "pc-agentd": 1 },
+          last_upstream_status: 200,
+          providers: PRESET_ROWS.map((entry) => ({ id: entry.id, label: entry.label, custom: false })),
+          // A field the relay does not have today: the plugin's status view is
+          // an allowlist, so even a future field named "key" never reaches bb.
+          key: "leak-value",
+        });
+      }
+      if (req.method === "GET" && req.url === "/v1/providers") {
+        return send(200, { presets: PRESET_ROWS, custom: [], rows_version: 1 });
+      }
+      return send(404, { type: "error", error: { type: "not_found", message: "no such verb" } });
+    });
+  });
+  return {
+    state,
+    socketPath,
+    listen: () => new Promise((resolve) => server.listen(socketPath, resolve)),
+    close: () => new Promise((resolve) => { server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve(); }); }),
+  };
+}

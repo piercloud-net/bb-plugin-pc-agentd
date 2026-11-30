@@ -1,0 +1,886 @@
+{
+  "protocol": "pc-agent/1",
+  "transport": {
+    "socket": "/run/pc-agent/agent.sock",
+    "mode": "0660",
+    "group": "pc-agent-clients",
+    "peer": "SO_PEERCRED uid checked against the socket group by the daemon; the client never sends an identity",
+    "framing": "4-byte big-endian unsigned length, then that many bytes of UTF-8 JSON; one frame per message, no trailing newline required",
+    "max_frame_bytes": 1048576,
+    "decode": "strict: a frame that is not exactly one JSON object, carries a duplicate key, or exceeds max_frame_bytes is refused with error.code=bad-frame and the connection is closed; unknown fields are ignored here, the daemon is the authority on its own frames"
+  },
+  "frames": {
+    "request": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "op"
+      ],
+      "properties": {
+        "v": {
+          "const": "pc-agent/1"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "op": {
+          "enum": [
+            "hello",
+            "list",
+            "create",
+            "submit",
+            "watch",
+            "abort",
+            "respond",
+            "site-result"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "hello"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "list"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "create"
+            },
+            "thread": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "workspace": {
+              "description": "The directory the conversation's tools run in: an absolute path under one of the daemon's workspace roots. A workspace outside the roots is refused, never silently moved.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "op",
+            "thread",
+            "workspace"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "submit"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            },
+            "workspace": {
+              "description": "Optional echo of the conversation's workspace. A workspace that differs from the one the conversation was created with is refused conflict, never followed.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "watch"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "fromSeq": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "fromSeq"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "abort"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "op",
+            "conversation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bb provider's answer to one plugin.request: what the owner's bb did with the request the agent committed. It is the only route by which a plugin request settles; no other op carries a result for one, and a requestId that already has a result is answered duplicate=true and changes nothing.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "respond"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "status": {
+              "enum": [
+                "installed",
+                "declined",
+                "refused",
+                "failed",
+                "disabled",
+                "uninstalled"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "hash": {
+              "description": "The staged tree's sha256, 64 lowercase hex digits, for an install or an update that landed; the empty string for every other status and for disable and uninstall, which stage nothing.",
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^([0-9a-f]{64})?$"
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "status",
+            "name",
+            "hash"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The sites host's answer to one sites.request (websites plan P6): what the receiver's socket and, on a first publish, the owner's card produced. outcome is the coarse verdict — done, declined, refused, failed or incomplete — and never a respond status: the six plugin-lifecycle words cannot express 'published, not listed yet', which incomplete carries with code not_listed:<platform_code> or not_unlisted:<platform_code>. It is the only route by which a sites request settles; a requestId that already has a result is answered duplicate=true and changes nothing.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "site-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "done",
+                "declined",
+                "refused",
+                "failed",
+                "incomplete"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "host": {
+              "description": "The composed FQDN the receiver named (empty for an outcome that names none, e.g. a refusal before check).",
+              "type": "string",
+              "maxLength": 256
+            },
+            "code": {
+              "description": "The receiver's own stable code for a refused or incomplete result (not_listed:<platform_code> / not_unlisted:<platform_code> verbatim); the empty string otherwise.",
+              "type": "string",
+              "maxLength": 128
+            },
+            "release": {
+              "description": "The release the verb landed (empty when none did).",
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "name",
+            "host",
+            "code",
+            "release"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "v",
+        "id",
+        "ok"
+      ],
+      "properties": {
+        "v": {
+          "const": "pc-agent/1"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "enum": [
+                "bad-frame",
+                "bad-request",
+                "unknown-op",
+                "not-found",
+                "conflict",
+                "internal"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "results": {
+      "hello": {
+        "type": "object",
+        "required": [
+          "proto",
+          "harness",
+          "conversations"
+        ],
+        "properties": {
+          "proto": {
+            "const": 1
+          },
+          "harness": {
+            "type": "string"
+          },
+          "conversations": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "list": {
+        "type": "object",
+        "required": [
+          "conversations"
+        ],
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "conversation",
+                "thread",
+                "lastSeq"
+              ],
+              "properties": {
+                "conversation": {
+                  "type": "string"
+                },
+                "thread": {
+                  "type": "string"
+                },
+                "lastSeq": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "create": {
+        "type": "object",
+        "required": [
+          "conversation",
+          "thread",
+          "lastSeq",
+          "created"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "submit": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate",
+          "seq"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "abort": {
+        "type": "object",
+        "required": [
+          "aborted"
+        ],
+        "properties": {
+          "aborted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "respond": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "site-result": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "watch": {
+        "type": "object",
+        "required": [
+          "watching"
+        ],
+        "properties": {
+          "watching": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "v",
+        "watch",
+        "seq",
+        "event"
+      ],
+      "properties": {
+        "v": {
+          "const": "pc-agent/1"
+        },
+        "watch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "event": {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "state",
+                "turn.started",
+                "assistant.delta",
+                "assistant.completed",
+                "reasoning",
+                "tool.started",
+                "tool.completed",
+                "tool.interrupted",
+                "plugin.request",
+                "sites.request",
+                "turn.completed"
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "type": {
+                  "const": "state"
+                },
+                "state": {
+                  "enum": [
+                    "idle",
+                    "running"
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "turn.started"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "assistant.delta"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "assistant.completed"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One thinking part of a committed assistant message, in the order the model wrote it. Derived from the journal like every other event, so it is append-only and seq-stable.",
+              "properties": {
+                "type": {
+                  "const": "reasoning"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One tool call part of a committed assistant message. args is the call's arguments serialized as JSON text, capped by the emitter.",
+              "properties": {
+                "type": {
+                  "const": "tool.started"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "call": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "call",
+                "tool",
+                "args"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The committed result of a tool call that ran to completion. A call a restart cut is tool.interrupted instead and is never re-sent; isError marks a result the tool reported as a failure, and output is the result text, capped by the emitter.",
+              "properties": {
+                "type": {
+                  "const": "tool.completed"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "call": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "isError": {
+                  "type": "boolean"
+                },
+                "output": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "call",
+                "tool",
+                "isError",
+                "output"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "tool.interrupted"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "call": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "call",
+                "tool"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One plugin request the agent committed, derived from the conversation's own bb.plugin-request journal entry, so it is append-only and seq-stable like every other event. The bridge stages and asks the owner; the answer comes back as the tool result through respond, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "plugin.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "list",
+                    "install",
+                    "update",
+                    "disable",
+                    "uninstall"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "The tree the request names, as the agent sent it; the empty string for an action that names no tree (disable, uninstall, list).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "action",
+                "name",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One sites request the agent committed (websites plan P6), derived from the conversation's own sites.request journal entry, append-only and seq-stable like every other event. The sites host artifact stages nothing here: it asks the receiver to check the name, asks the owner on a first publish of a (name, class), and the answer comes back as the site-result op, never through this event. status is absent: it commits nothing, so there is no event for it.",
+              "properties": {
+                "type": {
+                  "const": "sites.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "publish",
+                    "unpublish",
+                    "rollback"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "action",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "turn.completed"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "interrupted"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "watchEnd": {
+      "type": "object",
+      "required": [
+        "v",
+        "watch",
+        "done"
+      ],
+      "properties": {
+        "v": {
+          "const": "pc-agent/1"
+        },
+        "watch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "done": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "semantics": {
+    "hello": "version and liveness; refused when proto is not 1",
+    "list": "the conversations the harness holds, for recovery and the in-slice canary",
+    "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots fails closed with no fallback",
+    "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is refused conflict: a change of workspace mid-thread is refused, not followed",
+    "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
+    "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
+    "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, and the staged tree's sha256 when one was installed. Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
+    "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found."
+  }
+}

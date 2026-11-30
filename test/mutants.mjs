@@ -1,0 +1,802 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Pier Carlo Cadoppi
+// Mutants for provider-pi-durable: every claim this plugin makes is proved by
+// a test that goes red when the claim is broken. The doctrine is one mutant
+// minimum per claim, not two: the counts are printed below and the real
+// per-claim tally is whatever this file ships (the earlier "two per claim"
+// wording was wrong — see the r1 trust-model verdict).
+//
+//   node test/mutants.mjs
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pluginDir = join(here, "..");
+const run = join(here, "run.mjs");
+// The shared schema is vendored at protocol/pc-agent-1.json in this repo, one
+// level above the suite: name it here explicitly, or a mutant that loads it
+// would go red for a missing file instead of for its claim.
+const protocolPath = resolve(join(here, ".."), "protocol", "pc-agent-1.json");
+
+// A fake bb CLI that gives up on a held card ends a case as the INSTRUMENT, not
+// as a red (the private tracker #569 r2, RT-1): run.mjs names this same code and word, and
+// its pluginRequest case asserts the two files agree. A give-up is evidence
+// about neither the claim nor the machine's speed, so it is counted on a line of
+// its own and fails the suite — never a red, which a reader would weigh as the
+// product, and never a survivor.
+const INSTRUMENT_EXIT = 97;
+const INSTRUMENT_WORD = "INSTRUMENT";
+
+const REQUEST_ID_CLAIM = "a retried turn never runs twice (the requestId is bb's turn id)";
+const KEY_CLAIM = "the model key is never echoed back";
+const DECODE_CLAIM = "pc-agentd frames are strictly decoded (a duplicate key is refused)";
+const SEEN_CLAIM = "the rate-limit card never invents an answer (unreadable is unavailable, a failed fetch is stale)";
+const SEEN_COPY_CLAIM = "the sampled note is tied to the flag in every state";
+const SEEN_DISCLOSURE_CLAIM = "the card prints only the owner-approved disclosure line, whatever the snapshot carries";
+const CAP_CLAIM = "pc-agentd frames are capped at the schema's 1 MiB";
+const FORM_CLAIM = "the key form has set / delete / status only (no read path)";
+const STREAM_CLAIM = "two threads stream at once, each into its own thread";
+const WIRE_CLAIM = "the frames on the wire match protocol/pc-agent-1.json";
+const GRAMMAR_CLAIM = "the delta grammar carries bb's channel and the item's own key";
+const RESUME_CLAIM = "a dropped pc-agentd connection is resumed from the last seq";
+const PROVIDER_CLAIM = "the set input's provider is validated before it reaches the socket";
+const LIST_CLAIM = "provider.list carries only the allowlisted row fields (no auth material)";
+const MODELS_CLAIM = "the model catalog satisfies bb's availableModelSchema";
+const WATCHEND_CLAIM = "a watchEnd frame closes the watch";
+const TOOL_CLAIM = "a tool.interrupted event opens and closes a tool item";
+const REFUSAL_CLAIM = "a daemon refusal reaches bb as a JSON-RPC error";
+const TIMEOUT_CLAIM = "a silent pc-agentd fails the request instead of hanging";
+const REFUSAL_TEXT_CLAIM = "the relay's refusal text is not forwarded to bb";
+const SINGLE_FLIGHT_CLAIM = "one dial serves every concurrent request (N requests, one connection)";
+const WATCH_REUSE_CLAIM = "one watch per thread is reused across turns";
+const FRAME_CAP_CLAIM = "no frame the pinned schema forbids is written";
+const REASONING_CLAIM = "the declared reasoning level is bb's default, so a fresh project's create is not refused";
+// W3 (the private tracker #352): the plugin request path.
+const STAGED_CLAIM = "the installed plugin is always the staged copy, never the agent's tree";
+const APPROVAL_FIRST_CLAIM = "nothing is installed before the owner answers";
+const FINGERPRINT_CLAIM = "the fingerprint is the sorted tree's sha256, and the owner approves that fingerprint";
+const MANAGED_CLAIM = "a converge-managed or release-disabled plugin is refused without a card";
+const SYMLINK_CLAIM = "a tree carrying a symlink is refused, not followed";
+const CARD_CLAIM = "the card is raised by the server artifact under the rendererId the app registers";
+const CANCELLED_CLAIM = "a cancelled card is a decline, never an approval";
+// r2 (the private tracker #364, the r1 fold): the approval binds the bytes and the id.
+const IDENTITY_CLAIM = "the installed id is the one the staged package.json declares, never the directory's basename";
+const BYTES_CLAIM = "the fingerprint is the manifest of the staged copy itself, from the same read that wrote it";
+const VERB_CLAIM = "a successful disable or uninstall answers its own verb";
+const ROOT_CAP_CLAIM = "the staging root's pending copies are capped in bytes, not just one tree";
+const RESTART_CLAIM = "one answer survives a bb restart: a replayed request stages, asks and installs nothing";
+// r3 (the private tracker #364, the r2 fold): the two roles of the staged tree, and the
+// caps that count what they claim to count.
+const PENDING_CLAIM = "an unanswered card never deletes the tree bb installed: only the request's own pending copy is cleanup's";
+// P2 (websites plan): the Certificates card reads the witness's two documents.
+const WITNESS_CARD_CLAIM = "the Certificates card is a bounded, narrowed, read-only projection of the witness's documents";
+// P2 round 3: the freshness bound is the witness's document on the slice's
+// clock, the graded CAA set must be complete, and V10 keeps dashes out of copy.
+const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on the slice's clock";
+const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
+const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
+const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
+const WORKSPACE_CLAIM = "the thread's workspace is the cwd bb carries, translated over the one personal-workspace prefix and never defaulted";
+
+const mutants = [
+  {
+    claim: WORKSPACE_CLAIM,
+    name: "the personal-workspace prefix is not translated",
+    file: "src/host.js",
+    from: '  const result = await state.client.request("create", { thread: threadId, workspace: threadWorkspace(workspace) });',
+    to: '  const result = await state.client.request("create", { thread: threadId, workspace });',
+    case: "workspace",
+  },
+  {
+    claim: WORKSPACE_CLAIM,
+    name: "create goes out without a workspace",
+    file: "src/host.js",
+    from: '{ thread: threadId, workspace: threadWorkspace(workspace) }',
+    to: '{ thread: threadId }',
+    case: "workspace",
+  },
+  {
+    claim: WORKSPACE_CLAIM,
+    name: "the prefix matches on bytes, not on a path segment",
+    file: "src/host.js",
+    from: '  if (cwd.startsWith(PERSONAL_WORKSPACE_PREFIX + "/")) {',
+    to: '  if (cwd.startsWith(PERSONAL_WORKSPACE_PREFIX)) {',
+    case: "workspace",
+  },
+  {
+    claim: WORKSPACE_CLAIM,
+    name: "thread/resume drops the cwd bb carries",
+    file: "src/host.js",
+    from: '    case "thread/resume": {\n      try {\n        const record = await ensureConversation(params.threadId, params.cwd);',
+    to: '    case "thread/resume": {\n      try {\n        const record = await ensureConversation(params.threadId);',
+    case: "workspace",
+  },
+  {
+    claim: STAGED_CLAIM,
+    name: "the install runs against the agent's tree instead of the staged copy",
+    file: "src/host.js",
+    from: 'await bbApi("POST", "/api/v1/plugins/install", { source: "path:" + tree.installed });',
+    to: 'await bbApi("POST", "/api/v1/plugins/install", { source: "path:" + request.path });',
+    case: "pluginRequest",
+  },
+  {
+    claim: APPROVAL_FIRST_CLAIM,
+    name: "the action runs before the owner answers",
+    file: "src/host.js",
+    from: "    const decision = await askOwner(threadId, request, tree);",
+    to: "    await execute(request, tree);\n    const decision = await askOwner(threadId, request, tree);",
+    case: "pluginRequest",
+  },
+  {
+    claim: FINGERPRINT_CLAIM,
+    name: "the fingerprint hashes the paths only, not the bytes",
+    file: "src/host.js",
+    from: '  const text = lines.map((line) => line.kind + " " + line.digest + " " + line.relative + "\\n").join("");',
+    to: '  const text = lines.map((line) => line.relative + "\\n").join("");',
+    case: "pluginRequest",
+  },
+  {
+    claim: FINGERPRINT_CLAIM,
+    name: "the approval input omits the fingerprint",
+    file: "src/host.js",
+    from: '    hash: tree === null ? "" : tree.hash,',
+    to: '    hash: "",',
+    case: "pluginRequest",
+  },
+  {
+    claim: MANAGED_CLAIM,
+    name: "the converge-managed refusal is dropped",
+    file: "src/host.js",
+    from: "    if (refused(request.name)) {",
+    to: "    if (false) {",
+    case: "pluginRequest",
+  },
+  {
+    claim: IDENTITY_CLAIM,
+    name: "the declared id is never checked against the request's name",
+    file: "src/host.js",
+    from: "      if (tree.pluginId === null || tree.pluginId !== request.name || refused(tree.pluginId)) {",
+    to: "      if (false) {",
+    case: "pluginRequest",
+  },
+  {
+    claim: IDENTITY_CLAIM,
+    name: "the basename is used instead of the id the staged tree declares",
+    file: "src/host.js",
+    from: "      if (tree.pluginId === null || tree.pluginId !== request.name || refused(tree.pluginId)) {",
+    to: "      if (request.name === null || request.name !== request.name || refused(request.name)) {",
+    case: "pluginRequest",
+  },
+  {
+    claim: BYTES_CLAIM,
+    name: "the fingerprint is a second walk of the source after the copy",
+    file: "src/host.js",
+    from: '  walk(root, dest, "", 0);',
+    to: '  walk(root, dest, "", 0);\n  const reread = (dir, prefix) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const rel = prefix === "" ? e.name : prefix + "/" + e.name; if (lstatSync(join(dir, e.name)).isDirectory()) { reread(join(dir, e.name), rel); continue; } const line = lines.find((l) => l.relative === rel); if (line) line.digest = createHash("sha256").update(readFileSync(join(dir, e.name))).digest("hex"); } };\n  reread(root, "");',
+    case: "pluginRequest",
+  },
+  {
+    claim: STAGED_CLAIM,
+    name: "the tree the install names is the agent's source tree, not the staged copy",
+    file: "src/host.js",
+    from: "      approved: join(STAGED_ROOT, name + \"-\" + tree.hash),",
+    to: "      approved: root,",
+    case: "pluginRequest",
+  },
+  {
+    claim: ROOT_CAP_CLAIM,
+    name: "the staging root's byte cap is dropped",
+    file: "src/host.js",
+    from: "    if (held.bytes + tree.bytes > MAX_STAGED_ROOT_BYTES) {",
+    to: "    if (false) {",
+    case: "pluginRequest",
+  },
+  {
+    claim: PENDING_CLAIM,
+    name: "a declined request leaves its pending copy behind",
+    file: "src/host.js",
+    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      await answer(\"declined\");",
+    to: "      await answer(\"declined\");",
+    case: "pluginRequest",
+  },
+  {
+    claim: PENDING_CLAIM,
+    name: "the promote step replaces an existing approved tree with the pending copy",
+    file: "src/host.js",
+    from: "  if (existsSync(tree.approved)) {\n    rmSync(tree.pending, { recursive: true, force: true });\n    return tree.approved;\n  }\n",
+    to: "  rmSync(tree.approved, { recursive: true, force: true });\n",
+    case: "pluginRequest",
+  },
+  {
+    claim: PENDING_CLAIM,
+    name: "the decline cleanup deletes the approved tree instead of the pending copy",
+    file: "src/host.js",
+    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      await answer(\"declined\");",
+    to: "      if (tree !== null) rmSync(tree.approved, { recursive: true, force: true });\n      await answer(\"declined\");",
+    case: "pluginRequest",
+  },
+  {
+    claim: PENDING_CLAIM,
+    name: "the install names the pending copy instead of the promoted tree",
+    file: "src/host.js",
+    from: '    await bbApi("POST", "/api/v1/plugins/install", { source: "path:" + tree.installed });',
+    to: '    await bbApi("POST", "/api/v1/plugins/install", { source: "path:" + tree.pending });',
+    case: "pluginRequest",
+  },
+  {
+    claim: ENTRY_CLAIM,
+    name: "the per-tree entry cap counts regular files only (the directory branch skips it)",
+    file: "src/host.js",
+    from: '        if (lines.length >= MAX_STAGED_FILES) throw new Error("the tree holds more than " + String(MAX_STAGED_FILES) + " entries");\n        lines.push({ kind: "d", digest: "-", relative });',
+    to: '        lines.push({ kind: "d", digest: "-", relative });',
+    case: "pluginRequest",
+  },
+  {
+    claim: ENTRY_CLAIM,
+    name: "the root entries cap is raised past any tree",
+    file: "src/host.js",
+    from: 'const MAX_STAGED_ROOT_FILES = tightenOnly("PC_BB_MAX_STAGED_ROOT_FILES", 8192);',
+    to: "const MAX_STAGED_ROOT_FILES = 819200000;",
+    case: "pluginRequest",
+  },
+  {
+    claim: ENTRY_CLAIM,
+    name: "the root cap counts only regular files, not directories",
+    file: "src/host.js",
+    from: "        held.files += 1;\n        if (stat.isDirectory()) {\n          walk(full);\n          continue;\n        }",
+    to: "        if (stat.isDirectory()) {\n          walk(full);\n          continue;\n        }\n        held.files += 1;",
+    case: "pluginRequest",
+  },
+  {
+    claim: APPROVED_CLAIM,
+    name: "the root cap counts approved trees too, so a legitimate install is refused",
+    file: "src/host.js",
+    from: "  const held = { files: 0, bytes: 0 };\n  const pendingRoot = join(STAGED_ROOT, PENDING_DIR);",
+    to: "  const held = { files: 0, bytes: 0 };\n  const pendingRoot = STAGED_ROOT;",
+    case: "pluginRequest",
+  },
+  {
+    claim: RESTART_CLAIM,
+    name: "the answered set lives only in the process",
+    file: "src/host.js",
+    from: "  const root = answeredRoot();\n  if (root === null) return false;",
+    to: "  const root = answeredRoot();\n  if (true) return false;",
+    case: "pluginRequest",
+  },
+  {
+    claim: VERB_CLAIM,
+    name: "a disable or an uninstall answers installed",
+    file: "src/host.js",
+    from: '    await answer(STATUS_FOR_ACTION[request.action] ?? "installed", tree === null ? "" : tree.hash);',
+    to: '    await answer("installed", tree === null ? "" : tree.hash);',
+    case: "pluginRequest",
+  },
+  {
+    claim: VERB_CLAIM,
+    name: "the status map loses the disable verb",
+    file: "src/host.js",
+    from: 'const STATUS_FOR_ACTION = { install: "installed", update: "installed", disable: "disabled", uninstall: "uninstalled" };',
+    to: 'const STATUS_FOR_ACTION = { install: "installed", update: "installed", disable: "installed", uninstall: "installed" };',
+    case: "pluginRequest",
+  },
+  {
+    claim: SYMLINK_CLAIM,
+    name: "a symlink in the tree is followed instead of refused",
+    file: "src/host.js",
+    from: '      if (stat.isSymbolicLink()) throw new Error("the tree carries a symlink at " + relative + "; a plugin tree may hold regular files and directories only");',
+    to: '      if (stat.isSymbolicLink()) { lines.push({ kind: "d", digest: "-", relative }); walk(full, relative, depth + 1); continue; }',
+    case: "pluginRequest",
+  },
+  {
+    claim: CARD_CLAIM,
+    name: "the app registers a different rendererId than the server raises",
+    file: "src/app.js",
+    from: '  app.slots.pendingInteraction({ id: "plugin-approval", component: ApprovalCard });',
+    to: '  app.slots.pendingInteraction({ id: "plugin-approvals", component: ApprovalCard });',
+    case: "app",
+  },
+  {
+    claim: CANCELLED_CLAIM,
+    name: "a cancelled card reads as an approval",
+    file: "src/server.js",
+    from: '      if (answer === null || typeof answer !== "object" || answer.outcome !== "submitted") {',
+    to: '      if (answer === null || typeof answer !== "object") {',
+    case: "approval",
+  },
+  {
+    claim: WITNESS_CARD_CLAIM,
+    name: "the card's text fields are not bounded",
+    file: "src/server.js",
+    from: '  return typeof value === "string" && value !== "" ? value.slice(0, WITNESS_TEXT) : "";',
+    to: '  return typeof value === "string" && value !== "" ? value : "";',
+    case: "certificates",
+  },
+  {
+    claim: WITNESS_CARD_CLAIM,
+    name: "the subscribe document is passed through whole",
+    file: "src/server.js",
+    from: "  return { url: doc.url };",
+    to: "  return doc;",
+    case: "certificates",
+  },
+  {
+    claim: WITNESS_CARD_CLAIM,
+    name: "a document from another version is rendered as this card's",
+    file: "src/server.js",
+    from: '  if (status === null || typeof status !== "object" || status.v !== 1) {',
+    to: '  if (status === null || typeof status !== "object") {',
+    case: "certificates",
+  },
+  {
+    claim: FRESH_CLAIM,
+    name: "the bound is a constant the card invents instead of the document's",
+    file: "src/server.js",
+    from: "  return now - stamp < bound * 1000;",
+    to: "  return now - stamp < 3600 * 1000;",
+    case: "certificates",
+  },
+  {
+    claim: WITNESS_CARD_CLAIM,
+    name: "a capped CAA set reads as complete",
+    file: "src/server.js",
+    from: "      caa_complete: Array.isArray(status.caa) && status.caa.length <= WITNESS_CAA,",
+    to: "      caa_complete: true,",
+    case: "certificates",
+  },
+  {
+    claim: COPY_CLAIM,
+    name: "an em dash returns to the card copy",
+    file: "src/app.js",
+    from: "saw, but no alerts topic exists yet",
+    to: "saw \u2014 but no alerts topic exists yet",
+    case: "app",
+  },
+  {
+    claim: REQUEST_ID_CLAIM,
+    name: "requestId replaced by a random id",
+    file: "src/host.js",
+    from: "requestId: params.clientRequestId,",
+    to: "requestId: \"random-\" + String(Math.random()),",
+    case: "bridge",
+  },
+  {
+    claim: REQUEST_ID_CLAIM,
+    name: "requestId dropped",
+    file: "src/host.js",
+    from: "requestId: params.clientRequestId,",
+    to: "requestId: \"dropped\",",
+    case: "bridge",
+  },
+  {
+    claim: KEY_CLAIM,
+    name: "model.set returns the key",
+    file: "src/server.js",
+    from: "return { kv_version: answer.kv_version };",
+    to: "return { kv_version: answer.kv_version, key: input.key };",
+    case: "server",
+  },
+  {
+    claim: KEY_CLAIM,
+    name: "a relay refusal carries the key",
+    file: "src/server.js",
+    from: "const answer = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key }));",
+    to: "const answer = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key })).catch((error) => { throw new Error(error.message + \" (key \" + input.key + \")\"); });",
+    case: "serverRefusal",
+  },
+  {
+    claim: DECODE_CLAIM,
+    name: "duplicate-key check removed",
+    file: "src/host.js",
+    from: "if (top.keys.has(key)) throw new Error(\"duplicate key in frame\");",
+    to: "if (false) throw new Error(\"duplicate key in frame\");",
+    case: "refuseBadFrame",
+  },
+  {
+    claim: CAP_CLAIM,
+    name: "size cap raised past the schema's",
+    file: "src/host.js",
+    from: "const MAX_FRAME = 1024 * 1024;",
+    to: "const MAX_FRAME = 2 * 1024 * 1024;",
+    case: "schema",
+  },
+  {
+    claim: FORM_CLAIM,
+    name: "a model.read rpc method added",
+    file: "src/server.js",
+    from: "const contract = {",
+    to: "const contract = {\n  \"model.read\": { input: emptyInput, output: statusOutput },",
+    case: "server",
+  },
+  {
+    claim: LIST_CLAIM,
+    name: "the provider list spreads the relay's rows",
+    file: "src/server.js",
+    from: "    .map((row) => ({\n      id: typeof row.id === \"string\" ? row.id : \"\",\n      label: typeof row.label === \"string\" ? row.label : \"\",\n      custom,",
+    to: "    .map((row) => ({\n      ...row,\n      id: typeof row.id === \"string\" ? row.id : \"\",\n      label: typeof row.label === \"string\" ? row.label : \"\",\n      custom,",
+    case: "server",
+  },
+  {
+    claim: FORM_CLAIM,
+    name: "the status view spreads the relay's answer",
+    file: "src/server.js",
+    from: "  return {\n    provider: typeof answer.provider",
+    to: "  return {\n    ...answer,\n    provider: typeof answer.provider",
+    case: "server",
+  },
+  {
+    claim: STREAM_CLAIM,
+    name: "one subscription slot (a new watch drops the old one)",
+    file: "src/host.js",
+    from: "  state.client.subscribe(watchId, (frame) => {",
+    to: "  state.client.subscribers.clear();\n  state.client.subscribe(watchId, (frame) => {",
+    case: "concurrent",
+  },
+  {
+    claim: STREAM_CLAIM,
+    name: "every frame delivered to every subscription",
+    file: "src/host.js",
+    from: "      const handler = this.subscribers.get(frame.watch);\n      if (handler) handler(frame);",
+    to: "      for (const handler of this.subscribers.values()) handler(frame);",
+    case: "concurrent",
+  },
+  {
+    claim: WIRE_CLAIM,
+    name: "the protocol version drifts",
+    file: "src/host.js",
+    from: "const PROTOCOL = \"pc-agent/1\";",
+    to: "const PROTOCOL = \"pc-agent/9\";",
+    case: "schema",
+  },
+  {
+    claim: WIRE_CLAIM,
+    name: "a request frame grows an unknown field",
+    file: "src/host.js",
+    from: "requestId: params.clientRequestId,",
+    to: "requestIdX: params.clientRequestId,",
+    case: "schema",
+  },
+  {
+    claim: GRAMMAR_CLAIM,
+    name: "the text delta rides the wrong channel",
+    file: "src/host.js",
+    from: "channel: \"agentMessage\",",
+    to: "channel: \"assistantMessage\",",
+    case: "bridge",
+  },
+  {
+    claim: GRAMMAR_CLAIM,
+    name: "the text delta carries a key of its own",
+    file: "src/host.js",
+    from: "kind: \"item.textDelta\",\n        key: turn.itemKey,",
+    to: "kind: \"item.textDelta\",\n        key: { providerItemId: \"drifted\" },",
+    case: "bridge",
+  },
+  {
+    claim: RESUME_CLAIM,
+    name: "the dropped connection is never resumed",
+    file: "src/host.js",
+    from: "  for (const threadId of [...state.watches.keys()]) resumeWatch(threadId);",
+    to: "  void 0;",
+    case: "resume",
+  },
+  {
+    claim: PROVIDER_CLAIM,
+    name: "the provider name is not validated",
+    file: "src/server.js",
+    from: "if (!PROVIDER_PATTERN.test(value.provider)) return \"provider must be a relay provider name\";",
+    to: "if (false) return \"provider must be a relay provider name\";",
+    case: "providerInput",
+  },
+  {
+    claim: MODELS_CLAIM,
+    name: "the reasoning effort goes back to a bare string array",
+    file: "src/host.js",
+    from: "supportedReasoningEfforts: [{",
+    to: "supportedReasoningEfforts: [\"none\"], removedEfforts: [{",
+    case: "models",
+  },
+  {
+    claim: MODELS_CLAIM,
+    name: "the catalog's selected-only list is not a list",
+    file: "src/host.js",
+    from: "selectedOnlyModels: [],",
+    to: "selectedOnlyModels: null,",
+    case: "models",
+  },
+  {
+    claim: WATCHEND_CLAIM,
+    name: "the watchEnd frame is read and the watch kept open",
+    file: "src/host.js",
+    from: "if (frame.done === true) { stopWatch(threadId); return; }",
+    to: "if (frame.done === true) { return; }",
+    case: "frames",
+  },
+  {
+    claim: TOOL_CLAIM,
+    name: "tool.interrupted is dropped",
+    file: "src/host.js",
+    from: "case \"tool.interrupted\": {",
+    to: "case \"tool.interruptedX\": {",
+    case: "frames",
+  },
+  {
+    claim: REFUSAL_CLAIM,
+    name: "a daemon refusal resolves as a success",
+    file: "src/host.js",
+    from: "if (frame.ok === true) resolve(frame.result ?? {});",
+    to: "if (true) resolve(frame.result ?? {});",
+    case: "refusal",
+  },
+  {
+    claim: DECODE_CLAIM,
+    name: "the duplicate-key check compares the raw key text",
+    file: "src/host.js",
+    from: "        let key;\n        try {\n          key = JSON.parse(text.slice(start, i));\n        } catch {\n          throw new Error(\"frame is not valid JSON\");\n        }\n",
+    to: "        const key = text.slice(start + 1, i - 1);\n",
+    case: "refuseEscapedKey",
+  },
+  {
+    claim: TIMEOUT_CLAIM,
+    name: "the request bound is infinite",
+    file: "src/host.js",
+    from: "const REQUEST_TIMEOUT_MS = 5000;",
+    to: "const REQUEST_TIMEOUT_MS = 2147483647;",
+    case: "timeout",
+  },
+  {
+    claim: TIMEOUT_CLAIM,
+    name: "the handshake accepts any proto",
+    file: "src/host.js",
+    from: "if (result.proto !== 1) throw new Error(\"pc-agentd does not speak pc-agent/1: hello answered an unexpected proto\");",
+    to: "if (false) throw new Error(\"pc-agentd does not speak pc-agent/1: hello answered an unexpected proto\");",
+    case: "timeout",
+  },
+  // V14 (the private tracker #158): the card's read never invents an answer.
+  {
+    claim: SEEN_CLAIM,
+    name: "an unreadable snapshot is reported as an empty list",
+    file: "src/server.js",
+    from: '  if (snapshot === undefined || typeof snapshot !== "object" || Array.isArray(snapshot)) return unavailable("unreadable_snapshot");',
+    to: '  if (snapshot === undefined || typeof snapshot !== "object" || Array.isArray(snapshot)) return { ...unavailable("unreadable_snapshot"), state: "empty", stale: false };',
+    case: "seen",
+  },
+  {
+    claim: SEEN_CLAIM,
+    name: "a failed fetch is not stale",
+    file: "src/server.js",
+    from: '  view.stale = stringField(doc.last_error) !== "" || !Number.isFinite(fetched) || now - fetched > SEEN_STALE_MS;',
+    to: '  view.stale = !Number.isFinite(fetched);',
+    case: "seen",
+  },
+  {
+    claim: SEEN_CLAIM,
+    name: "a missing snapshot reads as an empty answer",
+    file: "src/server.js",
+    from: '  if (snapshot === null) return { ...unavailable("never_fetched"), state: "never_fetched" };',
+    to: '  if (snapshot === null) return { ...unavailable("never_fetched"), state: "empty" };',
+    case: "seen",
+  },
+  {
+    claim: SEEN_CLAIM,
+    name: "a rows answer with no rows reads as a blank card",
+    file: "src/server.js",
+    from: '  if (doc.state === "rows" && rows.length === 0) return unavailable("unreadable_snapshot");\n',
+    to: "",
+    case: "seen",
+  },
+  {
+    claim: SEEN_CLAIM,
+    name: "a row whose at is not a stamp is grouped out of the card",
+    file: "src/server.js",
+    from: '  if (!STAMP_RE.test(out.at) || out.address === "" || !out.path.startsWith("/") || out.action !== "block") return null;',
+    to: '  if (out.address === "" || out.action !== "block") return null;',
+    case: "seen",
+  },
+  {
+    // The O_NONBLOCK bit itself cannot be mutated here: without it the case's
+    // read genuinely blocks, and a child killed by the bound proves nothing
+    // (measured on r2 of #461 — the case printed "got blocked, want
+    // unavailable" and then never exited). The state branch it feeds is what a
+    // mutant can redden, so that is what this pins.
+    claim: SEEN_CLAIM,
+    name: "a non-regular file at the snapshot path reads as never_fetched",
+    file: "src/server.js",
+    from: "    if (!info.isFile() || info.size > SEEN_MAX) return undefined;",
+    to: "    if (!info.isFile()) return null;\n    if (info.size > SEEN_MAX) return undefined;",
+    case: "seen",
+  },
+  {
+    claim: SEEN_DISCLOSURE_CLAIM,
+    name: "a disclosure the owner never approved is passed through",
+    file: "src/server.js",
+    from: '  if (view.disclosure !== "" && view.disclosure !== SEEN_DISCLOSURE) return unavailable("unreadable_snapshot");\n  if (doc.state !== "unavailable" && view.disclosure !== SEEN_DISCLOSURE) return unavailable("unreadable_snapshot");\n',
+    to: '  if (doc.state !== "unavailable" && view.disclosure === "") return unavailable("unreadable_snapshot");\n',
+    case: "seen",
+  },
+  {
+    claim: SEEN_DISCLOSURE_CLAIM,
+    name: "the card prints the snapshot's disclosure instead of the approved line",
+    file: "src/app.js",
+    from: '  const model = { lines: [], groups: [], asOf: "", disclosure: CARD_COPY.disclosure };',
+    to: '  const model = { lines: [], groups: [], asOf: "", disclosure: typeof view.disclosure === "string" ? view.disclosure : "" };',
+    case: "app",
+  },
+  {
+    claim: SEEN_COPY_CLAIM,
+    name: "the timestamp line carries the window again",
+    file: "src/app.js",
+    from: '  asOf: (asOf) => "Updated every few minutes; as of " + asOf,',
+    to: '  asOf: (asOf) => "Updated every few minutes; as of " + asOf + " · 30 days",',
+    case: "app",
+  },
+  {
+    claim: SEEN_COPY_CLAIM,
+    name: "the sampled note rides only the rows state",
+    file: "src/app.js",
+    from: '  if (view.sampled === true || view.truncated === true || view.stale === true) model.lines.push(CARD_COPY.sampled);',
+    to: '  if (view.state === "rows" && (view.sampled === true || view.truncated === true || view.stale === true)) model.lines.push(CARD_COPY.sampled);',
+    case: "app",
+  },
+  {
+    claim: SINGLE_FLIGHT_CLAIM,
+    name: "the dial is not shared by concurrent requests",
+    file: "src/host.js",
+    from: "    if (this.dialing !== null) return this.dialing.promise;\n",
+    to: "",
+    case: "singleFlight",
+  },
+  {
+    claim: WATCH_REUSE_CLAIM,
+    name: "every turn opens its own watch",
+    file: "src/host.js",
+    from: "  if (watch.live) return watch.id;\n",
+    to: "  if (false) return watch.id;\n",
+    case: "watchReuse",
+  },
+  {
+    claim: FRAME_CAP_CLAIM,
+    name: "the prompt cap is the frame cap",
+    file: "src/host.js",
+    from: "const MAX_TEXT_CHARS = 262144;",
+    to: "const MAX_TEXT_CHARS = MAX_FRAME;",
+    case: "frameCaps",
+  },
+  {
+    claim: FRAME_CAP_CLAIM,
+    name: "the id cap is the prompt cap",
+    file: "src/host.js",
+    from: "const MAX_ID_CHARS = 256;",
+    to: "const MAX_ID_CHARS = MAX_TEXT_CHARS;",
+    case: "frameCaps",
+  },
+  {
+    claim: REFUSAL_TEXT_CLAIM,
+    name: "the relay's refusal body is forwarded",
+    file: "src/server.js",
+    from: "          reject(new Error(\"the relay refused the request with status \" + String(res.statusCode)));",
+    to: "          reject(new Error(parsed && parsed.error && typeof parsed.error.message === \"string\" ? parsed.error.message : \"the relay refused the request with status \" + String(res.statusCode)));",
+    case: "serverRefusalText",
+  },
+  {
+    claim: REASONING_CLAIM,
+    name: "the catalog's reasoning effort goes back to none",
+    file: "src/host.js",
+    from: 'reasoningEffort: "medium",',
+    to: 'reasoningEffort: "none",',
+    case: "models",
+  },
+  {
+    claim: REASONING_CLAIM,
+    name: "the catalog's default reasoning effort goes back to none",
+    file: "src/host.js",
+    from: 'defaultReasoningEffort: "medium",',
+    to: 'defaultReasoningEffort: "none",',
+    case: "models",
+  },
+  {
+    claim: REASONING_CLAIM,
+    name: "the declaration goes back to none (the A14 400)",
+    file: "src/server.js",
+    from: 'reasoningLevels: ["medium"],',
+    to: 'reasoningLevels: ["none"],',
+    case: "server",
+  },
+];
+
+// The mutants are independent processes — each drives its own copy of the
+// plugin, its own fake sockets and its own staging root — so four run at
+// once, the same width the gate's job pool keeps (round 3: serial, this suite
+// was the longest piece of the run and put the run over the whole-run
+// budget). A case KILLED by the bound below is a harness failure, never a
+// red: a timeout proves nothing about the claim, and the bound sits far above
+// the longest wait a case ships (20 s) so a genuinely slow case reports its own
+// failures first. A kill is never answered by raising the bound or by running
+// the case again: the case is too slow because it waits on a clock where it
+// could wait on an observable event, and that is what gets fixed (#382/#391,
+// and #491 for this file — the pluginRequest case's 30 s and 60 s bounds are
+// 8 s now, and four mutants that took 33 s apiece at 63d4a622 report in
+// seconds). The message below says so, at the one place a future reader will
+// be looking. the private tracker #382 closes the hole that message described from the
+// other side: run.mjs's check() throws a RedStop at a case's FIRST red, so a
+// mutant's verdict lands where it diverged instead of after the case's
+// clock-bound tail, and the bound below is left with nothing slow to kill.
+// Two cases still spend a clock before they go red (resume, timeout), and what
+// they spend it on is the CASE's own waitFor, never a product bound: measured at
+// this head, the resume mutant exits 1 after 15 114 ms on "Error: timed out
+// waiting for resumed boundary" (cases.resume's 15 000 ms wait) and the timeout
+// mutant after 12 068 ms on "Error: timed out waiting for a bounded refusal from
+// a silent daemon" (cases.timeout's 12 000 ms wait). The plugin's own
+// REQUEST_TIMEOUT_MS cannot be the red for timeout — that mutant replaces the
+// 5 s bound with 2147483647 — and RESUME_CLAIM is not a bound at all, so both
+// reds are a test-side wait expiring. An expired waitFor is counted and the run
+// exits 1; a case that answers on its own bound throws from that same wait.
+const WIDTH = 4;
+const CASE_BOUND_MS = 200000;
+const outcomes = new Array(mutants.length);
+let next = 0;
+const runOne = async (index) => {
+  const mutant = mutants[index];
+  const copy = mkdtempSync(join(tmpdir(), "j4c-mutant-"));
+  const started = Date.now();
+  try {
+    cpSync(pluginDir, copy, { recursive: true });
+    const path = join(copy, mutant.file);
+    const before = readFileSync(path, "utf8");
+    if (!before.includes(mutant.from)) {
+      outcomes[index] = { red: false, text: "FAIL " + mutant.name + ": anchor not found in " + mutant.file };
+      return;
+    }
+    writeFileSync(path, before.replace(mutant.from, mutant.to));
+    outcomes[index] = await new Promise((resolveOutcome) => {
+      const child = spawn(process.execPath, [run, "--case", mutant.case], {
+        env: { ...process.env, PC_PLUGIN_DIR: copy, PC_AGENT_SCHEMA: protocolPath },
+        stdio: "ignore",
+      });
+      const bound = setTimeout(() => child.kill("SIGKILL"), CASE_BOUND_MS);
+      child.on("error", (error) => {
+        clearTimeout(bound);
+        resolveOutcome({ red: false, text: "FAIL " + mutant.name + ": its case could not run: " + error.message });
+      });
+      child.on("close", (code, signal) => {
+        clearTimeout(bound);
+        if (signal !== null) resolveOutcome({ red: false, text: "FAIL " + mutant.name + ": this case is too slow: make it go red on an observable event (see #382); never re-run it, never raise the bound" });
+        else if (code === INSTRUMENT_EXIT) resolveOutcome({ red: false, instrument: true, text: INSTRUMENT_WORD + " " + mutant.name + ": the fake bb CLI gave up on a held card, so this run says nothing about the claim" });
+        else if (code === 0) resolveOutcome({ red: false, text: "SURVIVED " + mutant.name + " (" + mutant.claim + ")" });
+        else resolveOutcome({ red: true, text: "red      " + mutant.name });
+      });
+    });
+  } finally {
+    if (outcomes[index] !== undefined) outcomes[index].wallMs = Date.now() - started;
+    rmSync(copy, { recursive: true, force: true });
+  }
+};
+await Promise.all(Array.from({ length: WIDTH }, async () => {
+  while (next < mutants.length) {
+    const index = next;
+    next += 1;
+    await runOne(index);
+  }
+}));
+let survived = 0;
+let instrument = 0;
+for (const outcome of outcomes) {
+  if (outcome.red) console.log(outcome.text);
+  else { console.error(outcome.text); if (outcome.instrument) instrument += 1; else survived += 1; }
+}
+const counts = new Map();
+for (const mutant of mutants) counts.set(mutant.claim, (counts.get(mutant.claim) ?? 0) + 1);
+for (const [claim, count] of counts) console.log("claim " + count + " mutant(s): " + claim);
+console.log(String(mutants.length) + " mutants over " + String(counts.size) + " claims");
+// The slowest case is printed on every run, red or not: a case that is drifting
+// toward the bound has to be visible in the job's own log long before it is
+// killed, and the fraction is the number a reader needs to judge it (#491).
+const slowest = mutants.map((mutant, index) => [outcomes[index]?.wallMs ?? 0, mutant]).sort((a, b) => b[0] - a[0])[0];
+console.log("slowest case " + (slowest[0] / 1000).toFixed(1) + " s of the " + (CASE_BOUND_MS / 1000) + " s bound (" +
+  (100 * slowest[0] / CASE_BOUND_MS).toFixed(1) + "%): " + slowest[1].name);
+if (survived > 0) console.error(survived + " mutant(s) survived");
+if (instrument > 0) console.error(instrument + " run(s) ended with the instrument giving up: no evidence about any claim");
+if (survived > 0 || instrument > 0) process.exit(1);
+console.log("all " + String(mutants.length) + " mutants went red");

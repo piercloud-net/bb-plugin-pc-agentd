@@ -1,0 +1,2685 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Pier Carlo Cadoppi
+// bb-plugin-provider-pi-durable tests. No dependencies: node:test-free asserts,
+// a fake pc-agentd and a fake relay admin socket, and the plugin's own
+// sources loaded the way bb's bundle runs them (bb builds dist/ itself).
+//
+//   node test/run.mjs                 # every case
+//   node test/run.mjs --case bridge   # one case (the mutant runner uses this)
+//   PC_PLUGIN_DIR=<copy> node test/run.mjs   # run against a mutated copy
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { fakeAgentd, fakeAdminRelay, helloResult, listResult } from "./fakes.mjs";
+import {
+  BB_DEFAULT_REASONING_LEVEL,
+  bundleDefaultReasoningLevel,
+  validateModelCatalog,
+  validateReasoningLevels,
+} from "./bb-models.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pluginDir = resolve(process.env.PC_PLUGIN_DIR || join(here, ".."));
+const repoRoot = resolve(join(here, ".."));
+// The shared schema is vendored at protocol/pc-agent-1.json in this repo, one
+// level above the suite. mutants.mjs runs this file from a copy of the plugin
+// ALONE, where that path does not exist, so it names the schema explicitly
+// through PC_AGENT_SCHEMA: a mutant must go red for the claim it breaks, never
+// because the harness could not load the schema (the same trap r2's copies hit
+// until r3, which proved nothing).
+const protocolPath = process.env.PC_AGENT_SCHEMA || join(repoRoot, "protocol", "pc-agent-1.json");
+
+let failures = 0;
+// A case that has already gone red stops where it diverged (the private tracker #382).
+// Everything after the first divergence is scenarios the broken claim does not
+// need, and a case's tail is where the clocks are — waitFor deadlines, one
+// spawned bb CLI per card, a writer loop — so driving that tail makes a red
+// case's wall time a measurement of the machine instead of a statement about
+// the claim. Measured at the base head: the fingerprint mutant diverges about a
+// second into pluginRequest and the case then printed two more failures from
+// scenarios fifteen scenarios later, spent 30.9 s of fixed clock in four
+// sibling mutants, and on the gate's loaded box the same case was SIGKILLed at
+// mutants.mjs's CASE_BOUND_MS — where a kill is scored a denial, never a red. A
+// green run has no red to stop at, so nothing here changes it.
+class RedStop extends Error {}
+// A held card is the fake CLI waiting on an answer file this file writes: an
+// instrument, never a product state. When it gives up, the plugin answers
+// "failed" to a CLI that died, and a case that reads that as its red is reporting
+// a clock in the shape of a claim (the private tracker #569 r2, RT-1). So the give-up has
+// its own word, its own exit code and its own marker file beside the card, and
+// the mutant runner scores that exit as an instrument stop — never a red and
+// never a survivor (both files name the same constants; the case asserts so).
+const INSTRUMENT_WORD = "INSTRUMENT";
+const INSTRUMENT_EXIT = 97;
+class InstrumentStop extends Error {}
+// The hold dirs a running case is waiting on, so a stop of ANY shape can be read
+// against them: a wait that expired because a card was given up on is the
+// instrument ending the case, not the claim going red.
+const holdDirs = new Set();
+function gaveUpIn(dir) {
+  let entries;
+  try { entries = readdirSync(dir); } catch { return null; }
+  const marker = entries.find((entry) => entry.endsWith(".gaveup"));
+  return marker === undefined ? null : join(dir, marker);
+}
+function anyGiveUp() {
+  for (const dir of holdDirs) {
+    const marker = gaveUpIn(dir);
+    if (marker !== null) return marker;
+  }
+  return null;
+}
+function check(name, condition, detail) {
+  if (condition) return;
+  failures += 1;
+  console.error("FAIL " + name + (detail ? ": " + detail : ""));
+  throw new RedStop("stopped where it went red: " + name);
+}
+function eq(name, actual, expected) {
+  check(name, JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual) + ", want " + JSON.stringify(expected));
+}
+
+// stringLiterals yields the bodies of every string literal in a JS source —
+// quotes, double quotes and template bodies — skipping comments: a dash in a
+// comment is not tenant copy (V10 pins the rendered strings only). It is a
+// scanner, not a parser: interpolation code is read as code, and a "/" right
+// after a backslash is never a comment start (regex literals like /^https:\/\//
+// would otherwise swallow the line).
+function stringLiterals(source) {
+  const strings = [];
+  const mode = ["code"];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i], nx = source[i + 1], top = mode[mode.length - 1];
+    if (top === "line") { if (ch === "\n") mode.pop(); i += 1; continue; }
+    if (top === "block") { i += (ch === "*" && nx === "/") ? (mode.pop(), 2) : 1; continue; }
+    if (top === "single" || top === "double") {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === (top === "single" ? "'" : '"')) { mode.pop(); i += 1; continue; }
+      strings[strings.length - 1] += ch; i += 1; continue;
+    }
+    if (top === "template") {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === "`") { mode.pop(); i += 1; continue; }
+      if (ch === "$" && nx === "{") { mode.push("interp"); i += 2; continue; }
+      strings[strings.length - 1] += ch; i += 1; continue;
+    }
+    if (top === "interp") {
+      if (ch === "{") { mode.push("interp"); i += 1; continue; }
+      if (ch === "}") { mode.pop(); i += 1; continue; }
+    }
+    if (ch === "/" && nx === "/" && source[i - 1] !== "\\") { mode.push("line"); i += 2; continue; }
+    if (ch === "/" && nx === "*") { mode.push("block"); i += 2; continue; }
+    if (ch === "'") { mode.push("single"); strings.push(""); i += 1; continue; }
+    if (ch === '"') { mode.push("double"); strings.push(""); i += 1; continue; }
+    if (ch === "`") { mode.push("template"); strings.push(""); i += 1; continue; }
+    i += 1;
+  }
+  return strings;
+}
+
+// waitFor polls a condition that has no event to hang on (a file the OS is
+// appending to, a counter inside the bridge). The five-second bound is only a
+// liveness guard: nothing here is allowed to depend on the machine's speed. A
+// wait that IS an event — the daemon recording a respond — is awaited on the
+// fake's own promise (respondsAtLeast), so it has no deadline at all.
+async function waitFor(what, predicate, timeoutMs = 5000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("timed out waiting for " + what);
+}
+
+// captureStdout replaces process.stdout.write so the bridge's JSON lines can
+// be inspected. Returns the collected messages and a restore function.
+function captureStdout() {
+  const messages = [];
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk) => {
+    for (const line of String(chunk).split("\n")) {
+      if (line.trim() === "") continue;
+      messages.push(JSON.parse(line));
+    }
+    return true;
+  };
+  return { messages, restore: () => { process.stdout.write = original; } };
+}
+
+// startThread opens one thread on the bridge and waits for its answer. A
+// plugin.request event needs a thread record, so a scenario that holds several
+// requests pending opens one thread each.
+async function startThread(bridge, out, id, threadId) {
+  bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
+  await waitFor("thread " + threadId, () => out.messages.some((m) => m.id === id));
+}
+
+// readOrNull reads a file, or null when it is not there: a claim about a tree
+// that must still exist is a FAIL, not a crash, so the rest of the case runs.
+function readOrNull(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function loadHost(socketPath) {
+  process.env.PC_AGENT_SOCKET = socketPath;
+  return import(pathToFileURL(join(pluginDir, "src", "host.js")).href + "?case=" + Math.random());
+}
+
+async function loadServer(adminSocket) {
+  process.env.PC_MODEL_ADMIN_SOCKET = adminSocket;
+  return import(pathToFileURL(join(pluginDir, "src", "server.js")).href + "?case=" + Math.random());
+}
+
+// deltasFor collects the deltas the bridge sent for one thread, in order.
+function deltasFor(messages, threadId) {
+  return messages
+    .filter((message) => message.method === "thread/delta" && message.params.threadId === threadId)
+    .flatMap((message) => message.params.deltas);
+}
+
+const cases = {};
+
+cases.protocol = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  eq("protocol name", protocol.protocol, "pc-agent/1");
+  eq("verbs", protocol.frames.request.oneOf.map((v) => v.properties.op.const).sort(),
+    ["abort", "create", "hello", "list", "respond", "site-result", "submit", "watch"]);
+  // The plugin.request family is what the bridge stages and asks the owner
+  // about: one event type, derived from the committed journal entry.
+  eq("the plugin.request event is declared",
+    protocol.frames.event.properties.event.oneOf.map((branch) => branch.properties.type.const).includes("plugin.request"), true);
+  eq("cap", protocol.transport.max_frame_bytes, 1024 * 1024);
+  check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
+};
+
+cases.manifest = async () => {
+  // CI pins this manifest: the Caddyfile fixture pins its bytes, and this case
+  // proves the digests still name the sources beside it. Nothing on a slice
+  // re-asserts it — piece B's role copies these files and pins them in CI, not
+  // on the target (the on-target re-check was deleted as a tautology).
+  const { createHash } = await import("node:crypto");
+  const manifestPath = join(pluginDir, "..", "provider-pi-durable.sha256");
+  const lines = readFileSync(manifestPath, "utf8").trim().split(/\n/);
+  eq("manifest lists the five shipped files", lines.length, 5);
+  for (const line of lines) {
+    const [digest, absolute] = line.split(/\s+/);
+    const relative = absolute.replace("/opt/pc-bb/plugins/provider-pi-durable/", "");
+    const actual = createHash("sha256").update(readFileSync(join(pluginDir, relative))).digest("hex");
+    eq("manifest digest for " + relative, actual, digest);
+  }
+};
+
+cases.bridge = async () => {
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  eq("bridge api version", bridge.experimental_apiVersion, 1);
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: "/tmp", tempDir: "/tmp" });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize result", () => out.messages.some((m) => m.id === 1));
+    const init = out.messages.find((m) => m.id === 1);
+    eq("initialize protocol", init.result.protocolVersion, 1);
+    eq("grammar", init.result.capabilities.grammarVersions, [3, 3]);
+    eq("session restore", init.result.capabilities.sessionRestore, true);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_1", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread result", () => out.messages.some((m) => m.id === 2));
+    const identity = out.messages.find((m) => m.method === "thread/identity");
+    check("thread identity sent", identity !== undefined);
+    eq("provider thread id is the conversation", out.messages.find((m) => m.id === 2).result.providerThreadId, "conv-1");
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_1", clientRequestId: "turn-abc", input: [{ type: "text", text: "hi" }], options: {} } }));
+    await waitFor("turn boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary")));
+    const submits = agent.state.frames.filter((f) => f.op === "submit");
+    eq("one submit", submits.length, 1);
+    eq("requestId is bb's turn id", submits[0].requestId, "turn-abc");
+    eq("text", submits[0].text, "hi");
+    const deltas = out.messages.filter((m) => m.method === "thread/delta").flatMap((m) => m.params.deltas);
+    eq("delta order", deltas.map((d) => d.kind),
+      ["input.accepted", "turn.mainRun", "turn.open", "item.open", "item.textDelta", "item.textDelta", "item.close", "turn.boundary", "turn.mainRun"]);
+    eq("boundary status", deltas.find((d) => d.kind === "turn.boundary").status, "completed");
+    eq("assistant text closed", deltas.find((d) => d.kind === "item.close").item.text, "Hello world");
+
+    // The delta grammar bb 0.49.0 reads: an agent message rides the
+    // "agentMessage" channel, and every delta of an item carries that item's
+    // own key (bb joins the stream on it; a drifted key breaks the thread
+    // silently, which is why both are asserted here).
+    const open = deltas.find((d) => d.kind === "item.open");
+    const textDeltas = deltas.filter((d) => d.kind === "item.textDelta");
+    eq("two text deltas", textDeltas.length, 2);
+    eq("text deltas ride the agentMessage channel", textDeltas.map((d) => d.channel), ["agentMessage", "agentMessage"]);
+    eq("text deltas carry the item's own key", textDeltas.map((d) => d.key), [open.key, open.key]);
+    eq("item.close carries the item's own key", deltas.find((d) => d.kind === "item.close").key, open.key);
+    eq("the item is an agent message", open.item.type, "agentMessage");
+
+    // A retried turn with the same requestId never runs twice.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: { threadId: "thr_1", clientRequestId: "turn-abc", input: [{ type: "text", text: "hi" }], options: {} } }));
+    await waitFor("retry result", () => out.messages.some((m) => m.id === 4));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    eq("duplicate requestId ran once", agent.state.runs, 1);
+    eq("submit frames still one run", agent.state.frames.filter((f) => f.op === "submit").length, 2);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "thread/stop", params: { threadId: "thr_1", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
+    await waitFor("stop result", () => out.messages.some((m) => m.id === 5));
+    await waitFor("abort", () => agent.state.aborted === 1);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+cases.interrupt = async () => {
+  const agent = fakeAgentd({ hold: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_2", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_2", clientRequestId: "turn-hold", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("turn open", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.open")));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_2", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
+    await waitFor("interrupted boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary" && d.status === "interrupted")));
+    eq("abort sent", agent.state.aborted, 1);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.schema ties the plugin's runtime constants and every frame it puts on
+// the wire (and every frame the daemon writes back) to
+// protocol/pc-agent-1.json — the ONE shared frame schema the daemon mirrors. The
+// frames are captured from a real bridge run, never restated by hand.
+cases.schema = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.mjs");
+  const cap = protocol.transport.max_frame_bytes;
+
+  // The cap: a frame one byte over the file's cap is refused, so the plugin's
+  // constant IS the file's constant, not a number that merely looks like it.
+  const over = fakeAgentd({ oversize: true, oversizeBytes: cap + 1 });
+  await over.listen();
+  const overHost = await loadHost(over.socketPath);
+  const overOut = captureStdout();
+  try {
+    overHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_cap", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("cap refusal", () => overOut.messages.some((m) => m.id === 1));
+    check("a frame one byte over the schema cap is refused",
+      /1 MiB cap/.test(overOut.messages.find((m) => m.id === 1).error?.message ?? ""));
+  } finally {
+    overOut.restore();
+    await over.close();
+  }
+
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_schema", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_schema", clientRequestId: "turn-schema", input: [{ type: "text", text: "hi" }], options: {} } }));
+    await waitFor("boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary")));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_schema", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
+    await waitFor("abort", () => agent.state.aborted === 1);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+
+  check("the bridge sent request frames", agent.state.frames.length > 0);
+  for (const frame of agent.state.frames) {
+    const problems = validate(protocol.frames.request, frame);
+    check("request frame " + JSON.stringify(frame) + " matches the schema", problems.length === 0, problems.join("; "));
+  }
+  eq("the plugin's protocol version is the file's", [...new Set(agent.state.frames.map((f) => f.v))], [protocol.protocol]);
+  // hello is the handshake (one per connection), the other four are the turn.
+  eq("the plugin sends every op it needs and nothing else",
+    [...new Set(agent.state.frames.map((f) => f.op))].sort(), ["abort", "create", "hello", "submit", "watch"]);
+
+  // hello and list are the operator's verbs: the bridge never sends them, so
+  // their declared results would otherwise be pinned by nothing. The fake
+  // builds them with the same helpers the suite validates here, so the file
+  // and the daemon stand-in cannot drift apart silently.
+  const daemonState = { conversations: new Map([["conv-1", { thread: "thr_1", lastSeq: 2 }]]) };
+  const helloProblems = validate(protocol.frames.results.hello, helloResult(daemonState));
+  check("the daemon's hello result matches the schema", helloProblems.length === 0, helloProblems.join("; "));
+  const listProblems = validate(protocol.frames.results.list, listResult(daemonState));
+  check("the daemon's list result matches the schema", listProblems.length === 0, listProblems.join("; "));
+
+  const opById = new Map(agent.state.frames.map((frame) => [frame.id, frame.op]));
+  check("the daemon wrote frames", agent.state.emitted.length > 0);
+  for (const frame of agent.state.emitted) {
+    const problems = "ok" in frame
+      ? validate(protocol.frames.response, frame)
+      : frame.done === true
+        ? validate(protocol.frames.watchEnd, frame)
+        : validate(protocol.frames.event, frame);
+    check("daemon frame " + JSON.stringify(frame).slice(0, 160) + " matches the schema", problems.length === 0, problems.join("; "));
+    if (frame.ok === true && opById.has(frame.id)) {
+      const results = protocol.frames.results[opById.get(frame.id)];
+      if (results !== undefined) {
+        const resultProblems = validate(results, frame.result ?? {});
+        check("the " + opById.get(frame.id) + " result matches the schema", resultProblems.length === 0, resultProblems.join("; "));
+      }
+    }
+  }
+};
+
+// cases.concurrent: two threads stream at once. One shared onEvent slot would
+// let the second thread's watch truncate the first thread's stream and never
+// close its turn.
+cases.concurrent = async () => {
+  const script = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"];
+  const agent = fakeAgentd({ script, gap: 60 });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_a", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread a", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_a", clientRequestId: "turn-a", input: [{ type: "text", text: "a" }], options: {} } }));
+    await waitFor("a open", () => deltasFor(out.messages, "thr_a").some((d) => d.kind === "turn.open"));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_b", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread b", () => out.messages.some((m) => m.id === 3));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: { threadId: "thr_b", clientRequestId: "turn-b", input: [{ type: "text", text: "b" }], options: {} } }));
+    await waitFor("both boundaries", () =>
+      deltasFor(out.messages, "thr_a").some((d) => d.kind === "turn.boundary")
+      && deltasFor(out.messages, "thr_b").some((d) => d.kind === "turn.boundary"), 15000);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+  const a = deltasFor(out.messages, "thr_a");
+  const b = deltasFor(out.messages, "thr_b");
+  eq("thread a received every delta of its own turn", a.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
+  eq("thread b received every delta of its own turn", b.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
+  eq("thread a closed its turn", a.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+  eq("thread b closed its turn", b.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+  eq("thread a's message is the whole answer", a.find((d) => d.kind === "item.close").item.text, script.join(""));
+  eq("thread b's message is the whole answer", b.find((d) => d.kind === "item.close").item.text, script.join(""));
+};
+
+// cases.resume: pc-agentd goes away mid-turn. The watch is re-opened from the
+// last seq it saw, so the committed events the client missed are replayed and
+// the cut turn still closes instead of staying "running" in bb forever.
+cases.resume = async () => {
+  const script = ["one", " two", " three"];
+  const agent = fakeAgentd({ script, gap: 40, dropAfter: 6 });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_r", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_r", clientRequestId: "turn-r", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("resumed boundary", () => deltasFor(out.messages, "thr_r").some((d) => d.kind === "turn.boundary"), 15000);
+    check("the daemon connection dropped", agent.state.dropped);
+    eq("the watch was re-opened", agent.state.frames.filter((f) => f.op === "watch").length, 2);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+  const deltas = deltasFor(out.messages, "thr_r");
+  eq("no delta is lost or doubled", deltas.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
+  eq("the cut turn closes as completed", deltas.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+};
+
+// cases.singleFlight: one dial, one connection, however many requests arrive
+// together. bb multiplexes turns, so two client-touching lines can land in one
+// tick; a dial per request left one connection per request behind at the daemon
+// and let the first one's close fail the answer the second one was owed.
+cases.singleFlight = async () => {
+  for (const count of [2, 5]) {
+    const agent = fakeAgentd();
+    await agent.listen();
+    const host = await loadHost(agent.socketPath);
+    const out = captureStdout();
+    try {
+      for (let index = 0; index < count; index += 1) {
+        host.experimental_providerBridge.handleLine(JSON.stringify({
+          jsonrpc: "2.0",
+          id: index + 1,
+          method: "thread/start",
+          params: { threadId: "thr_c" + String(index), cwd: "/", options: {}, instructionMode: "default" },
+        }));
+      }
+      await waitFor(String(count) + " thread results", () => out.messages.filter((message) => message.result !== undefined).length === count);
+      eq(String(count) + " concurrent requests opened one connection", agent.state.connections, 1);
+      eq(String(count) + " concurrent requests ran one handshake", agent.state.frames.filter((frame) => frame.op === "hello").length, 1);
+      eq(String(count) + " concurrent requests each reached the daemon", agent.state.frames.filter((frame) => frame.op === "create").length, count);
+      eq("every request got its own conversation",
+        out.messages.filter((message) => message.result !== undefined).map((message) => message.result.providerThreadId).sort(),
+        Array.from({ length: count }, (_, index) => "conv-" + String(index + 1)).sort());
+      check("no request failed", out.messages.every((message) => message.error === undefined), JSON.stringify(out.messages.filter((message) => message.error !== undefined)));
+    } finally {
+      out.restore();
+      await agent.close();
+    }
+  }
+
+  // The orphan: a socket that is no longer the client's connection. A client
+  // that dialled once per request leaves one behind, and its close used to null
+  // the live socket and fail the create still owed an answer on it. Every
+  // connection but the newest is destroyed while both creates are in flight.
+  const agent = fakeAgentd({ delay: 250 });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const out = captureStdout();
+  try {
+    for (let index = 0; index < 2; index += 1) {
+      host.experimental_providerBridge.handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: index + 1,
+        method: "thread/start",
+        params: { threadId: "thr_o" + String(index), cwd: "/", options: {}, instructionMode: "default" },
+      }));
+    }
+    await waitFor("both creates written", () => agent.state.frames.filter((frame) => frame.op === "create").length === 2);
+    agent.destroyStale();
+    await waitFor("both answers", () => out.messages.filter((message) => message.result !== undefined || message.error !== undefined).length === 2, 8000);
+    check("a socket the client does not own cannot fail a request",
+      out.messages.every((message) => message.error === undefined), JSON.stringify(out.messages.filter((message) => message.error !== undefined)));
+    eq("the in-flight requests share one connection", agent.state.connections, 1);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.watchReuse: one watch per thread, reused across turns. pc-agentd keeps a
+// watcher until the client closes the connection or the stream ends, and the
+// pinned schema has no unwatch verb, so a watch per turn leaves one live watcher
+// per turn behind on the daemon: every commit then costs T conversationEvents
+// reads and puts T copies of every event on the wire.
+cases.watchReuse = async () => {
+  const agent = fakeAgentd({ keepWatch: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_w", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((message) => message.id === 1));
+    for (let turn = 0; turn < 4; turn += 1) {
+      bridge.handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 10 + turn,
+        method: "turn/start",
+        params: { threadId: "thr_w", clientRequestId: "turn-w" + String(turn), input: [{ type: "text", text: "go" }], options: {} },
+      }));
+      await waitFor("boundary " + String(turn + 1), () => deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").length === turn + 1);
+    }
+    eq("four turns on one thread opened one watch", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
+    eq("every turn closed", deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").map((delta) => delta.status),
+      ["completed", "completed", "completed", "completed"]);
+    eq("every turn's answer reached bb", deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "item.close").map((delta) => delta.item.text),
+      ["Hello world", "Hello world", "Hello world", "Hello world"]);
+
+    // done=true is the schema's own way to end a stream: the watch stops, and the
+    // next turn opens a fresh one instead of writing into the ended stream.
+    const watchId = agent.state.frames.find((frame) => frame.op === "watch").id;
+    agent.push({ v: "pc-agent/1", watch: watchId, done: true });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 20, method: "turn/start", params: { threadId: "thr_w", clientRequestId: "turn-w4", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("the turn after done", () => deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").length === 5);
+    eq("a done watch is re-opened by the next turn", agent.state.frames.filter((frame) => frame.op === "watch").length, 2);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.workspace: the thread's workspace is the cwd bb's thread/start and
+// thread/resume carry (the private tracker #352, bb 0.49.0's sessionConstructionFields),
+// translated across the ONE personal-workspace prefix; every other path passes
+// through untouched, and a thread that cannot name its workspace is refused
+// before a frame is written — pc-agentd requires it, so nothing defaults it.
+cases.workspace = async () => {
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    const PREFIX = "/var/lib/pc-bb/plugins/environment-personal-workspace/host-data/workspaces";
+    const ZONE = "/home/pc/projects/.threads";
+    // A personal-workspace thread: the slice-root path bb announces becomes the
+    // hidden projects area the dev zone binds it to.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ws_personal", cwd: PREFIX + "/thr_ws_personal", options: {}, instructionMode: "default" } }));
+    await waitFor("personal thread", () => out.messages.some((m) => m.id === 1));
+    // The prefix itself maps onto the zone directory.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_ws_root", cwd: PREFIX, options: {}, instructionMode: "default" } }));
+    await waitFor("root thread", () => out.messages.some((m) => m.id === 2));
+    // A lookalike shares the leading bytes but not the segment: no translation.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_ws_lookalike", cwd: PREFIX + "X/y", options: {}, instructionMode: "default" } }));
+    await waitFor("lookalike thread", () => out.messages.some((m) => m.id === 3));
+    // A real project path passes through.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/start", params: { threadId: "thr_ws_project", cwd: "/home/pc/projects/dino", options: {}, instructionMode: "default" } }));
+    await waitFor("project thread", () => out.messages.some((m) => m.id === 4));
+    // thread/resume carries the same cwd and translates the same way.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "thread/resume", params: { threadId: "thr_ws_resumed", cwd: PREFIX + "/thr_ws_resumed", options: {}, instructionMode: "default" } }));
+    await waitFor("resumed thread", () => out.messages.some((m) => m.id === 5));
+    // A thread that names no cwd is refused locally: create.workspace is
+    // required, and the plugin never invents one.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "thread/start", params: { threadId: "thr_ws_none", options: {}, instructionMode: "default" } }));
+    await waitFor("the missing-workspace refusal", () => out.messages.some((m) => m.id === 6));
+    const refused = out.messages.find((m) => m.id === 6);
+    check("a thread without a cwd is refused locally", /pc-agent\/1 refuses workspace/.test(refused.error?.message ?? ""), refused.error?.message);
+
+    const creates = agent.state.frames.filter((f) => f.op === "create");
+    eq("one create per named thread", creates.length, 5);
+    const byThread = new Map(creates.map((f) => [f.thread, f.workspace]));
+    eq("the personal workspace is translated", byThread.get("thr_ws_personal"), ZONE + "/thr_ws_personal");
+    eq("the prefix itself maps to the zone directory", byThread.get("thr_ws_root"), ZONE);
+    eq("a lookalike prefix is not translated", byThread.get("thr_ws_lookalike"), PREFIX + "X/y");
+    eq("a project path passes through", byThread.get("thr_ws_project"), "/home/pc/projects/dino");
+    eq("thread/resume translates the same way", byThread.get("thr_ws_resumed"), ZONE + "/thr_ws_resumed");
+    eq("no create was written for the thread that named no workspace", byThread.has("thr_ws_none"), false);
+
+    // submit never carries a workspace: turn/start has no cwd, and the stored
+    // one is the daemon's, so a workspace change mid-thread is its conflict.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "turn/start", params: { threadId: "thr_ws_project", clientRequestId: "turn-ws", input: [{ type: "text", text: "hi" }], options: {} } }));
+    await waitFor("workspace turn", () => deltasFor(out.messages, "thr_ws_project").some((d) => d.kind === "turn.boundary"));
+    const submits = agent.state.frames.filter((f) => f.op === "submit");
+    eq("the submit carries no workspace", "workspace" in submits[submits.length - 1], false);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.frameCaps: the plugin refuses a frame the pinned schema forbids before it
+// writes it. pc-agentd answers a bad frame by ending the connection, so one
+// over-cap prompt would kill every live watch on that connection; the caps are
+// the schema's own (262144 characters of prompt, 256 of an id).
+cases.frameCaps = async () => {
+  const agent = fakeAgentd({ keepWatch: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_cap", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((message) => message.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-cap-1", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("first boundary", () => deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "turn.boundary").length === 1);
+    eq("a watch is live", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
+
+    // One character over the schema's prompt cap.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 20, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-big", input: [{ type: "text", text: "x".repeat(262145) }], options: {} } }));
+    await waitFor("the local refusal", () => out.messages.some((message) => message.id === 20));
+    const answer = out.messages.find((message) => message.id === 20);
+    check("an over-cap prompt is refused locally", /pc-agent\/1 refuses text/.test(answer.error?.message ?? ""), answer.error?.message);
+    check("the refusal names the schema's cap", /262144/.test(answer.error?.message ?? ""), answer.error?.message);
+    check("the refusal never echoes the prompt", !/x{100}/.test(answer.error?.message ?? ""));
+    eq("the over-cap prompt was never written", agent.state.frames.filter((frame) => frame.op === "submit").length, 1);
+    eq("the connection stayed up", agent.state.closed, 0);
+    eq("no turn was opened for the refused prompt", deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "input.accepted").length, 1);
+
+    // The live watch survived the refusal: the next turn streams on the same one.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 21, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-cap-2", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("second boundary", () => deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "turn.boundary").length === 2);
+    eq("the live watch survived the refusal", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
+
+    // The ids carry the same cap: an over-long thread id never reaches create.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 30, method: "thread/start", params: { threadId: "t".repeat(257), cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("the thread refusal", () => out.messages.some((message) => message.id === 30));
+    check("an over-long thread id is refused locally", /pc-agent\/1 refuses thread/.test(out.messages.find((message) => message.id === 30).error?.message ?? ""), out.messages.find((message) => message.id === 30).error?.message);
+    eq("no create was written for the over-long id", agent.state.frames.filter((frame) => frame.op === "create").length, 1);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 31, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "r".repeat(257), input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the requestId refusal", () => out.messages.some((message) => message.id === 31));
+    check("an over-long requestId is refused locally", /pc-agent\/1 refuses requestId/.test(out.messages.find((message) => message.id === 31).error?.message ?? ""), out.messages.find((message) => message.id === 31).error?.message);
+    eq("the over-long requestId was never written", agent.state.frames.filter((frame) => frame.op === "submit").length, 2);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.timeout: a live-but-silent pc-agentd. bb 0.49.0's host-daemon worker
+// carries no host-RPC timeout of its own (only a 3 s shell probe), so without a
+// bound here thread/start and turn/start never answer at all: the tenant's turn
+// spins forever and even the interrupt cannot cancel it. Three wedges are
+// pinned: no answer to hello, no answer to create after a completed handshake,
+// and a hello that names another proto.
+cases.timeout = async () => {
+  // (1) the handshake bound: a daemon that answers nothing, not even hello.
+  const silent = fakeAgentd({ silent: true });
+  await silent.listen();
+  const silentHost = await loadHost(silent.socketPath);
+  const silentOut = captureStdout();
+  try {
+    const started = Date.now();
+    silentHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_silent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("a bounded refusal from a silent daemon", () => silentOut.messages.some((m) => m.id === 1), 12000);
+    const answer = silentOut.messages.find((m) => m.id === 1);
+    check("a silent daemon fails the request instead of hanging",
+      /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
+    check("the refusal arrives inside the bound", Date.now() - started < 15000, String(Date.now() - started) + " ms");
+    // The handshake went out and was never answered, so the request never got
+    // as far as writing create: the bound covers the dial and the handshake too.
+    eq("only the handshake reached the daemon", silent.state.frames.map((f) => f.op), ["hello"]);
+    await waitFor("the torn-down connection", () => silent.state.closed >= 1, 5000);
+  } finally {
+    silentOut.restore();
+    await silent.close();
+  }
+
+  // (2) the per-request bound: hello is answered, create is not. The connection
+  // is dropped and the next request dials again instead of writing into the
+  // dead socket. The fake wakes up for that second request, so the recovery is
+  // asserted end to end and not just the failure.
+  const options = { silentAfterHello: true };
+  const half = fakeAgentd(options);
+  await half.listen();
+  const halfHost = await loadHost(half.socketPath);
+  const halfOut = captureStdout();
+  try {
+    halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("a bounded refusal from a daemon that answered hello", () => halfOut.messages.some((m) => m.id === 1), 12000);
+    const answer = halfOut.messages.find((m) => m.id === 1);
+    check("a daemon that answers hello and nothing else fails the request",
+      /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
+    check("the refusal names no frame payload", !/thr_half|conv-/.test(answer.error?.message ?? ""));
+    eq("the handshake ran once", half.state.frames.filter((f) => f.op === "hello").length, 1);
+    await waitFor("the torn-down connection", () => half.state.closed >= 1, 5000);
+
+    options.silentAfterHello = false;
+    // turn/start carries no cwd, so it cannot retry a create the drop lost —
+    // the thread is announced again first, then the turn goes through.
+    halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("the retried thread", () => halfOut.messages.some((m) => m.id === 2), 12000);
+    halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_half", clientRequestId: "turn-half", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d) => d.kind === "turn.boundary"), 20000);
+    eq("the next request dialled again", half.state.connections, 2);
+    eq("the turn after the drop completed",
+      deltasFor(halfOut.messages, "thr_half").filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+  } finally {
+    halfOut.restore();
+    await half.close();
+  }
+
+  // (3) the version gate: pc-agent/1 or nothing. A hello naming another proto
+  // refuses the connection before a single create is written.
+  const other = fakeAgentd({ proto: 2 });
+  await other.listen();
+  const otherHost = await loadHost(other.socketPath);
+  const otherOut = captureStdout();
+  try {
+    otherHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_proto", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("a version refusal", () => otherOut.messages.some((m) => m.id === 1), 20000);
+    const answer = otherOut.messages.find((m) => m.id === 1);
+    check("a daemon that is not pc-agent/1 is refused", /does not speak pc-agent\/1/.test(answer.error?.message ?? ""), answer.error?.message);
+    eq("no request was written to a daemon of another version",
+      other.state.frames.filter((f) => f.op === "create").length, 0);
+  } finally {
+    otherOut.restore();
+    await other.close();
+  }
+};
+
+cases.refuseBadFrame = async () => {
+  const agent = fakeAgentd({ badFrame: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const out = captureStdout();
+  try {
+    host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_bad", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
+    const answer = out.messages.find((m) => m.id === 1);
+    check("a duplicate-key frame is refused", /duplicate key/.test(answer.error?.message ?? ""));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.refuseEscapedKey: the duplicate-key guard has to compare the DECODED
+// key, the one JSON.parse keeps. A frame that spells the same field with an
+// escape is a duplicate JSON.parse silently resolves last-wins, so a raw-text
+// compare is one escape away from the case the guard exists for.
+cases.refuseEscapedKey = async () => {
+  const agent = fakeAgentd({ escapedKey: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const out = captureStdout();
+  try {
+    host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_esc", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
+    const answer = out.messages.find((m) => m.id === 1);
+    check("an escaped duplicate key is refused", /duplicate key/.test(answer.error?.message ?? ""), answer.error?.message);
+    check("the escaped key's last-wins value was never adopted", !JSON.stringify(out.messages).includes("conv-b"));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+cases.refuseOversize = async () => {
+  const agent = fakeAgentd({ oversize: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const out = captureStdout();
+  try {
+    host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_big", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
+    const answer = out.messages.find((m) => m.id === 1);
+    check("a frame over the cap is refused", /1 MiB cap/.test(answer.error?.message ?? ""));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+cases.server = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const registered = { provider: null, contract: null, handlers: null, disposed: 0 };
+  const bb = {
+    providers: { register: (declaration) => { registered.provider = declaration; return { dispose: () => { registered.disposed += 1; } }; } },
+    onDispose: (fn) => { registered.dispose = fn; },
+    rpc: { register: (contract, handlers) => { registered.contract = contract; registered.handlers = handlers; } },
+  };
+  server.default(bb);
+  eq("provider id", registered.provider.id, "pi-durable");
+  eq("provider display name", registered.provider.displayName, "Pi (durable)");
+  check("declaration has capabilities", registered.provider.capabilities !== undefined);
+  // D6 (A14): the declared set is what bb validates the thread's reasoning level
+  // against, and bb's fallback is its own default level, so the set must contain
+  // it -- a declaration of ["none"] answered every fresh slice's first create
+  // with 400 "Provider pi-durable does not support medium reasoning level".
+  eq("the declaration's reasoning levels are exactly bb's default",
+    registered.provider.capabilities.reasoningLevels, [BB_DEFAULT_REASONING_LEVEL]);
+  eq("bb accepts the declared reasoning levels",
+    validateReasoningLevels(registered.provider.capabilities.reasoningLevels), []);
+  eq("the composer offers exactly that level",
+    registered.provider.reasoningLevels.map((level) => level.id), [BB_DEFAULT_REASONING_LEVEL]);
+  // The pinned surface: the model key's three verbs, the provider list, the
+  // approval card and (P2, the websites plan) the Certificates card's one read.
+  eq("rpc methods", Object.keys(registered.contract).sort(),
+    ["certificates.status", "model.delete", "model.set", "model.status", "plugin.approval", "provider.list", "seen.status"]);
+  eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
+  eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
+  eq("the composer picker's label names who sets the level",
+    registered.provider.reasoningLevels.map((level) => level.label), ["Set by the provider"]);
+
+  const secret = "sk-test-0123456789abcdef";
+  const set = await registered.handlers["model.set"]({ provider: "mistral", key: secret });
+  eq("set returns the kv version", set, { kv_version: 1 });
+  eq("the relay received the key", relay.state.key, secret);
+  eq("the relay received the provider", relay.state.provider, "mistral");
+  const put = relay.state.requests.find((entry) => entry.method === "PUT");
+  eq("the set request is the model verb", put?.path, "/v1/model");
+  eq("the set body is the {provider,key} object", JSON.parse(put?.body ?? "null"), { provider: "mistral", key: secret });
+  const status = await registered.handlers["model.status"]({});
+  eq("status key_set", status.key_set, true);
+  eq("status provider", status.provider, "mistral");
+  eq("status providers carries the offered ids",
+    status.providers.map((row) => row.id), ["mistral", "opencode-go"]);
+  check("a key field in the relay status is not passed through", !JSON.stringify(status).includes("leak-value"));
+  check("status has no key field", !Object.keys(status).includes("key"));
+  check("status value carries no key", !JSON.stringify(status).includes(secret));
+  const listed = await registered.handlers["provider.list"]({});
+  eq("provider.list carries the offered rows", listed.providers.map((row) => row.id), ["mistral", "opencode-go"]);
+  eq("a listed row carries the description-line fields",
+    listed.providers[0],
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", thinking_level: "max", host: "api.mistral.ai" });
+  check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
+  check("provider.list has no auth material", !/auth_header|auth_prefix|upstream/.test(JSON.stringify(listed)));
+  check("no relay answer carried the key", relay.state.bodies.every((body) => !body.includes(secret)));
+  await registered.handlers["model.delete"]({});
+  eq("delete clears the key", relay.state.key, null);
+  const after = await registered.handlers["model.status"]({});
+  eq("status after delete", after.key_set, false);
+  registered.dispose();
+  eq("provider disposed with the plugin", registered.disposed, 1);
+  await relay.close();
+};
+
+// cases.approval: the card is raised by the SERVER artifact (bb.ui.requestInput
+// exists only on the server-side plugin context at bb 0.49.0), and the answer
+// comes from bb's UI. Assistant text and tool calls cannot reach it: the only
+// input is the value the card's own submit() returns.
+cases.approval = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const asked = [];
+  let answer = { outcome: "submitted", value: { decision: "install" } };
+  let registered;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    ui: {
+      requestInput: async (request) => {
+        asked.push(request);
+        if (typeof answer === "function") return answer(request);
+        return answer;
+      },
+    },
+  });
+  const input = {
+    threadId: "thr_1",
+    requestId: "pr_1",
+    action: "install",
+    name: "dino",
+    files: 14,
+    bytes: 4096,
+    hash: "3f2a9c01b7de".padEnd(64, "0"),
+  };
+  // The card's input is validated before anything is shown.
+  eq("an unknown action is refused", registered.contract["plugin.approval"].input["~standard"].validate({ ...input, action: "run" }).issues?.length, 1);
+  eq("an unknown field is refused", registered.contract["plugin.approval"].input["~standard"].validate({ ...input, extra: 1 }).issues?.length, 1);
+  eq("a short hash is refused", registered.contract["plugin.approval"].input["~standard"].validate({ ...input, hash: "abc" }).issues?.length, 1);
+  eq("a negative file count is refused", registered.contract["plugin.approval"].input["~standard"].validate({ ...input, files: -1 }).issues?.length, 1);
+  eq("the card's input validates", registered.contract["plugin.approval"].input["~standard"].validate(input).issues, undefined);
+
+  const approved = await registered.handlers["plugin.approval"](input);
+  eq("an Install click is an approval", approved, { outcome: "submitted", decision: "install" });
+  eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_1");
+  eq("the card names a renderer the app registers", asked[0]?.rendererId, "plugin-approval");
+  eq("the card carries the tenant copy",
+    asked[0]?.payload?.headline, 'Your agent wants to install the plugin "dino" (14 files, fingerprint 3f2a9c01b7de).');
+  eq("the card says what a plugin can do", asked[0]?.payload?.body, "Plugins run inside this app and can read your files.");
+  eq("the card's buttons are the tenant's words", [asked[0]?.payload?.install, asked[0]?.payload?.decline], ["Install", "Decline"]);
+  check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
+  check("the card describes what was submitted", typeof asked[0]?.describeSubmission === "function");
+  eq("the description names the approval", asked[0].describeSubmission({ decision: "install" }).title, 'Approved "dino"');
+
+  answer = { outcome: "submitted", value: { decision: "decline" } };
+  eq("a Decline click is a decline", await registered.handlers["plugin.approval"](input), { outcome: "submitted", decision: "decline" });
+  // A value that is not one of the two buttons is a decline, never an approval:
+  // a card that submitted anything else cannot install.
+  answer = { outcome: "submitted", value: { decision: "approve" } };
+  eq("an unknown value is a decline", await registered.handlers["plugin.approval"](input), { outcome: "submitted", decision: "decline" });
+  answer = { outcome: "cancelled", reason: "timeout" };
+  eq("a cancelled card is a decline", await registered.handlers["plugin.approval"](input), { outcome: "cancelled", reason: "timeout" });
+  // A requestInput that throws (a thread that is gone) is an error, not an
+  // approval: the host artifact answers failed.
+  answer = () => { throw new Error("no such thread"); };
+  let failed = "";
+  try { await registered.handlers["plugin.approval"](input); } catch (error) { failed = String(error.message); }
+  check("a card that cannot be shown is an error", /no such thread/.test(failed));
+  await relay.close();
+};
+
+cases.serverRefusal = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+  });
+  const secret = "sk-refuse-0123456789abcd";
+  // The fake relay refuses nothing today; force one by closing it first.
+  await relay.close();
+  let message = "";
+  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error) { message = String(error.message); }
+  check("a refused set throws", message !== "");
+  check("the error never carries the key", !message.includes(secret));
+  check("the error names the socket", /admin socket/.test(message));
+};
+
+// cases.serverRefusalText: the relay's refusal body is a peer's free text. The
+// plugin forwards only the status, so "the key is never in an error" is this
+// code's guarantee and not the relay's good behaviour.
+cases.serverRefusalText = async () => {
+  const relay = fakeAdminRelay({ refusePut: true });
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+  });
+  const secret = "sk-echo-0123456789abcdef";
+  let message = "";
+  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error) { message = String(error.message); }
+  check("a refused set throws", message !== "");
+  check("the relay's refusal text is not forwarded", !message.includes(secret), message);
+  check("the refusal is not the relay's own sentence", !/rejected key/.test(message), message);
+  check("the refusal names the relay's status", /status 400/.test(message), message);
+  eq("the relay refused once", relay.state.refusals, 1);
+  await relay.close();
+};
+
+// cases.providerInput: the set input's provider is validated against the
+// relay's own id grammar before the plugin ever writes to the socket, and the
+// server source never reads an environment provider (the retired
+// PC_MODEL_PROVIDER pin is gone with /v1/keys).
+cases.providerInput = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+  });
+  try {
+    const validate = registered.contract["model.set"].input["~standard"].validate;
+    for (const provider of ["../v1/keys/x", "Mistral", "", "a b", "-lead"]) {
+      eq("the set schema refuses provider " + JSON.stringify(provider), validate({ provider, key: "sk-0123456789abcdef" }).issues?.length, 1);
+    }
+    eq("the set schema admits a valid provider", validate({ provider: "opencode-go", key: "sk-0123456789abcdef" }).issues, undefined);
+    const source = readFileSync(join(pluginDir, "src", "server.js"), "utf8");
+    check("the server never reads a provider from the environment", !/PC_MODEL_PROVIDER/.test(source));
+    check("the retired /v1/keys path is gone", !/v1\/keys/.test(source));
+    eq("no admin request was sent for a refused provider", relay.state.requests.length, 0);
+  } finally {
+    await relay.close();
+  }
+};
+
+// cases.app: the key form is loaded, not just linted. Its two imports (react
+// and the app SDK) are stubbed on disk, the module is imported for real, and
+// its factory must register exactly one settings section.
+cases.app = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-app-"));
+  const modules = join(dir, "node_modules");
+  const stub = (name, body) => {
+    const packageDir = join(modules, ...name.split("/"));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
+    writeFileSync(join(packageDir, "index.js"), body);
+  };
+  stub("react", [
+    "export const createElement = () => null;",
+    "export const useCallback = (fn) => fn;",
+    "export const useEffect = () => {};",
+    "export const useState = (value) => [value, () => {}];",
+    "",
+  ].join("\n"));
+  // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
+  // package root plus an exports map, the way the real SDK resolves.
+  const sdk = join(modules, "@get-bb", "plugin-sdk");
+  mkdirSync(join(sdk, "app"), { recursive: true });
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({
+    name: "@get-bb/plugin-sdk",
+    type: "module",
+    exports: { "./app": "./app/index.js" },
+  }) + "\n");
+  writeFileSync(join(sdk, "app", "index.js"), [
+    "export const definePluginApp = (factory) => {",
+    "  const slots = [];",
+    "  factory({ slots: {",
+    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
+    "    settingsSection: (spec) => { slots.push(spec); return spec; },",
+    "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
+    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
+    "  } });",
+    "  return { slots };",
+    "};",
+    "export const useRpc = () => ({ call: async () => ({}) });",
+    "",
+  ].join("\n"));
+  cpSync(join(pluginDir, "src", "app.js"), join(dir, "app.mjs"));
+  try {
+    const loaded = await import(pathToFileURL(join(dir, "app.mjs")).href);
+    const app = loaded.default;
+    check("the app module exports a plugin app", typeof app === "object" && app !== null && Array.isArray(app.slots));
+    // Four slots: the Certificates home section, the model-key settings
+    // section, the approval card, and the rate-limit home section (V14,
+    // the private tracker #461). bb 0.49.0 draws home sections through
+    // `slots.homepageSection` (its `homepageSections` list), so the stub has to
+    // offer it: a stub without the slot made the module throw on registration
+    // instead of proving what it registers.
+    eq("the app registers four slots", app.slots.length, 4);
+    const home = app.slots.find((slot) => slot.id === "certificates");
+    eq("one slot is the Certificates home section", home?.id, "certificates");
+    eq("the home section's title", home?.title, "Certificates for your names");
+    check("the home section has a component", typeof home?.component === "function");
+    const section = app.slots.find((slot) => slot.id === "model-key");
+    eq("one slot is the model-key settings section", section?.id, "model-key");
+    eq("the section title", section?.title, "Model key");
+    check("the section has a component", typeof section?.component === "function");
+    // The approval card: bb renders a pending interaction only when a slot's id
+    // equals the backend request's rendererId, so the two sources must agree.
+    const card = app.slots.find((slot) => slot.id === "plugin-approval");
+    check("the other slot is the plugin approval card", card !== undefined);
+    check("the card has a component", typeof card?.component === "function");
+    const serverSource = readFileSync(join(pluginDir, "src", "server.js"), "utf8");
+    const renderer = /const APPROVAL_RENDERER = "([^"]+)"/.exec(serverSource);
+    eq("the card's id is the server artifact's rendererId", card?.id, renderer?.[1]);
+    eq("the card's copy names what a plugin can do",
+      /Plugins run inside this app and can read your files\./.test(readFileSync(join(pluginDir, "src", "app.js"), "utf8")), true);
+    // V14 (the private tracker #158): the rate-limit card is a home section, read-only.
+    const seen = app.slots.find((slot) => slot.id === "seen-card");
+    eq("the fourth slot is the rate-limit card", seen?.id, "seen-card");
+    eq("the card's heading is the owner-approved line", seen?.title, "Rate-limit records for your sites");
+    check("the card has a component", typeof seen?.component === "function");
+    eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
+    eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
+    eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
+    eq("the row is shape C", loaded.CARD_COPY.row("2026-11-20", "blog.test.piercloud.net", 3),
+      "2026-11-20 · blog.test.piercloud.net · 3 requests limited");
+    // r2 of #461 (PCT461-F3): the " · <n> days" suffix was not in the
+    // owner-approved set, so it is gone — the line stops at the instant and
+    // nothing is printed in the suffix's place.
+    eq("the timestamp names the data instant and stops there",
+      loaded.CARD_COPY.asOf("2026-11-20T03:00:00Z"), "Updated every few minutes; as of 2026-11-20T03:00:00Z");
+    eq("every card string is in the owner-approved set", Object.keys(loaded.CARD_COPY).sort(),
+      ["asOf", "disclosure", "empty", "heading", "row", "sampled", "unavailable"]);
+    eq("the disclosure is the owner-approved monitoring line", loaded.CARD_COPY.disclosure,
+      "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.");
+    check("no card line prints the window as a suffix",
+      !/\+\s*String\(days\)/.test(readFileSync(join(pluginDir, "src", "app.js"), "utf8")));
+    eq("the card groups one row per UTC day and site", loaded.groupRows([
+      { at: "2026-11-20T02:00:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.7" },
+      { at: "2026-11-20T01:00:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.8" },
+      { at: "2026-11-19T23:00:00Z", address: "home.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.9" },
+    ]).map((group) => [group.day, group.site, group.count, group.rows.map((row) => row.ip)]), [
+      ["2026-11-20", "blog.test.piercloud.net", 2, ["203.0.113.7", "203.0.113.8"]],
+      ["2026-11-19", "home.test.piercloud.net", 1, ["203.0.113.9"]],
+    ]);
+    const base = { state: "rows", sampled: false, truncated: false, stale: false, as_of: "2026-11-20T03:00:00Z", window_days: 30, disclosure: "The platform records these requests." };
+    // The disclosure is the card's own approved constant in every state, so a
+    // view that carried something else cannot put it on the screen.
+    eq("the disclosure is printed from the approved constant, not the view",
+      loaded.cardModel({ ...base, state: "rows", rows: [{ at: "2026-11-20T02:00:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.7" }] }).disclosure,
+      loaded.CARD_COPY.disclosure);
+    eq("the disclosure rides the never_fetched state too",
+      loaded.cardModel({ state: "never_fetched" }).disclosure, loaded.CARD_COPY.disclosure);
+    eq("the empty state is the approved line", loaded.cardModel({ ...base, state: "empty", rows: [] }).lines,
+      ["No blocked requests in the last 30 days."]);
+    eq("the sampled line rides the flag in the empty state too",
+      loaded.cardModel({ ...base, state: "empty", rows: [], sampled: true }).lines,
+      ["No blocked requests in the last 30 days.", "This list may not be complete."]);
+    eq("a cut walk says so", loaded.cardModel({ ...base, state: "empty", rows: [], truncated: true }).lines,
+      ["No blocked requests in the last 30 days.", "This list may not be complete."]);
+    eq("a stale answer says it may not be complete", loaded.cardModel({ ...base, state: "empty", rows: [], stale: true }).lines,
+      ["No blocked requests in the last 30 days.", "This list may not be complete."]);
+    eq("unavailable renders its one approved line", loaded.cardModel({ state: "unavailable", reason: "stalled" }).lines,
+      ["These records are unavailable right now."]);
+    eq("never_fetched renders the same approved line", loaded.cardModel({ state: "never_fetched" }).lines,
+      ["These records are unavailable right now."]);
+    eq("a loading card draws nothing", loaded.cardModel(null), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // The form has no read path and no storage of its own: the key only ever
+  // travels through rpc.call("model.set").
+  const source = readFileSync(join(pluginDir, "src", "app.js"), "utf8");
+  check("the app never fetches", !/\bfetch\s*\(/.test(source));
+  check("the app never reads the environment", !/process\.env/.test(source));
+  check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
+  eq("the app calls only the six pinned rpc methods",
+    [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
+    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"']);
+  // The copy rule (V10): no em dash in any string literal of either artifact.
+  // The rendered strings are the tenant's copy, and the r2 fold added four
+  // (the private tracker #466 r3, CardCopyDashes); comments keep theirs — the scan
+  // reads literals only, so a dash in a comment is not copy.
+  for (const file of ["app.js", "server.js"]) {
+    const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
+    check(file + " carries no em dash in a string literal",
+      literals.every((literal) => !literal.includes("\u2014")),
+      literals.filter((literal) => literal.includes("\u2014")).map((literal) => literal.slice(0, 80)).join(" | "));
+  }
+};
+
+// cases.certificates: the Certificates card's one rpc (websites plan piece
+// P2). It reads the witness's own two documents and changes nothing: the
+// payload is a projection narrowed field by field, bounded, and the relay is
+// never dialled (the card shows state and the tenant acts in the agent, V15).
+// The documents below are hostile-shaped on purpose — an extra field on each,
+// a 10 000-character detail, an unknown finding class, a negative count, an
+// unknown state and verdict, more rows than the caps, and a topic field beside
+// the link — because the projection, not the writer, is what keeps a corrupt
+// or rewritten document from becoming arbitrary content in a tenant's page.
+cases.certificates = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-witness-"));
+  const statusPath = join(dir, "witness.json");
+  const subscribePath = join(dir, "ntfy-subscribe.json");
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const saved = { status: process.env.PC_WITNESS_STATUS, subscribe: process.env.PC_WITNESS_SUBSCRIBE };
+  process.env.PC_WITNESS_STATUS = statusPath;
+  process.env.PC_WITNESS_SUBSCRIBE = subscribePath;
+  try {
+    const server = await loadServer(relay.socketPath);
+    const registered = { contract: null, handlers: null };
+    const bb = {
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract, handlers) => { registered.contract = contract; registered.handlers = handlers; } },
+    };
+    server.default(bb);
+    const read = registered.handlers["certificates.status"];
+
+    // A witness that has not run yet: no status, no problem, and the app's copy
+    // says so. The read still answers, and still never reaches the relay.
+    const unwritten = await read({});
+    eq("a witness that has not run reads as no status", unwritten.status, null);
+    eq("a witness that has not run reports no problem", unwritten.problems, []);
+    eq("the card's read takes no arguments",
+      registered.contract["certificates.status"].input["~standard"].validate({ extra: 1 }).issues?.length, 1);
+
+    const names = ["a1", "b1", "c1", "d1", "e1", "f1", "g1", "h1", "i1"].map((label) => label + ".piercloud.net");
+    // The clock the card's freshness is judged on is the slice's (the server
+    // reads Date.now()), so the stamps below are built relative to this
+    // case's now: no sleep, no wall-clock wait, and no stamp a fixed date
+    // would age out of its window.
+    const now = Date.now();
+    const findings = Array.from({ length: 21 }, (_, index) => ({
+      class: index === 0 ? "foreign-cert" : index === 1 ? "not-a-class" : "caa-drift",
+      key: "tbs-" + index,
+      first_seen: "2026-11-20T05:00:00Z",
+      last_seen: "2026-11-20T05:10:00Z",
+      detail: index === 0 ? "d".repeat(10_000) : "d",
+      names: [names[0]],
+      extra: "finding-extra",
+    }));
+    const doc = {
+      v: 1,
+      generated_at: new Date(now - 100_000).toISOString(),
+      freshness_seconds: 2700,
+      names,
+      account_uri: "https://acme-v02.api.letsencrypt.org/acme/acct/42",
+      ledger: { entries: -3, readable: "yes", last_at: 7, detail: "L".repeat(10_000), extra: "ledger-extra" },
+      sources: [
+        { id: "certspotter", state: "green", last_ok: "2026-11-20T05:00:00Z", detail: "" },
+        { id: "crtsh", state: "ok", last_ok: "", detail: "" },
+        { id: "", state: "ok" },
+        { id: "s3", state: "delayed" },
+        { id: "s4", state: "blind" },
+      ],
+      caa: [
+        { name: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
+        { name: "base", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
+        ...Array.from({ length: 10 }, (_, index) => ({ name: "site" + index + ".piercloud.site", verdict: "ok" })),
+      ],
+      findings,
+      ntfy: { topic_set: "yes", detail: "".padEnd(10_000, "N"), topic: "STATUS-TOPIC-MARKER" },
+      internal_hint: "STATUS-INTERNAL-MARKER",
+    };
+    // The card refuses a document over its own 64 KiB cap wholesale, so the
+    // fixture has to sit inside it: a red here would be about the fixture, not
+    // about the projection these assertions are for.
+    check("the fixture status document is inside the card's cap",
+      Buffer.byteLength(JSON.stringify(doc)) < 64 * 1024, String(Buffer.byteLength(JSON.stringify(doc))));
+    writeFileSync(statusPath, JSON.stringify(doc));
+    writeFileSync(subscribePath, JSON.stringify({
+      v: 1, topic: "TOPIC-IN-THE-LINK", url: "https://ntfy.example.test/TOPIC-IN-THE-LINK", generated_at: "2026-11-20T05:12:00Z",
+    }));
+
+    const view = await read({});
+    const status = view.status;
+    eq("the status is read", status === null ? null : status.account_uri, "https://acme-v02.api.letsencrypt.org/acme/acct/42");
+    eq("the status names are capped at eight", status.names.length, 8);
+    eq("the status carries no version field", Object.keys(status).includes("v"), false);
+    eq("the ledger's entries fall back to zero on a negative count", status.ledger.entries, 0);
+    eq("the ledger is readable only when the flag is exactly true", status.ledger.readable, false);
+    eq("a 10 000-character ledger detail is bounded", status.ledger.detail.length, 400);
+    // The cap is taken before the unnamed row is dropped, so the fifth source
+    // is already past it: four rows read, three named.
+    eq("the sources are capped at four", status.sources.length, 3);
+    eq("an unnamed source row is dropped", status.sources.some((row) => row.id === ""), false);
+    eq("a source row past the cap is not read", status.sources.some((row) => row.id === "s4"), false);
+    eq("an unknown source state reads as blind", status.sources.find((row) => row.id === "certspotter")?.state, "blind");
+    // The cap is the two .net nodes plus the eight the declared set can
+    // carry: a .site node past it is dropped, an unread one inside it is not.
+    eq("the CAA nodes are capped at ten", status.caa.length, 10);
+    eq("an unknown CAA verdict reads as unread", status.caa[1]?.verdict, "unread");
+    eq("a CAA record is narrowed to flag, tag and value", Object.keys(status.caa[0]?.records[0] ?? {}), ["flag", "tag", "value"]);
+    eq("the findings are capped at twenty", status.findings.length, 20);
+    eq("an unknown finding class reads as ledger-gap", status.findings[1]?.class, "ledger-gap");
+    eq("a 10 000-character finding detail is bounded", status.findings[0]?.detail.length, 400);
+    eq("ntfy topic_set is true only when it is exactly true", status.ntfy.topic_set, false);
+    eq("the subscribe view carries the link and nothing else", Object.keys(view.subscribe ?? {}), ["url"]);
+    eq("the link is the tenant's own", view.subscribe?.url, "https://ntfy.example.test/TOPIC-IN-THE-LINK");
+    const payload = JSON.stringify(view);
+    check("neither document's extra fields reach the payload",
+      !payload.includes("STATUS-TOPIC-MARKER") && !payload.includes("STATUS-INTERNAL-MARKER") &&
+      !payload.includes("ledger-extra") && !payload.includes("record-extra") && !payload.includes("finding-extra"),
+      payload.slice(0, 400));
+    check("the answer satisfies the contract's output schema",
+      registered.contract["certificates.status"].output["~standard"].validate(view).issues === undefined);
+    eq("the card asks the relay for nothing", relay.state.requests.length, 0);
+
+    // Freshness is the witness's own bound judged on the slice's clock
+    // (r3: STALE-HEADLINE + CARD-CLOCK-SKEW): a stamp inside the bound is
+    // fresh, past it is not, and a document carrying no usable bound — or a
+    // stamp ahead of the clock — is never fresh. The fixture's bound is the
+    // witness's own 2700 s; its stamp is 100 s old.
+    eq("a stamp inside the witness's bound is fresh", status.fresh, true);
+    writeFileSync(statusPath, JSON.stringify({ ...doc, generated_at: new Date(now - 2701_000).toISOString() }));
+    eq("a stamp past the bound is not fresh", (await read({})).status.fresh, false);
+    const noBound = { ...doc };
+    delete noBound.freshness_seconds;
+    writeFileSync(statusPath, JSON.stringify(noBound));
+    eq("a document without the bound is not fresh", (await read({})).status.fresh, false);
+    writeFileSync(statusPath, JSON.stringify({ ...doc, freshness_seconds: "2700" }));
+    eq("a bound that is not a number is not fresh", (await read({})).status.fresh, false);
+    writeFileSync(statusPath, JSON.stringify({ ...doc, generated_at: new Date(now + 600_000).toISOString() }));
+    eq("a stamp ahead of the slice's clock is not fresh", (await read({})).status.fresh, false);
+    // The graded CAA set must be complete (CAA-CAP-DROP): the fixture's
+    // twelve nodes are capped to ten, so its claim is never "every node ok".
+    eq("a capped CAA set is not complete", status.caa_complete, false);
+    writeFileSync(statusPath, JSON.stringify({ ...doc, caa: doc.caa.slice(0, 2) }));
+    const insideCap = await read({});
+    eq("a CAA set inside the cap is complete", insideCap.status.caa_complete, true);
+
+    // A document from another version is not this card's: it is reported, not
+    // rendered, so a future status shape cannot half-draw here.
+    writeFileSync(statusPath, JSON.stringify({ v: 2, names: [names[0]] }));
+    const future = await read({});
+    eq("a document that is not v1 is not shown", future.status, null);
+    eq("a document that is not v1 is reported", future.problems, ["the witness status is not the document this card reads"]);
+
+    // Unparseable, then gone: two refusals that never become a crash.
+    writeFileSync(statusPath, "{not json");
+    eq("an unparseable document is reported, not thrown",
+      (await read({})).problems, ["a witness document could not be read"]);
+    rmSync(statusPath, { force: true });
+    eq("a withdrawn status reads as no status again", (await read({})).status, null);
+
+    // The link is https or it is nothing: the card renders an anchor, so a
+    // plain-http link from a rewritten document is refused rather than drawn.
+    writeFileSync(subscribePath, JSON.stringify({ v: 1, url: "http://ntfy.invalid/topic" }));
+    eq("a non-https link is not rendered", (await read({})).subscribe, null);
+  } finally {
+    if (saved.status === undefined) delete process.env.PC_WITNESS_STATUS; else process.env.PC_WITNESS_STATUS = saved.status;
+    if (saved.subscribe === undefined) delete process.env.PC_WITNESS_SUBSCRIBE; else process.env.PC_WITNESS_SUBSCRIBE = saved.subscribe;
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
+  }
+};
+
+// cases.models: bb validates this answer against its own availableModelSchema
+// when the catalog loads, and reports a payload it refuses as no models at
+// all while the plugin still says status running. The shape is mirrored in
+// bb-models.mjs; the r3 fold proved the same payload against bb 0.49.0.
+cases.models = async () => {
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
+    await waitFor("model list", () => out.messages.some((m) => m.id === 1));
+    const answer = out.messages.find((m) => m.id === 1);
+    const problems = validateModelCatalog(answer.result ?? {});
+    check("the model catalog satisfies bb's availableModelSchema", problems.length === 0, problems.join("; "));
+    eq("one model is offered", answer.result.models.length, 1);
+    eq("the model is the durable harness", answer.result.models[0].model, "durable");
+    eq("the model is the default", answer.result.models[0].isDefault, true);
+    eq("the reasoning effort is an object, not a string",
+      Array.isArray(answer.result.models[0].supportedReasoningEfforts)
+        ? answer.result.models[0].supportedReasoningEfforts.map((effort) => typeof effort)
+        : answer.result.models[0].supportedReasoningEfforts,
+      ["object"]);
+    check("the effort carries the description bb requires",
+      typeof answer.result.models[0].supportedReasoningEfforts[0]?.description === "string");
+    // D6 (A14): bb's create-thread fallback is DEFAULT_REASONING_LEVEL, and a
+    // fresh project never has a remembered default, so the catalog must offer
+    // exactly that level or the composer's first submit is a 400.
+    eq("the catalog's reasoning effort is bb's default level",
+      answer.result.models[0].supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
+      [BB_DEFAULT_REASONING_LEVEL]);
+    eq("the catalog's default reasoning effort is bb's default level",
+      answer.result.models[0].defaultReasoningEffort, BB_DEFAULT_REASONING_LEVEL);
+    if (process.env.PC_BB_START_SERVER) {
+      // The pinned bundle is the authority where it exists (a slice, a
+      // rehearsal): re-read the constant instead of trusting the pinned line.
+      eq("the pinned bb bundle's default reasoning level is the one the catalog declares",
+        bundleDefaultReasoningLevel(process.env.PC_BB_START_SERVER), BB_DEFAULT_REASONING_LEVEL);
+    }
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.frames: the two daemon frames nothing else exercises. A watchEnd
+// (done) ends bb's stream and the bridge must drop that watch — a frame on it
+// afterwards must reach no thread; a tool.interrupted is a call a pc-agentd
+// restart cut, which the harness never re-sends, so the bridge has to close it
+// as interrupted or bb shows the tool forever.
+cases.frames = async () => {
+  // gap: the turn streams over time, so the watch is registered while the turn
+  // is still running and the daemon's done frame lands on a live subscription
+  // (a turn that finishes before the watch is opened is replayed from the
+  // daemon's log instead, and its done frame has no watcher to reach).
+  const agent = fakeAgentd({ toolInterrupted: true, gap: 40 });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_f", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_f", clientRequestId: "turn-f", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_f").some((d) => d.kind === "turn.boundary"));
+
+    const deltas = deltasFor(out.messages, "thr_f");
+    const toolOpen = deltas.find((d) => d.kind === "item.open" && d.item?.type === "tool");
+    const toolClose = deltas.find((d) => d.kind === "item.close" && d.item?.type === "tool");
+    check("tool.interrupted opens a tool item", toolOpen !== undefined);
+    eq("the tool item is the interrupted call", toolOpen?.key, { providerItemId: "call-1" });
+    eq("the tool item closes as interrupted", toolClose?.status, "interrupted");
+    check("the closed tool item says the call was cut", /interrupted/.test(toolClose?.item?.error ?? ""));
+
+    // The turn's last delta is the idle state the daemon writes before it ends
+    // the stream: wait for it, so the count below is the closed-watch baseline
+    // and not a frame still in flight.
+    await waitFor("idle state", () => deltasFor(out.messages, "thr_f").some((d) => d.kind === "turn.mainRun" && d.state === "idle"));
+    const watchIds = agent.state.frames.filter((f) => f.op === "watch").map((f) => f.id);
+    eq("one watch served the turn", watchIds.length, 1);
+    const before = deltasFor(out.messages, "thr_f").length;
+    agent.push({ v: "pc-agent/1", watch: watchIds[0], seq: 99, event: { type: "state", state: "running" } });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    eq("a frame on the closed watch reaches no thread", deltasFor(out.messages, "thr_f").length, before);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_f", clientRequestId: "turn-f2", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("second boundary", () => deltasFor(out.messages, "thr_f").filter((d) => d.kind === "turn.boundary").length === 2);
+    eq("the next turn opens its own watch", agent.state.frames.filter((f) => f.op === "watch").length, 2);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.display: the turn's thinking and tool calls reach bb (#349). A
+// reasoning event is one closed reasoningText item; a tool.started and
+// tool.completed pair is one tool item opened and closed under the call's own
+// key, ahead of the turn's message.
+cases.display = async () => {
+  const agent = fakeAgentd({ display: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_d", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_d", clientRequestId: "turn-d", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_d").some((d) => d.kind === "turn.boundary"));
+
+    const deltas = deltasFor(out.messages, "thr_d");
+    const reasoning = deltas.find((d) => d.kind === "item.textDelta" && d.channel === "reasoningText");
+    check("the model's thinking rides the reasoningText channel", reasoning !== undefined);
+    eq("the reasoning delta carries the committed thinking", reasoning?.text, "the answer needs a tool call");
+    check("the reasoning item is closed on its own key",
+      deltas.some((d) => d.kind === "item.textClose" && JSON.stringify(d.key) === JSON.stringify(reasoning?.key)));
+
+    const toolOpen = deltas.find((d) => d.kind === "item.open" && d.item?.type === "tool");
+    const toolClose = deltas.find((d) => d.kind === "item.close" && d.item?.type === "tool");
+    check("tool.started opens a tool item", toolOpen !== undefined);
+    eq("the tool item is the emitted call", toolOpen?.key, { providerItemId: "call-1" });
+    eq("the tool item names the tool", toolOpen?.item?.tool, "bash");
+    eq("the tool item carries the call's args", toolOpen?.item?.args, { command: "echo hi" });
+    check("tool.completed closes the tool item", toolClose !== undefined);
+    eq("the tool item closes on the call's own key", toolClose?.key, { providerItemId: "call-1" });
+    eq("the tool item closes completed", toolClose?.status, "completed");
+    eq("the tool item carries the result", toolClose?.item?.result, "hi");
+
+    // The order is the journal's: reasoning, the call, its result, the answer.
+    const kinds = deltas.map((d) => d.kind + ":" + (d.item?.type ?? d.channel ?? ""));
+    const at = (kind, from = 0) => kinds.findIndex((k, i) => i >= from && k === kind);
+    check("reasoning before the tool item before its close before the message close",
+      at("item.textDelta:reasoningText") >= 0
+      && at("item.open:tool") > at("item.textDelta:reasoningText")
+      && at("item.close:tool") > at("item.open:tool")
+      && at("item.close:agentMessage") > at("item.close:tool"), kinds.join(","));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.refusal: a daemon ok:false frame. The bridge must answer bb with an
+// error carrying the daemon's message, and must not pretend the turn started.
+cases.refusal = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.mjs");
+  const agent = fakeAgentd({ refuseSubmit: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ref", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_ref", clientRequestId: "turn-ref", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("refusal", () => out.messages.some((m) => m.id === 2));
+    const answer = out.messages.find((m) => m.id === 2);
+    check("a daemon refusal reaches bb as a JSON-RPC error", typeof answer.error?.code === "number");
+    check("the error carries the daemon's message", /not accepting turns/.test(answer.error?.message ?? ""));
+    eq("a refused turn opens no turn", deltasFor(out.messages, "thr_ref").filter((d) => d.kind === "turn.open").length, 0);
+    const refusal = agent.state.emitted.find((frame) => frame.ok === false);
+    check("the daemon sent an ok:false frame", refusal !== undefined);
+    const problems = validate(protocol.frames.response, refusal);
+    check("an ok:false frame matches the schema", problems.length === 0, problems.join("; "));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+
+// A fake bb CLI: the CLI surface the host artifact drives as pc-bb, kept for
+// the plugin rpc call that raises the card. The verbs that act after the answer
+// moved to bb's HTTP API (#450), faked by fakeBbApi below writing the same log,
+// so one timeline still proves what ran and in which order. The CLI answers the
+// rpc call with FAKE_BB_DECISION.
+//
+// Two measured bb 0.49.0 behaviours are modelled, because the fold's claims are
+// about them:
+//   - "plugin install <path>" builds IN PLACE: bb sets rootDir = resolve(path),
+//     registers source "path:<rootDir>" and runs buildPluginApp there, so dist/
+//     appears inside the tree it was handed and stays there for as long as the
+//     row lives. The marker is that build.
+//   - a card can be held: with FAKE_BB_HOLD set, the rpc call writes
+//     <hold>/<requestId>.asked and does not answer until the test writes
+//     <hold>/<requestId>.answer, so a request can stay pending while others
+//     stage.
+function fakeBbCli(dir) {
+  const log = join(dir, "bb-calls.jsonl");
+  const script = join(dir, "bb");
+  writeFileSync(script, [
+    "#!/usr/bin/env node",
+    'const { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, writeSync } = require("node:fs");',
+    'const { createHash } = require("node:crypto");',
+    'const { join } = require("node:path");',
+    "const args = process.argv.slice(2);",
+    "let input = null;",
+    'const at = args.indexOf("--input-file");',
+    'if (at >= 0) input = JSON.parse(readFileSync(args[at + 1], "utf8"));',
+    // The manifest of the tree the CLI was handed, taken BEFORE the build: the
+    // bytes bb installs are the bytes on disk at this moment.
+    "const manifestOf = (root) => {",
+    "  const lines = [];",
+    "  const walk = (dir, prefix) => {",
+    '    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")));',
+    "    for (const entry of entries) {",
+    '      const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;',
+    "      const stat = lstatSync(join(dir, entry.name));",
+    '      if (stat.isDirectory()) { lines.push("d - " + relative); walk(join(dir, entry.name), relative); continue; }',
+    '      lines.push("f " + createHash("sha256").update(readFileSync(join(dir, entry.name))).digest("hex") + " " + relative);',
+    "    }",
+    "  };",
+    '  walk(root, "");',
+    '  return lines.map((line) => line + "\\n").join("");',
+    "};",
+    "const record = { args, input, home: process.env.HOME, url: process.env.BB_SERVER_URL };",
+    'if (args[0] === "plugin" && args[1] === "install") {',
+    "  record.preInstall = manifestOf(args[2]);",
+    '  mkdirSync(join(args[2], "dist"), { recursive: true });',
+    '  writeFileSync(join(args[2], "dist", "app.js"), "built\\n");',
+    "}",
+    'appendFileSync(process.env.FAKE_BB_LOG, JSON.stringify(record) + "\\n");',
+    'if (args[0] === "plugin" && args[1] === "rpc") {',
+    "  if (process.env.FAKE_BB_HOLD) {",
+    '    const asked = join(process.env.FAKE_BB_HOLD, String(input.requestId) + ".asked");',
+    '    const answer = join(process.env.FAKE_BB_HOLD, String(input.requestId) + ".answer");',
+    '    writeFileSync(asked, "");',
+    '    const marker = join(process.env.FAKE_BB_HOLD, String(input.requestId) + ".gaveup");',
+    '    const giveUpMs = Number(process.env.FAKE_BB_HOLD_GIVEUP_MS || 120000);',
+    "    const sleeper = new Int32Array(new SharedArrayBuffer(4));",
+    "    for (let waited = 0; !existsSync(answer); waited += 10) {",
+    // A held card whose hold directory is gone has nothing left to wait for; a
+    // child that waits on it forever outlives the case that spawned it. The
+    // give-up is the instrument ending, not a product state: it leaves a marker
+    // beside the card and says its own word on stderr before it exits on its own
+    // code, so a hold nobody answered reads as the instrument giving up rather
+    // than as a red for a clock reason (the private tracker #569 r2, RT-1). The bound is
+    // overridable only so this case can drive a give-up in milliseconds and
+    // assert that line.
+    "      if (waited > giveUpMs) {",
+    '        writeFileSync(marker, String(waited) + "\\n");',
+    '        process.stderr.write(' + JSON.stringify(INSTRUMENT_WORD) + ' + " give-up: held card " + String(input.requestId) + " got no answer in " + String(giveUpMs) + " ms\\n");',
+    "        process.exit(" + String(INSTRUMENT_EXIT) + ");",
+    "      }",
+    "      Atomics.wait(sleeper, 0, 0, 10);",
+    "    }",
+    // The answer leaves this child on fd 1 and the child exits on the next
+    // line: a buffered write plus an immediate exit is an answer that can be
+    // truncated or dropped once stdout is a pipe, which is the same "failed"
+    // the card's whole handover is about. Written on the fd, so the bytes are
+    // out before the exit (the private tracker #569 r2 gate REFUSED
+    // g20261123T143859Z-3686431).
+    '    writeSync(1, readFileSync(answer, "utf8") + "\\n");',
+    "    process.exit(0);",
+    "  }",
+    '  writeSync(1, String(process.env.FAKE_BB_DECISION) + "\\n");',
+    "  process.exit(0);",
+    "}",
+    'process.stdout.write("ok\\n");',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return {
+    path: script,
+    log,
+    calls: () => (existsSync(log)
+      ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+      : []),
+    reset: () => rmSync(log, { force: true }),
+  };
+}
+
+// manifestOf is the same snapshot the fake CLI takes of a tree — one sorted
+// "<kind> <sha256|-> <relpath>" line per entry — taken by the fake API before
+// it builds, so a test can prove the bytes bb was handed.
+function manifestOf(root) {
+  const lines = [];
+  const walk = (dir, prefix) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")));
+    for (const entry of entries) {
+      const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
+      const stat = lstatSync(join(dir, entry.name));
+      if (stat.isDirectory()) { lines.push("d - " + relative); walk(join(dir, entry.name), relative); continue; }
+      lines.push("f " + createHash("sha256").update(readFileSync(join(dir, entry.name))).digest("hex") + " " + relative);
+    }
+  };
+  walk(root, "");
+  return lines.map((line) => line + "\n").join("");
+}
+
+// A fake bb HTTP API: the surface execute() drives after the owner answers —
+// POST /api/v1/plugins/install {source:"path:<dir>"}, POST <id>/enable,
+// POST <id>/disable, DELETE <id> — the verbs the CLI silently no-ops for in
+// pc-bb's environment (#450). Every call is appended to the SAME log the fake
+// CLI writes, as { api: { method, path, body, preInstall? }, args: ["api",
+// METHOD, path] }: the "api" argv keeps the CLI-side filters honest (no verb
+// name collides with a method), and the shared log keeps cross-surface order.
+// It models the same measured bb 0.49.0 behaviour the fake CLI does: a path
+// install builds IN PLACE, so dist/app.js appears inside the tree body.source
+// names, and the manifest it records is taken before that build. state.failNext
+// makes the next call answer 500 once: a non-2xx is the only honest failure
+// shape the verbs have left, and the case asserts it is never a silent success.
+function fakeBbApi(logPath) {
+  const state = { failNext: false };
+  // The plugin keeps its HTTP connection alive, and server.close() waits for
+  // every open connection: closing this server without dropping them turned the
+  // exit path of a red case into a wait on the plugin's own keep-alive socket
+  // (the private tracker #382 — the same class as a case that waits on a clock where it
+  // could wait on an event). The sockets are destroyed first, as the fake
+  // daemon already does.
+  const sockets = new Set();
+  const server = createHttpServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      let body = null;
+      try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
+      const record = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
+      if (req.method === "POST" && req.url === "/api/v1/plugins/install" && body !== null && typeof body.source === "string" && body.source.startsWith("path:")) {
+        const root = body.source.slice("path:".length);
+        record.api.preInstall = manifestOf(root);
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "dist", "app.js"), "built\n");
+      }
+      appendFileSync(logPath, JSON.stringify(record) + "\n");
+      if (state.failNext) {
+        state.failNext = false;
+        res.writeHead(500, { "content-type": "text/plain" });
+        res.end("plugin backend refused\n");
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  const api = {
+    state,
+    url: null,
+    listen: () => new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+      api.url = "http://127.0.0.1:" + server.address().port;
+      resolve();
+    })),
+    close: () => new Promise((resolve) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(resolve);
+    }),
+  };
+  return api;
+}
+
+// cases.pluginRequest: the whole W3 path on the host side — stage, ask, execute,
+// respond — with a fake bb CLI (the card's rpc), a fake bb HTTP API (the verbs,
+// #450) and a fake pc-agentd. Every claim the design makes about this half is
+// asserted here, and mutants.mjs breaks one at a time.
+cases.pluginRequest = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.mjs");
+  // The staging caps are TIGHTENED for this fixture (host.js honours a value
+  // only when it is below the shipped default, so nothing here can loosen one):
+  // the claims are all ratios to the caps, and the absolute sizes were the
+  // case's whole cost — 72 MiB of payload trees, hashed and copied per run,
+  // reached 109 s in the CI container and the harness's 200 s bound under the
+  // gate's load (the private tracker #491). The same claims now run on a 64-entry, 64 KiB
+  // tree, a thirty-second of the work.
+  const CAP_FILES = 259;
+  const CAP_BYTES = 262144;
+  const CAP_ROOT_FILES = 1036;
+  const CAP_ROOT_BYTES = 1048576;
+  process.env.PC_BB_MAX_STAGED_FILES = String(CAP_FILES);
+  process.env.PC_BB_MAX_STAGED_BYTES = String(CAP_BYTES);
+  process.env.PC_BB_MAX_STAGED_ROOT_FILES = String(CAP_ROOT_FILES);
+  process.env.PC_BB_MAX_STAGED_ROOT_BYTES = String(CAP_ROOT_BYTES);
+  const dir = mkdtempSync(join(tmpdir(), "j4c-plugin-"));
+  const projects = join(dir, "projects");
+  const tree = join(projects, "dino");
+  mkdirSync(join(tree, "src"), { recursive: true });
+  writeFileSync(join(tree, "package.json"), '{"name":"dino","version":"1.0.0"}\n');
+  writeFileSync(join(tree, "src", "server.js"), "export default function plugin() {}\n");
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  // The verbs' records live in the same log as the CLI's, tagged api:*.
+  const apiCalls = () => cli.calls().filter((call) => call.api !== undefined);
+  const staged = join(dir, "staged");
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_STAGED_PLUGINS = staged;
+  process.env.PC_BB_PROJECTS = projects;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.FAKE_BB_LOG = cli.log;
+  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
+  const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
+  approve();
+  // answerCard writes the fake CLI's answer file for a held card: with
+  // FAKE_BB_HOLD set the CLI waits for <hold>/<requestId>.answer, and every
+  // scenario that holds one writes the same bytes to let it go.
+  // The answer is handed over by its PATH appearing — the fake CLI stops
+  // waiting on existsSync(answer) and then reads what is there — and
+  // writeFileSync creates the file first and writes its bytes second. A reader
+  // that lands in that window reads an empty answer, the plugin's askOwner
+  // throws "the approval call did not answer JSON", its catch answers "failed"
+  // for a card the owner declined, and this case reads "failed" where
+  // "declined" is owed (the private tracker #569 r2, gate g20261123T143859Z-3686431:
+  // 'the held request pr_held_1 answers declined: got "failed"'). So the bytes
+  // are written under another name and renamed into place: the path the CLI
+  // waits on never exists without the whole answer already in it.
+  const answerCard = (at, requestId) => {
+    const answer = join(at, requestId + ".answer");
+    const written = answer + ".being-written";
+    writeFileSync(written, JSON.stringify({ outcome: "submitted", decision: "decline" }) + "\n");
+    renameSync(written, answer);
+  };
+  // The replay scenarios hold their cards in a dir of their own: a card still
+  // held when the case ends would leave the fake CLI waiting on a file that is
+  // gone, so the finally below releases it.
+  let replayHold = null;
+
+  // One thread per scenario: the bridge keys its turns by thread.
+  const agent = fakeAgentd({ pluginRequest: { requestId: "pr_install", action: "install", name: "dino", path: tree } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  // The fake emits one plugin.request per turn from state.pluginRequest, which
+  // each scenario sets before its turn.
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    // One turn per scenario, on the thread the scenario names: the fake emits
+    // one plugin.request per turn from state.pluginRequest, so a scenario sets
+    // it and starts its turn. ask() drives one request to its answer.
+    let nextTurn = 1000;
+    const startTurn = (threadId, label) => {
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId, clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      return nextTurn;
+    };
+    const ask = async (threadId, request, label) => {
+      const before = agent.state.responses.length;
+      agent.state.pluginRequest = request;
+      startTurn(threadId, label);
+      await agent.respondsAtLeast(before + 1);
+      return agent.state.responses[before];
+    };
+    const cancelled = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled" }); };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_p1", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+
+    // --- install, approved -------------------------------------------------
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p1", input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.respondsAtLeast(1);
+    const installed = agent.state.responses[0];
+    eq("an approved install answers installed", installed.status, "installed");
+    eq("the answer names the plugin", installed.name, "dino");
+    const hash = installed.hash;
+    check("the answer carries a 64-hex fingerprint", /^[0-9a-f]{64}$/.test(hash), hash);
+    const problems = validate(protocol.frames.request, installed);
+    eq("the respond frame matches the schema", problems, []);
+
+    const calls = cli.calls();
+    eq("the approval is asked first", [calls[0]?.args[0], calls[0]?.args[1], calls[0]?.args[2]], ["plugin", "rpc", "call"]);
+    eq("the approval method is the plugin's own rpc method", calls[0]?.args[4], "plugin.approval");
+    eq("the approval input names the thread", calls[0]?.input?.threadId, "thr_p1");
+    eq("the approval input carries the fingerprint", calls[0]?.input?.hash, hash);
+    eq("the approval input counts the tree's files", calls[0]?.input?.files, 2);
+    eq("the CLI runs as the bb user's home", calls[0]?.home, join(dir, "data"));
+    check("the CLI is pointed at bb's loopback API", /^http:\/\/127\.0\.0\.1:/.test(calls[0]?.url ?? ""), calls[0]?.url);
+    // The verbs reach bb over its own HTTP API (#450): bb 0.49.0's CLI no-ops
+    // for them in pc-bb's environment, so a verb that shelled out leaves nothing
+    // here — these records are the tooth against the silent no-op.
+    const install = calls.find((call) => call.api?.method === "POST" && call.api.path === "/api/v1/plugins/install");
+    check("the install ran after the approval", calls.indexOf(install) > 0);
+    eq("the install is a POST to bb's plugin install API", [install?.api.method, install?.api.path], ["POST", "/api/v1/plugins/install"]);
+    eq("the installed source is the staged copy, never the agent's tree", install?.api.body.source, "path:" + join(staged, "dino-" + hash));
+    check("the staged copy is a different path from the tree", install?.api.body.source !== "path:" + tree);
+    check("nothing was installed before the answer", calls.indexOf(install) > 0);
+    const enable = calls.find((call) => call.api?.path === "/api/v1/plugins/dino/enable");
+    eq("the plugin is enabled after the install, over the API", [enable?.api.method, enable?.api.path], ["POST", "/api/v1/plugins/dino/enable"]);
+    check("the enable ran after the install", calls.indexOf(enable) > calls.indexOf(install));
+    eq("no plugin verb shelled to the CLI",
+      cli.calls().some((call) => ["install", "enable", "disable", "uninstall"].includes(call.args?.[1])), false);
+
+    // The staged copy holds the tree's bytes, pc-bb only.
+    const stagedDir = join(staged, "dino-" + hash);
+    eq("the staged tree carries the sources", readFileSync(join(stagedDir, "src", "server.js"), "utf8"), "export default function plugin() {}\n");
+    // bb 0.49.0 installs a path plugin IN PLACE and builds dist/ inside it, so
+    // the tree the install named is the installed plugin's home from here on.
+    eq("the install built inside the tree it named, as bb does in place",
+      readOrNull(join(stagedDir, "dist", "app.js")), "built\n");
+    eq("an answered request leaves nothing pending", pendingEntries(staged), 0);
+
+    // --- the fingerprint is the sorted tree, not the path or the mtime ------
+    const before = hash;
+    rmSync(join(tree, "src", "server.js"));
+    writeFileSync(join(tree, "src", "server.js"), "export default function plugin() {}\n");
+    agent.state.pluginRequest = { requestId: "pr_again", action: "install", name: "dino", path: tree };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p2", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(2);
+    eq("the same tree stages to the same fingerprint", agent.state.responses[1].hash, before);
+    writeFileSync(join(tree, "src", "server.js"), "export default function plugin() { /* edited */ }\n");
+    agent.state.pluginRequest = { requestId: "pr_edit", action: "update", name: "dino", path: tree };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p3", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(3);
+    check("an edited tree is a new fingerprint", agent.state.responses[2].hash !== before);
+    eq("an update answers installed too", agent.state.responses[2].status, "installed");
+
+    // --- declined ----------------------------------------------------------
+    decline();
+    agent.state.pluginRequest = { requestId: "pr_declined", action: "install", name: "dino", path: tree };
+    const installsBefore = apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p4", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(4);
+    eq("a declined card answers declined", agent.state.responses[3].status, "declined");
+    eq("a declined card installs nothing", apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length, installsBefore);
+    eq("a declined card carries no fingerprint", agent.state.responses[3].hash, "");
+    approve();
+
+    // --- refused without a card -------------------------------------------
+    const rpcBefore = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    agent.state.pluginRequest = { requestId: "pr_managed", action: "disable", name: "provider-pi-durable", path: "" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p5", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(5);
+    eq("a converge-managed plugin is refused", agent.state.responses[4].status, "refused");
+    eq("a refused request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBefore);
+    agent.state.pluginRequest = { requestId: "pr_env", action: "uninstall", name: "environment-personal-workspace", path: "" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p6", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(6);
+    eq("every environment-* plugin is refused", agent.state.responses[5].status, "refused");
+    agent.state.pluginRequest = { requestId: "pr_disabled", action: "disable", name: "connect", path: "" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 8, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p7", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(7);
+    eq("a plugin the release disables is refused", agent.state.responses[6].status, "refused");
+
+    // --- refused trees -----------------------------------------------------
+    // The link points INSIDE the projects tree, so a staging copy that followed
+    // it would succeed: the refusal has to be the symlink rule itself, not an
+    // EACCES further down.
+    const secret = join(projects, "secret");
+    mkdirSync(secret, { recursive: true });
+    writeFileSync(join(secret, "notes.md"), "the owner's notes\n");
+    const symlinked = join(projects, "linked");
+    mkdirSync(symlinked, { recursive: true });
+    writeFileSync(join(symlinked, "package.json"), '{"name":"linked"}\n');
+    symlinkSync("../secret", join(symlinked, "escape"));
+    agent.state.pluginRequest = { requestId: "pr_symlink", action: "install", name: "linked", path: symlinked };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p8", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(8);
+    eq("a tree with a symlink is refused", agent.state.responses[7].status, "refused");
+    eq("a refused tree is not staged", existsSync(join(staged, "linked-" + "0".repeat(64))), false);
+    agent.state.pluginRequest = { requestId: "pr_outside", action: "install", name: "dino", path: "/home/pc/.pi/dino" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p9", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(9);
+    eq("a tree outside the projects root is refused", agent.state.responses[8].status, "refused");
+
+    // --- the installed id is the one the STAGED package.json declares -----
+    // bb installs under the id the manifest declares (bb 0.49.0: the final
+    // package-name component minus the bb-plugin- prefix), not the directory's
+    // name. A tree named "planted" that declares a converge-managed id passes
+    // no basename check: the refusal list, the card and the enable all key on
+    // the declared id, read from the staged copy, and a basename that differs
+    // from the declared id is refused — the design is silent on a mismatch, so
+    // the artifact fails closed.
+    const planted = join(projects, "planted");
+    mkdirSync(planted, { recursive: true });
+    writeFileSync(join(planted, "package.json"), '{"name":"bb-plugin-provider-pi-durable","version":"1.0.0"}\n');
+    writeFileSync(join(planted, "index.js"), "export default function plugin() {}\n");
+    const rpcBeforePlanted = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    agent.state.pluginRequest = { requestId: "pr_planted", action: "install", name: "planted", path: planted };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p10", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(10);
+    eq("a tree declaring a protected id under another name is refused", agent.state.responses[9].status, "refused");
+    eq("a refused declared id shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforePlanted);
+    // A declared id that is merely not the directory's name is refused too.
+    const other = join(projects, "other");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "package.json"), '{"name":"bb-plugin-wombat"}\n');
+    agent.state.pluginRequest = { requestId: "pr_mismatch", action: "install", name: "other", path: other };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 12, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p11", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(11);
+    eq("a declared id that is not the basename is refused", agent.state.responses[10].status, "refused");
+    // A tree with no declared id at all cannot install under the basename.
+    const nomani = join(projects, "nomani");
+    mkdirSync(nomani, { recursive: true });
+    writeFileSync(join(nomani, "index.js"), "export default function plugin() {}\n");
+    agent.state.pluginRequest = { requestId: "pr_nomani", action: "install", name: "nomani", path: nomani };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 13, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p12", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(12);
+    eq("a tree without a package.json id is refused", agent.state.responses[11].status, "refused");
+    // A scoped package name still resolves: bb's rule takes the final
+    // component, so "@pc/bb-plugin-scoped" declares "scoped".
+    const scoped = join(projects, "scoped");
+    mkdirSync(scoped, { recursive: true });
+    writeFileSync(join(scoped, "package.json"), '{"name":"@pc/bb-plugin-scoped"}\n');
+    agent.state.pluginRequest = { requestId: "pr_scoped", action: "install", name: "scoped", path: scoped };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 14, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p13", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(13);
+    eq("a scoped name declaring the same id installs", agent.state.responses[12].status, "installed");
+    eq("the enable names the declared id", apiCalls().filter((call) => call.api.method === "POST" && call.api.path.endsWith("/enable")).at(-1)?.api.path, "/api/v1/plugins/scoped/enable");
+    // And an update whose staged tree declares another id is refused before the
+    // card, so "update dino" can never land a plugin under a different id.
+    agent.state.pluginRequest = { requestId: "pr_upd_mismatch", action: "update", name: "dino", path: other };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 15, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p14", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(14);
+    eq("an update declaring another id is refused", agent.state.responses[13].status, "refused");
+
+    // --- the fingerprint is the manifest of the staged copy -----------------
+    // A writer loop appends to one file of the tree the agent owns, and the
+    // tree is big enough that a second walk of the source takes milliseconds.
+    // The staged bytes and the fingerprint come from the SAME read, so the
+    // respond's hash is always the staged tree's own manifest; a fingerprint
+    // taken from a later read of the source would name bytes the copy does not
+    // hold (r1 RT2/TM-1).
+    const busy = join(projects, "busy");
+    mkdirSync(join(busy, "src"), { recursive: true });
+    writeFileSync(join(busy, "package.json"), '{"name":"busy"}\n');
+    for (let i = 0; i < 256; i += 1) writeFileSync(join(busy, "src", "f" + i + ".js"), "// " + "x".repeat(256) + " " + i + "\n");
+    // Sorted first, so a second walk reads it at the start of that walk: the
+    // gap between the copy's read and a re-read is the whole copy, not a
+    // microsecond.
+    const victim = join(busy, "aaa-tail.bin");
+    writeFileSync(victim, "seed\n");
+    const seedSize = readFileSync(victim).length;
+    const writer = spawn(process.execPath, [
+      "-e",
+      'const fs = require("fs"); const p = process.argv[1]; let n = 1; setInterval(() => { try { fs.appendFileSync(p, String(n++ % 10)); } catch {} }, 1); setTimeout(() => process.exit(0), 30000).unref();',
+      victim,
+    ], { stdio: "ignore" });
+    try {
+      // Stage only once the writer is warm: bytes appended between a first
+      // read and a later one are exactly the window this asserts closed.
+      await waitFor("the writer to be appending", () => readFileSync(victim).length > seedSize + 4);
+      agent.state.pluginRequest = { requestId: "pr_busy", action: "install", name: "busy", path: busy };
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 16, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p15", input: [{ type: "text", text: "again" }], options: {} } }));
+      await agent.respondsAtLeast(15);
+    } finally {
+      writer.kill();
+    }
+    const busyAnswer = agent.state.responses[14];
+    eq("a tree being rewritten still installs as approved", busyAnswer.status, "installed");
+    const stagedBusy = join(staged, "busy-" + busyAnswer.hash);
+    // The fake CLI records the manifest of the tree it was handed BEFORE it
+    // builds dist/ inside it (bb builds in place, so the tree it was handed is
+    // the tree it keeps). The approved fingerprint must be that manifest: the
+    // bytes bb installs are the bytes the owner approved.
+    const busyInstall = apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").at(-1);
+    eq("the install was handed the staged tree", busyInstall?.api.body.source, "path:" + stagedBusy);
+    eq("the approved fingerprint is the manifest of the bytes bb was handed",
+      createHash("sha256").update(busyInstall?.api.preInstall ?? "").digest("hex"), busyAnswer.hash);
+    // An edit or a symlink planted AFTER staging reaches nothing: the staged
+    // copy is already settled and the install named it.
+    writeFileSync(victim, "post-staging edit\n");
+    symlinkSync("/etc/hostname", join(busy, "src", "planted-link"));
+    check("a post-staging edit reaches nothing that was approved",
+      readFileSync(join(stagedBusy, "aaa-tail.bin"), "utf8") !== "post-staging edit\n");
+    eq("and a link planted after staging is not in the approved tree",
+      existsSync(join(stagedBusy, "src", "planted-link")), false);
+    eq("the installed source is the staged copy, not the rewritten tree",
+      apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").at(-1)?.api.body.source, "path:" + stagedBusy);
+
+    // --- disable and uninstall answer their own verb -------------------------
+    // Every mutating action needs the card, and a successful disable or
+    // uninstall is answered with what bb did — "disabled" or "uninstalled",
+    // never "installed".
+    agent.state.pluginRequest = { requestId: "pr_disable", action: "disable", name: "dino", path: "" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 17, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p16", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(16);
+    eq("an approved disable answers disabled", agent.state.responses[15].status, "disabled");
+    eq("a disable carries no fingerprint", agent.state.responses[15].hash, "");
+    const disableRpc = cli.calls().filter((call) => call.args[1] === "rpc").at(-1);
+    eq("the card names the disable action", disableRpc?.input?.action, "disable");
+    eq("the API disables the named plugin",
+      apiCalls().filter((call) => call.api.path === "/api/v1/plugins/dino/disable").at(-1)?.api.method, "POST");
+    agent.state.pluginRequest = { requestId: "pr_uninstall", action: "uninstall", name: "dino", path: "" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 18, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p17", input: [{ type: "text", text: "again" }], options: {} } }));
+    await agent.respondsAtLeast(17);
+    eq("an approved uninstall answers uninstalled", agent.state.responses[16].status, "uninstalled");
+    eq("an uninstall carries no fingerprint", agent.state.responses[16].hash, "");
+    const uninstall = apiCalls().filter((call) => call.api.method === "DELETE").at(-1);
+    eq("the API uninstalls the named plugin", [uninstall?.api.method, uninstall?.api.path], ["DELETE", "/api/v1/plugins/dino"]);
+    const problems2 = validate(protocol.frames.request, agent.state.responses[16]);
+    eq("the uninstalled respond frame matches the schema", problems2, []);
+
+    // --- F2: an unanswered card never deletes the tree bb installed --------
+    // The tree the last "plugin install" named is the installed plugin's home:
+    // the fingerprint is deterministic, so re-requesting the same bytes stages
+    // the same <name>-<hash>, and a decline, a cancelled card or a re-approval
+    // must leave that directory — and the dist/ bb built inside it — alone.
+    // Only the request's own .pending/<requestId> copy is cleanup's to remove.
+    const approvedTree = join(staged, "dino-" + agent.state.responses[2].hash);
+    check("the approved update installed that tree", apiCalls().some((call) => call.api.path === "/api/v1/plugins/install" && call.api.body.source === "path:" + approvedTree));
+    eq("the approved tree holds bb's own build", readOrNull(join(approvedTree, "dist", "app.js")), "built\n");
+    // bb's own state inside the installed tree, which no fresh copy of the
+    // source carries: the marker that tells "the existing tree was kept" from
+    // "the existing tree was replaced and rebuilt".
+    mkdirSync(join(approvedTree, "dist"), { recursive: true });
+    writeFileSync(join(approvedTree, "dist", "bb-cache.db"), "bb cache\n");
+    const stagedBefore = readdirSync(staged).sort();
+    decline();
+    const declined = await ask("thr_p1", { requestId: "pr_declined_tree", action: "install", name: "dino", path: tree }, "p18");
+    eq("a declined install answers declined", declined.status, "declined");
+    eq("a declined card leaves the staging root exactly as it was", readdirSync(staged).sort(), stagedBefore);
+    check("the tree the approved update installed still exists after a decline", existsSync(approvedTree));
+    eq("and still holds the build bb made inside it",
+      readOrNull(join(approvedTree, "dist", "app.js")), "built\n");
+    eq("the declined request's own pending copy is removed",
+      existsSync(join(staged, ".pending", "pr_declined_tree")), false);
+    // The same bytes, an unanswered card: the ten-minute bound returns
+    // cancelled, which is a decline. The installed tree must survive it too.
+    cancelled();
+    const timedOut = await ask("thr_p1", { requestId: "pr_cancelled_tree", action: "install", name: "dino", path: tree }, "p19");
+    eq("a cancelled card answers declined", timedOut.status, "declined");
+    eq("a cancelled card leaves the staging root exactly as it was", readdirSync(staged).sort(), stagedBefore);
+    eq("the installed tree survives a card nobody answered",
+      readOrNull(join(approvedTree, "dist", "app.js")), "built\n");
+    eq("and so does bb's own state inside it",
+      readOrNull(join(approvedTree, "dist", "bb-cache.db")), "bb cache\n");
+    eq("the cancelled request's own pending copy is removed",
+      existsSync(join(staged, ".pending", "pr_cancelled_tree")), false);
+    // And the same bytes approved again: the existing approved tree is kept and
+    // installed, never replaced by a fresh copy that would drop bb's build.
+    approve();
+    const installsBeforeAgain = apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length;
+    const again = await ask("thr_p1", { requestId: "pr_again_approved", action: "install", name: "dino", path: tree }, "p20");
+    eq("re-approving the same bytes answers installed", again.status, "installed");
+    eq("re-approving the same bytes installs the existing approved tree",
+      apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").at(-1)?.api.body.source, "path:" + approvedTree);
+    eq("and it ran exactly one install", apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length, installsBeforeAgain + 1);
+    eq("the approved tree still holds bb's build after a re-approval",
+      readOrNull(join(approvedTree, "dist", "app.js")), "built\n");
+    eq("the live tree's own state survives a re-approval (it was kept, not replaced)",
+      readOrNull(join(approvedTree, "dist", "bb-cache.db")), "bb cache\n");
+    eq("the re-approved request's pending copy is gone",
+      existsSync(join(staged, ".pending", "pr_again_approved")), false);
+    eq("no pending copy is left behind", pendingEntries(staged), 0);
+
+    // --- RT6: an approved install is never refused at the root cap ---------
+    // Each approved tree needed the owner's own click, so it does not count
+    // toward the pending cap. Five approved updates of just under the 8 MiB
+    // per-tree cap leave ~40 MiB of approved trees — past the 32 MiB root
+    // cap — and every one of them is answered installed. At 24a8bde1 this
+    // loop was the RED: the approved trees were counted, so the fifth request
+    // was refused with "the owner has not answered earlier requests" after
+    // four approvals the owner HAD given.
+    const many = join(projects, "many");
+    mkdirSync(many, { recursive: true });
+    writeFileSync(join(many, "package.json"), '{"name":"many"}\n');
+    writeFileSync(join(many, "payload.bin"), Buffer.alloc(CAP_BYTES - 8192, 65));
+    let refusedApproved = null;
+    for (let i = 0; i < 5; i += 1) {
+      // A different tree each time, so each is a new fingerprint and a new tree.
+      writeFileSync(join(many, "package.json"), JSON.stringify({ name: "many", version: "1.0." + i }) + "\n");
+      const answer = await ask("thr_p1", { requestId: "pr_approved_" + i, action: "install", name: "many", path: many }, "cap" + i);
+      if (answer.status !== "installed") { refusedApproved = answer; break; }
+    }
+    eq("an approved install is never refused at the root cap", refusedApproved, null);
+    const approvedTotal = approvedBytes(staged);
+    check("the approved trees really are past the root cap", approvedTotal > CAP_ROOT_BYTES, String(approvedTotal));
+
+    // --- RT3/F3: every entry counts, and the root cap counts pending only ---
+    // (1) One tree: CAP_FILES empty directories plus package.json is one entry
+    // over the entry cap, and is refused before any card. At 24a8bde1 the
+    // cap counted regular files only, so this tree staged and was carded.
+    const wide = join(projects, "wide");
+    mkdirSync(wide, { recursive: true });
+    writeFileSync(join(wide, "package.json"), '{"name":"wide"}\n');
+    for (let i = 0; i < CAP_FILES; i += 1) mkdirSync(join(wide, "w" + String(i).padStart(4, "0")));
+    const rpcBeforeWide = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const wideAnswer = await ask("thr_p1", { requestId: "pr_wide", action: "install", name: "wide", path: wide }, "p21");
+    eq("a tree of 2049 entries is refused", wideAnswer.status, "refused");
+    eq("an over-cap tree shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeWide);
+    // The boundary below it still installs: CAP_FILES - 2 directories plus
+    // package.json is one entry under the cap.
+    const dirs = join(projects, "dirs");
+    mkdirSync(dirs, { recursive: true });
+    writeFileSync(join(dirs, "package.json"), '{"name":"dirs"}\n');
+    for (let i = 0; i < CAP_FILES - 2; i += 1) mkdirSync(join(dirs, "d" + String(i).padStart(4, "0")));
+    const dirsAnswer = await ask("thr_p1", { requestId: "pr_dirs", action: "install", name: "dirs", path: dirs }, "p22");
+    eq("a tree one entry under the cap installs", dirsAnswer.status, "installed");
+
+    // (2) The root cap over four held-pending trees: 4 x (CAP_FILES - 1) is
+    // just under CAP_ROOT_FILES. A fifth request of 5 entries crosses it and is
+    // refused before any card;
+    // one of 4 entries lands exactly on the cap and is carded.
+    const hold = join(dir, "hold");
+    mkdirSync(hold, { recursive: true });
+    process.env.FAKE_BB_HOLD = hold;
+    holdDirs.add(hold);
+    const release = (requestId) => answerCard(hold, requestId);
+    // A card belongs to the turn that raised it: the fake CLI writes
+    // <hold>/<id>.asked from the turn's own stack, so a marker older than the
+    // turn's start is not this request's card. A reused requestId must not read
+    // somebody else's to pass (the private tracker #569 r2, RT-3) — the fixtures plant one
+    // and assert the refusal it must not turn green.
+    const fresh = (at, since) => {
+      try { return statSync(at).mtimeMs >= since; } catch { return false; }
+    };
+    const gaveUp = (at, requestId) => existsSync(join(at, requestId + ".gaveup"));
+    const gaveUpStop = (at, requestId) => new InstrumentStop(
+      INSTRUMENT_WORD + " give-up: the fake bb CLI answered no card for " + requestId + " (" + join(at, requestId + ".gaveup") + ")");
+    // waitCard is the only way this case waits for a card: the give-up marker is
+    // read first, so a hold that ended in one stops the case as the instrument
+    // before the plugin's "failed" answer to a dead CLI can be read as a red.
+    const waitCard = async (at, requestId, label) => {
+      await waitFor(label, () => existsSync(join(at, requestId + ".asked")) || gaveUp(at, requestId), 30000);
+      if (gaveUp(at, requestId)) throw gaveUpStop(at, requestId);
+    };
+    const holdRequest = async (threadId, request, label) => {
+      agent.state.pluginRequest = request;
+      startTurn(threadId, label);
+      await waitCard(hold, request.requestId, "the card for " + request.requestId);
+    };
+    // A request a cap must refuse before any card: drive the turn and wait for
+    // whichever comes first — the refusal's own answer, or the card a broken cap
+    // raises and holds. Waiting for the answer alone is what made this case
+    // unbounded: with a cap dropped the request is carded, the card is held for
+    // an answer nobody writes, and the case ran out its own wait and was killed
+    // — and a killed case is not red (the private tracker #372). The wait here is bounded
+    // and short in both shapes; the RED is the carded/over-cap shape asserted
+    // by the caller, never the clock.
+    const answerOrCard = async (threadId, request, label) => {
+      const before = agent.state.responses.length;
+      const card = join(hold, request.requestId + ".asked");
+      const startedAt = Date.now();
+      agent.state.pluginRequest = request;
+      startTurn(threadId, label);
+      await waitFor("the answer or the card for " + label,
+        () => agent.state.responses.length > before || fresh(card, startedAt) || gaveUp(hold, request.requestId), 30000);
+      if (gaveUp(hold, request.requestId)) throw gaveUpStop(hold, request.requestId);
+      return { before, carded: fresh(card, startedAt), status: agent.state.responses[before]?.status };
+    };
+    // A carded request is held by the fake CLI: answer it so the copy it staged
+    // is cleaned up and nothing spins while the rest of the case runs.
+    const releaseCard = async (requestId, before) => {
+      release(requestId);
+      await waitFor("the carded " + requestId + " to answer", () => agent.state.responses.length > before || gaveUp(hold, requestId), 30000);
+      if (gaveUp(hold, requestId)) throw gaveUpStop(hold, requestId);
+    };
+    // The tooth (r2 RT-1): drive the fake CLI to its give-up in 120 ms and assert
+    // the outcome is the instrument's own — its word, its exit code, its marker —
+    // and that the hold's wait raises the instrument stop rather than a red.
+    const giveupHold = join(dir, "giveup-hold");
+    mkdirSync(giveupHold, { recursive: true });
+    writeFileSync(join(dir, "giveup-input.json"), JSON.stringify({ requestId: "pr_giveup" }) + "\n");
+    const gave = spawnSync(process.execPath, [cli.path, "plugin", "rpc", "call", "--input-file", join(dir, "giveup-input.json")], {
+      env: { ...process.env, FAKE_BB_HOLD: giveupHold, FAKE_BB_HOLD_GIVEUP_MS: "120", FAKE_BB_LOG: join(dir, "giveup-calls.jsonl") },
+      encoding: "utf8",
+    });
+    eq("a fake CLI that gives up exits on the instrument's own code", gave.status, INSTRUMENT_EXIT);
+    check("the give-up says the instrument's own word", String(gave.stderr).includes(INSTRUMENT_WORD), String(gave.stderr).trim());
+    check("the give-up leaves its own marker beside the card", existsSync(join(giveupHold, "pr_giveup.gaveup")), String(gaveUpIn(giveupHold)));
+    let stopped = null;
+    try { await waitCard(giveupHold, "pr_giveup", "a held card the fake CLI already gave up on"); } catch (error) { stopped = error; }
+    check("a given-up card stops the case as the instrument, never as a red", stopped instanceof InstrumentStop, String(stopped));
+    check("the instrument stop says the instrument's word and names the marker",
+      stopped instanceof InstrumentStop && stopped.message.startsWith(INSTRUMENT_WORD) && stopped.message.includes("pr_giveup.gaveup"),
+      stopped === null ? "no stop" : stopped.message);
+    // The other half of the instrument is the scoring: a run that ends this way
+    // must never be counted a red (or a survivor) by the mutant runner, so both
+    // files name the same code and the same word.
+    const runner = readFileSync(join(here, "mutants.mjs"), "utf8");
+    check("the mutant runner scores the instrument's exit, never a red",
+      runner.includes("INSTRUMENT_EXIT") && runner.includes("outcome.instrument"), "mutants.mjs names the instrument outcome");
+    rmSync(join(giveupHold, "pr_giveup.gaveup"), { force: true });
+    const heldThreads = ["thr_h1", "thr_h2", "thr_h3", "thr_h4"];
+    for (const [i, threadId] of heldThreads.entries()) await startThread(bridge, out, 300 + i, threadId);
+    for (const [i, threadId] of heldThreads.entries()) {
+      await holdRequest(threadId, { requestId: "pr_held_" + i, action: "install", name: "dirs", path: dirs }, "h" + i);
+    }
+    eq("four held-pending trees hold the entries they stage", pendingEntries(staged), 4 * (CAP_FILES - 1));
+    const five = join(projects, "five");
+    mkdirSync(five, { recursive: true });
+    writeFileSync(join(five, "package.json"), '{"name":"five"}\n');
+    for (let i = 0; i < 4; i += 1) mkdirSync(join(five, "e" + i));
+    // The tooth (r2 RT-3): plant the card a REUSED requestId would find — the
+    // same file name, an hour old — and the over-cap request must still read as
+    // refused. A carded predicate that only asks existsSync reads this plant as
+    // a card, which is the false green this tooth exists for.
+    const staleCard = join(hold, "pr_five.asked");
+    writeFileSync(staleCard, "");
+    const anHourAgo = new Date(Date.now() - 3600000);
+    utimesSync(staleCard, anHourAgo, anHourAgo);
+    check("the planted card is older than the turn that must not read it",
+      statSync(staleCard).mtimeMs < Date.now() - 60000);
+    const rpcBeforeFive = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    // Tolerant of the shape a broken cap has (the request is carded and held):
+    // the claim is the refusal, and a card is reported as the failure it is.
+    const fiveAnswer = await answerOrCard("thr_p1", { requestId: "pr_five", action: "install", name: "five", path: five }, "p23");
+    eq("the refused request's card is not the stale one a reused id would find", fiveAnswer.carded, false);
+    eq("a request that would cross the entries cap is refused", fiveAnswer.carded ? "carded and held" : fiveAnswer.status, "refused");
+    eq("the over-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFive);
+    check("the pending root never holds more than the entry cap",
+      pendingEntries(staged) <= CAP_ROOT_FILES, String(pendingEntries(staged)));
+    if (fiveAnswer.carded) await releaseCard("pr_five", fiveAnswer.before);
+    const four = join(projects, "four");
+    mkdirSync(four, { recursive: true });
+    writeFileSync(join(four, "package.json"), '{"name":"four"}\n');
+    for (let i = 0; i < 3; i += 1) mkdirSync(join(four, "e" + i));
+    // The card is the event and an answer is the other one: waiting for the
+    // card alone spent a fixed 30 s deadline on every mutant that refuses this
+    // request instead of carding it — measured 30.9 s for four of them at the
+    // base head — and the .catch that swallowed the expiry turned a red into a
+    // wait that only the case bound could end (the private tracker #382).
+    const fourAnswer = await answerOrCard("thr_p1", { requestId: "pr_four", action: "install", name: "four", path: four }, "p24");
+    eq("a request that lands exactly on the entries cap is carded", fourAnswer.carded, true);
+    eq("a request that lands exactly on the entries cap holds its own copy", pendingEntries(staged), CAP_ROOT_FILES);
+    // Only the requests that really are pending are released, ONE AT A TIME,
+    // and each release waits for ITS OWN answer and for ITS OWN pending copy to
+    // be gone before the next one goes out. The batch this replaces released all
+    // five and then asserted on a slice of the response list and on a count of
+    // the whole pending root: a response recorded after the slice's index was
+    // taken answered "not declined" for a request that had answered fine, and a
+    // copy whose cleanup landed a moment after its answer left the count at one
+    // tree's worth (258 = CAP_FILES - 1) — three reds that were timing, not
+    // state, and that reddened honest PRs on the exit-list gates (the private tracker #515,
+    // found while CI-ing #512). Serialising costs nothing here: the five answers
+    // are already held open and released by this test alone.
+    const heldIds = ["pr_held_0", "pr_held_1", "pr_held_2", "pr_held_3", "pr_four"];
+    // The tooth (the private tracker #515): the state the failing runs were left in is a
+    // pending copy that belongs to no request of this batch, and the assertion
+    // this case replaced read the whole root, so 258 entries of somebody else's
+    // copy answered "want 0" for five requests that had all answered and cleaned
+    // up. Plant exactly that state for the duration of the batch: the
+    // per-request predicate must stay green, and the root-count predicate must
+    // read the very same bytes as a failure — so a future edit that goes back to
+    // counting the root goes red here, deterministically, without waiting on a
+    // machine to interleave one.
+    mkdirSync(join(staged, ".pending", "pr_ghost"), { recursive: true });
+    writeFileSync(join(staged, ".pending", "pr_ghost", "leftover"), "x\n");
+    // The tooth (the private tracker #569 r2): the handover above is atomic or it is the
+    // "failed" this case met on the gate's loaded box. Reverting the writer to
+    // the create-then-write shape reds here, by name, without waiting on a
+    // machine to interleave one. The needles are assembled so this assertion
+    // cannot match its own text.
+    const caseText = readFileSync(fileURLToPath(import.meta.url), "utf8");
+    const racyHandover = ["writeFileSync(", "answer, "].join("");
+    const atomicHandover = ["renameSync(", "written, answer)"].join("");
+    check("a held answer is published by rename, never written under the name the CLI waits on",
+      !caseText.includes(racyHandover) && caseText.includes(atomicHandover), "a non-atomic handover is back in run.mjs");
+    for (const requestId of heldIds) {
+      const before = agent.state.responses.length;
+      release(requestId);
+      await waitFor("the answer to " + requestId, () => agent.state.responses.length > before, 60000);
+      eq("the held request " + requestId + " answers declined", agent.state.responses[before].status, "declined");
+      await waitFor("the pending copy of " + requestId + " to be cleaned up",
+        () => !pendingRequests(staged).includes(requestId), 60000);
+    }
+    eq("the pending area is empty once every held request is answered",
+      pendingRequests(staged).filter((name) => heldIds.includes(name)), []);
+    check("a pending copy that belongs to no request of this batch is not its answer",
+      pendingRequests(staged).filter((name) => heldIds.includes(name)).length === 0, pendingRequests(staged).join(","));
+    check("the root-count predicate this case replaced reads that same state as the failure it was",
+      pendingEntries(staged) !== 0, String(pendingEntries(staged)));
+    rmSync(join(staged, ".pending", "pr_ghost"), { recursive: true, force: true });
+    eq("the planted copy is gone, so the byte half below starts from an empty root", pendingEntries(staged), 0);
+
+    // (3) The same harness for the byte cap: four held trees of just under
+    // 8 MiB each fill the 32 MiB root, so a fifth of 32 KiB is refused and one
+    // of 2 KiB is carded. This is the byte-cap proof the approved loop used to
+    // carry, moved to the copies that actually count.
+    const big = join(projects, "big");
+    mkdirSync(big, { recursive: true });
+    writeFileSync(join(big, "package.json"), '{"name":"big"}\n');
+    const perTree = CAP_BYTES - 4096; // under the per-tree byte cap
+    writeFileSync(join(big, "payload.bin"), Buffer.alloc(perTree - readFileSync(join(big, "package.json")).length, 65));
+    for (const [i, threadId] of heldThreads.entries()) {
+      await holdRequest(threadId, { requestId: "pr_big_" + i, action: "install", name: "big", path: big }, "b" + i);
+    }
+    const fat = join(projects, "fat");
+    mkdirSync(fat, { recursive: true });
+    writeFileSync(join(fat, "package.json"), '{"name":"fat"}\n');
+    writeFileSync(join(fat, "payload.bin"), Buffer.alloc(32 * 1024, 65));
+    const pendingBeforeFat = pendingBytes(staged);
+    check("four held trees fill the pending root to just under the byte cap",
+      pendingBeforeFat <= CAP_ROOT_BYTES && pendingBeforeFat + 32 * 1024 > CAP_ROOT_BYTES, String(pendingBeforeFat));
+    const rpcBeforeFat = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const fatAnswer = await answerOrCard("thr_p1", { requestId: "pr_fat", action: "install", name: "fat", path: fat }, "p25");
+    eq("a request that would cross the byte cap is refused", fatAnswer.carded ? "carded and held" : fatAnswer.status, "refused");
+    eq("the over-byte-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFat);
+    // The claim in the mutant's own terms: the pending root never holds more
+    // bytes than the cap. A staged copy is renamed into .pending before its
+    // card, so a cap that is dropped shows up here as an observable over-cap
+    // write — the RED — rather than as a case that runs until it is killed.
+    check("the pending root never holds more than the byte cap",
+      pendingBytes(staged) <= CAP_ROOT_BYTES, String(pendingBytes(staged)));
+    if (fatAnswer.carded) await releaseCard("pr_fat", fatAnswer.before);
+    const thin = join(projects, "thin");
+    mkdirSync(thin, { recursive: true });
+    writeFileSync(join(thin, "package.json"), '{"name":"thin"}\n');
+    writeFileSync(join(thin, "payload.bin"), Buffer.alloc(2048, 65));
+    // The wait is the case's own, unswallowed (the private tracker #569 r2, RT-2): a
+    // swallowed expiry here ended the scenario through the dispatcher's stack
+    // branch after a fixed 30 s instead of at the red it went red on.
+    await holdRequest("thr_p1", { requestId: "pr_thin", action: "install", name: "thin", path: thin }, "p26");
+    check("a request that fits under the byte cap is carded", existsSync(join(hold, "pr_thin.asked")));
+    // The tooth (r2 RT-2): the scenario above is waited on like every other one
+    // in this case. Re-adding a swallowed deadline reds here, by name. The needle
+    // is assembled so this assertion cannot match its own text.
+    const swallow = [".catch(", "() => undefined)"].join("");
+    check("no hold in this case is waited on with a swallowed deadline",
+      !readFileSync(fileURLToPath(import.meta.url), "utf8").includes(swallow), "a swallow is back in run.mjs");
+    // The same serialised release as the entries half: one answer and one
+    // cleaned-up copy at a time, each asserted on its own request (the private
+    // tracker #515).
+    const heldByteIds = ["pr_big_0", "pr_big_1", "pr_big_2", "pr_big_3", "pr_thin"];
+    for (const requestId of heldByteIds) {
+      const before = agent.state.responses.length;
+      release(requestId);
+      await waitFor("the answer to " + requestId, () => agent.state.responses.length > before, 60000);
+      eq("the held byte request " + requestId + " answers declined", agent.state.responses[before].status, "declined");
+      await waitFor("the pending copy of " + requestId + " to be cleaned up",
+        () => !pendingRequests(staged).includes(requestId), 60000);
+    }
+    eq("the pending area is empty again",
+      pendingRequests(staged).filter((name) => heldByteIds.includes(name)), []);
+    delete process.env.FAKE_BB_HOLD;
+
+    // --- one approval, one install, across a bb restart (r1 RT4) -----------
+    // The in-process set dies with the process; the record of answered requests
+    // lives in the plugin's data dir, so a restarted bridge that replays the
+    // daemon's committed view neither stages nor asks nor installs again.
+    //
+    // Both replays hold their card. The plugin-request handler runs off the
+    // event's stack, so a bridge that has lost the answered record stages at
+    // once (that part is synchronous) and only then asks; held, the card cannot
+    // become an answer and a promotion a moment later, so what the claim reads
+    // is still there under any load — the timing-only survivor of the private repo
+    // #383.
+    replayHold = join(dir, "replay-hold");
+    mkdirSync(replayHold, { recursive: true });
+    holdDirs.add(replayHold);
+    process.env.FAKE_BB_HOLD = replayHold;
+    // replayOnce drives one turn whose committed view carries the request a
+    // previous process already answered, and returns only after THAT turn's
+    // boundary. The boundary is the last event this case can wait on, and it is
+    // enough: the daemon emits the plugin.request before the turn.completed on
+    // one stream, frames are dispatched in wire order, and the answered check
+    // and the staging are the handler's synchronous prefix. So at the boundary a
+    // good bridge has already returned from the handler and a restaging one has
+    // already staged — whereas a count read right after the boundary, or after a
+    // sleep, reads whenever the handler happens to finish (#383).
+    const replayOnce = async (bridge, capture, id, label) => {
+      const boundaries = () => deltasFor(capture.messages, "thr_restart").filter((d) => d.kind === "turn.boundary").length;
+      const before = {
+        responses: agent.state.responses.length,
+        installs: apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length,
+        rpcs: cli.calls().filter((call) => call.args[1] === "rpc").length,
+        boundaries: boundaries(),
+      };
+      agent.state.pluginRequest = { requestId: "pr_install", action: "install", name: "dino", path: tree };
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "turn/start", params: { threadId: "thr_restart", clientRequestId: label, input: [{ type: "text", text: "again" }], options: {} } }));
+      await waitFor("the " + label + " turn to finish", () => boundaries() > before.boundaries, 15000);
+      return before;
+    };
+    // stagesNothing() is the claim in the mutant's own terms: a replay that
+    // passes the answered check has staged by then, and the held card keeps the
+    // pending copy from being promoted away before it is read.
+    const stagesNothing = (name) => {
+      const pending = existsSync(join(staged, ".pending", "pr_install"));
+      check(name, !pending);
+      return pending;
+    };
+    // A restaging bridge is driven to its held card, so the run reports the
+    // mutation and leaves no card spinning: release it and wait for the answer
+    // the counts below are read after.
+    const settleHeldReplay = async (before) => {
+      answerCard(replayHold, "pr_install");
+      await waitFor("the held replay to answer", () => agent.state.responses.length > before.responses, 30000);
+    };
+    const restarted = await loadHost(agent.socketPath);
+    const restartedBridge = restarted.experimental_providerBridge;
+    const restartedOut = captureStdout();
+    try {
+      restartedBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+      restartedBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_restart", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("restarted thread", () => restartedOut.messages.some((m) => m.id === 1));
+      // The same requestId the first process already answered.
+      const afterRestart = await replayOnce(restartedBridge, restartedOut, 2, "turn-restart");
+      if (stagesNothing("a replayed request stages nothing after a restart")) await settleHeldReplay(afterRestart);
+      eq("a replayed request is not answered twice after a restart", agent.state.responses.length, afterRestart.responses);
+      eq("a replayed request installs nothing after a restart",
+        apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length, afterRestart.installs);
+      eq("a replayed request raises no card after a restart",
+        cli.calls().filter((call) => call.args[1] === "rpc").length, afterRestart.rpcs);
+    } finally {
+      restartedOut.restore();
+    }
+
+    // --- a replayed event is answered once --------------------------------
+    // The daemon's committed view arrives again on a later turn: the same
+    // plugin.request, with no new answer of its own. A fixed sleep here was the
+    // other half of #383 — under load the frame had not been read when the count
+    // was, so a restaging bridge looked innocent. The turn's own boundary is the
+    // bar, as above.
+    rmSync(join(replayHold, "pr_install.answer"), { force: true }); // an answer released for the first replay must not answer the second card
+    const replayed = await replayOnce(restartedBridge, out, 3, "turn-replay");
+    if (stagesNothing("a replayed request stages nothing on a later turn")) await settleHeldReplay(replayed);
+    eq("a replayed request is not staged or installed twice", agent.state.responses.length, replayed.responses);
+
+    // --- #450: a bb API failure is a failure, never a silent verb ----------
+    // The CLI these calls replaced answered RC 0 with nothing installed; the
+    // API's whole contract is that a non-2xx throws, so a refused verb answers
+    // failed — the other half of the silent no-op's tooth. The replay scenario
+    // left its card hold armed; this card answers at once.
+    delete process.env.FAKE_BB_HOLD;
+    approve();
+    api.state.failNext = true;
+    agent.state.pluginRequest = { requestId: "pr_api_down", action: "disable", name: "dino", path: "" };
+    startTurn("thr_p1", "p-api-down");
+    // Wait on the request's own respond by id, never on a count: a held card's
+    // late answer from the replay scenarios must not hide this request's.
+    await waitFor("the api-down respond", () => agent.state.responses.some((answer) => answer.requestId === "pr_api_down"));
+    const failedAnswer = agent.state.responses.find((answer) => answer.requestId === "pr_api_down");
+    eq("a non-2xx from bb's API answers failed", failedAnswer.status, "failed");
+    const lastVerb = apiCalls().at(-1);
+    eq("the refused verb reached the API", [lastVerb?.api.method, lastVerb?.api.path], ["POST", "/api/v1/plugins/dino/disable"]);
+  } finally {
+    delete process.env.FAKE_BB_HOLD; // no case after this one inherits a hold
+    // Every card this case left held is answered before the scratch goes: the
+    // fake CLI is a child of this process that waits on its own .answer file,
+    // and a hold directory that vanishes under it is a child left spinning. A
+    // case that stops at its first red leaves exactly that state, so the
+    // release is by file rather than by the two holds this case names.
+    for (const at of [join(dir, "hold"), replayHold]) {
+      if (at === null || !existsSync(at)) continue;
+      for (const entry of readdirSync(at)) {
+        if (!entry.endsWith(".asked")) continue;
+        try { answerCard(at, entry.slice(0, -".asked".length)); } catch { /* the hold is gone: nothing is waiting */ }
+      }
+    }
+    out.restore();
+    await api.close();
+    await agent.close();
+    delete process.env.PC_BB_SERVER_URL;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// treeFingerprint recomputes the host artifact's manifest definition over a
+// directory: one "<kind> <sha256|-> <relpath>" line per entry, entries sorted
+// by the UTF-8 bytes of the relative path, the fingerprint the sha256 of the
+// manifest text. The pluginRequest case asserts the respond's fingerprint IS
+// the staged copy's own manifest, recomputed here — so the approved hash can
+// never describe bytes other than the ones bb installs.
+function treeFingerprint(root) {
+  const lines = [];
+  const walk = (dir, prefix) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")),
+    );
+    for (const entry of entries) {
+      const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
+      const stat = lstatSync(join(dir, entry.name));
+      if (stat.isDirectory()) {
+        lines.push("d - " + relative);
+        walk(join(dir, entry.name), relative);
+        continue;
+      }
+      lines.push("f " + createHash("sha256").update(readFileSync(join(dir, entry.name))).digest("hex") + " " + relative);
+    }
+  };
+  walk(root, "");
+  return createHash("sha256").update(lines.map((line) => line + "\n").join("")).digest("hex");
+}
+
+// approvedBytes sums the trees under the staging root that are NOT pending:
+// what the owner approved, which the root cap must not count (r2 RT6).
+function approvedBytes(root) {
+  let total = 0;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    total += dirBytes(join(root, entry.name));
+  }
+  return total;
+}
+
+// pendingEntries counts every entry inside the staging root's pending copies, a
+// directory as much as a regular file: the unit the root cap counts in. The
+// per-request directories themselves are not entries of a copy.
+function pendingEntries(root) {
+  const pendingRoot = join(root, ".pending");
+  if (!existsSync(pendingRoot)) return 0;
+  let total = 0;
+  const walk = (at) => {
+    for (const child of readdirSync(at, { withFileTypes: true })) {
+      total += 1;
+      if (child.isDirectory()) walk(join(at, child.name));
+    }
+  };
+  for (const request of readdirSync(pendingRoot, { withFileTypes: true })) walk(join(pendingRoot, request.name));
+  return total;
+}
+
+// pendingRequests names the staging root's pending copies: the requestId each
+// one was staged for. A case that released a request asks whether THAT request
+// is gone, never how many copies the whole root holds — a copy another case (or
+// a previous run of the same case) left behind is not this case's answer, and
+// counting the root made a timing difference read as a leftover (the private
+// tracker #515: 258 = CAP_FILES - 1, one held tree, asserted as "want 0").
+function pendingRequests(root) {
+  const pendingRoot = join(root, ".pending");
+  if (!existsSync(pendingRoot)) return [];
+  return readdirSync(pendingRoot).sort();
+}
+
+// pendingBytes sums the regular files under the staging root's pending copies:
+// the bytes the root cap counts. A staged copy is renamed into .pending before
+// its card, so a request the cap should have refused is visible here as bytes
+// past the cap.
+function pendingBytes(root) {
+  const pendingRoot = join(root, ".pending");
+  if (!existsSync(pendingRoot)) return 0;
+  let total = 0;
+  for (const request of readdirSync(pendingRoot, { withFileTypes: true })) total += dirBytes(join(pendingRoot, request.name));
+  return total;
+}
+
+// dirBytes sums the regular files under a directory: the staging root's own
+// cap is counted in bytes.
+function dirBytes(root) {
+  let total = 0;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const full = join(root, entry.name);
+    const stat = lstatSync(full);
+    if (stat.isDirectory()) total += dirBytes(full);
+    else total += stat.size;
+  }
+  return total;
+}
+
+
+// cases.seen: the rate-limit card's read (the private tracker #158). The handler reads
+// the one snapshot pc-seen writes, and its view is an allowlist with the
+// card's own states. A missing file is never_fetched, an unreadable one is
+// unavailable (never "nothing was blocked"), and an answer whose last fetch
+// failed or whose fetched_at is older than the interval is stale.
+cases.seen = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-seen-"));
+  const path = join(dir, "seen.json");
+  process.env.PC_SEEN_SNAPSHOT = path;
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+  });
+  eq("seen.status is in the rpc contract", Object.keys(registered.contract).includes("seen.status"), true);
+  const status = registered.handlers["seen.status"];
+  try {
+    eq("no file is never_fetched", (await status({})).state, "never_fetched");
+    // A snapshot written by the oneshot: the answer plus fetched_at.
+    const now = new Date();
+    const fetchedAt = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+    const approved = "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.";
+    const good = {
+      v: 1, state: "rows", sampled: false, as_of: "2026-11-20T03:00:00Z", window_days: 30,
+      disclosure: approved,
+      fetched_at: fetchedAt,
+      rows: [{ at: "2026-11-20T02:59:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.7" }],
+    };
+    writeFileSync(path, JSON.stringify(good) + "\n", { mode: 0o644 });
+    const view = await status({});
+    eq("the view carries the answer's state", view.state, "rows");
+    eq("the view carries the answer's rows", view.rows,
+      [{ at: "2026-11-20T02:59:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.7" }]);
+    eq("a fresh snapshot is not stale", view.stale, false);
+    eq("the disclosure is passed verbatim", view.disclosure, good.disclosure);
+    eq("the window and as_of are passed", [view.as_of, view.window_days], ["2026-11-20T03:00:00Z", 30]);
+    // An extra field in the file is not passed through.
+    writeFileSync(path, JSON.stringify({ ...good, tenant_id: "someone-else" }) + "\n", { mode: 0o644 });
+    check("a snapshot field the card does not render is not passed through", !JSON.stringify(await status({})).includes("someone-else"));
+    // A failed fetch after a good one records its code and is stale.
+    writeFileSync(path, JSON.stringify({ ...good, last_error: "bad_signature", last_error_at: "2026-11-20T03:09:00Z" }) + "\n", { mode: 0o644 });
+    const stale = await status({});
+    eq("a recorded failure is stale", stale.stale, true);
+    eq("the answer survives the failure", stale.state, "rows");
+    // An old fetched_at is stale even with no error.
+    writeFileSync(path, JSON.stringify({ ...good, fetched_at: "2026-11-20T03:04:05Z" }) + "\n", { mode: 0o644 });
+    eq("a snapshot older than the fetch interval is stale", (await status({})).stale, true);
+    // A malformed or self-contradicting file is unavailable, never empty.
+    writeFileSync(path, "not json\n", { mode: 0o644 });
+    eq("an unreadable snapshot is unavailable", (await status({})).state, "unavailable");
+    writeFileSync(path, JSON.stringify({ ...good, state: "empty" }) + "\n", { mode: 0o644 });
+    eq("an empty answer carrying rows is unavailable", (await status({})).state, "unavailable");
+    writeFileSync(path, JSON.stringify({ ...good, rows: [{ at: "2026-11-20T02:59:00Z" }] }) + "\n", { mode: 0o644 });
+    eq("a malformed row makes the answer unavailable", (await status({})).state, "unavailable");
+    // The disclosure is pinned to the owner-approved line: a snapshot carrying
+    // any other sentence is refused, so no unapproved bytes can reach a card
+    // that would have nothing approved to print (r2 of #461, RT4).
+    writeFileSync(path, JSON.stringify({ ...good, disclosure: "The platform records these requests for your sites." }) + "\n", { mode: 0o644 });
+    eq("a disclosure the owner never approved is unavailable", (await status({})).state, "unavailable");
+    // A rows answer with no rows is a state the writer refuses (parsePage: "a
+    // rows answer carried no rows"), so the reader does too: never a blank body
+    // under no line at all (r2 of #461, RT3 / PCT461-F1).
+    writeFileSync(path, JSON.stringify({ ...good, rows: [] }) + "\n", { mode: 0o644 });
+    eq("a rows answer with no rows is unavailable", (await status({})).state, "unavailable");
+    writeFileSync(path, JSON.stringify({ ...good, rows: undefined }) + "\n", { mode: 0o644 });
+    eq("a rows answer with no rows array is unavailable", (await status({})).state, "unavailable");
+    // groupRows keys on the first ten characters of "at", so a row whose stamp
+    // is not a stamp silently left a shorter card with no line. The writer
+    // refuses it; the reader refuses it now (RT3).
+    writeFileSync(path, JSON.stringify({ ...good, rows: [{ ...good.rows[0], at: "yesterday" }] }) + "\n", { mode: 0o644 });
+    eq("a row whose at is not a UTC stamp is unavailable", (await status({})).state, "unavailable");
+    writeFileSync(path, JSON.stringify({ ...good, rows: [{ ...good.rows[0], path: "e" }] }) + "\n", { mode: 0o644 });
+    eq("a row whose path is not a path is unavailable", (await status({})).state, "unavailable");
+    writeFileSync(path, JSON.stringify(good) + "\n", { mode: 0o644 });
+    eq("the good snapshot still reads as rows after the refusals", (await status({})).state, "rows");
+    // A symlink at the card's path is refused, never followed.
+    rmSync(path);
+    symlinkSync(join(dir, "elsewhere.json"), path);
+    writeFileSync(join(dir, "elsewhere.json"), JSON.stringify(good) + "\n", { mode: 0o644 });
+    eq("a symlinked snapshot is unavailable", (await status({})).state, "unavailable");
+    // A FIFO is the renderer's other wedge: an open for reading blocks until a
+    // writer opens it, and four of those park every threadpool thread the home
+    // has. The read carries O_NONBLOCK, refuses the file as non-regular, and
+    // answers unavailable (r2 of #461, RT1). A racing timer turns the old
+    // behaviour into a failure instead of a hung suite.
+    rmSync(path, { force: true });
+    const fifo = spawnSync("mkfifo", [path]);
+    if (fifo.status === 0) {
+      const answer = await Promise.race([
+        status({}).then((view) => view.state),
+        new Promise((resolve) => { const t = setTimeout(() => resolve("blocked"), 2000); if (t.unref) t.unref(); }),
+      ]);
+      eq("a FIFO at the snapshot path is unavailable, never a stalled read", answer, "unavailable");
+    }
+  } finally {
+    delete process.env.PC_SEEN_SNAPSHOT;
+    await relay.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+let instrumented = 0;
+const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
+const names = only ? [only] : Object.keys(cases);
+for (const name of names) {
+  if (!cases[name]) { console.error("unknown case " + name); process.exit(2); }
+  try {
+    await cases[name]();
+    console.log("PASS " + name);
+  } catch (error) {
+    // A case that stopped at its first red has already counted it and printed
+    // the assertion: the stop is not a second failure and needs no stack.
+    if (error instanceof RedStop) {
+      console.error("FAIL " + name + ": stopped where it went red");
+      continue;
+    }
+    // The instrument ending the case: the fake CLI gave up on a held card, so
+    // this run says nothing about any claim (the private tracker #569 r2, RT-1). It gets
+    // its own word and its own exit — never a red's, which a reader would weigh
+    // as the product, and never a green.
+    const marker = error instanceof InstrumentStop ? null : anyGiveUp();
+    if (error instanceof InstrumentStop || marker !== null) {
+      failures += 1;
+      instrumented += 1;
+      console.error(INSTRUMENT_WORD + " " + name + ": " +
+        (error instanceof InstrumentStop ? error.message : "a given-up card ended the case (" + marker + ")"));
+      continue;
+    }
+    failures += 1;
+    console.error("FAIL " + name + ": " + (error && error.stack ? error.stack : error));
+  }
+}
+process.exit(instrumented > 0 ? INSTRUMENT_EXIT : (failures === 0 ? 0 : 1));

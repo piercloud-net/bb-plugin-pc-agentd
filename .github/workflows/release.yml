@@ -1,0 +1,84 @@
+name: Auto Release
+
+# A release is a tag vX.Y.Z plus THREE artifacts the consumer pins: the tarball,
+# its sha256 and a detached Ed25519 signature over it. The artifacts are built
+# and attached in THIS run, right after the release exists, because immutable
+# releases refuse an asset added afterwards. Immutable releases stay OFF until a
+# run has shown the assets attached inside the same workflow.
+on:
+  push:
+    branches: [main, 'release/*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: cad0p/semver-calver-release/release@b57af46335825afcbf8173a9fa0a32dbee8d1a01 # v1.2.7
+        with:
+          skip_release: ${{ github.ref != 'refs/heads/main' }}
+
+  artifacts:
+    name: artifacts (tarball + sha256 + signature)
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve the tag this run published
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --json tagName --jq .tagName)"
+          [ -n "$tag" ] || { echo "::error::no release was published by this run"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - name: Build the release tarball (git archive of the tag)
+        id: build
+        run: |
+          set -euo pipefail
+          name=bb-plugin-provider-pi-durable
+          version="${{ steps.tag.outputs.version }}"
+          out="$name-$version.tar.gz"
+          # git archive is content-addressed: the same tag always produces the
+          # same bytes, so a consumer can rebuild and compare the digest.
+          git archive --format=tar.gz --prefix="$name-$version/" -o "$out" "${{ steps.tag.outputs.tag }}"
+          sha256sum "$out" > "$out.sha256"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+      - name: Sign the tarball with the release key
+        env:
+          RELEASE_KEY: ${{ secrets.PLUGIN_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          out="${{ steps.build.outputs.out }}"
+          [ -n "${RELEASE_KEY:-}" ] || { echo "::error::PLUGIN_RELEASE_KEY is not set — a release without a signature is not a release"; exit 1; }
+          umask 077
+          printf '%s\n' "$RELEASE_KEY" > "$RUNNER_TEMP/release-key.pem"
+          openssl pkey -in "$RUNNER_TEMP/release-key.pem" -noout -text | grep -qi 'ED25519' \
+            || { echo "::error::the release key is not Ed25519"; exit 1; }
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/release-key.pem" -in "$out" -out "$out.sig"
+          openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -out "$RUNNER_TEMP/release.pub.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/release.pub.pem" -rawin -in "$out" -sigfile "$out.sig" \
+            || { echo "::error::the signature does not verify against its own key"; exit 1; }
+          rm -f "$RUNNER_TEMP/release-key.pem"
+      - name: Attach the three artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="${{ steps.build.outputs.out }}"
+          gh release upload "${{ steps.tag.outputs.tag }}" "$out" "$out.sha256" "$out.sig" --clobber
+          gh release view "${{ steps.tag.outputs.tag }}" --json assets --jq '.assets[].name'

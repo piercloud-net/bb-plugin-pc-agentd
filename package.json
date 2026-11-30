@@ -1,0 +1,42 @@
+{
+  "name": "bb-plugin-provider-pi-durable",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Run bb threads on the slice's pi-durable harness (pc-agentd) and enter the model key",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/piercloud-net/bb-plugin-provider-pi-durable.git"
+  },
+  "homepage": "https://github.com/piercloud-net/bb-plugin-provider-pi-durable",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.49.0 <0.50.0",
+    "bbPluginSdk": ">=0.6.132"
+  },
+  "scripts": {
+    "test": "node test/run.mjs",
+    "test:mutants": "node test/mutants.mjs",
+    "test:real-agentd": "node test/real-agentd.mjs"
+  },
+  "bb": {
+    "name": "Pi (durable)",
+    "description": "Run bb threads on the slice's pi-durable harness (pc-agentd).",
+    "branding": {
+      "icon": "./icons/pi-durable.svg"
+    },
+    "experimental_providers": [
+      {
+        "kind": "agent",
+        "id": "pi-durable",
+        "displayName": "Pi (durable)"
+      }
+    ],
+    "server": "./src/server.js",
+    "app": "./src/app.js",
+    "host": "./src/host.js"
+  }
+}

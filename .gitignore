@@ -1,0 +1,6 @@
+# bb builds a path plugin's artifacts in place; they are the host's, never ours.
+dist/
+node_modules/
+*.tgz
+*.sig
+.DS_Store
