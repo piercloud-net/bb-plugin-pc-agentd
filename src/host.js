@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // bb-plugin-provider-pi-durable — the bb host artifact.
 //

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // The shape bb 0.49.0 validates a provider's model/list answer against,
 // hand-mirrored because this suite runs on a bare node with no dependencies:

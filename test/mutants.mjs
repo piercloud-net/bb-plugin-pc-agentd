@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // Mutants for provider-pi-durable: every claim this plugin makes is proved by
 // a test that goes red when the claim is broken. The doctrine is one mutant

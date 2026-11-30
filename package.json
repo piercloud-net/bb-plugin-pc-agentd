@@ -1,15 +1,15 @@
 {
-  "name": "bb-plugin-provider-pi-durable",
-  "version": "0.1.0",
+  "name": "bb-plugin-pi-durable",
+  "version": "0.1.1",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "description": "Run bb threads on the slice's pi-durable harness (pc-agentd) and enter the model key",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/piercloud-net/bb-plugin-provider-pi-durable.git"
+    "url": "git+https://github.com/piercloud-net/bb-plugin-pi-durable.git"
   },
-  "homepage": "https://github.com/piercloud-net/bb-plugin-provider-pi-durable",
+  "homepage": "https://github.com/piercloud-net/bb-plugin-pi-durable",
   "keywords": [
     "bb-plugin"
   ],

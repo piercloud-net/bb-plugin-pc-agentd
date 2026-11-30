@@ -2,7 +2,7 @@
 # what proves a real model key never reaches a status document, an error message
 # or a log line. They are allowlisted by path and by value, never by pattern
 # weakening: a live key shape anywhere else still fails the scan.
-title = "bb-plugin-provider-pi-durable"
+title = "bb-plugin-pi-durable"
 [extend]
 useDefault = true
 

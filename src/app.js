@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // bb-plugin-provider-pi-durable — the bb app SOURCE; bb 0.49.0 bundles
 // it into dist/app.js itself at install and at load.

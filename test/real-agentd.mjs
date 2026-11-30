@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // The real-binary contract test for bb-plugin-provider-pi-durable — a SKIPPED STUB, not
 // a driver.

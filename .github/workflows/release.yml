@@ -50,7 +50,7 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          name=bb-plugin-provider-pi-durable
+          name=bb-plugin-pi-durable
           version="${{ steps.tag.outputs.version }}"
           out="$name-$version.tar.gz"
           # git archive is content-addressed: the same tag always produces the

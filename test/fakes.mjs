@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // Fakes for the bb-plugin-provider-pi-durable tests: a pc-agentd that speaks
 // protocol/pc-agent-1.json and a pc-model-relay admin socket that speaks

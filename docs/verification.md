@@ -1,4 +1,4 @@
-# Verification — bb-plugin-provider-pi-durable
+# Verification — bb-plugin-pi-durable
 
 This file carries this repository's verification checklist: the CI gate of record, what "green" means,
 the independent-review protocol, and the live-proof rows per change type. It is the repo-specific file
@@ -28,8 +28,8 @@ not produce is a phantom and must be removed, not tolerated.
 A release is a tag `vX.Y.Z` produced by `.github/workflows/release.yml`, and its artifacts are the only
 thing a consumer installs. Per release:
 
-1. `bb-plugin-provider-pi-durable-X.Y.Z.tar.gz` — `git archive` of the tag with the prefix
-   `bb-plugin-provider-pi-durable-X.Y.Z/`. `git archive` output is fixed for a commit, so the bytes are
+1. `bb-plugin-pi-durable-X.Y.Z.tar.gz` — `git archive` of the tag with the prefix
+   `bb-plugin-pi-durable-X.Y.Z/`. `git archive` output is fixed for a commit, so the bytes are
    reproducible; a rebuild of the same tag must reproduce the published digest.
 2. `.sha256` — the digest a consumer pins.
 3. `.sig` — a detached Ed25519 signature over the tarball, made with the release key. The public half is
@@ -39,11 +39,11 @@ thing a consumer installs. Per release:
 Verify by hand:
 
 ```
-curl -fsSLO https://github.com/piercloud-net/bb-plugin-provider-pi-durable/releases/download/vX.Y.Z/bb-plugin-provider-pi-durable-X.Y.Z.tar.gz
-curl -fsSLO .../bb-plugin-provider-pi-durable-X.Y.Z.tar.gz.sha256
-curl -fsSLO .../bb-plugin-provider-pi-durable-X.Y.Z.tar.gz.sig
-sha256sum -c bb-plugin-provider-pi-durable-X.Y.Z.tar.gz.sha256
-openssl pkeyutl -verify -pubin -inkey release.pub.pem -rawin -in bb-plugin-provider-pi-durable-X.Y.Z.tar.gz -sigfile bb-plugin-provider-pi-durable-X.Y.Z.tar.gz.sig
+curl -fsSLO https://github.com/piercloud-net/bb-plugin-pi-durable/releases/download/vX.Y.Z/bb-plugin-pi-durable-X.Y.Z.tar.gz
+curl -fsSLO .../bb-plugin-pi-durable-X.Y.Z.tar.gz.sha256
+curl -fsSLO .../bb-plugin-pi-durable-X.Y.Z.tar.gz.sig
+sha256sum -c bb-plugin-pi-durable-X.Y.Z.tar.gz.sha256
+openssl pkeyutl -verify -pubin -inkey release.pub.pem -rawin -in bb-plugin-pi-durable-X.Y.Z.tar.gz -sigfile bb-plugin-pi-durable-X.Y.Z.tar.gz.sig
 ```
 
 Live-proof row, owed once per release: the three files exist on the release, `sha256sum -c` passes, the

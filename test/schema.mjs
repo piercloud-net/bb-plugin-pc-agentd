@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
 // A minimal JSON Schema validator for protocol/pc-agent-1.json: exactly the
 // keywords that file uses, nothing else. No dependency, so the contract test
