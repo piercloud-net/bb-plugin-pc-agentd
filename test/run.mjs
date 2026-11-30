@@ -2651,6 +2651,50 @@ cases.seen = async () => {
   }
 };
 
+// cases.missingDaemon: the two shapes of "no daemon here". This plugin is a
+// CLIENT of pc-agentd, so a missing daemon must say what is missing and what to
+// do — not hand the user Node's errno, which reads as a crash in bb and names a
+// socket path nobody has seen. Both refusals name the daemon, the path and the
+// slice's own check.
+cases.missingDaemon = async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "missing-daemon-"));
+  const raise = async (socketPath, id) => {
+    const host = await loadHost(socketPath);
+    const out = captureStdout();
+    try {
+      host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: id, method: "thread/start", params: { threadId: "thr_missing_" + String(id), cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("a refusal from a missing daemon", () => out.messages.some((m) => m.id === id), 12000);
+      const answer = out.messages.find((m) => m.id === id);
+      check("the request is refused, not answered", answer.error !== undefined, JSON.stringify(answer));
+      return answer.error?.message ?? "";
+    } finally {
+      out.restore();
+    }
+  };
+
+  // (1) nothing at the path at all: ENOENT.
+  const absent = join(dir, "absent.sock");
+  const missing = await raise(absent, 1);
+  check("a missing daemon says what is missing",
+    /Pi Durable needs the pc-agentd daemon \(pc-agent\/1\) at /.test(missing), missing);
+  check("it names the socket it tried", missing.includes(absent), missing);
+  check("it says what to do on a slice", missing.includes("systemctl status pc-agentd"), missing);
+  check("it says there is no socket there", missing.includes("(ENOENT)"), missing);
+  check("it does not hand over a bare dial error", !/^connect ENOENT/.test(missing), missing);
+
+  // (2) a path that exists with nothing behind it: ECONNREFUSED. A regular file
+  // at the path is the deterministic stand-in (no listener, no unlink race).
+  const stale = join(dir, "stale.sock");
+  writeFileSync(stale, "");
+  const refused = await raise(stale, 2);
+  check("a stale socket says nothing is listening", /nothing is listening on it/.test(refused), refused);
+  check("it still names the path", refused.includes(stale), refused);
+  check("and it carries the errno the user can search", refused.includes("(ECONNREFUSED)"), refused);
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);

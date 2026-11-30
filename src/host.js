@@ -27,6 +27,27 @@ import { tmpdir } from "node:os";
 const PROTOCOL = "pc-agent/1";
 const MAX_FRAME = 1024 * 1024;
 const SOCKET = process.env.PC_AGENT_SOCKET || "/run/pc-agent/agent.sock";
+
+// The daemon is NOT part of this package: it is a separate process that has to be
+// listening on the socket. A dial that finds nothing used to surface Node's own
+// errno ("connect ENOENT /run/pc-agent/agent.sock"), which reads as a crash inside
+// bb and names a path the user has never seen. The shapes that mean "no daemon"
+// are translated here into what is missing and what to do; every other dial error
+// keeps its own message, because a timeout or a protocol fault is a different
+// sentence.
+function daemonUnreachable(error, socketPath) {
+  const code = error === null || error === undefined ? "" : error.code;
+  let why;
+  if (code === "ENOENT") why = "there is no socket there";
+  else if (code === "ECONNREFUSED") why = "nothing is listening on it";
+  else if (code === "EACCES" || code === "EPERM") why = "this process may not open it";
+  else return error;
+  return new Error(
+    "Pi Durable needs the pc-agentd daemon (pc-agent/1) at " + socketPath + "; " + why + " (" + code + "). " +
+    "On a piercloud slice: systemctl status pc-agentd. Anywhere else: this plugin is a client and no standalone " +
+    "daemon ships with it yet (see the README's \"Relation to other plugins\")."
+  );
+}
 const DELTA = "thread/delta";
 
 // A pc-agentd that accepts the connection and then says nothing would leave
@@ -239,7 +260,7 @@ class AgentClient {
         socket.destroy();
         reject(error);
       };
-      socket.once("error", refuse);
+      socket.once("error", (error) => refuse(daemonUnreachable(error, this.socketPath)));
       socket.once("connect", () => {
         socket.removeListener("error", refuse);
         this.adopt(socket);

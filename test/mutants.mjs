@@ -49,6 +49,7 @@ const WATCHEND_CLAIM = "a watchEnd frame closes the watch";
 const TOOL_CLAIM = "a tool.interrupted event opens and closes a tool item";
 const REFUSAL_CLAIM = "a daemon refusal reaches bb as a JSON-RPC error";
 const TIMEOUT_CLAIM = "a silent pc-agentd fails the request instead of hanging";
+const MISSING_DAEMON_CLAIM = "a missing pc-agentd is refused with what is missing and what to do, never Node\u2019s bare errno";
 const REFUSAL_TEXT_CLAIM = "the relay's refusal text is not forwarded to bb";
 const SINGLE_FLIGHT_CLAIM = "one dial serves every concurrent request (N requests, one connection)";
 const WATCH_REUSE_CLAIM = "one watch per thread is reused across turns";
@@ -553,6 +554,23 @@ const mutants = [
     from: "if (result.proto !== 1) throw new Error(\"pc-agentd does not speak pc-agent/1: hello answered an unexpected proto\");",
     to: "if (false) throw new Error(\"pc-agentd does not speak pc-agent/1: hello answered an unexpected proto\");",
     case: "timeout",
+  },
+  // The plugin is a client: with no daemon the refusal has to be a sentence.
+  {
+    claim: MISSING_DAEMON_CLAIM,
+    name: "the dial error is handed over raw",
+    file: "src/host.js",
+    from: 'socket.once("error", (error) => refuse(daemonUnreachable(error, this.socketPath)));',
+    to: 'socket.once("error", refuse);',
+    case: "missingDaemon",
+  },
+  {
+    claim: MISSING_DAEMON_CLAIM,
+    name: "the refusal names nothing to do about it",
+    file: "src/host.js",
+    from: '"On a piercloud slice: systemctl status pc-agentd. Anywhere else: this plugin is a client and no standalone " +',
+    to: '"Anywhere else: this plugin is a client and no standalone " +',
+    case: "missingDaemon",
   },
   // V14 (the private tracker #158): the card's read never invents an answer.
   {
