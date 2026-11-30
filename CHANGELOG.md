@@ -2,18 +2,20 @@
 
 ## [0.1.1]
 
-- Renamed to `bb-plugin-pi-durable` to follow bb's `bb-plugin-<id>` naming, so the
-  plugin id is `pi-durable` and equals the provider id (`bb-plugin-devin` ->
-  `devin`). On a slice the plugin now lives at `/opt/pc-bb/plugins/pi-durable`;
-  the repository was renamed from `bb-plugin-provider-pi-durable` and GitHub
-  redirects the old URLs.
-- Independent implementation, not a fork: a thin client of a `pc-agentd` daemon
-  over `pc-agent/1`, sharing no code with `VanDalkvist/bb-plugin-provider-pi-durable`
-  (the marketplace's `provider-pi-durable`, which runs the runtime inside the
-  plugin).
-- Relicensed to MIT (the repository is public and v0.1.0 shipped under
-  Apache-2.0; this release is MIT, which matches the bb plugin ecosystem).
-- No behavioural change in the bridge itself.
+- **Renamed** to `bb-plugin-pc-agentd`: the plugin is the client of a `pc-agentd` daemon over
+  `pc-agent/1`, and the name now says so. The plugin id is `pc-agentd` (bb derives it from the
+  package name), and on a slice the plugin lives at `/opt/pc-bb/plugins/pc-agentd`. The repository
+  moved too; GitHub redirects the old URLs. The **provider id stays `pi-durable`**: bb stores it per
+  thread (`threads.provider_id`) and threads already on a slice carry it.
+- **Relicensed to MIT.** All copyright is ours, so this is a relicense of our own code; v0.1.0 stays
+  published under Apache-2.0 and is not rewritten.
+- **Display name** is `Pi Durable (piercloud)` (bb menu, provider registration, README).
+- **A missing daemon is refused legibly**: the first turn says what is missing (the pc-agentd daemon at
+  its socket), what the errno means, and what to do (`systemctl status pc-agentd` on a slice), instead
+  of handing over Node's bare `ENOENT`.
+- Adds `docs/protocol.md`, the one-page human version of the wire contract, next to the authoritative
+  `protocol/pc-agent-1.json`.
+- No behavioural change in the bridge otherwise.
 
 ## [0.1.0]
 

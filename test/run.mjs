@@ -802,7 +802,7 @@ cases.server = async () => {
   };
   server.default(bb);
   eq("provider id", registered.provider.id, "pi-durable");
-  eq("provider display name", registered.provider.displayName, "Pi Durable");
+  eq("provider display name", registered.provider.displayName, "Pi Durable (piercloud)");
   check("declaration has capabilities", registered.provider.capabilities !== undefined);
   // D6 (A14): the declared set is what bb validates the thread's reasoning level
   // against, and bb's fallback is its own default level, so the set must contain

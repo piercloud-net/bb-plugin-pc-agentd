@@ -1,6 +1,8 @@
-# Pi Durable — bb-plugin-pi-durable
+# Pi Durable (piercloud) — bb-plugin-pc-agentd
 
-The bb provider plugin that runs bb threads on a slice's **pi-durable** harness (the `pc-agent/1` daemon, `pc-agentd`) and enters the tenant's model key into the model relay.
+The bb provider plugin that runs bb threads on **Pi Durable (piercloud)**: a bb thread becomes a durable conversation on a **pc-agentd** daemon, over the daemon's `pc-agent/1` socket protocol.
+
+**It is a client. It does not run standalone.** There is no runtime in this package: it speaks `pc-agent/1` to a `pc-agentd` process, and that daemon is what hosts the harness. If you want Pi Durable in bb **without** a pc-agentd, this is not the plugin you want — use [`VanDalkvist/bb-plugin-provider-pi-durable`](https://github.com/VanDalkvist/bb-plugin-provider-pi-durable) (the marketplace's `provider-pi-durable`), which runs the runtime inside the plugin.
 
 This repository is the public home of an adapter that used to ship as source inside a private slice-provisioning repository. A slice installs a **pinned, signed** release of this repository, not a git checkout: see [docs/verification.md](docs/verification.md) for the pin.
 
@@ -19,23 +21,35 @@ bb 0.49.0 builds a **path** plugin itself — `dist/app.js` at install, `dist/ho
 The host does this, not the tenant:
 
 ```
-bb plugin install --yes path:/opt/pc-bb/plugins/pi-durable
+bb plugin install --yes path:/opt/pc-bb/plugins/pc-agentd
 ```
 
-The host fetches the pinned release tarball, checks its sha256, stages the five declared files root-owned, and leaves exactly one writable directory (`dist/`) to the bb user. The `bb` block in `package.json` and the plugin id `pi-durable` are load-bearing and must not change between releases:
+The host fetches the pinned release tarball, checks its sha256, stages the five declared files root-owned, and leaves exactly one writable directory (`dist/`) to the bb user. The `bb` block in `package.json` and the plugin id `pc-agentd` are load-bearing and must not change between releases:
 
 | field | value |
 | --- | --- |
-| package name | `bb-plugin-pi-durable` |
-| plugin id | `pi-durable` |
-| provider id | `pi-durable` |
+| package name | `bb-plugin-pc-agentd` |
+| plugin id | `pc-agentd` (bb derives it: `bb-plugin-` stripped from the package name) |
+| provider id | `pi-durable` (unchanged: threads already stored on a slice carry it, see below) |
+| display name | `Pi Durable (piercloud)` |
 | staged files | `package.json`, `icons/pi-durable.svg`, `src/{host,server,app}.js` |
 
 ## Relation to other plugins
 
-This is an **independent implementation, not a fork**. It shares no code with `VanDalkvist/bb-plugin-provider-pi-durable`, the plugin behind the marketplace's `provider-pi-durable` entry: that one runs the pi-durable runtime *inside* the plugin (TypeScript, a bundled runtime), while this one is a thin client that talks to a `pc-agentd` daemon over the `pc-agent/1` socket protocol and ships plain JavaScript with no dependencies. Different code, different icon, and no ancestry in either direction.
+This is an **independent implementation, not a fork**, and not a substitute: it is the client half of a two-process design, while the marketplace plugin is the whole thing in one process.
 
-The name follows bb's own convention, `bb-plugin-<id>` (`bb-plugin-devin` -> `devin`, `bb-plugin-antigravity` -> `antigravity`), so the plugin id here is `pi-durable` — the same string as the provider id it registers.
+- **This plugin** ships plain JavaScript with no dependencies. It dials a `pc-agentd` daemon on a socket (`PC_AGENT_SOCKET`, default `/run/pc-agent/agent.sock`) and speaks `pc-agent/1` to it. Without that daemon nothing runs: the first turn is refused with a sentence that says so.
+- **[`VanDalkvist/bb-plugin-provider-pi-durable`](https://github.com/VanDalkvist/bb-plugin-provider-pi-durable)** (marketplace `provider-pi-durable`) runs the pi-durable runtime *inside* the plugin and needs no daemon. If you want Pi Durable standalone, use that one.
+
+No code is shared in either direction, and the icons differ.
+
+### Why the provider id stays `pi-durable`
+
+bb stores the provider id **per thread** (`threads.provider_id`; `packages/db/drizzle/0000_baseline.sql` declares `provider_id text NOT NULL` inside `CREATE TABLE threads`). Threads already created on a piercloud slice carry `pi-durable`, so renaming the provider id would orphan them: they would name a provider bb no longer knows. The plugin id (a route/storage/CLI key) was free to move, and did: `pc-agentd`.
+
+## The protocol
+
+`pc-agent/1` is line-delimited JSON over a unix socket: one `hello` handshake per connection, then `create`/`submit`/`watch`/`abort` requests carrying a `v`/`id`/`op` envelope, and event frames pushed back for a watched conversation. The authoritative schema is [`protocol/pc-agent-1.json`](protocol/pc-agent-1.json) — the suite validates every frame this plugin writes and reads against it — and [docs/protocol.md](docs/protocol.md) is the short human version.
 
 ## Configuration
 

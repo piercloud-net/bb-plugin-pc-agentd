@@ -1,0 +1,53 @@
+# The \`pc-agent/1\` protocol, in one page
+
+The wire contract this plugin speaks. The authoritative document is
+[\`protocol/pc-agent-1.json\`](../protocol/pc-agent-1.json) (a JSON Schema over the frames and the
+semantics); this page is the human summary, and the suite validates every frame against the schema, so
+the two cannot drift silently.
+
+## Transport
+
+- A **unix socket** the daemon owns: \`/run/pc-agent/agent.sock\` by default, mode \`0660\`, group
+  \`pc-agent-clients\`. The plugin takes the path from \`PC_AGENT_SOCKET\`.
+- **Peer identity is the daemon's**, never the client's: the daemon checks \`SO_PEERCRED\` uid against the
+  socket group. A client does not send a name and cannot claim one.
+- **Framing**: a 4-byte big-endian unsigned length, then that many bytes of UTF-8 JSON. One frame per
+  message; a frame over the 1 MiB cap ends the connection.
+
+## Frames
+
+| frame | direction | what it carries |
+| --- | --- | --- |
+| \`request\` | client -> daemon | \`{v, id, op, ...}\`: the envelope plus the op's own fields |
+| \`response\` | daemon -> client | the answer to that \`id\`, or \`{error: {code, message}}\` |
+| \`results\` | daemon -> client | a page of rows for the read verbs |
+| \`event\` | daemon -> client | one \`AgentEvent\` for a watched conversation, with its \`seq\` |
+| \`watchEnd\` | daemon -> client | the watch is over (\`done\`), and why |
+
+## Verbs (\`semantics\`)
+
+| op | what it does |
+| --- | --- |
+| \`hello\` | the handshake: answers \`proto: 1\`. A daemon that answers anything else is refused before a turn is written |
+| \`create\` | create (or idempotently re-enter) a conversation for a thread; carries the workspace roots the daemon must accept |
+| \`submit\` | start a turn on a conversation; deduplicated by \`requestId\` |
+| \`watch\` | stream a conversation's committed events from a \`seq\`; one watch per THREAD, reused across turns |
+| \`abort\` | interrupt the turn in flight |
+| \`respond\` | answer an approval the daemon raised (its plugin-request path) |
+| \`list\` / \`site-result\` | the read verbs: what the daemon knows, and the sites registry's answer |
+
+## Rules a client must not break
+
+- **Ids and text are capped** (\`maxLength\` in the schema: 256 chars for ids, 262 144 for a prompt). A
+  frame that breaks a cap is refused by the daemon by *ending the connection*, so a client validates
+  first — one over-cap prompt would otherwise take every live watch down with it.
+- **Duplicate JSON keys are refused**: the daemon decodes and compares keys, so \`{"a":1,"a":2}\` is not a
+  frame. This plugin refuses one before writing it, for the same reason.
+- **A connection is one identity and many requests**: requests are multiplexed by \`id\`, and an orphaned
+  socket's death must not fail the answers still owed on the live one.
+
+## When the daemon is not there
+
+The plugin is a client: with no socket, \`thread/start\` is refused with a sentence naming the daemon, the
+path it tried and the check to run (\`systemctl status pc-agentd\` on a slice). It never reports a bare
+\`ENOENT\`, and it does not retry forever.

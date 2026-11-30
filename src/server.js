@@ -73,7 +73,7 @@ function approvalPayload(input) {
 function declaration() {
   return {
     id: "pi-durable",
-    displayName: "Pi Durable",
+    displayName: "Pi Durable (piercloud)",
     icon: "./icons/pi-durable.svg",
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
