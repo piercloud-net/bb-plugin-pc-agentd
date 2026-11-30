@@ -32,9 +32,11 @@ thing a consumer installs. Per release:
    `bb-plugin-pc-agentd-X.Y.Z/`. `git archive` output is fixed for a commit, so the bytes are
    reproducible; a rebuild of the same tag must reproduce the published digest.
 2. `.sha256` — the digest a consumer pins.
-3. `.sig` — a detached Ed25519 signature over the tarball, made with the release key. The public half is
-   the key the consumer already carries (`piercloud`'s release key, published in
-   `piercloud-net/terraform-piercloud-anchor`'s trust material); a signature by any other key is refused.
+3. `.sig` — a detached Ed25519 signature over the tarball, made in CI from the `PLUGIN_RELEASE_KEY`
+   repository secret. The public half is tracked in this repository as
+   [`docs/release-key.pub.pem`](release-key.pub.pem), so a consumer verifies against a key it can read
+   here rather than trusting the release page. Rotating the key is a PR that replaces that file and the
+   secret together, and every consumer's pin digest moves with the next release.
 
 Verify by hand:
 
@@ -47,8 +49,14 @@ openssl pkeyutl -verify -pubin -inkey release.pub.pem -rawin -in bb-plugin-pc-ag
 ```
 
 Live-proof row, owed once per release: the three files exist on the release, `sha256sum -c` passes, the
-signature verifies against the tracked public key, and the tarball's `package.json` carries the tag's
+signature verifies against `docs/release-key.pub.pem`, and the tarball's `package.json` carries the tag's
 version. A release missing any of the three is not a release.
+
+**Tags are not signed by CI (2026-11-30, v0.1.0 and v0.1.1).** `cad0p/semver-calver-release` cuts the tag
+itself, and it does not have the key, so the tags that exist are unsigned. The digest is the pin a consumer
+should use: it is content-addressed (`git archive` of the commit, reproducible) and travels in the same
+release as the signature. A signed tag is a follow-up on the release workflow, and the first one it cuts is
+`v0.1.2` — never a re-tag of a published version.
 
 **Assets are attached in the same workflow run that creates the release**, because immutable releases
 refuse an asset added afterwards. Enabling immutable releases is a separate step, and only after a run
