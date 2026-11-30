@@ -1,4 +1,4 @@
-# bb-plugin-pi-durable
+# Pi Durable — bb-plugin-pi-durable
 
 The bb provider plugin that runs bb threads on a slice's **pi-durable** harness (the `pc-agent/1` daemon, `pc-agentd`) and enters the tenant's model key into the model relay.
 

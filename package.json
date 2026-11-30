@@ -23,7 +23,7 @@
     "test:real-agentd": "node test/real-agentd.mjs"
   },
   "bb": {
-    "name": "Pi (durable)",
+    "name": "Pi Durable",
     "description": "Run bb threads on the slice's pi-durable harness (pc-agentd).",
     "branding": {
       "icon": "./icons/pi-durable.svg"
@@ -32,7 +32,7 @@
       {
         "kind": "agent",
         "id": "pi-durable",
-        "displayName": "Pi (durable)"
+        "displayName": "Pi Durable"
       }
     ],
     "server": "./src/server.js",
