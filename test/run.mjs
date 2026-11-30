@@ -201,21 +201,22 @@ cases.protocol = async () => {
   check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
 };
 
-cases.manifest = async () => {
-  // CI pins this manifest: the Caddyfile fixture pins its bytes, and this case
-  // proves the digests still name the sources beside it. Nothing on a slice
-  // re-asserts it — piece B's role copies these files and pins them in CI, not
-  // on the target (the on-target re-check was deleted as a tautology).
-  const { createHash } = await import("node:crypto");
-  const manifestPath = join(pluginDir, "..", "provider-pi-durable.sha256");
-  const lines = readFileSync(manifestPath, "utf8").trim().split(/\n/);
-  eq("manifest lists the five shipped files", lines.length, 5);
-  for (const line of lines) {
-    const [digest, absolute] = line.split(/\s+/);
-    const relative = absolute.replace("/opt/pc-bb/plugins/provider-pi-durable/", "");
-    const actual = createHash("sha256").update(readFileSync(join(pluginDir, relative))).digest("hex");
-    eq("manifest digest for " + relative, actual, digest);
+cases.staged = async () => {
+  // The five files a host stages are the ones THIS package declares: the three
+  // artifacts of the bb block, the icon, and package.json itself. The digest
+  // manifest that used to sit beside the plugin belongs to the host that stages
+  // it (pc-tenant's files/provider-pi-durable.sha256, regenerated from the
+  // release tarball on every pin bump), so this repo asserts the contract the
+  // host stages against, not another repo's file.
+  const pkg = JSON.parse(readFileSync(join(pluginDir, "package.json"), "utf8"));
+  for (const key of ["server", "app", "host"]) {
+    const rel = pkg.bb[key];
+    check("the bb block's " + key + " exists", existsSync(join(pluginDir, rel)), String(rel));
   }
+  check("the icon exists", existsSync(join(pluginDir, pkg.bb.branding.icon)), String(pkg.bb.branding.icon));
+  eq("package name", pkg.name, "bb-plugin-pc-agentd");
+  eq("the provider id threads already carry", pkg.bb.experimental_providers[0].id, "pi-durable");
+  eq("the display name", pkg.bb.experimental_providers[0].displayName, "Pi Durable (piercloud)");
 };
 
 cases.bridge = async () => {

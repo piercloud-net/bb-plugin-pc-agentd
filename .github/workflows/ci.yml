@@ -73,12 +73,17 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          if git ls-files -z | xargs -0 grep -Il 'BEGIN [A-Z ]*PRIVATE KEY' | grep -v '^docs/' ; then
+          # The scan's own files are excluded by name: this workflow carries the
+          # credential SHAPES it forbids, and .gitleaks.toml carries the same
+          # patterns, so a scan that read them would always match itself. Every
+          # other tracked file is scanned.
+          scanned() { git ls-files | grep -vE '^(\.github/workflows/ci\.yml|\.gitleaks\.toml)$'; }
+          if scanned | xargs -r grep -Il 'BEGIN [A-Z ]*PRIVATE KEY' | grep -v '^docs/' ; then
             echo "::error::private key material in a tracked file"
             fail=1
           fi
           live='(ghp_|github_pat_|sk-(proj|live|ant)-|AKIA[0-9A-Z]{16}|xox[baprs]-)'
-          if git ls-files -z | xargs -0 grep -InE "$live" ; then
+          if scanned | xargs -r grep -InE "$live" ; then
             echo "::error::a live credential shape is in a tracked file"
             fail=1
           fi
