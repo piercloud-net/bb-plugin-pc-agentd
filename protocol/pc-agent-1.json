@@ -38,6 +38,7 @@
             "respond",
             "site-result",
             "side-chat-result",
+            "bb-cli-result",
             "skills"
           ]
         }
@@ -478,6 +479,57 @@
           "additionalProperties": false
         },
         {
+          "description": "The provider bridge's answer to one bb.cli-request (pc-tenant #1787): what the tenant's own bb plugins' CLI printed for the command the agent asked for. outcome done means the command ran and output is what it printed; refused means the bridge or the plugin would not run it and code names which rule; failed means it ran and did not finish. It is the only route by which a bb command settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "bb-cli-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "done",
+                "refused",
+                "failed"
+              ]
+            },
+            "code": {
+              "description": "The bridge's own stable code for a refused or failed command (unknown-plugin, unknown-verb, bad-args, script-refused, not-installed, cli-failed); the empty string for a done.",
+              "type": "string",
+              "maxLength": 128
+            },
+            "output": {
+              "description": "What the command printed, capped at 60000 characters: the agent reads this as the tool's result. The empty string when it printed nothing.",
+              "type": "string",
+              "maxLength": 60000
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "code",
+            "output"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "The skills bb enables for its plugins and projects (pc-tenant#711), as ONE daemon-wide frame: bb's host-daemon sends it once per provider process with every root's skills, the bridge mirrors each root under the tenant home and lists the mirrored SKILL.md paths, so a conversation's model is told where each skill's file is and reads it with the read tool when the task matches. Not per conversation and not journalled: the list is replaced as a whole, and every conversation (old and new) renders it.",
           "properties": {
             "v": {
@@ -862,6 +914,7 @@
                 "plugin.request",
                 "sites.request",
                 "side-chat.request",
+                "bb.cli-request",
                 "turn.completed"
               ]
             }
@@ -1181,6 +1234,38 @@
               "additionalProperties": false
             },
             {
+              "description": "One bb command the agent asked for through the bb_command tool, derived from the conversation's own bb.cli-request journal entry, append-only and seq-stable like every other event. plugin and verb are the tool's whitelist; args is that verb's fields as a JSON object string. The bridge validates it again, runs the bb CLI in the thread's workspace as pc-bb, and answers with the bb-cli-result op, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "bb.cli-request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "plugin": {
+                  "type": "string"
+                },
+                "verb": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "plugin",
+                "verb",
+                "args"
+              ],
+              "additionalProperties": false
+            },
+            {
               "properties": {
                 "type": {
                   "const": "turn.completed"
@@ -1249,6 +1334,7 @@
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
     "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
-    "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home."
+    "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
+    "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found."
   }
 }
