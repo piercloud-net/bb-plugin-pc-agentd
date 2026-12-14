@@ -31,6 +31,7 @@ the two cannot drift silently.
 | \`hello\` | the handshake: answers \`proto: 1\`. A daemon that answers anything else is refused before a turn is written |
 | \`create\` | create (or idempotently re-enter) a conversation for a thread; carries the workspace roots the daemon must accept |
 | \`submit\` | start a turn on a conversation; deduplicated by \`requestId\` |
+| \`steer\` | a message typed while the turn runs, placed IN that turn at its next boundary (after the tool call in flight); refused \`conflict\` when no run is live to join, which the bridge answers with bb's \`staleTurn\` hint. A \`requestId\` is admitted once, and a text identical to a steer still waiting for its boundary is that same instruction (\`duplicate\`, nothing written) |
 | \`watch\` | stream a conversation's committed events from a \`seq\`; one watch per THREAD, reused across turns |
 | \`abort\` | interrupt the turn in flight |
 | \`respond\` | answer an approval the daemon raised (its plugin-request path) |

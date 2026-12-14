@@ -18,6 +18,9 @@ const MAX_FRAME = 1024 * 1024;
 const FIELD_CAPS: Record<string, any> = {
   create: { thread: 256, workspace: 4096 },
   submit: { conversation: 256, requestId: 256, text: 262144 },
+  // A steer carries no workspace: the run it joins already resolved its
+  // environment (protocol/pc-agent-1.json, #1739).
+  steer: { conversation: 256, requestId: 256, text: 262144 },
   watch: { conversation: 256 },
   abort: { conversation: 256 },
   respond: { conversation: 256, requestId: 256, name: 128, hash: 64, reason: 512 },
@@ -92,6 +95,12 @@ export function fakeAgentd(options: any = {}) {
     // answered: the daemon's own dedup, so a second answer is duplicate=true.
     responses: [],
     responded: new Set(),
+    // The steer frames the bridge wrote, in order, and their requestIds: a
+    // steer is admitted ONCE per requestId, like a submit (the daemon's own
+    // dedup), and the array is what a case reads to prove a steer never
+    // became a submit.
+    steers: [],
+    steerIds: new Set(),
     // Test waiters on the respond count: resolved by the push itself, so a
     // wait for "the Nth respond" is an event and not a poll with a deadline.
     respondWaiters: [],
@@ -316,6 +325,28 @@ export function fakeAgentd(options: any = {}) {
         state.requestIds.add(frame.conversation + "\u001f" + frame.requestId);
         reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq });
         setImmediate(() => turn(frame.conversation, frame.requestId));
+        return;
+      }
+      case "steer": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        // The daemon's own refusal when no run is live to join: pi-durable
+        // throws ConversationIdle and pc-agentd answers conflict (#1739).
+        if (options.steerRefusal) return refuse(socket, id, "conflict", "pc-agent/1: no running turn to steer");
+        state.steers.push(frame);
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        if (state.steerIds.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.steerIds.add(key);
+        reply(socket, id, { accepted: true, duplicate: false });
+        // A steer joins the run that is live, so a held turn lets go and
+        // finishes as the run that was steered would: what the steered text
+        // does inside the model is pi-durable's, and the fake's job is only
+        // that the turn it joined is the one that answers.
+        if (options.steerEndsHold === true && state.holdTurn && state.holdTurn.conversation === frame.conversation) {
+          const held = state.holdTurn;
+          state.holdTurn = null;
+          setImmediate(() => finish(held.conversation, held.turnId, "completed"));
+        }
         return;
       }
       case "watch": {

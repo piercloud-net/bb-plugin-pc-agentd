@@ -80,6 +80,9 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
 const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
 const WORKSPACE_CLAIM = "the thread's workspace is the cwd bb carries, translated over the one personal-workspace prefix and never defaulted";
+// #1739: a steer joins the run that is live — it is never held and replayed as
+// a turn of its own, which is the fan-out the owner saw.
+const STEER_CLAIM = "a steer goes into the running turn and opens no turn of its own";
 // #1594: bb draws an agent message from (turn, item id). One item id per turn
 // put a turn's narration and its answer on one identity, and bb 0.49.0 drops a
 // completed message on a key it has already finalized — the answer was stored
@@ -93,6 +96,47 @@ const THOUGHT_CLAIM = "a thinking block is opened when the model begins it and c
 const ABANDONED_THOUGHT_CLAIM = "a thinking block whose text never commits is closed by the bridge, with no text";
 
 const mutants = [
+  {
+    // The steer never reaches the daemon: a bridge that answers bb "ok" and
+    // drops the text is the queue's first half, and cases.steer reads the
+    // daemon's own steer frames.
+    claim: STEER_CLAIM,
+    name: "the steer is acknowledged and never sent",
+    file: "src/host.ts",
+    from: "        await state.client.request(\"steer\", steer);",
+    to: "        void steer;",
+    case: "steer",
+  },
+  {
+    // The steer is submitted as a turn instead: the old shape, one turn per
+    // message, which is the whole regression this claim exists for.
+    claim: STEER_CLAIM,
+    name: "the steer is replayed as a turn",
+    file: "src/host.ts",
+    from: "        await state.client.request(\"steer\", steer);",
+    to: "        await submitTurn(threadId, record, params.clientRequestId, text);",
+    case: "steer",
+  },
+  {
+    // The acceptance is never sent, so bb's row stays "Steer pending" forever
+    // even though the text was taken.
+    claim: STEER_CLAIM,
+    name: "the steer's acceptance never reaches bb",
+    file: "src/host.ts",
+    from: "      sendDeltas(threadId, [{ kind: \"input.accepted\", clientRequestId: params.clientRequestId, providerTurnId: turn.turn }]);",
+    to: "      void turn.turn;",
+    case: "steer",
+  },
+  {
+    // The handshake keeps saying "queue" while the bridge injects: the
+    // declaration and the behaviour would name two different facts.
+    claim: STEER_CLAIM,
+    name: "the handshake still declares the queue mode",
+    file: "src/host.ts",
+    from: 'const STEER_MODE = "inject";',
+    to: 'const STEER_MODE = "queue";',
+    case: "steer",
+  },
   {
     claim: WORKSPACE_CLAIM,
     name: "the personal-workspace prefix is not translated",
