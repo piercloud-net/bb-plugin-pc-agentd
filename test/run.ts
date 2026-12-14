@@ -211,7 +211,7 @@ cases.protocol = async () => {
   eq("verbs", protocol.frames.request.oneOf.map((v: any) => v.properties.op.const).sort(),
     // steer is the daemon's op for a message typed while the turn runs (#1739):
     // the bridge sends it instead of holding the text for the turn's boundary.
-    ["abort", "create", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    ["abort", "create", "fork", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -837,7 +837,7 @@ cases.server = async () => {
   // updates.* when those landed, and the pin was red on dev before this branch.
   eq("rpc methods", Object.keys(registered.contract).sort(),
     ["certificates.status", "model.delete", "model.set", "model.status", "plugin.approval",
-      "provider.list", "seen.status", "sidechat.open",
+      "provider.list", "rewind.arm", "seen.status", "sidechat.open",
       "updates.apply", "updates.restart", "updates.setReleaseRestart", "updates.setWindow",
       "updates.status"]);
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
@@ -1055,10 +1055,13 @@ cases.app = async () => {
     "    settingsSection: (spec) => { slots.push(spec); return spec; },",
     "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
     "    navPanel: (spec) => { slots.push(spec); return spec; },",
+    "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
+    "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
     "  } });",
     "  return { slots };",
     "};",
     "export const useRpc = () => ({ call: async () => ({}) });",
+    "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
     "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
     "",
   ].join("\n"));
@@ -1074,7 +1077,15 @@ cases.app = async () => {
     // plugin's sidebar destination through `slots.navPanel`, so the stub has to
     // offer it: a stub without the slot makes the module throw on registration
     // instead of proving what it registers.
-    eq("the app registers four slots", app.slots.length, 4);
+    // Six since rewind (#13): the Rewind side panel tab and the "Rewind here…"
+    // message action that opens it.
+    eq("the app registers six slots", app.slots.length, 6);
+    const rewindTab = app.slots.find((slot: any) => slot.kind === "tab");
+    eq("one slot is the Rewind tab", rewindTab?.id, "rewind");
+    eq("the Rewind tab is a thread action tab", rewindTab?.availability, "action");
+    const rewindAction = app.slots.find((slot: any) => slot.kind === "messageAction");
+    eq("one slot is the Rewind here… message action", rewindAction?.title, "Rewind here…");
+    check("the message action runs", typeof rewindAction?.run === "function");
     const panel = app.slots.find((slot: any) => slot.id === "piercloud" && slot.path !== undefined);
     eq("one slot is the Your piercloud navigation panel", panel?.title, "Your piercloud");
     eq("the panel's route segment", panel?.path, "piercloud");
