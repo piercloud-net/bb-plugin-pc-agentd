@@ -211,7 +211,9 @@ cases.protocol = async () => {
   eq("verbs", protocol.frames.request.oneOf.map((v: any) => v.properties.op.const).sort(),
     // steer is the daemon's op for a message typed while the turn runs (#1739):
     // the bridge sends it instead of holding the text for the turn's boundary.
-    ["abort", "create", "fork", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // bb-cli-result is the bridge's answer to a bb command the agent asked for
+    // through pc-agentd's bb_command tool (pc-tenant #1787).
+    ["abort", "bb-cli-result", "create", "fork", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
