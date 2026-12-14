@@ -873,6 +873,34 @@
               "additionalProperties": false
             },
             {
+              "description": "A running call's retained output, as a CUMULATIVE snapshot: the emitter commits the tail of what the call has written so far, at most once per call per window, and only when it changed, so a client replaces what it holds for that call rather than appending. A re-sent or shifted snapshot is legal (a replay after a reconnect can deliver one twice). call is the id tool.started carried; the call is still closed by tool.completed or tool.interrupted, never by this.",
+              "properties": {
+                "type": {
+                  "const": "tool.progress"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "call": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "output": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "call",
+                "tool",
+                "output"
+              ],
+              "additionalProperties": false
+            },
+            {
               "properties": {
                 "type": {
                   "const": "tool.interrupted"

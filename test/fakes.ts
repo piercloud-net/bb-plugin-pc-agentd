@@ -188,6 +188,15 @@ export function fakeAgentd(options: any = {}) {
       emit(conversation, { type: "assistant.completed", turn: turnId, text: options.preamble });
     }
     const rest = () => {
+      // A running call's retained output, committed while the call runs: the
+      // daemon sends a CUMULATIVE snapshot per window, so this option is an
+      // ordered list of the snapshots it commits, and they precede the result
+      // the close carries.
+      if (options.toolProgress) {
+        for (const snapshot of options.toolProgress) {
+          emit(conversation, { type: "tool.progress", turn: turnId, call: "call-1", tool: "bash", output: snapshot });
+        }
+      }
       if (options.display) {
         emit(conversation, { type: "tool.completed", turn: turnId, call: "call-1", tool: "bash", isError: false, output: "hi" });
       }

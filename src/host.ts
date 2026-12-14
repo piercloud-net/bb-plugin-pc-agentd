@@ -781,6 +781,25 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       }]);
       break;
     }
+    case "tool.progress": {
+      // A running call's retained output, as a cumulative snapshot: the daemon
+      // commits what the call has written so far, at most once per call per
+      // window, and only when it changed (pc-agentd's tool round). bb's
+      // assembler wants one shape for it — command.outputSnapshot — and it
+      // diffs the snapshot against the last one it saw, so a re-sent or shifted
+      // tail is not drawn twice; it also requires an OPEN item for the key, so
+      // the key is exactly the id tool.started carried. A snapshot on any other
+      // key is dropped and the row stays silent, which is the mutant this
+      // claims against.
+      if (!turn) return;
+      sendDeltas(threadId, [{
+        kind: "command.outputSnapshot",
+        key: { providerItemId: event.call },
+        text: event.output,
+        providerTurnId: event.turn,
+      }]);
+      break;
+    }
     case "tool.completed": {
       if (!turn) return;
       sendDeltas(threadId, [{

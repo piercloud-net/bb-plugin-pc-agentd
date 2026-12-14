@@ -1647,6 +1647,43 @@ cases.thoughtAbandoned = async () => {
   }
 };
 
+// cases.toolProgress: a running call's retained output (bb-transcript's
+// daemon event, pc-agent/1 tool.progress). bb draws a tool row from the deltas
+// under its item key, and the assembler only accepts ONE shape for a snapshot —
+// command.outputSnapshot — which it diffs against the last snapshot it saw, so
+// the same tail twice draws once. The claim has three halves and each is a
+// mutant: the snapshot is written at all, it rides the id tool.started opened
+// (a snapshot on any other key is dropped and the row stays silent), and it
+// lands before the close that carries the committed result.
+cases.toolProgress = async () => {
+  const agent = fakeAgentd({ display: true, toolProgress: ["tick-1\n", "tick-1\ntick-2\n"] });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    await startThread(bridge, out, 1, "thr_tp");
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_tp", clientRequestId: "turn-tp", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_tp").some((d: any) => d.kind === "turn.boundary"));
+
+    const deltas = deltasFor(out.messages, "thr_tp");
+    const opened = deltas.find((d: any) => d.kind === "item.open" && d.item?.type === "tool");
+    check("the call opens an item", opened !== undefined);
+    const snapshots = deltas.filter((d: any) => d.kind === "command.outputSnapshot");
+    eq("one snapshot per window, in the order the daemon committed them", snapshots.map((d: any) => d.text),
+      ["tick-1\n", "tick-1\ntick-2\n"]);
+    eq("every snapshot rides the id the call opened", snapshots.every((d: any) => JSON.stringify(d.key) === JSON.stringify(opened.key)), true);
+    const close = deltas.findIndex((d: any) => d.kind === "item.close" && d.key?.providerItemId === opened.key.providerItemId);
+    const firstSnapshot = deltas.findIndex((d: any) => d.kind === "command.outputSnapshot");
+    check("the snapshots land before the close", close > firstSnapshot && firstSnapshot > deltas.indexOf(opened));
+    eq("the close still carries the committed result", deltas[close].item?.result, "hi");
+    eq("the close still carries the call's status", deltas[close].status, "completed");
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
 // cases.refusal: a daemon ok:false frame. The bridge must answer bb with an
 // error carrying the daemon's message, and must not pretend the turn started.
 cases.refusal = async () => {

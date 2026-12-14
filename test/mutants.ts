@@ -85,6 +85,8 @@ const WORKSPACE_CLAIM = "the thread's workspace is the cwd bb carries, translate
 // completed message on a key it has already finalized — the answer was stored
 // and never drawn.
 const MESSAGES_CLAIM = "each assistant message of a turn gets its own bb item, so bb projects every one of them";
+// The running call's output: written at all, and on the id the call opened.
+const PROGRESS_CLAIM = "a running tool call's output reaches bb as a snapshot on the id the call opened";
 // an earlier fix: the block bb times with "Thought for …" is opened when the
 // model begins it, not when the entry that carries its text commits.
 const THOUGHT_CLAIM = "a thinking block is opened when the model begins it and closed when its text commits";
@@ -170,6 +172,22 @@ const mutants = [
     from: 'function closeOpenItem(threadId: any = undefined, status: any = undefined) {\n  closeOpenThought(threadId);',
     to: 'function closeOpenItem(threadId: any = undefined, status: any = undefined) {',
     case: "thoughtAbandoned",
+  },
+  {
+    claim: PROGRESS_CLAIM,
+    name: "the progress never reaches bb",
+    file: "src/host.ts",
+    from: '      sendDeltas(threadId, [{\n        kind: "command.outputSnapshot",',
+    to: '      break;\n      sendDeltas(threadId, [{\n        kind: "command.outputSnapshot",',
+    case: "toolProgress",
+  },
+  {
+    claim: PROGRESS_CLAIM,
+    name: "the snapshot rides a key of its own",
+    file: "src/host.ts",
+    from: '        kind: "command.outputSnapshot",\n        key: { providerItemId: event.call },',
+    to: '        kind: "command.outputSnapshot",\n        key: { providerItemId: event.call + ":progress" },',
+    case: "toolProgress",
   },
   {
     claim: STAGED_CLAIM,
