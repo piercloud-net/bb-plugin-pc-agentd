@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.3] - 2026-12-14
+
+<!-- USER-EDITABLE SECTION START -->
+- **Rewind here…** A message action on your own messages goes back to that point of the conversation with pi's three choices for the branch left behind: no summary, pi's default branch summary, or a summary with your own focus. bb's own edit flow then lets you change the message and send it again from there.
+- **`fork: "checkpoint"`.** The bridge now reports each turn's checkpoint (`providerCheckpointId`, the answer entry pc-agentd names on `turn.completed`) and answers `thread/fork` with pc-agentd's `fork` op, so bb can branch from an earlier turn. A summary is written before the fork; a failed summary refuses the fork and writes nothing.
+- **`protocol/pc-agent-1.json` re-vendored** to the daemon's artifact with the `fork` op and `create.fresh` (sha256 `6dd6bc20e8497ee811b30c2f6f044c9f104c74eebb8f19f11a1d8219e0ec55bf`).
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Go back to an earlier message with pi's three choices for the branch left (closes #13)
+
+
 ## [0.2.2] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
