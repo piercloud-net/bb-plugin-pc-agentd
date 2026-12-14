@@ -91,12 +91,13 @@ const FIELD_CAPS: Record<string, any> = {
   abort: { conversation: MAX_ID_CHARS },
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
   "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
+  "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -864,6 +865,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "bb.cli-request": {
+      // The agent asked bb to run one of its own plugins' commands (pc-tenant
+      // #1787). Off this event's stack, like a plugin request: a CLI verb takes
+      // seconds and the delta stream never waits on it.
+      void handleBbCliRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("bb command: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
     case "side-chat.request": {
       // The agent asked for a side chat (dev-zone-home ADR). Off this event's
       // stack, like a plugin request: the delta stream never waits on bb's API.
@@ -1480,7 +1490,7 @@ function promote(tree: any = undefined) {
  * that raises the approval card; the install/enable/disable/uninstall verbs
  * moved to bbApi below, because this same CLI silently no-ops for them in
  * pc-bb's sandboxed environment (#450). */
-function bbCli(args: any = undefined, timeoutMs: any = undefined): Promise<string> {
+function bbCli(args: any = undefined, timeoutMs: any = undefined, cwd: any = undefined): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       BB_CLI,
@@ -1490,6 +1500,10 @@ function bbCli(args: any = undefined, timeoutMs: any = undefined): Promise<strin
         timeout: timeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         encoding: "utf8",
+        // The thread's own workspace when a caller has one: bb's plugins resolve
+        // the project and the task tracker from the directory they run in, so a
+        // command lands where the agent's work is instead of in the server's cwd.
+        ...(typeof cwd === "string" && cwd !== "" ? { cwd } : {}),
       },
       (error, stdout, stderr) => {
         if (error) {
@@ -1685,6 +1699,147 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("plugin request failed: " + message + "\n");
   } finally {
     state.pluginInFlight.delete(request.requestId);
+  }
+}
+
+// --- bb commands (pc-tenant #1787) ----------------------------------------
+//
+// pc-agentd's bb_command tool commits a bb.cli-request; its event reaches this
+// bridge, which is the only party that can run the command: it is inside bb, as
+// pc-bb, and the CLI talks to the loopback server this uid is admitted to. The
+// dev zone's bb is a shim that refuses every verb but plugin authoring, and the
+// zone cannot reach bb's port at all, so without this hop the tenant's agent is
+// told by four plugins' skills to run commands it can never run.
+//
+// What may run is this table and nothing else: a plugin, a verb, and that verb's
+// own fields. There is no shell string anywhere — argv is built here from
+// validated values — and the two keys that would turn a scheduled run into a
+// shell on the slice (script, scriptFile) are refused by name, because an
+// automation this path creates runs the agent, never a stored script. pc-agentd
+// holds the same table and refuses the same requests first; this copy is the
+// authority, since this is the side that runs the command.
+const BB_VERBS: Record<string, any> = {
+  projects: { list: [] },
+  tasks: { list: ["project"], show: ["key"], create: ["title", "body", "project", "priority"], comment: ["key", "body"] },
+  automations: {
+    list: ["project"],
+    show: ["id", "project"],
+    create: ["name", "prompt", "project", "cron", "timezone", "at", "in"],
+    pause: ["id", "project"],
+    resume: ["id", "project"],
+    run: ["id", "project"],
+  },
+};
+const BB_SCRIPT_KEYS = ["script", "scriptFile", "script-file", "interpreter"];
+const BB_OUTPUT_CAP = 60000;
+const BB_CLI_TIMEOUT_MS = 120000;
+
+/** The argv one request becomes, or the refusal that stops it. Every value that
+ * reaches argv came from the table above and is a non-empty string; a flag is
+ * spelled here, never by the caller. */
+function bbArgv(plugin: any = undefined, verb: any = undefined, rawArgs: any = undefined) {
+  const verbs = BB_VERBS[plugin];
+  if (verbs === undefined) return { refusal: "unknown-plugin", detail: "bb has no such plugin here: " + Object.keys(BB_VERBS).join(", ") + "." };
+  const allowed = verbs[verb];
+  if (allowed === undefined) return { refusal: "unknown-verb", detail: plugin + " has no verb called " + String(verb) + "." };
+  let args: any = {};
+  const text = String(rawArgs ?? "");
+  if (text.trim() !== "") {
+    try { args = JSON.parse(text); } catch { return { refusal: "bad-args", detail: "the args field must be a JSON object" }; }
+    if (args === null || typeof args !== "object" || Array.isArray(args)) {
+      return { refusal: "bad-args", detail: "the args field must be a JSON object" };
+    }
+  }
+  for (const key of Object.keys(args)) {
+    if (BB_SCRIPT_KEYS.includes(key)) {
+      return { refusal: "script-refused", detail: "an automation created here runs the agent, never a script: script runs are made by the person in bb, where they see what runs and as whom." };
+    }
+    if (!(allowed as string[]).includes(key)) {
+      return { refusal: "bad-args", detail: plugin + " " + String(verb) + " takes " + (allowed.length === 0 ? "no fields" : (allowed as string[]).join(", ")) + "; " + key + " is not one of them." };
+    }
+    if (typeof args[key] !== "string") return { refusal: "bad-args", detail: key + " must be a string." };
+  }
+  const one = (key: any) => (typeof args[key] === "string" && args[key] !== "" ? args[key] : "");
+  if (plugin === "projects" && verb === "list") return { argv: ["project", "list", "--json"] };
+  if (plugin === "tasks") {
+    if (verb === "list") return { argv: ["tasks", "list", "--json"].concat(one("project") === "" ? [] : ["--project", one("project")]) };
+    if (verb === "show" || verb === "comment") {
+      if (one("key") === "") return { refusal: "bad-args", detail: "tasks " + verb + " needs the task key, e.g. PROD-1." };
+      if (verb === "show") return { argv: ["tasks", "show", one("key"), "--json"] };
+      if (one("body") === "") return { refusal: "bad-args", detail: "tasks comment needs the body." };
+      return { argv: ["tasks", "comment", one("key"), "--body", one("body"), "--json"] };
+    }
+    if (verb === "create") {
+      if (one("title") === "") return { refusal: "bad-args", detail: "tasks create needs a title." };
+      const argv = ["tasks", "create", "--title", one("title"), "--json"];
+      if (one("body") !== "") argv.push("--description", one("body"));
+      if (one("project") !== "") argv.push("--project", one("project"));
+      if (one("priority") !== "") argv.push("--priority", one("priority"));
+      return { argv };
+    }
+  }
+  if (plugin === "automations") {
+    const project = one("project");
+    if (verb === "list") {
+      if (project === "") return { refusal: "bad-args", detail: "automations list needs the project id (run projects list first)." };
+      return { argv: ["automation", "list", "--project", project, "--json"] };
+    }
+    if (one("id") === "" && verb !== "create") return { refusal: "bad-args", detail: "automations " + String(verb) + " needs the automation id." };
+    if (project === "" && verb !== "create") return { refusal: "bad-args", detail: "automations " + String(verb) + " needs the project id (run projects list first)." };
+    if (verb === "show") return { argv: ["automation", "show", one("id"), "--project", project, "--json"] };
+    if (verb === "pause" || verb === "resume" || verb === "run") {
+      return { argv: ["automation", verb, one("id"), "--project", project, "--json"] };
+    }
+    if (verb === "create") {
+      if (one("name") === "") return { refusal: "bad-args", detail: "automations create needs a name." };
+      if (one("prompt") === "") return { refusal: "bad-args", detail: "automations create needs the prompt the agent runs when it is due." };
+      const schedules = ["cron", "at", "in"].filter((key) => one(key) !== "");
+      if (schedules.length !== 1) return { refusal: "bad-args", detail: "automations create needs exactly one of cron, at or in." };
+      const argv = ["automation", "create", "--project", project, "--name", one("name"), "--prompt", one("prompt")];
+      if (project === "") argv.splice(2, 2);
+      for (const key of schedules) argv.push("--" + key, one(key));
+      if (one("timezone") !== "") argv.push("--timezone", one("timezone"));
+      argv.push("--json");
+      return { argv };
+    }
+  }
+  return { refusal: "unknown-verb", detail: "bb has no such command here." };
+}
+
+/** One bb command, from the committed event to the answer pc-agentd commits as
+ * the tool result. Every exit answers, so the agent is never left waiting. */
+async function handleBbCliRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const requestId = String(event.requestId ?? "");
+  if (requestId === "" || answered(requestId)) return;
+  const answer = async (outcome: any, code: any, output: any) => {
+    await state.client.request("bb-cli-result", {
+      conversation: record.conversation,
+      requestId,
+      outcome,
+      code,
+      output: String(output ?? "").slice(0, BB_OUTPUT_CAP),
+    });
+    markAnswered(requestId);
+  };
+  const built = bbArgv(String(event.plugin ?? ""), String(event.verb ?? ""), String(event.args ?? ""));
+  if (built.refusal !== undefined) {
+    await answer("refused", built.refusal, built.detail);
+    return;
+  }
+  try {
+    // The thread's own workspace is the cwd: bb's plugins resolve the project and
+    // the task tracker from it, so the agent's commands land where its work is.
+    const stdout = await bbCli(built.argv, BB_CLI_TIMEOUT_MS, record.workspace);
+    await answer("done", "", stdout);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    // A missing or disabled plugin is a refusal the agent can act on; anything
+    // else is a command that ran and did not finish.
+    const code = /not installed|no such plugin|unknown command|plugin .* disabled|not enabled/i.test(message) ? "not-installed" : "cli-failed";
+    await answer(code === "not-installed" ? "refused" : "failed", code, message);
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("bb command failed: " + message + "\n");
   }
 }
 
