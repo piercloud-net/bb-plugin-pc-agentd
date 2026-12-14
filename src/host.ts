@@ -490,6 +490,13 @@ const state: any = {
   // Held here because the daemon's list is memory and a pc-agentd restart loses
   // it: the bridge puts it back on the next handshake (client.onReady).
   skills: null,
+  // pi's choice for the branch a fork leaves (#17). staged: the source and
+  // point a staged rewind ("<thread>:rewind:<lease>") left, by the staged
+  // conversation, until bb's second fork hands it to the real thread. choices:
+  // a real thread whose card is open or whose chosen summary is being made,
+  // with the promise a turn/start waits on.
+  staged: new Map(), // staged conversation -> { from, at, workspace }
+  choices: new Map(), // threadId -> { settled: Promise<void> }
 };
 
 // A dropped socket resumes every live watch; nothing else in the bridge
@@ -2024,9 +2031,9 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
 
 // forkFrame() builds pc-agentd's fork from bb's thread/fork: the source is the
 // session bb names, the workspace is the cwd bb sends (translated like every
-// other), and the summary is the armed choice — only with a checkpoint, and
-// "none" is no summary at all. Every field is checked against the schema before
-// anything is written.
+// other), and the point is bb's checkpoint when it names one. The fork never
+// carries a summary: pi's choice is asked after it (#17, below). Every field
+// is checked against the schema before anything is written.
 function forkFrame(params: any = undefined) {
   const checkpoint = params?.sourceProviderCheckpointId;
   const frame: any = {
@@ -2038,19 +2045,122 @@ function forkFrame(params: any = undefined) {
   if (checkpoint !== undefined && checkpoint !== null) {
     if (typeof checkpoint !== "string" || !ENTRY_ID.test(checkpoint)) throw new AgentFrameError("at", "an entry id is required");
     frame.at = checkpoint;
-    const rewind = params?.options?.providerOptions?.rewind;
-    if (rewind !== null && typeof rewind === "object" && (rewind.mode === "default" || rewind.mode === "custom")) {
-      frame.summary = rewind.mode;
-      if (rewind.mode === "custom") {
-        if (typeof rewind.instructions !== "string" || rewind.instructions.trim() === "") throw new AgentFrameError("instructions", "a custom summary needs its focus");
-        if (rewind.instructions.length > MAX_INSTRUCTIONS_CHARS) {
-          throw new AgentFrameError("instructions", String(rewind.instructions.length) + " characters, the schema's cap is " + String(MAX_INSTRUCTIONS_CHARS));
-        }
-        frame.instructions = rewind.instructions;
-      }
-    }
   }
   return frame;
+}
+
+// --- pi's three choices for the branch a fork leaves (#17) ----------------
+//
+// pi /tree asks, when you go back, what to do with the branch you leave: no
+// summary, pi's branch summary, or one with your own focus. In bb the person
+// goes back with bb's OWN icons — Fork into new thread on an answer, Edit
+// message on a message they sent — and both reach this bridge as thread/fork
+// with a checkpoint. bb gives no room to ask before the fork: thread/fork runs
+// on bb's two-minute clock (a slow answer would fail the new thread's start),
+// deriveProviderOptions is synchronous, and Edit message refuses while a card
+// is pending in the thread. So the fork lands at once with no summary, and the
+// choice is asked in the thread AFTER it:
+//
+//   fork     pc-agentd's fork, no summary; its answer's `left` says whether the
+//            fork left a branch (bb's fork at the last answer leaves none and
+//            asks nothing).
+//   hand on  bb's Edit message forks twice: into a staged id at the checkpoint,
+//            then the real thread from the staged session's tip. The branch the
+//            first one left is handed to the real thread at the second.
+//   ask      on the real thread, the card (the server artifact's fork.choice,
+//            reached as pc-bb like the approval card).
+//   apply    Summarize / with focus: pc-agentd's fork AGAIN, from the same
+//            source and point with the summary; the thread follows that
+//            conversation (bb's thread/identity). No summary, a closed or
+//            expired card, or a summary that fails: the first fork stands.
+//
+// A turn/start that arrives while the choice is open (bb's Edit message sends
+// the edited text right after its fork) is answered at once and submitted when
+// the choice is settled, so the summary is in the context before the turn
+// runs. The card's clock is short for an edit, because bb warns at two minutes
+// and stops at five a turn that has not started; a fork icon's card waits for
+// the person.
+const STAGED_REWIND = /:rewind:/;
+const EDIT_CHOICE_MS = 100000;
+const FORK_CHOICE_MS = 15 * 60 * 1000;
+const CHOICE_CLI_MARGIN_MS = 60000;
+
+/** Ask the person, through the server artifact's card. Any failure to ask is
+ * No summary: the fork they already have stands. */
+async function askBranchChoice(threadId: any = undefined, kind: any = undefined, timeoutMs: any = undefined) {
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "branch-choice-" + process.pid + "-" + String(Date.now()) + "-" + Math.random().toString(16).slice(2) + ".json");
+  writeFileSync(inputPath, JSON.stringify({ threadId, kind, timeoutMs }), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "fork.choice", "--input-file", inputPath, "--json"],
+      timeoutMs + CHOICE_CLI_MARGIN_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer?.mode === "default") return { mode: "default" };
+    if (answer?.mode === "custom" && typeof answer.instructions === "string" && answer.instructions.trim() !== ""
+      && answer.instructions.length <= MAX_INSTRUCTIONS_CHARS) {
+      return { mode: "custom", instructions: answer.instructions.trim() };
+    }
+    return { mode: "none" };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+/** Open pi's choice on a real thread whose fork left a branch. */
+function openBranchChoice(threadId: any = undefined, origin: any = undefined, kind: any = undefined) {
+  const choice: any = {};
+  choice.settled = (async () => {
+    let answer: any;
+    try {
+      answer = await askBranchChoice(threadId, kind, kind === "edit" ? EDIT_CHOICE_MS : FORK_CHOICE_MS);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("branch choice: " + String(error?.message ?? error) + "\n");
+      return;
+    }
+    if (answer.mode !== "default" && answer.mode !== "custom") return;
+    const frame: any = { conversation: origin.from, thread: threadId, workspace: origin.workspace, at: origin.at, summary: answer.mode };
+    if (answer.mode === "custom") frame.instructions = answer.instructions;
+    try {
+      checkFields("fork", frame);
+      const result = await state.client.request("fork", frame);
+      // A turn that started meanwhile on the first fork (none should: the card
+      // holds the composer and turn/start waits) keeps its conversation.
+      if (state.turns.has(threadId)) return;
+      stopWatch(threadId);
+      const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: origin.workspace };
+      state.threads.set(threadId, record);
+      sendThreadIdentity(threadId, record.providerThreadId);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("branch summary: " + String(error?.message ?? error) + "\n");
+    }
+  })().finally(() => {
+    if (state.choices.get(threadId) === choice) state.choices.delete(threadId);
+  });
+  state.choices.set(threadId, choice);
+  return choice;
+}
+
+/** After a fork landed: remember or ask about the branch it left. */
+function noteForkBranch(threadId: any = undefined, frame: any = undefined, result: any = undefined) {
+  let origin: any = null;
+  let kind = "fork";
+  if (frame.at !== undefined) {
+    if (Number.isInteger(result?.left) && result.left > 0) origin = { from: frame.conversation, at: frame.at, workspace: frame.workspace };
+  } else {
+    // bb's second rewind fork names the staged session and no point.
+    origin = state.staged.get(frame.conversation) ?? null;
+    state.staged.delete(frame.conversation);
+    kind = "edit";
+  }
+  if (origin === null) return;
+  if (STAGED_REWIND.test(String(threadId))) {
+    state.staged.set(result.conversation, origin);
+    return;
+  }
+  openBranchChoice(threadId, origin, kind);
 }
 
 async function dispatch(message: any = undefined) {
@@ -2151,6 +2261,27 @@ async function dispatch(message: any = undefined) {
     }
     case "turn/start": {
       const threadId = params.threadId;
+      const choice = state.choices.get(threadId);
+      if (choice !== undefined) {
+        // pi's choice is open on this thread (#17): the turn is taken now and
+        // submitted once the choice is settled, so a chosen summary is in the
+        // context before the turn runs and bb's request clock never waits on a
+        // person. A submit that then fails closes the turn with its reason.
+        const text = promptText(params.input);
+        if (text === "") { sendError(id, -32602, "Missing input text"); return; }
+        sendResult(id, { threadId });
+        try {
+          await choice.settled;
+          const record = await ensureConversation(threadId);
+          await submitTurn(threadId, record, params.clientRequestId, text);
+        } catch (error: any) {
+          sendDeltas(threadId, [
+            { kind: "turn.boundary", status: "failed", error: { message: String(error?.message ?? error) }, claimIfIdle: true },
+            { kind: "turn.mainRun", state: "idle" },
+          ]);
+        }
+        return;
+      }
       try {
         const record = await ensureConversation(threadId);
         const text = promptText(params.input);
@@ -2232,10 +2363,10 @@ async function dispatch(message: any = undefined) {
       // preceding turn's checkpoint, then, when the edited text is sent, into
       // the real thread at the staged session's tip; bb discards the staged id
       // after. pc-agentd's fork binds each new conversation to the thread it
-      // names, so the real thread's next create finds the second one. pi's
-      // summary choice (providerOptions.rewind, armed by the Rewind dialog)
-      // applies only to the fork that names a checkpoint: that is the one that
-      // leaves a branch behind.
+      // names, so the real thread's next create finds the second one. bb's
+      // Fork into new thread is ONE fork, at the answer's checkpoint, into the
+      // new thread. pi's choice for the branch left is asked after the fork
+      // answered (noteForkBranch, #17).
       const threadId = params.threadId;
       try {
         const frame = forkFrame(params);
@@ -2246,6 +2377,7 @@ async function dispatch(message: any = undefined) {
         state.threads.set(threadId, record);
         sendThreadIdentity(threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
+        noteForkBranch(threadId, frame, result);
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
@@ -2256,6 +2388,8 @@ async function dispatch(message: any = undefined) {
       // bb thread only drops bb's view of it (and a staged rewind's record).
       stopWatch(params.threadId);
       state.turns.delete(params.threadId);
+      const discarded = threadRecord(params.threadId);
+      if (discarded !== null) state.staged.delete(discarded.conversation);
       state.threads.delete(params.threadId);
       sendResult(id, { ok: true });
       return;

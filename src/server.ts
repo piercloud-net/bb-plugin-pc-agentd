@@ -72,33 +72,38 @@ function approvalPayload(input: any = undefined) {
   };
 }
 
-// --- rewind: pi's three choices for the branch a thread leaves ------------
+// --- pi's three choices for the branch a fork leaves (#17) ----------------
 //
 // pi /tree offers three choices when you go back: no summary, the default
-// branch summary, or a summary with your own focus. bb's Edit message has no
-// such choice, so the "Rewind here…" message action (app.ts) ARMS the choice
-// for its thread through rewind.arm, then calls bb's own threads.editMessage.
-// bb builds the rewind's thread/fork with the providerOptions this plugin's
-// deriveProviderOptions returns for that thread, so the bridge reads the choice
-// there and passes it to pc-agentd. An armed choice lives five minutes, in this
-// process only: a restart forgets it and the rewind lands with no summary, the
-// pi default. The text never leaves the slice; the summary is made by
-// pc-agentd through the same relay every turn uses.
-const REWIND_TTL_MS = 5 * 60 * 1000;
-const REWIND_MODES = ["none", "default", "custom"];
-const MAX_REWIND_INSTRUCTIONS = 4096;
-const armedRewinds = new Map<string, { mode: string; instructions?: string; expires: number }>();
-
-function armedRewind(threadId: any = undefined) {
-  if (typeof threadId !== "string") return undefined;
-  const armed = armedRewinds.get(threadId);
-  if (armed === undefined) return undefined;
-  if (armed.expires <= Date.now()) {
-    armedRewinds.delete(threadId);
-    return undefined;
-  }
-  return armed;
-}
+// branch summary, or a summary with your own focus. Here they ride bb's own
+// Fork into new thread and Edit message, with no button of this plugin's. bb
+// gives a provider no room to ask BEFORE the fork (its thread/fork request runs
+// on a two-minute clock, deriveProviderOptions cannot ask, and Edit message
+// refuses while a card is pending), so the host forks first and then asks in
+// the thread, through this card: the host calls fork.choice as pc-bb over bb's
+// loopback API, the way the approval card is reached. The answer comes from
+// bb's UI only. A chosen summary is the host's second fork, from the same point
+// with the summary (pc-agentd's fork op); No summary keeps the first fork.
+const CHOICE_RENDERER = "branch-choice";
+const CHOICE_MODES = ["none", "default", "custom"];
+const MAX_CHOICE_INSTRUCTIONS = 4096;
+// The card's clock is the host's (a held edit waits on it, a fork icon does
+// not); this is only the bound it may ask for.
+const MAX_CHOICE_TIMEOUT_MS = 30 * 60 * 1000;
+const CHOICE_COPY: Record<string, any> = {
+  title: "The branch this thread leaves",
+  heading: "Keep a summary of the part left behind?",
+  fork: "This thread starts from an earlier answer. What came after it in the original thread is not part of this one.",
+  edit: "The thread went back to the message you edited. What came after it is left behind (kept, not deleted).",
+  none: "No summary",
+  noneHint: "Continue with nothing from the part left behind.",
+  default: "Summarize",
+  defaultHint: "Your agent gets a short summary of the part left behind.",
+  custom: "Summarize with custom focus",
+  customHint: "The same summary, focused on what you write below.",
+  focus: "What should the summary focus on?",
+  go: "Continue",
+};
 
 function declaration() {
   return {
@@ -119,8 +124,9 @@ function declaration() {
       // "checkpoint" turns on bb's own Edit message, which is how a thread goes
       // back to an earlier message: bb forks the session at the preceding
       // turn's providerCheckpointId (the bridge's thread/fork, pc-agentd's fork
-      // op) and truncates its timeline there. pi's summary choice for the
-      // branch left rides providerOptions.rewind (deriveProviderOptions below).
+      // op) and truncates its timeline there; it also turns on bb's Fork into
+      // new thread. pi's summary choice for the branch left is asked in the
+      // thread after the fork (fork.choice below).
       fork: "checkpoint",
       supportsManualCompaction: false,
       supportsThreadArchive: false,
@@ -141,14 +147,6 @@ function declaration() {
     // The composer's picker: the same one level, under the label a tenant sees.
     reasoningLevels: [{ id: "medium", label: "Set by the provider" }],
     composerActions: [],
-    // Called on every command bb builds for a thread, the rewind's thread/fork
-    // included. Only an armed rewind adds anything; the bridge applies it to a
-    // fork with a checkpoint and ignores it everywhere else.
-    deriveProviderOptions(ctx: any = undefined) {
-      const armed = armedRewind(ctx?.threadId);
-      if (armed === undefined) return {};
-      return { rewind: { mode: armed.mode, ...(armed.instructions === undefined ? {} : { instructions: armed.instructions }) } };
-    },
   };
 }
 
@@ -993,22 +991,44 @@ const tapInput = objectSchema((value: any) => {
   return null;
 });
 
-// rewind.arm: the thread, the choice, and the focus a custom summary carries.
-const rewindInput = objectSchema((value: any) => {
+// fork.choice: the thread to ask in, why it is asked (a fork icon or an edit),
+// and how long the card may wait. Called by this plugin's host artifact only.
+const choiceInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (key !== "threadId" && key !== "mode" && key !== "instructions") return "unknown field " + JSON.stringify(key);
+    if (key !== "threadId" && key !== "kind" && key !== "timeoutMs") return "unknown field " + JSON.stringify(key);
   }
   if (typeof value.threadId !== "string" || value.threadId === "" || value.threadId.length > 256) return "threadId must be a thread id";
-  if (!REWIND_MODES.includes(value.mode)) return "mode must be none, default or custom";
-  if (value.mode === "custom") {
-    if (typeof value.instructions !== "string" || value.instructions.trim() === "") return "a custom summary needs its focus";
-    if (value.instructions.length > MAX_REWIND_INSTRUCTIONS) return "the focus is longer than " + String(MAX_REWIND_INSTRUCTIONS) + " characters";
-  } else if (value.instructions !== undefined) {
-    return "only a custom summary takes a focus";
-  }
+  if (value.kind !== "fork" && value.kind !== "edit") return "kind must be fork or edit";
+  if (!Number.isInteger(value.timeoutMs) || value.timeoutMs < 1000 || value.timeoutMs > MAX_CHOICE_TIMEOUT_MS) return "timeoutMs must be 1000.." + String(MAX_CHOICE_TIMEOUT_MS);
   return null;
 });
+
+// The answer: pi's choice, and the focus only with a custom summary. A card
+// that was dismissed or ran out of time is "none": the fork stands as it is.
+const choiceOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null) return "expected an object";
+  if (!CHOICE_MODES.includes(value.mode)) return "mode must be none, default or custom";
+  if (value.mode === "custom" && (typeof value.instructions !== "string" || value.instructions.trim() === "")) return "a custom summary needs its focus";
+  return null;
+});
+
+/** The person's answer, read strictly: only the three modes, a custom summary
+ * only with a focus of at most MAX_CHOICE_INSTRUCTIONS characters (pc-agentd's
+ * cap); anything else is No summary, never a guess at a summary. */
+function choiceAnswer(answer: any = undefined) {
+  if (answer === null || typeof answer !== "object" || answer.outcome !== "submitted") {
+    return { mode: "none", reason: String(answer?.reason ?? "cancelled") };
+  }
+  const value = answer.value;
+  const mode = value !== null && typeof value === "object" ? value.mode : undefined;
+  if (mode === "default") return { mode: "default" };
+  if (mode === "custom") {
+    const focus = typeof value.instructions === "string" ? value.instructions.trim() : "";
+    if (focus !== "" && focus.length <= MAX_CHOICE_INSTRUCTIONS) return { mode: "custom", instructions: focus };
+  }
+  return { mode: "none", reason: mode === "none" ? "chosen" : "unreadable" };
+}
 
 const windowInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
@@ -1111,8 +1131,9 @@ const contract = {
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
   "updates.setReleaseRestart": { input: releaseRestartInput, output: tapOutput },
-  // The rewind dialog's choice for one thread, read back by deriveProviderOptions.
-  "rewind.arm": { input: rewindInput, output: okOutput },
+  // pi's three choices for the branch a fork leaves: called by this plugin's
+  // host artifact only, after bb's fork icon or its Edit message forked.
+  "fork.choice": { input: choiceInput, output: choiceOutput },
 };
 
 function handlers(bb: any = undefined) {
@@ -1193,13 +1214,25 @@ function handlers(bb: any = undefined) {
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
     "updates.setReleaseRestart": async (input: any) => tapRequest("set-release-restart", "", null, input.enabled),
-    "rewind.arm": async (input: any) => {
-      armedRewinds.set(input.threadId, {
-        mode: input.mode,
-        ...(input.mode === "custom" ? { instructions: input.instructions.trim() } : {}),
-        expires: Date.now() + REWIND_TTL_MS,
+    // The card. Resolved from bb's UI only; a dismissed or expired card is No
+    // summary, so the fork the person already has stands.
+    "fork.choice": async (input: any) => {
+      const answer = await bb.ui.requestInput({
+        threadId: input.threadId,
+        rendererId: CHOICE_RENDERER,
+        title: CHOICE_COPY.title,
+        payload: { kind: input.kind, ...CHOICE_COPY, body: input.kind === "edit" ? CHOICE_COPY.edit : CHOICE_COPY.fork },
+        timeoutMs: input.timeoutMs,
+        presentation: {
+          label: { pending: "Waiting for your choice", completed: "Chosen" },
+          icon: { glyph: "Fork" },
+        },
+        describeSubmission: (value: any) => ({
+          title: value?.mode === "default" ? "Summarize the branch left" : value?.mode === "custom" ? "Summarize the branch left, with a focus" : "No summary of the branch left",
+          detail: value?.mode === "custom" && typeof value.instructions === "string" ? value.instructions.slice(0, 200) : "",
+        }),
       });
-      return { ok: true };
+      return choiceAnswer(answer);
     },
   };
 }

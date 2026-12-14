@@ -702,7 +702,8 @@
           "thread",
           "lastSeq",
           "created",
-          "summarized"
+          "summarized",
+          "left"
         ],
         "properties": {
           "conversation": {
@@ -720,6 +721,11 @@
           },
           "summarized": {
             "type": "boolean"
+          },
+          "left": {
+            "description": "The model messages of the branch the fork leaves (the source's entries after 'at'); 0 for a fork at the source's tip, which leaves nothing to summarize.",
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -1237,7 +1243,7 @@
     "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots or in the home's excluded set fails closed with no fallback; a create for a known thread with a different workspace switches the conversation's folder",
     "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands",
     "steer": "a message typed while the turn is running, placed INSIDE that turn at its next boundary (after the tool call in flight) instead of queued behind it: the harness admits it with whenBusy=steer and pi-durable places it at the run's own postTools boundary, so the run that was live answers it and no second turn opens. With no run to steer nothing is written and the op is refused conflict, which is the daemon half of bb's staleTurn hint: the client then starts an ordinary turn with the same text. A requestId already admitted is never admitted twice, and a text identical to a steer of the same conversation still waiting for its boundary is the same instruction (duplicate=true, nothing written) — an agent stuck on one call is exactly where a person types the same word again",
-    "fork": "a rewind or a branch: a new conversation from the source as of entry 'at' (inclusive; absent = tip), bound to 'thread' by its own first entry, so the thread's next create finds it (newest bound conversation wins); with summary=default|custom the abandoned branch (source entries after 'at') is summarized FIRST, with pi coding-agent's branch-summary prompt and the active model through the relay, and placed as a pc.branch-summary entry (never pi.user, so it opens no turn); a failed summary refuses the fork and writes nothing; the source is never changed, so the branch the thread left stays in the journal",
+    "fork": "a rewind or a branch: a new conversation from the source as of entry 'at' (inclusive; absent = tip), bound to 'thread' by its own first entry, so the thread's next create finds it (newest bound conversation wins); with summary=default|custom the abandoned branch (source entries after 'at') is summarized FIRST, with pi coding-agent's branch-summary prompt and the active model through the relay, and placed as a pc.branch-summary entry (never pi.user, so it opens no turn); a failed summary refuses the fork and writes nothing; the source is never changed, so the branch the thread left stays in the journal; the answer's 'left' counts the branch's model messages, so a client may fork first and, once the person chooses a summary, fork again from the same source and 'at' with it (the newer conversation is the thread's)",
     "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
     "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
