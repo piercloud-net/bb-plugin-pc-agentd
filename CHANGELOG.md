@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Add a passkey through the slice door, and a running call shows its output (closes #6)
+
+
 ## [0.2.0] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
