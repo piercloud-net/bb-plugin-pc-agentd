@@ -1,5 +1,23 @@
 # Changelog
 
+All notable changes to this project will be documented in this file.
+
+## [0.2.0] - 2026-12-14
+
+<!-- USER-EDITABLE SECTION START -->
+- **TypeScript, strict.** `src/{app,host,server}.ts` and `test/*.ts` replace the JavaScript. bb picks a plugin entry's esbuild loader from its extension, so the `bb` block now names `.ts` and the build is unchanged: types are erased, nothing extra runs on a slice. `tsc --noEmit` in `strict` mode (`npm run check`, and a CI `typecheck` job) checks it, and the suite runs the TypeScript directly through node's own type stripping, so the package keeps its zero dependencies.
+- **Re-synced with the source that has been serving piercloud slices**, which is where the last two weeks of fixes went. The user-visible ones: one bb item per committed assistant message, so a turn's answer is drawn after its narration; a thinking block is opened when the model begins it and closed when its text commits, so bb shows the block's real length instead of "Thought for 15 ms"; steered text is queued under its own `clientRequestId`; the plugin's skills are announced; and the updates, rate-limit records and Certificates cards with the side chat and the model-key section.
+- **The eight model-facing strings that called the person "owner" now say "they" / "them"**, matching the daemon's own copy: the person is named by their display name, never by a role.
+- **Package name back to `bb-plugin-provider-pi-durable`**, so the derived plugin id stays `provider-pi-durable` — the id every slice's install path, staging directory and RPC call already names. 0.1.1's rename never reached a slice; the repository keeps its name.
+- **`protocol/pc-agent-1.json` re-vendored**: the `skills` and `side-chat-result` verbs and the `reason` a `respond` frame answers with.
+- **Licence and hygiene**: MIT kept, `SPDX-License-Identifier` on every source file, the internal references in the comments generalised, and the gitleaks rule file rewritten for current gitleaks and the `.ts` sentinels.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- TypeScript, strict, and the single source (closes #3)
+
+
 ## [0.1.1]
 
 - **Renamed** to `bb-plugin-pc-agentd`: the plugin is the client of a `pc-agentd` daemon over
