@@ -5,7 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [calver-released]
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+- **Add a passkey** in the admin access panel goes through the slice door instead of linking the account page (which asks for a re-auth with a passkey the person may not hold): the tap POSTs the door's additive verb, opens the page it answers, and says whether the passkeys already on the account were put back.
+- **A running tool call shows its output**: pc-agent/1 gains `tool.progress`, a cumulative snapshot of what the call has written, and the bridge maps it to bb's `command.outputSnapshot` on the id the call opened. The event is in the vendored schema, so the suite validates every frame both ways.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
