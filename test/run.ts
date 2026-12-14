@@ -209,7 +209,9 @@ cases.protocol = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   eq("protocol name", protocol.protocol, "pc-agent/1");
   eq("verbs", protocol.frames.request.oneOf.map((v: any) => v.properties.op.const).sort(),
-    ["abort", "create", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "submit", "watch"]);
+    // steer is the daemon's op for a message typed while the turn runs (#1739):
+    // the bridge sends it instead of holding the text for the turn's boundary.
+    ["abort", "create", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1571,6 +1573,95 @@ cases.messages = async () => {
   } finally {
     out.restore();
     await agent.close();
+  }
+};
+
+// cases.steer: a message typed while the turn runs goes INTO that turn (#1739).
+// bb sends turn/steer for it; the bridge must hand it to the daemon as the
+// steer op and tell bb the text was taken by the turn that is running. The
+// shape this replaces held the text in the bridge and, at the turn's boundary,
+// submitted it as a NEW turn per message — the owner's "it unblocked now and
+// continued to send all the 'continue'".
+cases.steer = async () => {
+  const agent = fakeAgentd({ script: ["the one answer"], hold: true, steerEndsHold: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    // The handshake says what the bridge DOES with a steer: inject it into the
+    // run, never queue it behind the turn.
+    eq("steerMode is inject", out.messages.find((m: any) => m.id === 1).result.capabilities.steerMode, "inject");
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_steer", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_steer", clientRequestId: "turn-steer", input: [{ type: "text", text: "start" }], options: {} } }));
+    await waitFor("turn open", () => deltasFor(out.messages, "thr_steer").some((d: any) => d.kind === "turn.open"));
+    const providerTurn = deltasFor(out.messages, "thr_steer").find((d: any) => d.kind === "turn.open").providerTurnId;
+
+    // The steer, typed while the run is live and held: the fake ends the hold
+    // when the steer arrives, which is the run answering the text it joined.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/steer", params: { threadId: "thr_steer", clientRequestId: "steer-1", input: [{ type: "text", text: "actually say planted" }] } }));
+    await waitFor("steer accepted", () => out.messages.some((m: any) => m.id === 4));
+    const answer = out.messages.find((m: any) => m.id === 4);
+    check("the steer command succeeded", answer.error === undefined, JSON.stringify(answer.error));
+
+    eq("the daemon received exactly one steer", agent.state.steers.length, 1);
+    const steerFrame = agent.state.steers[0];
+    eq("the steer names the conversation", steerFrame.conversation, "conv-1");
+    eq("the steer carries bb's clientRequestId", steerFrame.requestId, "steer-1");
+    eq("the steer carries the text", steerFrame.text, "actually say planted");
+    // The whole point: the steer is NOT a submit, so it opened no turn.
+    eq("a steer is never submitted as a turn", agent.state.frames.filter((f: any) => f.op === "submit" && f.requestId === "steer-1").length, 0);
+
+    // The acceptance rides the LIVE turn, so bb's row stops reading "Steer
+    // pending" and says "Steer" against the turn the text joined.
+    const accepted = deltasFor(out.messages, "thr_steer").filter((d: any) => d.kind === "input.accepted" && d.clientRequestId === "steer-1");
+    eq("one acceptance for the steer", accepted.length, 1);
+    eq("the acceptance names the running turn", accepted[0].providerTurnId, providerTurn);
+
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_steer").some((d: any) => d.kind === "turn.boundary"), 15000);
+    const deltas = deltasFor(out.messages, "thr_steer");
+    eq("the steer opened no second turn", deltas.filter((d: any) => d.kind === "turn.open").length, 1);
+    eq("the run that was steered is the run that closed", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+
+    // With no turn live there is nothing to join: -32001 with bb's staleTurn
+    // hint, which is how the text still becomes a turn the owner asked for.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "turn/steer", params: { threadId: "thr_steer", clientRequestId: "steer-2", input: [{ type: "text", text: "too late" }] } }));
+    await waitFor("stale steer", () => out.messages.some((m: any) => m.id === 5));
+    const stale = out.messages.find((m: any) => m.id === 5);
+    eq("a steer with no run is -32001", stale.error.code, -32001);
+    eq("it carries bb's staleTurn hint", stale.error.data.recovery.kind, "staleTurn");
+    eq("and nothing reached the daemon", agent.state.steers.length, 1);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+
+  // The daemon's own refusal has to land on the same answer: pc-agentd answers
+  // "conflict" when pi-durable has no run to steer, and bb must start the text
+  // as a turn rather than see a failed command.
+  const refusing = fakeAgentd({ script: ["x"], hold: true, steerRefusal: true });
+  await refusing.listen();
+  const refusingHost = await loadHost(refusing.socketPath);
+  const refusingBridge = refusingHost.experimental_providerBridge;
+  const refusingOut = captureStdout();
+  try {
+    refusingBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_refuse", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => refusingOut.messages.some((m: any) => m.id === 1));
+    refusingBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_refuse", clientRequestId: "turn-refuse", input: [{ type: "text", text: "start" }], options: {} } }));
+    await waitFor("turn open", () => deltasFor(refusingOut.messages, "thr_refuse").some((d: any) => d.kind === "turn.open"));
+    refusingBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/steer", params: { threadId: "thr_refuse", clientRequestId: "steer-refused", input: [{ type: "text", text: "continue" }] } }));
+    await waitFor("refused steer", () => refusingOut.messages.some((m: any) => m.id === 3));
+    const refused = refusingOut.messages.find((m: any) => m.id === 3);
+    eq("the daemon's conflict is bb's staleTurn", refused.error.data?.recovery?.kind, "staleTurn");
+    eq("with the same -32001", refused.error.code, -32001);
+    eq("and no acceptance was claimed", deltasFor(refusingOut.messages, "thr_refuse").filter((d: any) => d.kind === "input.accepted" && d.clientRequestId === "steer-refused").length, 0);
+  } finally {
+    refusingOut.restore();
+    await refusing.close();
   }
 };
 

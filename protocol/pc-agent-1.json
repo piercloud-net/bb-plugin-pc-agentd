@@ -31,6 +31,7 @@
             "list",
             "create",
             "submit",
+            "steer",
             "watch",
             "abort",
             "respond",
@@ -151,6 +152,43 @@
           "additionalProperties": false
         },
         {
+          "description": "A message typed while the conversation's turn is RUNNING, placed in that turn at its next boundary: the harness admits it with whenBusy=steer, so the model sees it after the tool call in flight and the same run answers it. There is no queue behind a turn: with no run to steer the daemon writes nothing and refuses conflict, which is what lets a client start an ordinary turn with the same text instead. A requestId already admitted for the conversation is never admitted twice, and a text identical to a steer of the same conversation that is still waiting for its boundary is that same instruction: both answer duplicate=true and write nothing. No workspace: the run already resolved its environment, and a steer never switches folders.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "steer"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
           "properties": {
             "v": {
               "const": "pc-agent/1"
@@ -248,7 +286,7 @@
               "pattern": "^([0-9a-f]{64})?$"
             },
             "reason": {
-              "description": "The host's own sentence for why this status fired, and the only channel one has: a status word cannot say whether a refusal was the release's managed list, a tree outside the roots, a tree over the caps (and which number ran out) or a declared id that differs from the name . OPTIONAL: a host artifact that predates the field sends none and the daemon's result sentence then names the status alone, so an old host and a new daemon still settle every request.",
+              "description": "The host's own sentence for why this status fired, and the only channel one has: a status word cannot say whether a refusal was the release's managed list, a tree outside the roots, a tree over the caps (and which number ran out) or a declared id that differs from the name (pc-tenant #1592). OPTIONAL: a host artifact that predates the field sends none and the daemon's result sentence then names the status alone, so an old host and a new daemon still settle every request.",
               "type": "string",
               "maxLength": 512
             }
@@ -380,7 +418,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The skills bb enables for its plugins and projects , as ONE daemon-wide frame: bb's host-daemon sends it once per provider process with every root's skills, the bridge mirrors each root under the tenant home and lists the mirrored SKILL.md paths, so a conversation's model is told where each skill's file is and reads it with the read tool when the task matches. Not per conversation and not journalled: the list is replaced as a whole, and every conversation (old and new) renders it.",
+          "description": "The skills bb enables for its plugins and projects (pc-tenant#711), as ONE daemon-wide frame: bb's host-daemon sends it once per provider process with every root's skills, the bridge mirrors each root under the tenant home and lists the mirrored SKILL.md paths, so a conversation's model is told where each skill's file is and reads it with the read tool when the task matches. Not per conversation and not journalled: the list is replaced as a whole, and every conversation (old and new) renders it.",
           "properties": {
             "v": {
               "const": "pc-agent/1"
@@ -581,6 +619,22 @@
         },
         "additionalProperties": false
       },
+      "steer": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "abort": {
         "type": "object",
         "required": [
@@ -707,6 +761,7 @@
                 "assistant.completed",
                 "reasoning",
                 "tool.started",
+                "tool.progress",
                 "tool.completed",
                 "tool.interrupted",
                 "plugin.request",
@@ -841,6 +896,34 @@
               "additionalProperties": false
             },
             {
+              "description": "What a running tool call has written so far. output is a SNAPSHOT of the call's retained output, not a delta: a client replaces what it holds for this call. Derived from the journal like every other event, so it is append-only and seq-stable, and capped by the emitter.",
+              "properties": {
+                "type": {
+                  "const": "tool.progress"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "call": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "output": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "call",
+                "tool",
+                "output"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "The committed result of a tool call that ran to completion. A call a restart cut is tool.interrupted instead and is never re-sent; isError marks a result the tool reported as a failure, and output is the result text, capped by the emitter.",
               "properties": {
                 "type": {
@@ -868,34 +951,6 @@
                 "call",
                 "tool",
                 "isError",
-                "output"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "description": "A running call's retained output, as a CUMULATIVE snapshot: the emitter commits the tail of what the call has written so far, at most once per call per window, and only when it changed, so a client replaces what it holds for that call rather than appending. A re-sent or shifted snapshot is legal (a replay after a reconnect can deliver one twice). call is the id tool.started carried; the call is still closed by tool.completed or tool.interrupted, never by this.",
-              "properties": {
-                "type": {
-                  "const": "tool.progress"
-                },
-                "turn": {
-                  "type": "string"
-                },
-                "call": {
-                  "type": "string"
-                },
-                "tool": {
-                  "type": "string"
-                },
-                "output": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "type",
-                "turn",
-                "call",
-                "tool",
                 "output"
               ],
               "additionalProperties": false
@@ -1088,6 +1143,7 @@
     "list": "the conversations the harness holds, for recovery and the in-slice canary",
     "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots or in the home's excluded set fails closed with no fallback; a create for a known thread with a different workspace switches the conversation's folder",
     "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands",
+    "steer": "a message typed while the turn is running, placed INSIDE that turn at its next boundary (after the tool call in flight) instead of queued behind it: the harness admits it with whenBusy=steer and pi-durable places it at the run's own postTools boundary, so the run that was live answers it and no second turn opens. With no run to steer nothing is written and the op is refused conflict, which is the daemon half of bb's staleTurn hint: the client then starts an ordinary turn with the same text. A requestId already admitted is never admitted twice, and a text identical to a steer of the same conversation still waiting for its boundary is the same instruction (duplicate=true, nothing written) — an agent stuck on one call is exactly where a person types the same word again",
     "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
     "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",

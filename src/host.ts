@@ -78,6 +78,9 @@ const MAX_HASH_CHARS = 64;
 const FIELD_CAPS: Record<string, any> = {
   create: { thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
   submit: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, text: MAX_TEXT_CHARS },
+  // A steer carries no workspace: the run it joins already resolved its
+  // environment, and the schema gives it no field for one.
+  steer: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, text: MAX_TEXT_CHARS },
   watch: { conversation: MAX_ID_CHARS },
   abort: { conversation: MAX_ID_CHARS },
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
@@ -415,7 +418,14 @@ class AgentClient {
       const { resolve, reject } = this.pending.get(frame.id);
       this.pending.delete(frame.id);
       if (frame.ok === true) resolve(frame.result ?? {});
-      else reject(new Error(frame.error?.message || "pc-agentd refused the request"));
+      else {
+        // The daemon's own code rides on the error: turn/steer answers bb's
+        // staleTurn hint on "conflict" (no run to join) and reports anything
+        // else as the failure it is, and the two cannot be told apart by text.
+        const error: any = new Error(frame.error?.message || "pc-agentd refused the request");
+        error.code = frame.error?.code;
+        reject(error);
+      }
       return;
     }
     if (typeof frame.watch === "number") {
@@ -450,11 +460,11 @@ const state: any = {
   client: new AgentClient(SOCKET),
   threads: new Map(), // threadId -> { conversation, providerThreadId }
   turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought }
-  // threadId -> the steers accepted while that thread's turn runs, in arrival
-  // order . steerMode is "queue": the text is held here and runs
-  // as the next turn at the running turn's boundary, so an accepted steer is
-  // never refused back to bb as a command failure.
-  steers: new Map(),
+  // There is no steer queue here and never may be again: a steer goes to the
+  // running turn (turn/steer below), and the daemon admits it with whenBusy
+  // "steer" so pi-durable places it after the tool call in flight. Holding the
+  // text and replaying it as turns is what the owner saw ("it unblocked now and
+  // continued to send all the 'continue'", #1739).
   watches: new Map(), // threadId -> the thread's one watch (see watchRecord)
   // The plugin requests this process has already answered. A re-watch replays
   // the daemon's committed view, so the same plugin.request can arrive twice;
@@ -855,18 +865,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
         // never received this message", which on a slice with no model key is
         // the whole story of a first message (the first live slice, 2026-12-14) and says none
         // of it. The relay's own status names the cause; the key is never read.
-        state.steers.delete(threadId);
         void explainFailedTurn(threadId, event);
         break;
       }
       sendTurnClose(threadId, event.turn, event.status, event.error ? event.error : undefined);
-      // A completed turn is the prompt boundary a queued steer waits for
-      // (STEER_MODE "queue"): the text runs as the next turn, with no resend.
-      // Any other status (an interrupt, a failed turn) ends the turn the text
-      // was steered into, so what was queued behind it is dropped, as the ACP
-      // bridge drops its queued inputs on a cancelled prompt.
-      if (event.status === "completed") void drainSteers(threadId);
-      else state.steers.delete(threadId);
+      // A steer needs nothing done here. It was handed to the daemon when bb
+      // asked for it, the run that was live consumed it at its own boundary,
+      // and a run that ended before the boundary (an interrupt, a failure)
+      // settles it unanswered — pc-agentd opens with afterFailedRun "withdraw"
+      // — so nothing is kept for a turn that does not exist.
       break;
     }
     default:
@@ -944,38 +951,6 @@ async function explainFailedTurn(threadId: any = undefined, event: any = undefin
     { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: words }, providerTurnId: event.turn },
     { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },
   ]);
-}
-
-// drainSteers() runs the text bb steered into a turn that has now completed:
-// one queued item per boundary, in arrival order, each as its own durable turn
-// under the steer's own clientRequestId. The input acceptance was NOT sent when
-// the steer was acknowledged, so the assembler binds it to the turn that opens
-// here and the text and the turn it runs in line up in bb. One turn at a time:
-// the rest wait for the turn started here to reach its own boundary.
-async function drainSteers(threadId: any = undefined) {
-  for (;;) {
-    const queue = state.steers.get(threadId);
-    if (queue === undefined || queue.length === 0) return;
-    const record = threadRecord(threadId);
-    if (record === null) { state.steers.delete(threadId); return; }
-    const next = queue.shift();
-    if (queue.length === 0) state.steers.delete(threadId);
-    else state.steers.set(threadId, queue);
-    try {
-      await submitTurn(threadId, record, next.clientRequestId, next.text);
-      return;
-    } catch (error: any) {
-      // submitTurn() already dropped its own record when the submit was never
-      // written; the acceptance it sent is settled as a failed turn here, so a
-      // steered message is never left waiting on a turn that cannot start.
-      sendDeltas(threadId, [{
-        kind: "turn.boundary",
-        status: "failed",
-        error: { message: String(error?.message ?? error) },
-        claimIfIdle: true,
-      }]);
-    }
-  }
 }
 
 // A watch is per THREAD, not per turn: pc-agentd keeps a watcher until the
@@ -1081,9 +1056,8 @@ function resumeWatch(threadId: any = undefined) {
   watch.live = false;
   if (watch.attempts >= MAX_REWATCH) {
     stopWatch(threadId);
-    // The daemon did not come back: nothing can run the queued steers for this
-    // thread, and the interrupted boundary below is what the user sees.
-    state.steers.delete(threadId);
+    // The daemon did not come back: the interrupted boundary below is what the
+    // user sees, and pi-durable's resumed run settles any steer it never placed.
     const turn = state.turns.get(threadId);
     if (turn && !turn.boundarySent) {
       closeOpenItem(threadId, "interrupted");
@@ -1967,9 +1941,19 @@ async function pushSkills(skills: any = undefined) {
 
 // STEER_MODE is the one value both sides read: the handshake below advertises
 // it and turn/steer implements it, so the advertisement and the handled request
-// cannot name different behaviours . "queue" holds the text for
-// the next prompt boundary — the mode bb's own ACP bridge declares.
-const STEER_MODE = "queue";
+// cannot name different behaviours. "inject" is the truth of what this bridge
+// does with a steer — the daemon hands it to the run that is live, which places
+// it at the run's own postTools boundary — and it is what bb's own codex, pi
+// and claude-code providers declare. "queue" (the ACP bridge's mode, and this
+// bridge's until #1739) was the old shape: hold the text, then replay it as one
+// turn per message once the thread unblocked, which is a fan-out nobody typed.
+const STEER_MODE = "inject";
+
+// The one sentence both refusals use — the bridge's own (no turn in this
+// process to join) and the daemon's (no run in the harness to join, reported as
+// "conflict") — because bb acts on the HINT, and a second wording would only
+// make the two paths look like different facts.
+const NO_TURN_TO_STEER = "No active turn to steer";
 
 const CAPABILITIES = {
   sessionRestore: true,
@@ -2123,47 +2107,57 @@ async function dispatch(message: any = undefined) {
       return;
     }
     case "turn/steer": {
-      // an earlier fix: the handshake advertises steerMode, so the mode decides
-      // this answer. "queue" holds the text behind the running turn; the
-      // running turn's boundary drains it as the next turn (drainSteers below).
-      if (STEER_MODE !== "queue") {
-        sendError(id, -32000, "This provider takes a new turn, not a steer: stop the turn and send again.");
-        return;
-      }
+      // A steer goes INTO the run that is live (#1739). bb sends turn/steer for
+      // a message typed while the turn runs, and the daemon admits it with
+      // whenBusy "steer", so pi-durable places it at that run's own postTools
+      // boundary — after the tool call in flight — and the same run answers it.
       const threadId = params.threadId;
       const record = threadRecord(threadId);
       const turn = state.turns.get(threadId);
-      if (record === null || turn === undefined || turn.boundarySent) {
-        // Nothing runs to hold the text behind. -32001 with bb's staleTurn hint
-        // is the typed answer: the runtime drops the steer and starts the text
-        // as a new turn, so the message is delivered, not failed.
-        const message = "No active turn to steer";
-        sendError(id, -32001, message, { recovery: { kind: "staleTurn", message, retryable: false } });
+      if (record === null || turn === undefined || turn.boundarySent || turn.turn === null || turn.turn === undefined) {
+        // Nothing runs for the text to join. -32001 with bb's staleTurn hint is
+        // the typed answer: the runtime drops the steer and starts the text as
+        // a new turn, so the message is delivered, not failed.
+        sendError(id, -32001, NO_TURN_TO_STEER, { recovery: { kind: "staleTurn", message: NO_TURN_TO_STEER, retryable: false } });
         return;
       }
       const text = promptText(params.input);
       if (text === "") { sendError(id, -32602, "Missing input text"); return; }
+      const steer = { conversation: record.conversation, requestId: params.clientRequestId, text };
       try {
-        // The caps of the submit this text becomes: a steer that could never be
-        // written is refused here, while bb can still show why, instead of
-        // being dropped at the boundary it was queued for.
-        checkFields("submit", { conversation: record.conversation, requestId: params.clientRequestId, text });
+        // The caps of the frame this becomes: a steer the schema forbids is
+        // refused here, while bb can still show why, instead of being lost on
+        // the way to the daemon.
+        checkFields("steer", steer);
       } catch (error: any) {
         sendError(id, -32602, String(error?.message ?? error));
         return;
       }
-      const pending = state.steers.get(threadId) ?? [];
-      pending.push({ clientRequestId: params.clientRequestId, text });
-      state.steers.set(threadId, pending);
+      try {
+        await state.client.request("steer", steer);
+      } catch (error: any) {
+        // The daemon refuses a steer with no run to join as "conflict", which is
+        // this same staleTurn answer: bb starts the text as a turn instead. Any
+        // other refusal is the command's own failure and is reported as one.
+        if (error?.code === "conflict") {
+          sendError(id, -32001, NO_TURN_TO_STEER, { recovery: { kind: "staleTurn", message: NO_TURN_TO_STEER, retryable: false } });
+          return;
+        }
+        sendError(id, -32000, String(error?.message ?? error));
+        return;
+      }
+      // The acceptance rides the run the steer joined, so bb's row stops reading
+      // "Steer pending" and says "Steer" against this turn (the delta's own
+      // contract, as turn.started uses it): the text was taken, and the turn it
+      // was taken into is the one still running.
+      sendDeltas(threadId, [{ kind: "input.accepted", clientRequestId: params.clientRequestId, providerTurnId: turn.turn }]);
       sendResult(id, { threadId });
       return;
     }
     case "thread/stop": {
       const record = threadRecord(params.threadId);
-      // After a stop the bridge holds nothing for the thread (the runtime
-      // detaches it), so a steer still queued behind the stopped turn is
-      // dropped here rather than run into a thread bb no longer watches.
-      state.steers.delete(params.threadId);
+      // A stop withdraws what the run had not placed yet: pi-durable settles a
+      // queued steer unanswered on abort, so the bridge holds nothing to drop.
       try {
         if (params.intent === "interrupt" && record) {
           // request() dials and handshakes under the same bound: an interrupt
@@ -2179,7 +2173,6 @@ async function dispatch(message: any = undefined) {
     case "thread/discard": {
       // The conversation is durable and stays in the harness; discarding the
       // bb thread only drops bb's view of it.
-      state.steers.delete(params.threadId);
       stopWatch(params.threadId);
       state.turns.delete(params.threadId);
       sendResult(id, { ok: true });
