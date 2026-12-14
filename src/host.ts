@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
-// bb-plugin-provider-pi-durable — the bb host artifact.
+// provider-pi-durable — the bb host artifact (the adapter lane).
 //
-// The provider bridge for the pc-agent/1 daemon: a bb thread maps to one durable
+// The provider bridge for pc-agentd (the daemon): a bb thread maps to one durable
 // conversation in the slice's single pi-durable Harness, a bb turn is a
 // submit whose requestId is bb's clientRequestId, streaming is the
 // conversation's committed view (watch) translated into thread deltas the way
@@ -15,39 +15,19 @@
 // registration contract it implements is bb 0.49.0's plugins/provider-pi:
 // src/host.ts (default host entry + the named experimental_providerBridge
 // export) and src/bridge/bridge.ts (the JSON-RPC methods and the thread/delta
-// grammar), with the frame schema in protocol/pc-agent-1.json at the
-// the private repo root.
+// grammar), with the frame schema vendored in this repository at
+// protocol/pc-agent-1.json.
 import { connect } from "node:net";
+import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const PROTOCOL = "pc-agent/1";
 const MAX_FRAME = 1024 * 1024;
 const SOCKET = process.env.PC_AGENT_SOCKET || "/run/pc-agent/agent.sock";
-
-// The daemon is NOT part of this package: it is a separate process that has to be
-// listening on the socket. A dial that finds nothing used to surface Node's own
-// errno ("connect ENOENT /run/pc-agent/agent.sock"), which reads as a crash inside
-// bb and names a path the user has never seen. The shapes that mean "no daemon"
-// are translated here into what is missing and what to do; every other dial error
-// keeps its own message, because a timeout or a protocol fault is a different
-// sentence.
-function daemonUnreachable(error, socketPath) {
-  const code = error === null || error === undefined ? "" : error.code;
-  let why;
-  if (code === "ENOENT") why = "there is no socket there";
-  else if (code === "ECONNREFUSED") why = "nothing is listening on it";
-  else if (code === "EACCES" || code === "EPERM") why = "this process may not open it";
-  else return error;
-  return new Error(
-    "Pi Durable needs the pc-agentd daemon (pc-agent/1) at " + socketPath + "; " + why + " (" + code + "). " +
-    "On a piercloud slice: systemctl status pc-agentd. Anywhere else: this plugin is a client and no standalone " +
-    "daemon ships with it yet (see the README's \"Relation to other plugins\")."
-  );
-}
 const DELTA = "thread/delta";
 
 // A pc-agentd that accepts the connection and then says nothing would leave
@@ -73,7 +53,9 @@ const REQUEST_TIMEOUT_MS = 5000;
 // key into bb's error surface (the plugin's pc-agent/1 side never carries a
 // key at all).
 class AgentTimeout extends Error {
-  constructor(op) {
+  declare name: any;
+  declare code: any;
+  constructor(op: any = undefined) {
     super("pc-agentd did not answer " + op + " within " + String(REQUEST_TIMEOUT_MS) + " ms");
     this.name = "AgentTimeout";
     this.code = "agent-timeout";
@@ -83,7 +65,7 @@ class AgentTimeout extends Error {
 // The caps protocol/pc-agent-1.json puts on a request's string fields (the
 // schema's maxLength on create.thread, submit.conversation / requestId / text,
 // watch.conversation and abort.conversation), which pc-agentd's own decoder
-// enforces with requireString (the daemon's own protocol module). A frame that breaks
+// enforces with requireString (src/protocol.ts in the daemon). A frame that breaks
 // one is refused HERE, before it is written: the daemon answers a bad frame by
 // ending the connection, so one over-cap prompt would take every live watch on
 // that connection with it.
@@ -93,23 +75,26 @@ const MAX_TEXT_CHARS = 262144;
 const MAX_PATH_CHARS = 4096;
 const MAX_NAME_CHARS = 128;
 const MAX_HASH_CHARS = 64;
-const FIELD_CAPS = {
+const FIELD_CAPS: Record<string, any> = {
   create: { thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
   submit: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, text: MAX_TEXT_CHARS },
   watch: { conversation: MAX_ID_CHARS },
   abort: { conversation: MAX_ID_CHARS },
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
+  "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED = { respond: ["hash"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
 class AgentFrameError extends Error {
-  constructor(field, detail) {
+  declare name: any;
+  declare code: any;
+  constructor(field: any = undefined, detail: any = undefined) {
     super("pc-agent/1 refuses " + field + ": " + detail);
     this.name = "AgentFrameError";
     this.code = "agent-frame";
@@ -118,10 +103,10 @@ class AgentFrameError extends Error {
 
 // checkFields() is the plugin's half of the schema: every string field the file
 // caps is a non-empty string inside its cap, or nothing is written at all.
-function checkFields(op, values) {
+function checkFields(op: any = undefined, values: any = undefined) {
   const caps = FIELD_CAPS[op];
   if (caps === undefined) return;
-  for (const [field, limit] of Object.entries(caps)) {
+  for (const [field, limit] of Object.entries(caps) as [string, any][]) {
     const value = values[field];
     const emptyAllowed = (EMPTY_ALLOWED[op] ?? []).includes(field);
     if (typeof value !== "string" || (value.length === 0 && !emptyAllowed)) {
@@ -133,16 +118,20 @@ function checkFields(op, values) {
   }
 }
 
-function write(message) {
+function write(message: any = undefined) {
   process.stdout.write(JSON.stringify(message) + "\n");
 }
-function sendResult(id, result) {
+function sendResult(id: any = undefined, result: any = undefined) {
   write({ jsonrpc: "2.0", id, result });
 }
-function sendError(id, code, message) {
-  write({ jsonrpc: "2.0", id, error: { code, message } });
+// data is the bridge protocol's error channel for a typed hint: a refusal that
+// carries one lets bb act on it (a staleTurn drain clears the thread's turn
+// state and starts the text as a new turn) instead of surfacing a failed
+// command. Absent means no hint, never an empty object.
+function sendError(id: any = undefined, code: any = undefined, message: any = undefined, data: any = undefined) {
+  write({ jsonrpc: "2.0", id, error: data === undefined ? { code, message } : { code, message, data } });
 }
-function notify(method, params) {
+function notify(method: any = undefined, params: any = undefined) {
   write({ jsonrpc: "2.0", method, params });
 }
 
@@ -153,7 +142,7 @@ function notify(method, params) {
 // daemon is the authority on its own frames, this side is the authority on
 // ours.
 
-function encodeFrame(value) {
+function encodeFrame(value: any = undefined) {
   const body = Buffer.from(JSON.stringify(value), "utf8");
   if (body.length > MAX_FRAME) throw new Error("frame over the 1 MiB cap");
   const head = Buffer.alloc(4);
@@ -166,8 +155,8 @@ function encodeFrame(value) {
 // the bytes — and on the DECODED key, the one JSON.parse keeps, or an escaped
 // spelling ("\u0063onversation") would smuggle a second value past the guard.
 // pc-agentd's own decoder compares decoded keys the same way
-// (the daemon's protocol module, which compares decoded keys the same way).
-function rejectDuplicateKeys(text) {
+// (src/protocol.ts:99-108 in the daemon).
+function rejectDuplicateKeys(text: any = undefined) {
   let i = 0;
   // Each level is an object (which expects a key after '{' or ',') or an
   // array. A string is a key only when the top object expects one; a string
@@ -210,7 +199,7 @@ function rejectDuplicateKeys(text) {
   }
 }
 
-function decodeFrame(body) {
+function decodeFrame(body: any = undefined) {
   if (body.length > MAX_FRAME) throw new Error("frame over the 1 MiB cap");
   const text = body.toString("utf8");
   rejectDuplicateKeys(text);
@@ -222,7 +211,18 @@ function decodeFrame(body) {
 }
 
 class AgentClient {
-  constructor(socketPath) {
+  declare socketPath: any;
+  declare socket: any;
+  declare pending: any;
+  declare nextId: any;
+  declare subscribers: any;
+  declare onClose: any;
+  declare onReady: any;
+  declare handshaked: any;
+  declare handshake: any;
+  declare dialing: any;
+  declare buffers: any;
+  constructor(socketPath: any = undefined) {
     this.socketPath = socketPath;
     this.socket = null;
     this.pending = new Map();
@@ -231,6 +231,10 @@ class AgentClient {
     // stream with: two threads stream at once, each into its own thread.
     this.subscribers = new Map();
     this.onClose = null;
+    // Called once per completed handshake, after the client is ready: the
+    // bridge's chance to re-establish daemon state that a restart emptied
+    //  before any request of this connection.
+    this.onReady = null;
     // The hello handshake is per connection, and one dial is shared by every
     // request that arrives while it is in flight.
     this.handshaked = false;
@@ -250,17 +254,17 @@ class AgentClient {
     if (this.socket !== null) return Promise.resolve();
     if (this.dialing !== null) return this.dialing.promise;
     const socket = connect(this.socketPath);
-    let refuseDial = () => {};
-    const attempt = { socket };
-    attempt.promise = new Promise((resolve, reject) => {
+    let refuseDial: any = () => {};
+    const attempt: any = { socket };
+    attempt.promise = new Promise<void>((resolve, reject) => {
       refuseDial = reject;
-      const refuse = (error) => {
+      const refuse = (error: any) => {
         // A dial that failed never became the connection: its socket goes here,
         // so a refused connect leaks nothing.
         socket.destroy();
         reject(error);
       };
-      socket.once("error", (error) => refuse(daemonUnreachable(error, this.socketPath)));
+      socket.once("error", refuse);
       socket.once("connect", () => {
         socket.removeListener("error", refuse);
         this.adopt(socket);
@@ -270,7 +274,7 @@ class AgentClient {
     // A bound that expires during the dial destroys this attempt's socket and
     // fails everyone waiting on it: a connect that hangs cannot wedge the client
     // for good.
-    attempt.abandon = (error) => {
+    attempt.abandon = (error: any) => {
       socket.destroy();
       refuseDial(error);
     };
@@ -282,19 +286,19 @@ class AgentClient {
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
-  adopt(socket) {
+  adopt(socket: any = undefined) {
     this.socket = socket;
     this.handshaked = false;
     this.handshake = null;
     this.buffers.set(socket, Buffer.alloc(0));
-    socket.on("data", (chunk) => this.onData(socket, chunk));
+    socket.on("data", (chunk: any) => this.onData(socket, chunk));
     socket.on("error", () => this.failConnection(socket, new Error("pc-agentd connection failed")));
     socket.on("close", () => this.failConnection(socket, new Error("pc-agentd connection closed")));
   }
   // failConnection() is one socket reporting its own end, and it acts only while
   // that socket is still the connection: an orphan's death says nothing about
   // the live one and must not fail what the live one owes.
-  failConnection(socket, error) {
+  failConnection(socket: any = undefined, error: any = undefined) {
     if (this.socket !== socket) return;
     this.socket = null;
     this.handshaked = false;
@@ -313,9 +317,10 @@ class AgentClient {
     if (this.handshaked) return;
     if (this.handshake === null) {
       const id = this.nextId++;
-      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then((result) => {
+      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then((result: any) => {
         if (result.proto !== 1) throw new Error("pc-agentd does not speak pc-agent/1: hello answered an unexpected proto");
         this.handshaked = true;
+        if (this.onReady) this.onReady();
       });
       const clear = () => { this.handshake = null; };
       pending.then(clear, clear);
@@ -323,19 +328,19 @@ class AgentClient {
     }
     await this.handshake;
   }
-  exchange(id, frame) {
+  exchange(id: any = undefined, frame: any = undefined) {
     return new Promise((resolve, reject) => {
       const socket = this.socket;
       if (socket === null) { reject(new Error("pc-agentd connection closed")); return; }
       // The socket is recorded with the pending request: an expiry then knows
       // which connection owed the answer, and can leave any other one alone.
       this.pending.set(id, { resolve, reject, socket });
-      try { socket.write(encodeFrame(frame)); } catch (error) { this.pending.delete(id); reject(error); }
+      try { socket.write(encodeFrame(frame)); } catch (error: any) { this.pending.delete(id); reject(error); }
     });
   }
   // request() is the only way to touch the socket, so every exchange is
   // bounded as one: dial, handshake, write, the daemon's answer.
-  request(op, params = {}, explicitId) {
+  request(op: any, params: any = {}, explicitId: any = undefined) {
     const id = explicitId ?? this.nextId++;
     const frame = { v: PROTOCOL, id, op, ...params };
     const work = (async () => {
@@ -349,7 +354,7 @@ class AgentClient {
     // The race below reports work's failure; without this handler a late
     // rejection after the bound won would be an unhandled one.
     work.catch(() => undefined);
-    let timer = null;
+    let timer: any = null;
     const expiry = new Promise((_, reject) => {
       timer = setTimeout(() => {
         const owed = this.pending.get(id);
@@ -372,7 +377,7 @@ class AgentClient {
   // Live watches resume from the last seq they saw (onClose), the way they do
   // when the daemon itself goes away. A socket that is not the current
   // connection is left alone: it is an orphan, and it owes nothing.
-  drop(error, socket) {
+  drop(error: any = undefined, socket: any = undefined) {
     if (socket !== undefined && socket !== this.socket) return;
     const current = this.socket;
     if (current === null) {
@@ -389,7 +394,7 @@ class AgentClient {
     current.destroy();
     if (this.onClose) this.onClose();
   }
-  onData(socket, chunk) {
+  onData(socket: any = undefined, chunk: any = undefined) {
     if (this.socket !== socket) return;
     let buffer = Buffer.concat([this.buffers.get(socket) ?? Buffer.alloc(0), chunk]);
     while (buffer.length >= 4) {
@@ -399,12 +404,12 @@ class AgentClient {
       const body = buffer.subarray(4, 4 + size);
       buffer = buffer.subarray(4 + size);
       let frame;
-      try { frame = decodeFrame(body); } catch (error) { this.drop(error); return; }
+      try { frame = decodeFrame(body); } catch (error: any) { this.drop(error); return; }
       this.onFrame(frame);
     }
     this.buffers.set(socket, buffer);
   }
-  onFrame(frame) {
+  onFrame(frame: any = undefined) {
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("frame " + JSON.stringify(frame) + "\n");
     if (typeof frame.id === "number" && this.pending.has(frame.id)) {
       const { resolve, reject } = this.pending.get(frame.id);
@@ -419,13 +424,13 @@ class AgentClient {
       return;
     }
   }
-  subscribe(watchId, handler) {
+  subscribe(watchId: any = undefined, handler: any = undefined) {
     this.subscribers.set(watchId, handler);
   }
-  unsubscribe(watchId) {
+  unsubscribe(watchId: any = undefined) {
     this.subscribers.delete(watchId);
   }
-  failAll(error) {
+  failAll(error: any = undefined) {
     for (const { reject } of this.pending.values()) reject(error);
     this.pending.clear();
   }
@@ -441,18 +446,34 @@ class AgentClient {
 
 // --- the bridge ------------------------------------------------------------
 
-const state = {
+const state: any = {
   client: new AgentClient(SOCKET),
   threads: new Map(), // threadId -> { conversation, providerThreadId }
-  turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent }
+  turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought }
+  // threadId -> the steers accepted while that thread's turn runs, in arrival
+  // order . steerMode is "queue": the text is held here and runs
+  // as the next turn at the running turn's boundary, so an accepted steer is
+  // never refused back to bb as a command failure.
+  steers: new Map(),
   watches: new Map(), // threadId -> the thread's one watch (see watchRecord)
   // The plugin requests this process has already answered. A re-watch replays
   // the daemon's committed view, so the same plugin.request can arrive twice;
   // the daemon's own dedup makes the second answer harmless, and this keeps the
   // staging and the CLI from running twice as well.
-  pluginRequests: new Set(), // requestId, this process
+  closeGuards: new Map(), // threadId -> that turn's close guard (sendTurnClose)
+  pluginRequests: new Set(), // requestId, this process, answered or in flight
+  // The same requestIds, but only while they hold a LIVE card: staged, on the
+  // card, or installing. The sweep and the staging cap read this one and never
+  // pluginRequests, which keeps every answered id forever for the dedup and so
+  // cannot say whether a pending copy still has a reader .
+  pluginInFlight: new Set(),
   tempDir: null, // this process's own temp dir, from start()
   dataDir: null, // this plugin's persistent data dir, from start()
+  // The skills last announced by skills/configure, in the daemon's `skills`
+  // frame's own shape, or null before the first announcement .
+  // Held here because the daemon's list is memory and a pc-agentd restart loses
+  // it: the bridge puts it back on the next handshake (client.onReady).
+  skills: null,
 };
 
 // A dropped socket resumes every live watch; nothing else in the bridge
@@ -461,20 +482,28 @@ state.client.onClose = () => {
   for (const threadId of [...state.watches.keys()]) resumeWatch(threadId);
 };
 
-function threadRecord(threadId) {
+// Every handshake, not just the first: a pc-agentd restart is a new connection
+// and an empty skill list, and the skills/configure bb sent at provider start is
+// not re-sent by bb. Failing here is a log line, never a failed connection — the
+// next handshake tries again.
+state.client.onReady = () => {
+  if (state.skills !== null) void pushSkills(state.skills);
+};
+
+function threadRecord(threadId: any = undefined) {
   return state.threads.get(threadId) ?? null;
 }
 
-function sendDeltas(threadId, deltas) {
+function sendDeltas(threadId: any = undefined, deltas: any = undefined) {
   if (deltas.length === 0) return;
   notify(DELTA, { threadId, deltas });
 }
 
-function sendThreadIdentity(threadId, providerThreadId) {
+function sendThreadIdentity(threadId: any = undefined, providerThreadId: any = undefined) {
   notify("thread/identity", { threadId, providerThreadId, sessionRestorable: true });
 }
 
-// the private tracker #352: a thread with no project gets bb's personal workspace —
+// an earlier fix: a thread with no project gets bb's personal workspace —
 // environment-personal-workspace provisions it under its own host-data dir on
 // the slice root, which W2 binds to the projects tree's hidden .threads area.
 // The plugin has NO root setting (B0), so the bind plus this ONE fixed prefix
@@ -483,9 +512,22 @@ function sendThreadIdentity(threadId, providerThreadId) {
 // Every other path (a project thread's real root) passes through untouched;
 // pc-agentd then decides whether it is under the workspace roots.
 const PERSONAL_WORKSPACE_PREFIX = "/var/lib/pc-bb/plugins/environment-personal-workspace/host-data/workspaces";
-const PERSONAL_WORKSPACE_ZONE = "/home/pc/projects/.threads";
+// The tenant's home, resolved at RUNTIME (owner ruling 2026-12-10: "my home
+// folder is not my alias, which it should be"). The tenant's Unix account, its
+// private group and its home are named after the enrolled alias — user <alias>,
+// group <alias>, home /home/<alias> — so no path in this provider is a
+// constant: PC_TENANT_HOME is the unit's own statement of the account's home
+// (pc-bb.service, rendered by the converge from the account it resolved),
+// PC_TENANT_USER names the account for the passwd read, and HOME is what bb
+// itself answers "where is the tenant's home" with (the same path). The
+// placeholder `pc` is only what a slice installed before this convention has.
+const TENANT_HOME =
+  (process.env.PC_TENANT_HOME ?? "").trim() ||
+  (process.env.HOME ?? "").trim() ||
+  "/home/" + ((process.env.PC_TENANT_USER ?? "").trim() || "pc");
+const PERSONAL_WORKSPACE_ZONE = TENANT_HOME + "/projects/.threads";
 
-function threadWorkspace(cwd) {
+function threadWorkspace(cwd: any = undefined) {
   if (typeof cwd !== "string") return cwd;
   if (cwd === PERSONAL_WORKSPACE_PREFIX) return PERSONAL_WORKSPACE_ZONE;
   if (cwd.startsWith(PERSONAL_WORKSPACE_PREFIX + "/")) {
@@ -500,7 +542,7 @@ function threadWorkspace(cwd) {
 // one personal-workspace prefix. A caller that cannot name the workspace
 // (turn/start has no cwd) reaches the daemon only for a thread that already
 // has a record; an unknown thread is refused by checkFields, never defaulted.
-async function ensureConversation(threadId, workspace) {
+async function ensureConversation(threadId: any = undefined, workspace: any = undefined) {
   const existing = threadRecord(threadId);
   if (existing) return existing;
   const result = await state.client.request("create", { thread: threadId, workspace: threadWorkspace(workspace) });
@@ -509,7 +551,53 @@ async function ensureConversation(threadId, workspace) {
   return record;
 }
 
-function closeOpenItem(threadId, status) {
+// openAssistantItem() opens the bb item one committed assistant message is
+// shown in. Every message of a turn gets its OWN providerItemId (#1594).
+//
+// bb 0.49.0 keys an agent message's buffered text on the quadruple kind, turn,
+// parent and item id (packages/thread-view/src/buffered-text-identity.ts
+// createBufferedTextInstanceKey) and drops a completed item whose key it has
+// already finalized in this projection (buffered-text-projection.ts
+// resolveBufferedTextMessageKey reads refs.finalizedKeys; assistant-stream-
+// projection.ts sets it on every final flush). One id per TURN therefore meant:
+// the model's first assistant message of a turn opened the key, its
+// item/completed finalized it, and the message that carries the answer — the
+// same key again — was stored by bb and never projected. That is the whole of
+// the "silent answer" on the first live slice 2026-12-14: the harness had 1141 and 3147
+// characters of text, bb.db had them in item/completed, and the thread showed
+// no answer. The counter lives on the turn record (submitTurn resets it, and a
+// watch starts at the submit's own seq), so a reconnect cannot mint a second id
+// for a message already sent.
+function openAssistantItem(threadId: any = undefined, turn: any = undefined, event: any = undefined) {
+  if (turn.itemOpen) return;
+  turn.messageCount = (turn.messageCount ?? 0) + 1;
+  turn.itemOpen = true;
+  turn.itemKey = { providerItemId: (event.turn || "turn") + ":message:" + turn.messageCount };
+  turn.text = "";
+  sendDeltas(threadId, [{
+    kind: "item.open",
+    key: turn.itemKey,
+    item: { type: "agentMessage", text: "" },
+    providerTurnId: event.turn,
+  }]);
+}
+
+// closeOpenThought closes the thinking block the model BEGAN and did not finish
+// (the empty-text reasoning event, see the "reasoning" case below). A turn can end
+// between a block's beginning and the committed entry that carries its text — an
+// abort, a failed run, a restart — and bb would otherwise hold the block open until
+// its own turn-end sweep. Closed with no text, bb renders nothing for it, which is
+// the truth: there was no thinking to show.
+function closeOpenThought(threadId: any = undefined) {
+  const turn = state.turns.get(threadId);
+  if (!turn || turn.openThought === undefined) return;
+  const key = turn.openThought;
+  turn.openThought = undefined;
+  sendDeltas(threadId, [{ kind: "item.textClose", key, channel: "reasoningText" }]);
+}
+
+function closeOpenItem(threadId: any = undefined, status: any = undefined) {
+  closeOpenThought(threadId);
   const turn = state.turns.get(threadId);
   if (!turn || !turn.itemOpen) return;
   turn.itemOpen = false;
@@ -522,32 +610,93 @@ function closeOpenItem(threadId, status) {
   }]);
 }
 
-function onEvent(threadId, frame) {
+// The turn close is TWO facts and they travel together (#1505). bb settles a
+// thread on the boundary and shows "Working..." until it has one, so a close
+// that reached the poster as a main-run state alone, or as nothing at all,
+// leaves the thread looking busy with the answer already on screen. The guard
+// below makes the close the daemon commits reach bb even when the live frame
+// carrying it was missed: a state idle is emitted only for a settled
+// submission, so it is the daemon saying the turn is over, and one second
+// later the bridge says so too if the turn.completed frame never arrived.
+function sendTurnClose(threadId: any = undefined, providerTurnId: any = undefined, status: any = undefined, error: any = undefined) {
+  const turn = state.turns.get(threadId);
+  if (!turn || turn.boundarySent) return false;
+  turn.boundarySent = true;
+  clearCloseGuard(threadId);
+  sendDeltas(threadId, [
+    {
+      kind: "turn.boundary",
+      status,
+      ...(error === undefined ? {} : { error: { message: error } }),
+      claimIfIdle: true,
+      ...(providerTurnId === null || providerTurnId === undefined ? {} : { providerTurnId }),
+    },
+    { kind: "turn.mainRun", state: "idle" },
+  ]);
+  return true;
+}
+const CLOSE_GUARD_MS = 1000;
+function clearCloseGuard(threadId: any = undefined) {
+  const timer = state.closeGuards.get(threadId);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  state.closeGuards.delete(threadId);
+}
+function armCloseGuard(threadId: any = undefined, providerTurnId: any = undefined) {
+  clearCloseGuard(threadId);
+  const timer = setTimeout(() => {
+    state.closeGuards.delete(threadId);
+    const turn = state.turns.get(threadId);
+    if (!turn || turn.boundarySent || turn.turn !== providerTurnId) return;
+    closeOpenItem(threadId, "completed");
+    sendTurnClose(threadId, providerTurnId, "completed");
+  }, CLOSE_GUARD_MS);
+  if (typeof timer.unref === "function") timer.unref();
+  state.closeGuards.set(threadId, timer);
+}
+function onEvent(threadId: any = undefined, frame: any = undefined) {
   const turn = state.turns.get(threadId);
   const event = frame.event;
   if (!event) return;
   switch (event.type) {
     case "state":
+      // An idle that follows a close this bridge already sent says nothing new:
+      // the boundary and the idle left together (sendTurnClose).
+      if (event.state !== "running" && turn && turn.boundarySent) break;
       sendDeltas(threadId, [{ kind: "turn.mainRun", state: event.state === "running" ? "running" : "idle" }]);
+      // The daemon settles a turn with turn.completed THEN state idle, so an
+      // idle for a turn this bridge still holds open is either that pair's
+      // second half (cancelled a statement later by the boundary) or the only
+      // trace of a close whose frame was lost. Both are answered by the guard.
+      if (event.state !== "running" && turn && !turn.boundarySent && turn.turn !== null) {
+        armCloseGuard(threadId, turn.turn);
+      }
       break;
     case "turn.started":
       if (!turn) return;
+      clearCloseGuard(threadId);
       turn.turn = event.turn;
-      sendDeltas(threadId, [{ kind: "turn.open", providerTurnId: event.turn }]);
+      // The acceptance rides the TURN, not the door (#1507). Sent bare (as
+      // this bridge used to, before the submit) the delta is dropped: bb keeps
+      // an accepted input without a turn on a pending list it flushes only when
+      // a turn opens WITHOUT a providerTurnId, and every turn here opens with
+      // one (the daemon names it). So bb never stored a turn/input/accepted for
+      // a prompt this harness had already taken, and every turn that did not
+      // finish read "Not delivered - the agent never received this message",
+      // which is the one thing that did not happen (the first live slice, 0.3.80, 2026-12-14).
+      // With the providerTurnId, bb records the acceptance against the turn the
+      // daemon is running, and the row tells the truth when the turn fails.
+      // Guarded by the requestId so a replay of an older turn.started can never
+      // accept the prompt of the turn that is actually running.
+      const acceptance = turn.requestId !== null && turn.requestId !== undefined && event.requestId === turn.requestId
+        ? [{ kind: "input.accepted", clientRequestId: turn.requestId, providerTurnId: event.turn }]
+        : [];
+      if (acceptance.length > 0) turn.requestId = null;
+      sendDeltas(threadId, [{ kind: "turn.open", providerTurnId: event.turn }, ...acceptance]);
       break;
     case "assistant.delta": {
       if (!turn) return;
-      if (!turn.itemOpen) {
-        turn.itemOpen = true;
-        turn.itemKey = { providerItemId: (event.turn || "turn") + ":message" };
-        turn.text = "";
-        sendDeltas(threadId, [{
-          kind: "item.open",
-          key: turn.itemKey,
-          item: { type: "agentMessage", text: "" },
-          providerTurnId: event.turn,
-        }]);
-      }
+      openAssistantItem(threadId, turn, event);
       turn.text = (turn.text ?? "") + event.text;
       sendDeltas(threadId, [{
         kind: "item.textDelta",
@@ -560,17 +709,7 @@ function onEvent(threadId, frame) {
     }
     case "assistant.completed": {
       if (!turn) return;
-      if (!turn.itemOpen) {
-        turn.itemOpen = true;
-        turn.itemKey = { providerItemId: (event.turn || "turn") + ":message" };
-        turn.text = "";
-        sendDeltas(threadId, [{
-          kind: "item.open",
-          key: turn.itemKey,
-          item: { type: "agentMessage", text: "" },
-          providerTurnId: event.turn,
-        }]);
-      }
+      openAssistantItem(threadId, turn, event);
       turn.text = event.text ?? turn.text ?? "";
       turn.itemOpen = false;
       sendDeltas(threadId, [{
@@ -587,6 +726,41 @@ function onEvent(threadId, frame) {
       // One committed thinking part is one reasoning item: the delta and its
       // close ride the reasoningText channel under a per-part key, so several
       // thinking parts in one turn join as separate blocks (#349).
+      //
+      // An EMPTY text is not a part: it is the daemon saying a block has BEGUN,
+      // committed while the model is still writing it (pc-agentd's thinking.ts).
+      // bb times "Thought for …" from the first delta of the block to its close,
+      // and it stamps both with its own clock at the moment each arrived, so a
+      // block opened on the committed entry — which commits when the response
+      // ENDS — measured the gap between two frames that arrive together (15 ms for
+      // six seconds of thinking, thread thr_jqyscbhzgw, 2026-12-14). So the
+      // beginning opens the item here, unterminated, and the committed text that
+      // follows closes it: the duration bb shows is the block's own length.
+      // The opening delta is one space because the block's text has not arrived
+      // yet and a block with no delta at all would open nothing; bb trims the
+      // detail it renders, so the space is never visible.
+      if (event.text === "") {
+        // A block BEGINS: open its item and leave it open. A block already open
+        // (its text never arrived) is closed first, so a beginning can never
+        // adopt a stale one.
+        closeOpenThought(threadId);
+        turn.thoughts = (turn.thoughts ?? 0) + 1;
+        turn.openThought = { channel: "pi-thought-" + (event.turn || "turn") + "-" + turn.thoughts };
+        sendDeltas(threadId, [
+          { kind: "item.textDelta", key: turn.openThought, channel: "reasoningText", text: " ", providerTurnId: event.turn },
+        ]);
+        break;
+      }
+      if (turn.openThought !== undefined) {
+        // The block that began in this turn: the text lands in it and closes it.
+        const openKey = turn.openThought;
+        turn.openThought = undefined;
+        sendDeltas(threadId, [
+          { kind: "item.textDelta", key: openKey, channel: "reasoningText", text: event.text, providerTurnId: event.turn },
+          { kind: "item.textClose", key: openKey, channel: "reasoningText" },
+        ]);
+        break;
+      }
       turn.thoughts = (turn.thoughts ?? 0) + 1;
       const key = { channel: "pi-thought-" + (event.turn || "turn") + "-" + turn.thoughts };
       sendDeltas(threadId, [
@@ -643,17 +817,37 @@ function onEvent(threadId, frame) {
       });
       break;
     }
+    case "side-chat.request": {
+      // The agent asked for a side chat (dev-zone-home ADR). Off this event's
+      // stack, like a plugin request: the delta stream never waits on bb's API.
+      void handleSideChatRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("side chat: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
     case "turn.completed": {
       if (!turn || turn.boundarySent) return;
       closeOpenItem(threadId, event.status === "completed" ? "completed" : "interrupted");
-      turn.boundarySent = true;
-      sendDeltas(threadId, [{
-        kind: "turn.boundary",
-        status: event.status,
-        ...(event.error ? { error: { message: event.error } } : {}),
-        claimIfIdle: true,
-        providerTurnId: event.turn,
-      }]);
+      if (event.status === "failed") {
+        turn.boundarySent = true;
+        clearCloseGuard(threadId);
+        // A failed turn is told in words the owner can act on, in the thread
+        // itself: bb shows a failed turn only as "Not delivered / The agent
+        // never received this message", which on a slice with no model key is
+        // the whole story of a first message (the first live slice, 2026-12-14) and says none
+        // of it. The relay's own status names the cause; the key is never read.
+        state.steers.delete(threadId);
+        void explainFailedTurn(threadId, event);
+        break;
+      }
+      sendTurnClose(threadId, event.turn, event.status, event.error ? event.error : undefined);
+      // A completed turn is the prompt boundary a queued steer waits for
+      // (STEER_MODE "queue"): the text runs as the next turn, with no resend.
+      // Any other status (an interrupt, a failed turn) ends the turn the text
+      // was steered into, so what was queued behind it is dropped, as the ACP
+      // bridge drops its queued inputs on a cancelled prompt.
+      if (event.status === "completed") void drainSteers(threadId);
+      else state.steers.delete(threadId);
       break;
     }
     default:
@@ -661,9 +855,113 @@ function onEvent(threadId, frame) {
   }
 }
 
+// The relay's admin socket, read-only here: GET /v1/status answers whether a
+// key is set and the last upstream status, never the key. pc-bb (this host's
+// user) is the pc-model-admin member the socket admits.
+const MODEL_ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
+const MODEL_KEY_PLACE = "Settings → Pi (durable) → Model key";
+
+function relayStatus() {
+  return new Promise((resolve) => {
+    const req = httpRequest({ socketPath: MODEL_ADMIN_SOCKET, path: "/v1/status", method: "GET", timeout: 3000 }, (res) => {
+      const chunks: any = [];
+      let size = 0;
+      res.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > 64 * 1024) { req.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if ((res.statusCode ?? 0) < 200 || (res.statusCode ?? 0) >= 300) { resolve(null); return; }
+        try {
+          const doc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          resolve(doc !== null && typeof doc === "object" ? doc : null);
+        } catch { resolve(null); }
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(null));
+    req.end();
+  });
+}
+
+// failedTurnWords is the sentence a failed turn shows: the cause the relay can
+// name, else the daemon's own reason. Only booleans, a provider id and a status
+// number are read from the status, so no free text from the relay is shown.
+function failedTurnWords(reason: any = undefined, status: any = undefined) {
+  const code = String(reason || "model_error");
+  // an earlier fix: the daemon retried a completion that carried no answer and
+  // gave up. That is not the model key and not the network: say what the person
+  // saw, and what their next move is. (An empty completion is what the harness
+  // now repairs; when the repair is spent the turn fails with this code.)
+  if (code === "empty_answer") {
+    return "The agent stopped without answering. Ask it what happened.";
+  }
+  if (status && status.key_set !== true) {
+    return "No model key is set on this piercloud yet, so the agent cannot answer. "
+      + "Add one in " + MODEL_KEY_PLACE + ", then send your message again.";
+  }
+  const provider = status && typeof status.provider === "string" && /^[a-z0-9-]{1,64}$/.test(status.provider)
+    ? status.provider : "";
+  const upstream = status && Number.isInteger(status.last_upstream_status) ? status.last_upstream_status : 0;
+  if (upstream === 401 || upstream === 403) {
+    return "The model provider" + (provider ? " (" + provider + ")" : "") + " refused the key (HTTP " + upstream
+      + "). Check it in " + MODEL_KEY_PLACE + ", then send your message again.";
+  }
+  if (upstream === 429) {
+    return "The model provider" + (provider ? " (" + provider + ")" : "") + " is rate-limiting this key (HTTP 429). "
+      + "Wait a moment, then send your message again.";
+  }
+  return "The agent could not reach its model (" + code + (upstream ? ", last provider status " + upstream : "")
+    + "). Your model key is in " + MODEL_KEY_PLACE + ".";
+}
+
+async function explainFailedTurn(threadId: any = undefined, event: any = undefined) {
+  const status = /model/.test(String(event.error || "")) ? await relayStatus() : null;
+  const words = failedTurnWords(event.error, status);
+  const key = { providerItemId: (event.turn || "turn") + ":failure" };
+  sendDeltas(threadId, [
+    { kind: "item.open", key, item: { type: "agentMessage", text: "" }, providerTurnId: event.turn },
+    { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: words }, providerTurnId: event.turn },
+    { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },
+  ]);
+}
+
+// drainSteers() runs the text bb steered into a turn that has now completed:
+// one queued item per boundary, in arrival order, each as its own durable turn
+// under the steer's own clientRequestId. The input acceptance was NOT sent when
+// the steer was acknowledged, so the assembler binds it to the turn that opens
+// here and the text and the turn it runs in line up in bb. One turn at a time:
+// the rest wait for the turn started here to reach its own boundary.
+async function drainSteers(threadId: any = undefined) {
+  for (;;) {
+    const queue = state.steers.get(threadId);
+    if (queue === undefined || queue.length === 0) return;
+    const record = threadRecord(threadId);
+    if (record === null) { state.steers.delete(threadId); return; }
+    const next = queue.shift();
+    if (queue.length === 0) state.steers.delete(threadId);
+    else state.steers.set(threadId, queue);
+    try {
+      await submitTurn(threadId, record, next.clientRequestId, next.text);
+      return;
+    } catch (error: any) {
+      // submitTurn() already dropped its own record when the submit was never
+      // written; the acceptance it sent is settled as a failed turn here, so a
+      // steered message is never left waiting on a turn that cannot start.
+      sendDeltas(threadId, [{
+        kind: "turn.boundary",
+        status: "failed",
+        error: { message: String(error?.message ?? error) },
+        claimIfIdle: true,
+      }]);
+    }
+  }
+}
+
 // A watch is per THREAD, not per turn: pc-agentd keeps a watcher until the
 // client closes the connection or the stream ends with done=true, and the pinned
-// schema has no unwatch verb (protocol/pc-agent-1.json; the daemon's server has none),
+// schema has no unwatch verb (protocol/pc-agent-1.json; the daemon server.ts:232-233),
 // so a watch per turn would leave one live watcher per turn behind — each one a
 // full conversationEvents read per commit and a copy of every event on the wire.
 // One stream is reused by every turn of its thread and (re)opened only when
@@ -676,7 +974,7 @@ const REWATCH_DELAY_MS = 200;
 
 // watchRecord() is a thread's one watch: its stream, the last seq it saw, its
 // reconnect budget, and whether that stream is open on the current connection.
-function watchRecord(threadId, record, fromSeq) {
+function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq: any = undefined) {
   const watch = {
     threadId,
     record,
@@ -695,7 +993,7 @@ function watchRecord(threadId, record, fromSeq) {
 // openWatch() hands a turn the stream its thread already has: a live watch is
 // reused as it stands, because it carries this turn too. Only a thread with no
 // watch, or with one that ended (done=true) or never opened, gets a new stream.
-async function openWatch(threadId, record, fromSeq) {
+async function openWatch(threadId: any = undefined, record: any = undefined, fromSeq: any = undefined) {
   let watch = state.watches.get(threadId);
   if (watch !== undefined && (watch.stopped || watch.failed)) {
     state.watches.delete(threadId);
@@ -710,7 +1008,7 @@ async function openWatch(threadId, record, fromSeq) {
 // openStream() writes one watch frame for one watch record. One attempt at a
 // time: a turn that arrives while the stream is being (re-)opened joins that
 // attempt instead of opening a second stream on the same thread.
-function openStream(watch) {
+function openStream(watch: any = undefined) {
   if (watch.opening !== null) return watch.opening;
   const threadId = watch.threadId;
   // No bare connect here: request() owns the dial, the hello handshake and the
@@ -722,20 +1020,20 @@ function openStream(watch) {
   watch.id = watchId;
   watch.stopped = false;
   state.watches.set(threadId, watch);
-  state.client.subscribe(watchId, (frame) => {
+  state.client.subscribe(watchId, (frame: any) => {
     if (watch.stopped || watch.id !== watchId) return;
     if (frame.done === true) { stopWatch(threadId); return; }
     if (typeof frame.seq === "number" && frame.seq > watch.lastSeq) watch.lastSeq = frame.seq;
     onEvent(threadId, frame);
   });
-  let attempt = null;
+  let attempt: any = null;
   attempt = state.client.request("watch", { conversation: watch.record.conversation, fromSeq: watch.lastSeq }, watchId)
     .then(() => {
       watch.live = true;
       watch.failed = false;
       return watchId;
     })
-    .catch((error) => {
+    .catch((error: any) => {
       watch.live = false;
       watch.failed = true;
       state.client.unsubscribe(watchId);
@@ -748,7 +1046,7 @@ function openStream(watch) {
   return attempt;
 }
 
-function stopWatch(threadId) {
+function stopWatch(threadId: any = undefined) {
   const watch = state.watches.get(threadId);
   if (!watch) return;
   watch.stopped = true;
@@ -757,24 +1055,20 @@ function stopWatch(threadId) {
   state.watches.delete(threadId);
 }
 
-function resumeWatch(threadId) {
+function resumeWatch(threadId: any = undefined) {
   const watch = state.watches.get(threadId);
   if (!watch || watch.stopped) return;
   // The connection this watch was streaming on is gone.
   watch.live = false;
   if (watch.attempts >= MAX_REWATCH) {
     stopWatch(threadId);
+    // The daemon did not come back: nothing can run the queued steers for this
+    // thread, and the interrupted boundary below is what the user sees.
+    state.steers.delete(threadId);
     const turn = state.turns.get(threadId);
     if (turn && !turn.boundarySent) {
       closeOpenItem(threadId, "interrupted");
-      turn.boundarySent = true;
-      sendDeltas(threadId, [{
-        kind: "turn.boundary",
-        status: "interrupted",
-        error: { message: "pc-agentd did not come back" },
-        claimIfIdle: true,
-        providerTurnId: turn.turn,
-      }]);
+      sendTurnClose(threadId, turn.turn, "interrupted", "pc-agentd did not come back");
     }
     return;
   }
@@ -790,7 +1084,7 @@ function resumeWatch(threadId) {
 }
 
 
-// --- plugin requests (W3, the private tracker #352) ----------------------------------
+// --- plugin requests (W3, an earlier fix) ----------------------------------
 //
 // The agent asks for a plugin action; the OWNER decides. This half runs inside
 // bb as pc-bb, so it is the only code that touches bb's own plugin table, and it
@@ -814,7 +1108,12 @@ const BB_CLI = process.env.PC_BB_CLI || "/usr/local/bin/bb";
 const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || "http://127.0.0.1:38886";
 const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || "/var/lib/pc-bb";
 const STAGED_ROOT = process.env.PC_BB_STAGED_PLUGINS || join(BB_DATA_DIR, "staged-plugins");
-const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || "/home/pc/projects";
+const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
+// dev-zone-home ADR 2026-12-10: bb plugin and UI work is routed to ~/.bb, so a
+// tree there may be staged too (pc-agentd's plugin.ts PLUGIN_ROOTS, the same
+// list). Both are in the tenant home, which pc-bb reads through group pc.
+const BB_AREA_ROOT = process.env.PC_BB_AREA || TENANT_HOME + "/.bb";
+const PLUGIN_ROOTS = [PROJECTS_ROOT, BB_AREA_ROOT];
 const PLUGIN_ID = "provider-pi-durable";
 // The rendererId the app artifact registers as its pendingInteraction slot: the
 // card only renders when the two agree (frontend-core-slots.md).
@@ -829,8 +1128,8 @@ const APPROVAL_RENDERER = "plugin-approval";
 // no environment can raise one. The mutation harness proves the same rules on a
 // 64-entry, 64 KiB tree instead of a 2048-entry, 8 MiB one, because the case's
 // own IO — 72 MiB of payload trees, hashed and copied per run — was what reached
-// the harness's per-case bound under the gate's load (the private tracker #491).
-const tightenOnly = (name, shipped) => {
+// the harness's per-case bound under the gate's load .
+const tightenOnly = (name: any, shipped: any) => {
   const asked = Number(process.env[name] ?? "");
   return Number.isFinite(asked) && asked > 0 && asked < shipped ? asked : shipped;
 };
@@ -845,6 +1144,17 @@ const MAX_STAGED_PATH = 240;
 // under the data dir (r1 RT3).
 const MAX_STAGED_ROOT_FILES = tightenOnly("PC_BB_MAX_STAGED_ROOT_FILES", 8192);
 const MAX_STAGED_ROOT_BYTES = tightenOnly("PC_BB_MAX_STAGED_ROOT_BYTES", 32 * 1024 * 1024);
+// The reason a status carries is the ONE sentence the agent gets for it
+// : a status word alone made every refusal look alike, so an
+// agent retried a refused call for eighteen minutes. respond.reason is
+// optional in the schema, so an older daemon ignores it and an older host sends
+// none; the cap here is the schema's own maxLength.
+const MAX_REASON_CHARS = 512;
+const reasonText = (reason: any) => {
+  const text = String(reason ?? "").replace(/\s+/g, " ").trim();
+  return text.length > MAX_REASON_CHARS ? text.slice(0, MAX_REASON_CHARS) : text;
+};
+const mib = (bytes: any) => (bytes / (1024 * 1024)).toFixed(1);
 // The staging root holds two kinds of tree, in two places (r2 F2):
 //   .pending/<requestId>/  the copy the owner is being asked about. Keyed by
 //                          the request, not by the fingerprint, so two
@@ -863,11 +1173,11 @@ const CLI_TIMEOUT_MS = 660000;
 
 // What the agent may never touch, without a prompt. Two classes, both the
 // release's: the plugins the converge installs and manages (the durable provider
-// and every environment-* plugin), and the ones the host operator disables.
-// The second list is the copy the HOST holds equal to its own staging role:
-// the host reads it out of this file instead of keeping a second copy, so a
-// release that adds an id fails the host's CI here instead of letting an agent
-// re-enable it on a slice.
+// and every environment-* plugin), and the ones the slice role disables
+// (the deployment role defaults/main.yml: the slice role_disabled_plugins). The
+// second list is a copy, and the deployment's own test holds it EQUAL to the
+// role's default, so a release that adds an id fails CI here instead of letting
+// an agent re-enable it on a slice.
 const CONVERGE_MANAGED = ["provider-pi-durable", "sites"];
 const CONVERGE_MANAGED_PREFIXES = ["environment-"];
 const CONVERGE_DISABLED = [
@@ -876,9 +1186,18 @@ const CONVERGE_DISABLED = [
   "provider-codex",
   "provider-acp",
   "connect",
-  "bb--connect-next",
   "bb-account",
   "push-notifications",
+  // bb's own harness (bb-plugin-bb--harness) behind the bbHarness experiment:
+  // the slice disables it and forces the experiment off, so an agent may not
+  // re-enable the provider that runs an agent inside the bb server on the slice
+  // root. Its 0.49.0 predecessor in this list, bb--connect-next, left bb in
+  // 0.51 and is gone with it.
+  "bb--harness",
+  // The browser the slice does not have : the plugin needs
+  // a host with Chrome, so an agent may not re-enable it and promise a page it
+  // cannot render.
+  "browser-automation",
 ];
 /** True when the agent may never touch this plugin id, with no card: one of
  * the release's own plugins (the durable provider, every environment-* one) or
@@ -887,23 +1206,24 @@ const CONVERGE_DISABLED = [
  * the agent chose, so a renamed tree cannot slip a managed id past the list.
  * The tenant copy for this refusal is the tool description's own sentence
  * ("Plugins that are part of piercloud ... are refused without asking the
- * owner"): the respond frame carries no message field, so there is no per-
- * request channel for refusal text and none is invented. */
-function refused(id) {
+ * owner"), and since #1592 the answer also carries its own reason, so the agent
+ * learns which guard stopped it instead of reading one sentence over four
+ * classes. */
+function refused(id: any = undefined) {
   return CONVERGE_MANAGED.includes(id)
     || CONVERGE_MANAGED_PREFIXES.some((prefix) => id.startsWith(prefix))
     || CONVERGE_DISABLED.includes(id);
 }
 
 /** The tree the request names, or null when it is not one this side may read:
- * absolute, inside PROJECTS_ROOT, and a real directory (never a symlink, so a
+ * absolute, inside one of PLUGIN_ROOTS, and a real directory (never a symlink, so a
  * planted link cannot make the staged copy read something else). */
-function treeRoot(raw) {
+function treeRoot(raw: any = undefined) {
   if (typeof raw !== "string" || raw === "" || raw.includes("\u0000")) return null;
   if (!raw.startsWith("/")) return null;
   if (raw.split("/").includes("..")) return null;
   const cleaned = raw.replace(/\/+$/, "");
-  if (!cleaned.startsWith(PROJECTS_ROOT + "/")) return null;
+  if (!PLUGIN_ROOTS.some((root) => cleaned.startsWith(root + "/"))) return null;
   try {
     if (!lstatSync(cleaned).isDirectory()) return null;
   } catch {
@@ -931,10 +1251,10 @@ function treeRoot(raw) {
  *
  * Every entry counts toward MAX_STAGED_FILES, a directory as much as a file:
  * the resource is an inode and a path, not a byte (r2 RT3/F3). */
-function copyManifest(root, dest) {
-  const lines = [];
+function copyManifest(root: any = undefined, dest: any = undefined) {
+  const lines: any = [];
   let bytes = 0;
-  const walk = (dir, out, prefix, depth) => {
+  const walk = (dir: any, out: any, prefix: any, depth: any) => {
     if (depth > MAX_STAGED_DEPTH) throw new Error("the tree is nested deeper than " + String(MAX_STAGED_DEPTH) + " levels");
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")),
@@ -961,7 +1281,7 @@ function copyManifest(root, dest) {
       let fd;
       try {
         fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      } catch (error) {
+      } catch (error: any) {
         if (error && error.code === "ELOOP") {
           throw new Error("the tree carries a symlink at " + relative + "; a plugin tree may hold regular files and directories only");
         }
@@ -984,13 +1304,13 @@ function copyManifest(root, dest) {
   };
   walk(root, dest, "", 0);
   if (lines.length === 0) throw new Error("the tree is empty");
-  const text = lines.map((line) => line.kind + " " + line.digest + " " + line.relative + "\n").join("");
+  const text = lines.map((line: any) => line.kind + " " + line.digest + " " + line.relative + "\n").join("");
   // entries is the cap's unit; files is the card's ("N files", the design's
   // V10 sentence), which counts regular files only.
   return {
     hash: createHash("sha256").update(text).digest("hex"),
     entries: lines.length,
-    files: lines.filter((line) => line.kind === "f").length,
+    files: lines.filter((line: any) => line.kind === "f").length,
     bytes,
   };
 }
@@ -1000,7 +1320,7 @@ function copyManifest(root, dest) {
  * the plugin-authoring reference's "Plugin id"). Read from the staged copy,
  * never the source: the source can be rewritten between staging and the
  * install, the staged copy cannot (r1 RT1/TM-2). */
-function declaredPluginId(dir) {
+function declaredPluginId(dir: any = undefined) {
   let manifest;
   try {
     manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
@@ -1013,17 +1333,24 @@ function declaredPluginId(dir) {
   return id === "" ? null : id;
 }
 
-/** What the staging root's PENDING area already holds, in entries and bytes.
+/** A pending copy that no request in this process is holding. The cap and the
+ * sweep below both read it: a copy whose request already answered (a failure is
+ * one) is residue, and counting it charged the next request for a card nobody
+ * could see (#1592). "In flight" and "answered" are two different sets on
+ * purpose — markAnswered keeps the id forever for the dedup, and that set
+ * cannot say whether a copy still has a reader. */
+/** What the staging root's PENDING area already holds, in entries, bytes and
+ * pending copies.
  * One entry is one lstat'd child of any kind, a directory included: a
  * directory spends an inode and a path, and counting only regular files left
  * the cap blind to a tree of empty directories (r2 RT3/F3).
  *
  * Approved trees are NOT counted. Each one needed the owner's own click, so
  * the agent cannot use them to fill the root, and counting them refused a
- * request with "the owner has not answered earlier requests" after a string of
+ * request with "they have not answered earlier requests" after a string of
  * requests the owner HAD answered (r2 RT6). */
 function stagedUsage() {
-  const held = { files: 0, bytes: 0 };
+  const held = { files: 0, bytes: 0, copies: 0 };
   const pendingRoot = join(STAGED_ROOT, PENDING_DIR);
   let requests;
   try {
@@ -1033,7 +1360,8 @@ function stagedUsage() {
   }
   for (const request of requests) {
     if (!request.isDirectory()) continue;
-    const walk = (at) => {
+    held.copies += 1;
+    const walk = (at: any) => {
       for (const child of readdirSync(at, { withFileTypes: true })) {
         const full = join(at, child.name);
         const stat = lstatSync(full);
@@ -1059,9 +1387,9 @@ function stagedUsage() {
  * The pending copy is keyed by the request, not by the fingerprint: two
  * requests for identical bytes are two copies, so one decline cannot delete
  * the other's pending tree before its approval installs it. */
-function stage(name, path, requestId) {
+function stage(name: any = undefined, path: any = undefined, requestId: any = undefined) {
   const root = treeRoot(path);
-  if (root === null) throw new Error("the plugin tree must be a directory under " + PROJECTS_ROOT);
+  if (root === null) throw new Error("the plugin tree must be a directory under " + PLUGIN_ROOTS.join(" or "));
   mkdirSync(STAGED_ROOT, { recursive: true, mode: 0o700 });
   chmodSync(STAGED_ROOT, 0o700);
   const pendingRoot = join(STAGED_ROOT, PENDING_DIR);
@@ -1075,7 +1403,12 @@ function stage(name, path, requestId) {
     if (entry.name.startsWith(".staging-")) rmSync(join(STAGED_ROOT, entry.name), { recursive: true, force: true });
   }
   for (const entry of readdirSync(pendingRoot, { withFileTypes: true })) {
-    if (state.pluginRequests.has(entry.name)) continue;
+    // A copy whose request is not in flight has no live card: the request that
+    // staged it answered (installed, refused, declined or failed) and the
+    // answer drops the copy. What is left is residue — a bridge that died
+    // between the rename and its answer — and sweeping it BEFORE the cap below
+    // is what keeps a run of failures from charging the next request (#1592).
+    if (state.pluginInFlight.has(entry.name)) continue;
     rmSync(join(pendingRoot, entry.name), { recursive: true, force: true });
   }
   const tmp = join(STAGED_ROOT, ".staging-" + randomBytes(8).toString("hex"));
@@ -1086,11 +1419,15 @@ function stage(name, path, requestId) {
     // request that would push the root past it is refused before the card, not
     // after N of them.
     const held = stagedUsage();
+    // The counts are IN the refusal: the agent's tree passed every per-tree cap
+    // and this one is not a property of the tree at all (#1592), so the two
+    // numbers and the number of copies are the only way it can tell.
+    const copies = String(held.copies) + (held.copies === 1 ? " pending copy" : " pending copies") + " they have not answered";
     if (held.files + tree.entries > MAX_STAGED_ROOT_FILES) {
-      throw new Error("the staging root holds more than " + String(MAX_STAGED_ROOT_FILES) + " entries; the owner has not answered earlier requests");
+      throw new Error("the staging area holds more than " + String(MAX_STAGED_ROOT_FILES) + " entries: " + String(held.files) + " are held by " + copies + ", so this tree of " + String(tree.entries) + " does not fit");
     }
     if (held.bytes + tree.bytes > MAX_STAGED_ROOT_BYTES) {
-      throw new Error("the staging root is larger than " + String(MAX_STAGED_ROOT_BYTES) + " bytes; the owner has not answered earlier requests");
+      throw new Error("the staging area is larger than " + mib(MAX_STAGED_ROOT_BYTES) + " MB: " + mib(held.bytes) + " of " + mib(MAX_STAGED_ROOT_BYTES) + " MB is held by " + copies + ", so this tree of " + mib(tree.bytes) + " MB does not fit");
     }
     const pending = join(pendingRoot, requestId);
     // Only this request's own pending copy, and only under .pending: nothing
@@ -1119,7 +1456,7 @@ function stage(name, path, requestId) {
  * existing tree is the LIVE plugin's home: it is kept, and only this request's
  * pending copy is removed (r2 F2). Nothing here ever removes or renames over
  * an approved tree. */
-function promote(tree) {
+function promote(tree: any = undefined) {
   if (existsSync(tree.approved)) {
     rmSync(tree.pending, { recursive: true, force: true });
     return tree.approved;
@@ -1132,7 +1469,7 @@ function promote(tree) {
  * that raises the approval card; the install/enable/disable/uninstall verbs
  * moved to bbApi below, because this same CLI silently no-ops for them in
  * pc-bb's sandboxed environment (#450). */
-function bbCli(args, timeoutMs) {
+function bbCli(args: any = undefined, timeoutMs: any = undefined): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       BB_CLI,
@@ -1159,7 +1496,7 @@ function bbCli(args, timeoutMs) {
  * by bb.ui.requestInput there (the host context has no ui), reached over bb's
  * loopback API by the plugin's own rpc method: one hop, as pc-bb, and the answer
  * comes back to this call. */
-async function askOwner(threadId, request, tree) {
+async function askOwner(threadId: any = undefined, request: any = undefined, tree: any = undefined) {
   const input = {
     threadId,
     requestId: request.requestId,
@@ -1177,9 +1514,9 @@ async function askOwner(threadId, request, tree) {
       ["plugin", "rpc", "call", PLUGIN_ID, "plugin.approval", "--input-file", inputPath, "--json"],
       CLI_TIMEOUT_MS,
     );
-    let answer;
+    let answer: any;
     try {
-      answer = JSON.parse(stdout);
+      answer = JSON.parse(String(stdout));
     } catch {
       throw new Error("the approval call did not answer JSON");
     }
@@ -1200,7 +1537,7 @@ async function askOwner(threadId, request, tree) {
  * sandboxed environment — RC 0, zero output, nothing installed (#450) — so an
  * approved card installed nothing at all. A non-2xx is thrown, never read as
  * a success. */
-async function bbApi(method, url, body) {
+async function bbApi(method: any = undefined, url: any = undefined, body: any = undefined) {
   const response = await fetch(BB_SERVER_URL + url, {
     method,
     headers: { "content-type": "application/json" },
@@ -1215,7 +1552,7 @@ async function bbApi(method, url, body) {
  * The install names the PROMOTED tree (tree.installed), never the pending
  * copy: the pending copy is gone by then, and the promoted tree is the one
  * the fingerprint describes. */
-async function execute(request, tree) {
+async function execute(request: any = undefined, tree: any = undefined) {
   const name = request.name;
   if (request.action === "install" || request.action === "update") {
     await bbApi("POST", "/api/v1/plugins/install", { source: "path:" + tree.installed });
@@ -1236,13 +1573,13 @@ async function execute(request, tree) {
 /** The status a successful action answers: its own verb, never "installed"
  * for a disable or an uninstall — the tool's sentence is the model's whole
  * view of what the owner's bb did (r1 F1). */
-const STATUS_FOR_ACTION = { install: "installed", update: "installed", disable: "disabled", uninstall: "uninstalled" };
+const STATUS_FOR_ACTION: Record<string, any> = { install: "installed", update: "installed", disable: "disabled", uninstall: "uninstalled" };
 
 /** The whole request, from the committed event to the answer pc-agentd commits
  * as the tool result. Every exit answers: a request that cannot be staged, is
  * refused, is declined or fails is still one respond, so the agent is never left
  * waiting on a card nobody will raise. */
-async function handlePluginRequest(threadId, event) {
+async function handlePluginRequest(threadId: any = undefined, event: any = undefined) {
   const record = threadRecord(threadId);
   if (!record) return;
   const request = {
@@ -1251,13 +1588,17 @@ async function handlePluginRequest(threadId, event) {
     name: String(event.name ?? ""),
     path: String(event.path ?? ""),
   };
-  const answer = async (status, hash) => {
+  // Every exit answers a reason with its status (#1592): the status alone left
+  // the agent guessing which of four classes fired, and a refusal that reads as
+  // a success is a call it retries instead of reporting.
+  const answer = async (status: any, hash: any, reason: any) => {
     await state.client.request("respond", {
       conversation: record.conversation,
       requestId: request.requestId,
       status,
       name: request.name === "" ? "unknown" : request.name,
       hash: hash ?? "",
+      reason: reasonText(reason),
     });
     // Only once the daemon has committed the result: a crash before this line
     // leaves the request answerable, a crash after it leaves it answered.
@@ -1267,10 +1608,13 @@ async function handlePluginRequest(threadId, event) {
   // In flight from here: a second copy of the same event (a re-watch racing the
   // first) must not stage or ask again while the first is waiting.
   state.pluginRequests.add(request.requestId);
+  // In flight until the answer is committed, so the sweep in stage() keeps this
+  // request's pending copy and drops every copy with no live card.
+  state.pluginInFlight.add(request.requestId);
   let tree = null;
   try {
     if (refused(request.name)) {
-      await answer("refused");
+      await answer("refused", "", "the id " + request.name + " is one the release manages or disables, so bb asks them about none of them");
       return;
     }
     if (request.action === "install" || request.action === "update") {
@@ -1283,7 +1627,11 @@ async function handlePluginRequest(threadId, event) {
       if (tree.pluginId === null || tree.pluginId !== request.name || refused(tree.pluginId)) {
         // This request's own pending copy: never installed, so nothing reads it.
         rmSync(tree.pending, { recursive: true, force: true });
-        await answer("refused");
+        await answer("refused", "", tree.pluginId === null
+          ? "the staged package.json declares no plugin id, so nothing says which plugin bb would install"
+          : tree.pluginId !== request.name
+            ? "the staged package.json declares the id " + tree.pluginId + ", not " + request.name
+            : "the staged package.json declares " + tree.pluginId + ", which the release manages or disables");
         return;
       }
     }
@@ -1294,15 +1642,17 @@ async function handlePluginRequest(threadId, event) {
       // the installed plugin's home, and a declined or unanswered card must not
       // uninstall a plugin the owner already approved (r2 F2).
       if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });
-      await answer("declined");
+      await answer("declined", "", decision.reason === "cancelled"
+        ? "the card was cancelled or ran out unanswered"
+        : "they chose Decline on the card");
       return;
     }
     // The owner said Install: one rename makes the approved bytes the tree bb
     // installs. An existing tree for the same fingerprint is kept as it is.
-    if (tree !== null) tree.installed = promote(tree);
+    if (tree !== null) (tree as any).installed = promote(tree);
     await execute(request, tree);
-    await answer(STATUS_FOR_ACTION[request.action] ?? "installed", tree === null ? "" : tree.hash);
-  } catch (error) {
+    await answer(STATUS_FOR_ACTION[request.action] ?? "installed", tree === null ? "" : tree.hash, "they approved the card");
+  } catch (error: any) {
     const message = String((error && error.message) || error);
     // The refusal copy is the owner's, not a stack trace: a request that never
     // reached a card answers refused, and one that failed after the answer
@@ -1311,17 +1661,159 @@ async function handlePluginRequest(threadId, event) {
       // A refused tree was copied but never installed: drop this request's
       // pending copy, and nothing else (an approved tree is not this exit's).
       if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });
-      await answer("refused").catch(() => undefined);
+      await answer("refused", "", message).catch(() => undefined);
     } else {
-      await answer("failed").catch(() => undefined);
+      // A FAILED request drops its pending copy exactly as a refused or a
+      // declined one does (#1592): the answer has already gone, so nothing can
+      // read it, and leaving it held the next request against the staging
+      // root's cap for a card the owner never saw. After an approval the copy is
+      // already promoted, so this removes nothing the install needs.
+      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });
+      await answer("failed", "", message).catch(() => undefined);
     }
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("plugin request failed: " + message + "\n");
+  } finally {
+    state.pluginInFlight.delete(request.requestId);
+  }
+}
+
+// --- side chats (dev-zone-home ADR, 2026-12-10) ---------------------------
+//
+// pc-agentd's side_chat tool commits a request; its event reaches this bridge,
+// which checks the folder on the side that will create it, asks the plugin's
+// own server artifact to create the bb thread (bb's plugin SDK lives on the
+// server context: projects.list / projects.create, threads.spawn), and answers
+// with side-chat-result. Every exit answers, so the tool is never left waiting.
+
+// pc-agentd's workspace.ts HOME_DOT_WORKSPACES: the home's top-level dot-entries
+// a folder may sit in. Every other one is the tenant's private settings.
+const HOME_DOT_WORKSPACES = [".pc-pi", ".bb", ".pc"];
+
+/** The folder on THIS side, resolved: a real directory inside the home and
+ * outside its private settings, or a refusal sentence. A symlink is followed
+ * once and the target judged by the same rule, so a planted link cannot point
+ * a side chat at ~/.ssh or outside the home. */
+function sideChatFolder(folder: any = undefined, create: any = undefined) {
+  const judge = (path: any) => {
+    if (path !== TENANT_HOME && !path.startsWith(TENANT_HOME + "/")) return "That folder is outside their home.";
+    const first = path.slice(TENANT_HOME.length + 1).split("/")[0] ?? "";
+    if (first.startsWith(".") && !HOME_DOT_WORKSPACES.includes(first)) {
+      return "That folder holds their private settings, so a side chat cannot open there.";
+    }
+    return null;
+  };
+  const lexical = judge(folder);
+  if (lexical !== null) return { refusal: lexical };
+  if (!existsSync(folder)) {
+    if (!create) {
+      return { refusal: "The folder " + folder + " does not exist yet. Ask them whether to create it, then call side_chat again with create set to true." };
+    }
+    try {
+      // 2770 like the projects tree; the home grants' default ACLs give the
+      // tenant and the zone their access inside it.
+      mkdirSync(folder, { recursive: true, mode: 0o2770 });
+    } catch (error: any) {
+      return { refusal: "bb could not create " + folder + " (" + String(error?.code ?? error?.message ?? error) + "). Ask them to create it, or pick a folder inside ~/projects, ~/personal/github or ~/open-source/github." };
+    }
+  }
+  let real;
+  try {
+    real = realpathSync(folder);
+    if (!lstatSync(real).isDirectory()) return { refusal: "The path " + folder + " is not a folder." };
+  } catch (error: any) {
+    return { refusal: "bb could not read " + folder + " (" + String(error?.code ?? error) + ")." };
+  }
+  const resolved = judge(real);
+  if (resolved !== null) return { refusal: resolved };
+  return { path: real };
+}
+
+/** A marker written before the thread is created and kept until the answer is
+ * committed. A replayed request that finds it (the bridge died between the
+ * spawn and the answer) answers failed instead of creating a second thread. */
+function sideChatMarker(requestId: any = undefined) {
+  const root = answeredRoot();
+  return root === null ? null : join(root, requestId + ".opening");
+}
+
+async function openSideChat(threadId: any = undefined, request: any = undefined, folder: any = undefined) {
+  const input = {
+    sourceThreadId: threadId,
+    folder,
+    title: request.title,
+    brief: request.brief,
+  };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-side-chat-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "sidechat.open", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object" || typeof answer.thread !== "string" || answer.thread === "") {
+      throw new Error("bb created no thread");
+    }
+    return answer.thread;
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleSideChatRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    folder: String(event.folder ?? ""),
+    title: String(event.title ?? ""),
+    brief: String(event.brief ?? ""),
+    create: event.create === true,
+  };
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("side-chat-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread,
+      message: message.slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+    const marker = sideChatMarker(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+  };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    const marker = sideChatMarker(request.requestId);
+    if (marker !== null && existsSync(marker)) {
+      await answer("failed", "", "bb was restarted while opening this side chat; it may already be in the thread list. Check there before asking again.");
+      return;
+    }
+    const checked = sideChatFolder(request.folder, request.create);
+    if (checked.refusal !== undefined) {
+      await answer("refused", "", checked.refusal);
+      return;
+    }
+    if (marker !== null) {
+      const answeredDir = answeredRoot();
+      if (answeredDir === null) throw new Error("no answered-request directory is configured");
+      mkdirSync(answeredDir, { recursive: true, mode: 0o700 });
+      writeFileSync(marker, "", { mode: 0o600 });
+    }
+    const thread = await openSideChat(threadId, request, checked.path);
+    await answer("opened", thread, "");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not open the side chat: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
   }
 }
 
 // --- JSON-RPC dispatch -----------------------------------------------------
 
-function promptText(input) {
+function promptText(input: any = undefined) {
   const parts = Array.isArray(input) ? input : [];
   const texts = [];
   for (const part of parts) {
@@ -1329,6 +1821,136 @@ function promptText(input) {
   }
   return texts.join("\n").trim();
 }
+
+// an earlier fix: where bb's skills are listed to the agent. bb keeps a plugin's
+// skills under its own data dir (/var/lib/pc-bb/...) and the builtin ones under
+// /opt/pc-bb/..., neither of which the dev zone can read, and the agent's read
+// tool runs in the zone. This is a hidden directory of the tenant's projects
+// tree — the tree the zone mounts at the same path, the same trick .threads
+// uses — and it is regenerated whole on every skills/configure, so nothing here
+// is tenant data: a skill file the agent writes is replaced at the next provider
+// start.
+// PC_SKILLS_MIRROR is the suite's (and a rehearsal image's) hook: the slice's
+// path is the default and the converge ships no setting for it — the plugin has
+// no root setting (B0), and this one names a location, not a policy.
+const SKILLS_MIRROR_ROOT = process.env.PC_SKILLS_MIRROR || PROJECTS_ROOT + "/.agent-skills";
+// One root's tree is copied whole (its SKILL.md files and whatever they
+// reference). A tree over either bound is skipped by name, never half-copied: a
+// skill directory the listing points at must be complete.
+const MAX_SKILL_FILES = 2048;
+const MAX_SKILL_BYTES = 8 * 1024 * 1024;
+// The `skills` frame's own caps (protocol/pc-agent-1.json): at most this many
+// entries, and the descriptions are cut to the schema's cap rather than refused.
+const MAX_SKILLS = 256;
+const MAX_SKILL_DESCRIPTION_CHARS = 1024;
+// What the frame may carry in total: the daemon refuses a frame over 1 MiB and
+// ends the connection, so a listing that large is cut here instead.
+const MAX_SKILLS_PAYLOAD_BYTES = 512 * 1024;
+
+/** A skill name from bb's payload, or null when it cannot be one path segment.
+ * bb takes the name from a SKILL.md's frontmatter or its directory; neither may
+ * become a traversal here ("..", a separator, a NUL). */
+function skillSegment(raw: any = undefined) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_NAME_CHARS) return null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(raw)) return null;
+  return raw;
+}
+
+/** The mirror directory name for one root id: bb's ids are `global-skills:<hash>`
+ * or a plugin identity, so everything outside [A-Za-z0-9._-] becomes a hyphen
+ * and the result is bounded. */
+function skillRootDirectory(raw: any = undefined, index: any = undefined) {
+  const text = typeof raw === "string" && raw !== "" ? raw : "root-" + String(index);
+  const safe = text.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
+  return safe === "" ? "root-" + String(index) : safe;
+}
+
+/** True while the whole tree is inside both bounds. False means skip the root:
+ * a partial copy would be a listing that points at files that are not there. */
+function treeWithin(dir: any = undefined, bounds: any = undefined) {
+  let files = 0;
+  let bytes = 0;
+  const walk = (current: any) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (!walk(full)) return false;
+        continue;
+      }
+      files += 1;
+      try { bytes += statSync(full).size; } catch { /* an unreadable file still counts as one */ }
+      if (files > bounds.files || bytes > bounds.bytes) return false;
+    }
+    return true;
+  };
+  return walk(dir);
+}
+
+/** stageSkills() mirrors bb's skill roots under the tenant home and returns the
+ * `skills` frame's entries: one per skill bb listed, whose SKILL.md is in the
+ * mirror at the layout bb's own ACP bridge assumes (root/<name>/SKILL.md). A
+ * skill whose file is missing after the copy is left out, never invented. */
+function stageSkills(roots: any = undefined) {
+  const list = Array.isArray(roots) ? roots : [];
+  // The mirror is emptied whole, so it must name a path deep enough to be a
+  // directory of ours: an override that collapsed to "/" or to a top-level
+  // directory is refused here rather than deleted.
+  if (!/^\/(?:[^/]+\/){2,}[^/]+$/.test(SKILLS_MIRROR_ROOT)) {
+    throw new Error("the skills mirror " + JSON.stringify(SKILLS_MIRROR_ROOT) + " is not a directory under at least two parents");
+  }
+  rmSync(SKILLS_MIRROR_ROOT, { recursive: true, force: true });
+  mkdirSync(SKILLS_MIRROR_ROOT, { recursive: true, mode: 0o755 });
+  const skills: any = [];
+  let bytes = 0;
+  list.forEach((root, index) => {
+    const source = root !== null && typeof root === "object" && typeof root.path === "string" ? root.path : null;
+    if (source === null) return;
+    const destination = join(SKILLS_MIRROR_ROOT, skillRootDirectory(root.id, index));
+    try {
+      if (!existsSync(source)) return;
+      if (!treeWithin(source, { files: MAX_SKILL_FILES, bytes: MAX_SKILL_BYTES })) {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("skills: " + JSON.stringify(source) + " is over the copy bound, skipped\n");
+        return;
+      }
+      cpSync(source, destination, { recursive: true, dereference: true, force: true });
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("skills: " + JSON.stringify(source) + " not mirrored: " + String(error?.message ?? error) + "\n");
+      return;
+    }
+    const announced = Array.isArray(root.skills) ? root.skills : [];
+    for (const skill of announced) {
+      if (skills.length >= MAX_SKILLS || bytes >= MAX_SKILLS_PAYLOAD_BYTES) return;
+      const name = skillSegment(skill !== null && typeof skill === "object" ? skill.name : null);
+      if (name === null) continue;
+      const path = join(destination, name, "SKILL.md");
+      if (!existsSync(path)) {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("skills: " + JSON.stringify(name) + " has no SKILL.md under " + JSON.stringify(source) + ", not listed\n");
+        continue;
+      }
+      const description = typeof skill.description === "string" ? skill.description : "";
+      const entry = { name, description: description.slice(0, MAX_SKILL_DESCRIPTION_CHARS), path };
+      bytes += entry.name.length + entry.description.length + entry.path.length;
+      skills.push(entry);
+    }
+  });
+  return skills;
+}
+
+/** Send the list to the daemon; a daemon that is down keeps the list here and
+ * gets it again on the next handshake (state.client.onReady). */
+async function pushSkills(skills: any = undefined) {
+  try {
+    await state.client.request("skills", { skills });
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("skills: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+// STEER_MODE is the one value both sides read: the handshake below advertises
+// it and turn/steer implements it, so the advertisement and the handled request
+// cannot name different behaviours . "queue" holds the text for
+// the next prompt boundary — the mode bb's own ACP bridge declares.
+const STEER_MODE = "queue";
 
 const CAPABILITIES = {
   sessionRestore: true,
@@ -1338,12 +1960,54 @@ const CAPABILITIES = {
   fork: "none",
   approvalEnforcedBy: "runtime",
   grammarVersions: [3, 3],
-  steerMode: "queue",
-  skills: { configure: false },
+  steerMode: STEER_MODE,
+  skills: { configure: true },
   commands: { list: false },
 };
 
-async function dispatch(message) {
+// submitTurn() opens one durable turn for a bb clientRequestId: the input
+// acceptance, the submit and the thread's watch. turn/start and a drained steer
+// take this same path, so steered text runs exactly like typed text, and the
+// acceptance rides the delta stream only when the text is actually handed to
+// the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
+async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined) {
+  const submit = { conversation: record.conversation, requestId: clientRequestId, text };
+  // A prompt the schema forbids is refused before bb is told anything: no
+  // turn for a submit that is never written.
+  checkFields("submit", submit);
+  state.turns.set(threadId, {
+    turn: null,
+    itemOpen: false,
+    itemKey: null,
+    text: "",
+    // The assistant messages this turn has shown, and the id of the open one
+    // (#1594): one bb item per committed assistant message, never one per turn.
+    messageCount: 0,
+    // The thinking block the model announced and has not finished (the empty
+    // reasoning event, #1598): its bb key, so the committed text can land in it
+    // and a turn that ends early can close it.
+    openThought: undefined,
+    boundarySent: false,
+    requestId: clientRequestId,
+  });
+  let result;
+  try {
+    result = await state.client.request("submit", submit);
+  } catch (error: any) {
+    // The submit was never written, so the record this call set is not a live
+    // turn and a steer must not queue behind it; the caller reports the
+    // refusal, and no acceptance was ever claimed for it.
+    state.turns.delete(threadId);
+    throw error;
+  }
+  // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
+  // the stream it missed instead of a turn that never reports. A watch that
+  // fails to open leaves the record: the turn is live and the caller reports.
+  await openWatch(threadId, record, result.seq);
+  return result;
+}
+
+async function dispatch(message: any = undefined) {
   const { id, method, params } = message;
   if (typeof method !== "string") return;
   switch (method) {
@@ -1411,7 +2075,7 @@ async function dispatch(message) {
         const record = await ensureConversation(params.threadId, params.cwd);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
-      } catch (error) {
+      } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
       return;
@@ -1421,7 +2085,7 @@ async function dispatch(message) {
         const record = await ensureConversation(params.threadId, params.cwd);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
-      } catch (error) {
+      } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
       return;
@@ -1432,27 +2096,55 @@ async function dispatch(message) {
         const record = await ensureConversation(threadId);
         const text = promptText(params.input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
-        const submit = { conversation: record.conversation, requestId: params.clientRequestId, text };
-        // A prompt the schema forbids is refused before bb is told anything: no
-        // accepted delta and no turn for a submit that is never written.
-        checkFields("submit", submit);
-        state.turns.set(threadId, { turn: null, itemOpen: false, itemKey: null, text: "", boundarySent: false });
-        sendDeltas(threadId, [{ kind: "input.accepted", clientRequestId: params.clientRequestId }]);
-        const result = await state.client.request("submit", submit);
-        // A duplicate submit is a retried turn: the watch opens anyway, so
-        // bb gets the stream it missed instead of a turn that never reports.
-        await openWatch(threadId, record, result.seq);
+        await submitTurn(threadId, record, params.clientRequestId, text);
         sendResult(id, { threadId });
-      } catch (error) {
+      } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
       return;
     }
-    case "turn/steer":
-      sendError(id, -32000, "The durable harness takes a new turn, not a steer: stop the turn and send again.");
+    case "turn/steer": {
+      // an earlier fix: the handshake advertises steerMode, so the mode decides
+      // this answer. "queue" holds the text behind the running turn; the
+      // running turn's boundary drains it as the next turn (drainSteers below).
+      if (STEER_MODE !== "queue") {
+        sendError(id, -32000, "This provider takes a new turn, not a steer: stop the turn and send again.");
+        return;
+      }
+      const threadId = params.threadId;
+      const record = threadRecord(threadId);
+      const turn = state.turns.get(threadId);
+      if (record === null || turn === undefined || turn.boundarySent) {
+        // Nothing runs to hold the text behind. -32001 with bb's staleTurn hint
+        // is the typed answer: the runtime drops the steer and starts the text
+        // as a new turn, so the message is delivered, not failed.
+        const message = "No active turn to steer";
+        sendError(id, -32001, message, { recovery: { kind: "staleTurn", message, retryable: false } });
+        return;
+      }
+      const text = promptText(params.input);
+      if (text === "") { sendError(id, -32602, "Missing input text"); return; }
+      try {
+        // The caps of the submit this text becomes: a steer that could never be
+        // written is refused here, while bb can still show why, instead of
+        // being dropped at the boundary it was queued for.
+        checkFields("submit", { conversation: record.conversation, requestId: params.clientRequestId, text });
+      } catch (error: any) {
+        sendError(id, -32602, String(error?.message ?? error));
+        return;
+      }
+      const pending = state.steers.get(threadId) ?? [];
+      pending.push({ clientRequestId: params.clientRequestId, text });
+      state.steers.set(threadId, pending);
+      sendResult(id, { threadId });
       return;
+    }
     case "thread/stop": {
       const record = threadRecord(params.threadId);
+      // After a stop the bridge holds nothing for the thread (the runtime
+      // detaches it), so a steer still queued behind the stopped turn is
+      // dropped here rather than run into a thread bb no longer watches.
+      state.steers.delete(params.threadId);
       try {
         if (params.intent === "interrupt" && record) {
           // request() dials and handshakes under the same bound: an interrupt
@@ -1460,7 +2152,7 @@ async function dispatch(message) {
           await state.client.request("abort", { conversation: record.conversation });
         }
         sendResult(id, { ok: true });
-      } catch (error) {
+      } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
       return;
@@ -1468,16 +2160,35 @@ async function dispatch(message) {
     case "thread/discard": {
       // The conversation is durable and stays in the harness; discarding the
       // bb thread only drops bb's view of it.
+      state.steers.delete(params.threadId);
       stopWatch(params.threadId);
       state.turns.delete(params.threadId);
       sendResult(id, { ok: true });
+      return;
+    }
+    case "skills/configure": {
+      // an earlier fix: bb announces the skills of its enabled plugins and the
+      // project once per provider process. The roots are bb's own directories,
+      // which the dev zone cannot read, so this mirrors them under the tenant
+      // home and lists the MIRRORED SKILL.md paths — the daemon never reads a
+      // skill; the agent's read tool does, on demand.
+      try {
+        const skills = stageSkills(params?.roots);
+        state.skills = skills;
+        await pushSkills(skills);
+        sendResult(id, { ok: true, skills: skills.length });
+      } catch (error: any) {
+        // bb reads no result from this frame, so the failure lives in the log
+        // and the previous list stands: a half-mirrored tree is never listed.
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("skills/configure: " + String(error?.message ?? error) + "\n");
+        sendResult(id, { ok: false });
+      }
       return;
     }
     case "thread/name/set":
     case "thread/archive":
     case "thread/unarchive":
     case "thread/goal/clear":
-    case "skills/configure":
       sendResult(id, { ok: true });
       return;
     default:
@@ -1485,7 +2196,7 @@ async function dispatch(message) {
   }
 }
 
-function handleLine(line) {
+function handleLine(line: any = undefined) {
   const trimmed = line.trim();
   if (trimmed === "") return;
   let message;
@@ -1496,7 +2207,7 @@ function handleLine(line) {
   });
 }
 
-function start(options) {
+function start(options: any = undefined) {
   // bb hands the bridge this plugin's persistent dataDir and this process's own
   // tempDir. The temp dir holds the approval input (one short-lived file); the
   // data dir holds the staged trees, where the converge's ReadWritePaths
@@ -1517,7 +2228,7 @@ function answeredRoot() {
 /** True when this request was already answered — by this process or by an
  * earlier one. The daemon's journal dedup makes the RESULT single; this makes
  * the staging, the card and the CLI single too, across a bb restart. */
-function answered(requestId) {
+function answered(requestId: any = undefined) {
   if (state.pluginRequests.has(requestId)) return true;
   const root = answeredRoot();
   if (root === null) return false;
@@ -1529,7 +2240,7 @@ function answered(requestId) {
 }
 
 /** Record that a request was answered, durably when there is a data dir. */
-function markAnswered(requestId) {
+function markAnswered(requestId: any = undefined) {
   state.pluginRequests.add(requestId);
   const root = answeredRoot();
   if (root === null) return;
@@ -1537,14 +2248,16 @@ function markAnswered(requestId) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
     writeFileSync(join(root, requestId), "", { mode: 0o600 });
-  } catch (error) {
+  } catch (error: any) {
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("could not record plugin request " + requestId + ": " + String(error?.message ?? error) + "\n");
   }
 }
 
 function shutdown() {
+  for (const threadId of [...state.closeGuards.keys()]) clearCloseGuard(threadId);
   for (const threadId of [...state.watches.keys()]) stopWatch(threadId);
   state.pluginRequests.clear();
+  state.pluginInFlight.clear();
   state.client.close();
 }
 

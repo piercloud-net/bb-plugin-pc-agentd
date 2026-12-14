@@ -8,17 +8,19 @@ the base governs and this file is the bug.
 ## 1. The gate of record
 
 `CI` (`.github/workflows/ci.yml`) on every pull request and on every push to `main`. Green means all
-four jobs passed:
+five jobs passed:
 
 | job | what it proves |
 | --- | --- |
-| `suite` | `node test/run.mjs` — the bridge cases against a fake pc-agentd and a fake relay admin socket, every wire frame validated against `protocol/pc-agent-1.json` |
-| `mutants` | `node test/mutants.mjs` — every claim's test can go red; a claim whose test survives its mutant is a hole, not a test |
-| `real-agentd-stub` | `node test/real-agentd.mjs` exits 0 unset and 2 when `PC_AGENTD_REAL` is set, so a job that believes it drives a real daemon cannot be silently green |
+| `suite` | `node test/run.ts` — the bridge cases against a fake pc-agentd and a fake relay admin socket, every wire frame validated against `protocol/pc-agent-1.json` |
+| `mutants` | `node test/mutants.ts` — every claim's test can go red; a claim whose test survives its mutant is a hole, not a test |
+| `real-agentd-stub` | `node test/real-agentd.ts` exits 0 unset and 2 when `PC_AGENTD_REAL` is set, so a job that believes it drives a real daemon cannot be silently green |
+| `typecheck` | `npm install --no-save typescript @types/node` then `tsc --noEmit` — the source is TypeScript and bb's build erases types without reading them, so this is the only job that checks them |
 | `key-material-grep` | no private-key block and no provider-key shape in a tracked file, except the five synthetic sentinels in `test/run.mjs` that prove the key never reaches a status, an error or a log (allowlisted by path, with the reason in `.gitleaks.toml`) |
 
-There is no install step and no lockfile: the package has no dependencies, so the suite runs on a bare
-node 22. A job that needs an action pins it by 40-hex SHA with the version in a comment — never a tag.
+There is no lockfile: the package has no dependencies, so the suite runs on a bare node 22.18 or newer
+(the TypeScript runs through node's own type stripping); the typecheck job installs `tsc` on demand and
+saves nothing. A job that needs an action pins it by 40-hex SHA with the version in a comment — never a tag.
 
 Required checks on `main` are exactly these job names; a ruleset that names a check this workflow does
 not produce is a phantom and must be removed, not tolerated.
@@ -57,8 +59,8 @@ has shown the assets attached inside the same job that published.
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
-- The reviewer re-runs the gate locally where the change touches behaviour: `node test/run.mjs` and
-  `node test/mutants.mjs`.
+- The reviewer re-runs the gate locally where the change touches behaviour: `node test/run.ts` and
+  `node test/mutants.ts`.
 - A comment or doc change that rewords a claim must update the mutant that pins the claim in the same
   commit; a mutant left behind is a claim with no test.
 - `protocol/pc-agent-1.json` is a vendored copy. A change to it is a **contract change**: it names the

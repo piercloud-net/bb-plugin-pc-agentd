@@ -34,7 +34,9 @@
             "watch",
             "abort",
             "respond",
-            "site-result"
+            "site-result",
+            "side-chat-result",
+            "skills"
           ]
         }
       },
@@ -93,7 +95,7 @@
               "maxLength": 256
             },
             "workspace": {
-              "description": "The directory the conversation's tools run in: an absolute path under one of the daemon's workspace roots. A workspace outside the roots is refused, never silently moved.",
+              "description": "The directory the conversation's tools run in: an absolute path under one of the daemon's workspace roots (the tenant home), outside the home's excluded set (its dot-entries other than .pc-pi, .bb and .pc). A workspace outside the roots or in the excluded set is refused, never silently moved. On a thread the daemon already knows, a different workspace is a folder switch and is followed.",
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
@@ -134,7 +136,7 @@
               "maxLength": 262144
             },
             "workspace": {
-              "description": "Optional echo of the conversation's workspace. A workspace that differs from the one the conversation was created with is refused conflict, never followed.",
+              "description": "Optional echo of the conversation's workspace. A workspace that differs from the conversation's current one is a folder switch: validated like a create's, then committed before the input lands, so this turn runs in it.",
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
@@ -244,6 +246,11 @@
               "type": "string",
               "maxLength": 64,
               "pattern": "^([0-9a-f]{64})?$"
+            },
+            "reason": {
+              "description": "The host's own sentence for why this status fired, and the only channel one has: a status word cannot say whether a refusal was the release's managed list, a tree outside the roots, a tree over the caps (and which number ran out) or a declared id that differs from the name . OPTIONAL: a host artifact that predates the field sends none and the daemon's result sentence then names the status alone, so an old host and a new daemon still settle every request.",
+              "type": "string",
+              "maxLength": 512
             }
           },
           "required": [
@@ -318,6 +325,109 @@
             "host",
             "code",
             "release"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one side-chat.request (dev-zone-home ADR, 2026-12-10): outcome opened names the new bb thread in thread; refused and failed carry one sentence in message the agent can act on (a folder that does not exist yet and was not to be created, a bb that refused). It is the only route by which a side chat settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "side-chat-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "opened",
+                "refused",
+                "failed"
+              ]
+            },
+            "thread": {
+              "description": "The new bb thread's id when opened; the empty string otherwise.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "message": {
+              "description": "The bridge's sentence for a refused or failed side chat; the empty string when opened.",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "thread",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The skills bb enables for its plugins and projects , as ONE daemon-wide frame: bb's host-daemon sends it once per provider process with every root's skills, the bridge mirrors each root under the tenant home and lists the mirrored SKILL.md paths, so a conversation's model is told where each skill's file is and reads it with the read tool when the task matches. Not per conversation and not journalled: the list is replaced as a whole, and every conversation (old and new) renders it.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "skills"
+            },
+            "skills": {
+              "type": "array",
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "description",
+                  "path"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "The skill's name, from its SKILL.md frontmatter.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "description": {
+                    "description": "When the skill applies, from its SKILL.md frontmatter. The empty string is accepted and the skill is not listed (pi does not load a declared skill without a description).",
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "path": {
+                    "description": "The absolute path of the skill's SKILL.md, under the tenant home: the path the agent's read tool takes.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "op",
+            "skills"
           ],
           "additionalProperties": false
         }
@@ -526,6 +636,41 @@
           }
         },
         "additionalProperties": false
+      },
+      "side-chat-result": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "skills": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "skills"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "skills": {
+            "description": "How many skills the daemon now lists.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 256
+          }
+        },
+        "additionalProperties": false
       }
     },
     "event": {
@@ -566,6 +711,7 @@
                 "tool.interrupted",
                 "plugin.request",
                 "sites.request",
+                "side-chat.request",
                 "turn.completed"
               ]
             }
@@ -821,6 +967,42 @@
               "additionalProperties": false
             },
             {
+              "description": "The agent asked for a side chat (dev-zone-home ADR): a new bb thread in folder, titled title, whose first message carries brief and links back to this thread. The bridge creates it and answers with side-chat-result; create is true only when the owner agreed to create a folder that does not exist yet.",
+              "properties": {
+                "type": {
+                  "const": "side-chat.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "folder": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "brief": {
+                  "type": "string"
+                },
+                "create": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "folder",
+                "title",
+                "brief",
+                "create"
+              ],
+              "additionalProperties": false
+            },
+            {
               "properties": {
                 "type": {
                   "const": "turn.completed"
@@ -876,11 +1058,13 @@
   "semantics": {
     "hello": "version and liveness; refused when proto is not 1",
     "list": "the conversations the harness holds, for recovery and the in-slice canary",
-    "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots fails closed with no fallback",
-    "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is refused conflict: a change of workspace mid-thread is refused, not followed",
+    "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots or in the home's excluded set fails closed with no fallback; a create for a known thread with a different workspace switches the conversation's folder",
+    "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands",
     "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
     "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
-    "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, and the staged tree's sha256 when one was installed. Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
-    "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found."
+    "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
+    "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
+    "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
+    "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home."
   }
 }

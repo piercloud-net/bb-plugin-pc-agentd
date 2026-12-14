@@ -40,12 +40,12 @@ import { readFileSync } from "node:fs";
 
 export const BB_DEFAULT_REASONING_LEVEL = "medium";
 
-export function bundleDefaultReasoningLevel(path) {
+export function bundleDefaultReasoningLevel(path: any = undefined) {
   const match = /DEFAULT_REASONING_LEVEL\s*=\s*"([a-z]+)"/.exec(readFileSync(path, "utf8"));
   return match ? match[1] : null;
 }
 
-export function validateReasoningLevels(levels, defaultLevel = BB_DEFAULT_REASONING_LEVEL) {
+export function validateReasoningLevels(levels: any, defaultLevel = BB_DEFAULT_REASONING_LEVEL) {
   const problems = [];
   if (!Array.isArray(levels) || levels.length === 0) {
     problems.push("$: expected a non-empty array of reasoning levels");
@@ -57,17 +57,17 @@ export function validateReasoningLevels(levels, defaultLevel = BB_DEFAULT_REASON
   return problems;
 }
 
-function typeOf(value) {
+function typeOf(value: any = undefined) {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
   return typeof value;
 }
 
-function nonEmptyString(value) {
+function nonEmptyString(value: any = undefined) {
   return typeof value === "string" && value.length > 0;
 }
 
-function effortProblems(effort, path) {
+function effortProblems(effort: any = undefined, path: any = undefined) {
   const problems = [];
   if (typeOf(effort) !== "object") {
     problems.push(path + ": expected an object {reasoningEffort, description}, got " + typeOf(effort));
@@ -79,7 +79,7 @@ function effortProblems(effort, path) {
   return problems;
 }
 
-function modelProblems(model, path) {
+function modelProblems(model: any = undefined, path: any = undefined) {
   const problems = [];
   if (typeOf(model) !== "object") {
     problems.push(path + ": expected an object, got " + typeOf(model));
@@ -96,7 +96,7 @@ function modelProblems(model, path) {
   if (!Array.isArray(model.supportedReasoningEfforts)) {
     problems.push(path + ".supportedReasoningEfforts: expected an array");
   } else {
-    model.supportedReasoningEfforts.forEach((effort, index) => {
+    model.supportedReasoningEfforts.forEach((effort: any, index: any) => {
       problems.push(...effortProblems(effort, path + ".supportedReasoningEfforts[" + index + "]"));
     });
   }
@@ -108,7 +108,7 @@ function modelProblems(model, path) {
 
 // validateModelCatalog returns the problems bb's schemas would report; an
 // empty list means bb accepts the answer.
-export function validateModelCatalog(payload) {
+export function validateModelCatalog(payload: any = undefined) {
   if (typeOf(payload) !== "object") return ["$: expected an object, got " + typeOf(payload)];
   const problems = [];
   for (const field of ["models", "selectedOnlyModels"]) {

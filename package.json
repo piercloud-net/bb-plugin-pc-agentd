@@ -1,6 +1,6 @@
 {
-  "name": "bb-plugin-pc-agentd",
-  "version": "0.1.1",
+  "name": "bb-plugin-provider-pi-durable",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,17 +14,19 @@
     "bb-plugin"
   ],
   "engines": {
-    "bb": ">=0.49.0 <0.50.0",
-    "bbPluginSdk": ">=0.6.132"
+    "bb": ">=0.51.1-nightly.48446888482.1 <0.52.0",
+    "bbPluginSdk": ">=0.6.132",
+    "node": ">=22.18"
   },
   "scripts": {
-    "test": "node test/run.mjs",
-    "test:mutants": "node test/mutants.mjs",
-    "test:real-agentd": "node test/real-agentd.mjs"
+    "test": "node test/run.ts",
+    "test:mutants": "node test/mutants.ts",
+    "test:real-agentd": "node test/real-agentd.ts",
+    "check": "npm exec --yes --package typescript@5.9 --package @types/node@22 -- tsc --noEmit -p tsconfig.json"
   },
   "bb": {
-    "name": "Pi Durable (piercloud)",
-    "description": "Run bb threads on the slice's pi-durable harness (pc-agentd).",
+    "name": "Pi (durable)",
+    "description": "Run bb threads on your agent.",
     "branding": {
       "icon": "./icons/pi-durable.svg"
     },
@@ -32,11 +34,11 @@
       {
         "kind": "agent",
         "id": "pi-durable",
-        "displayName": "Pi Durable (piercloud)"
+        "displayName": "Pi (durable)"
       }
     ],
-    "server": "./src/server.js",
-    "app": "./src/app.js",
-    "host": "./src/host.js"
+    "server": "./src/server.ts",
+    "app": "./src/app.ts",
+    "host": "./src/host.ts"
   }
 }

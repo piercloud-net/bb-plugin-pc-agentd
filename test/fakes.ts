@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
-// Fakes for the bb-plugin-provider-pi-durable tests: a pc-agentd that speaks
+// Fakes for the provider-pi-durable tests: a pc-agentd that speaks
 // protocol/pc-agent-1.json and a pc-model-relay admin socket that speaks
-// the model relay's admin contract.
+// the relay's admin contract.
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,25 +11,29 @@ import { join } from "node:path";
 
 const MAX_FRAME = 1024 * 1024;
 
-// The caps pc-agentd's own decoder enforces on a request's string fields (the
+// The caps pc-agentd's own decoder enforces on a request's string fields (the daemon
 // protocol.ts requireString, from protocol/pc-agent-1.json's maxLength). A frame
 // that breaks one is answered bad-frame and the connection ends, which is why
 // the plugin has to refuse such a frame on its own side.
-const FIELD_CAPS = {
+const FIELD_CAPS: Record<string, any> = {
   create: { thread: 256, workspace: 4096 },
   submit: { conversation: 256, requestId: 256, text: 262144 },
   watch: { conversation: 256 },
   abort: { conversation: 256 },
-  respond: { conversation: 256, requestId: 256, name: 128, hash: 64 },
+  respond: { conversation: 256, requestId: 256, name: 128, hash: 64, reason: 512 },
 };
 
 // respond is the one frame whose hash may be empty (disable, uninstall and a
-// declined request stage nothing), the same exception pc-agentd's decoder has.
-const EMPTY_ALLOWED = { respond: ["hash"] };
+// declined request stage nothing), the same exception pc-agentd's decoder has,
+// and whose reason is optional: a host that predates the field sends none
+// (protocol/pc-agent-1.json, an earlier fix).
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"] };
+const OPTIONAL_FIELDS: Record<string, any> = { respond: ["reason"] };
 
-function brokenCap(frame) {
-  for (const [field, limit] of Object.entries(FIELD_CAPS[frame.op] ?? {})) {
+function brokenCap(frame: any = undefined) {
+  for (const [field, limit] of Object.entries(FIELD_CAPS[frame.op] ?? {}) as [string, any][]) {
     const value = frame[field];
+    if (value === undefined && (OPTIONAL_FIELDS[frame.op] ?? []).includes(field)) continue;
     const emptyAllowed = (EMPTY_ALLOWED[frame.op] ?? []).includes(field);
     if (typeof value !== "string" || (value.length === 0 && !emptyAllowed) || value.length > limit) {
       return "'" + field + "' must be a " + (emptyAllowed ? "" : "non-empty ") + "string of at most " + String(limit) + " characters";
@@ -38,14 +42,14 @@ function brokenCap(frame) {
   return null;
 }
 
-function encode(value) {
+function encode(value: any = undefined) {
   const body = Buffer.from(JSON.stringify(value), "utf8");
   const head = Buffer.alloc(4);
   head.writeUInt32BE(body.length, 0);
   return Buffer.concat([head, body]);
 }
 
-export function tempSocketDir(prefix) {
+export function tempSocketDir(prefix: any = undefined) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
@@ -54,11 +58,11 @@ export function tempSocketDir(prefix) {
 // suite share these builders, and the suite validates them against
 // protocol/pc-agent-1.json's declared results, so the shapes are pinned
 // without a hand-written copy of them in the test.
-export function helloResult(state) {
+export function helloResult(state: any = undefined) {
   return { proto: 1, harness: "fake", conversations: state.conversations.size };
 }
 
-export function listResult(state) {
+export function listResult(state: any = undefined) {
   return {
     conversations: [...state.conversations.entries()].map(([conversation, record]) => ({
       conversation,
@@ -68,13 +72,13 @@ export function listResult(state) {
   };
 }
 
-// fakeAgentd is the daemon stand-in: six verbs, idempotent create per thread,
+// fakeAgentd is the the daemon stand-in: six verbs, idempotent create per thread,
 // submit deduplicated by requestId, a watch that replays committed events and
 // streams the scripted turn, and abort that ends the turn as interrupted.
-export function fakeAgentd(options = {}) {
+export function fakeAgentd(options: any = {}) {
   const dir = tempSocketDir("j4c-agent-");
   const socketPath = join(dir, "agent.sock");
-  const state = {
+  const state: any = {
     conversations: new Map(), // conversation -> { thread, seq, events: [], lastSeq }
     byThread: new Map(),
     requestIds: new Set(),
@@ -99,7 +103,7 @@ export function fakeAgentd(options = {}) {
     closed: 0,
   };
   const script = options.script ?? ["Hello", " world"];
-  const sockets = new Set(); // insertion order is connection order
+  const sockets: any = new Set(); // insertion order is connection order
   const server = createServer((socket) => {
     sockets.add(socket);
     state.connections += 1;
@@ -126,7 +130,7 @@ export function fakeAgentd(options = {}) {
   // wire surface against protocol/pc-agent-1.json. dropAfter kills every open
   // socket at that frame, which is what a pc-agentd restart looks like to the
   // client: the frame is lost and the reconnect has to replay it.
-  function send(socket, value) {
+  function send(socket: any = undefined, value: any = undefined) {
     state.emitted.push(value);
     if (options.dropAfter !== undefined && !state.dropped && state.emitted.length >= options.dropAfter) {
       state.dropped = true;
@@ -140,16 +144,16 @@ export function fakeAgentd(options = {}) {
     if (options.delay === undefined) { socket.write(encode(value)); return; }
     setTimeout(() => { if (!socket.destroyed) socket.write(encode(value)); }, options.delay);
   }
-  function reply(socket, id, result) { send(socket, { v: "pc-agent/1", id, ok: true, result }); }
-  function refuse(socket, id, code, message) { send(socket, { v: "pc-agent/1", id, ok: false, error: { code, message } }); }
-  function emit(conversation, event) {
+  function reply(socket: any = undefined, id: any = undefined, result: any = undefined) { send(socket, { v: "pc-agent/1", id, ok: true, result }); }
+  function refuse(socket: any = undefined, id: any = undefined, code: any = undefined, message: any = undefined) { send(socket, { v: "pc-agent/1", id, ok: false, error: { code, message } }); }
+  function emit(conversation: any = undefined, event: any = undefined) {
     const record = state.conversations.get(conversation);
     record.lastSeq += 1;
-    const frame = { v: "pc-agent/1", watch: record.watchId ?? 1, seq: record.lastSeq, event };
+    const frame: Record<string, any> = { v: "pc-agent/1", watch: record.watchId ?? 1, seq: record.lastSeq, event };
     record.events.push(frame);
     for (const watcher of record.watchers ?? []) send(watcher, frame);
   }
-  function finish(conversation, turnId, status) {
+  function finish(conversation: any = undefined, turnId: any = undefined, status: any = undefined) {
     const record = state.conversations.get(conversation);
     emit(conversation, { type: "turn.completed", turn: turnId, status });
     emit(conversation, { type: "state", state: "idle" });
@@ -159,7 +163,7 @@ export function fakeAgentd(options = {}) {
     for (const watcher of record.watchers ?? []) send(watcher, { v: "pc-agent/1", watch: record.watchId ?? 1, done: true });
     record.watchers = new Set();
   }
-  function turn(conversation, requestId) {
+  function turn(conversation: any = undefined, requestId: any = undefined) {
     const record = state.conversations.get(conversation);
     const turnId = "turn-" + String(state.runs);
     state.runs += 1;
@@ -175,6 +179,14 @@ export function fakeAgentd(options = {}) {
       emit(conversation, { type: "reasoning", turn: turnId, text: "the answer needs a tool call" });
       emit(conversation, { type: "tool.started", turn: turnId, call: "call-1", tool: "bash", args: JSON.stringify({ command: "echo hi" }) });
     }
+    // The turn's NARRATION, as the daemon derives it: one committed assistant
+    // entry whose text parts are read after its thinking and its call parts
+    // (pc-agentd src/events.ts conversationEvents), so it reaches the bridge
+    // before the call's own result and before the entry that carries the answer
+    // .
+    if (options.preamble !== undefined) {
+      emit(conversation, { type: "assistant.completed", turn: turnId, text: options.preamble });
+    }
     const rest = () => {
       if (options.display) {
         emit(conversation, { type: "tool.completed", turn: turnId, call: "call-1", tool: "bash", isError: false, output: "hi" });
@@ -184,13 +196,33 @@ export function fakeAgentd(options = {}) {
       if (options.toolInterrupted) {
         emit(conversation, { type: "tool.interrupted", turn: turnId, call: "call-1", tool: "bash" });
       }
-      emit(conversation, { type: "assistant.completed", turn: turnId, text: script.join("") });
+      // options.answer is the ONE-COMMIT shape the harness actually commits
+      // (the model answered, no delta ever went out): the text rides the
+      // completed event alone. A scripted turn without it answers with its own
+      // deltas joined, which is what the streamed cases need.
+      emit(conversation, { type: "assistant.completed", turn: turnId, text: options.answer ?? script.join("") });
       if (state.hold) {
         state.holdTurn = { conversation, turnId };
         return;
       }
       finish(conversation, turnId, "completed");
     };
+    // A daemon that announces a thinking block while the model is still writing
+    // it (pc-agentd's thinking.ts): the empty reasoning text right after
+    // turn.started, the committed entry that carries the block's text delayMs
+    // later, then the answer. abandoned leaves the text out for good, which is
+    // what a run that failed between a block's beginning and its commit looks
+    // like from here.
+    if (options.thought !== undefined) {
+      emit(conversation, { type: "reasoning", turn: turnId, text: "" });
+      const later = setTimeout(() => {
+        if (options.thought.abandoned !== true) emit(conversation, { type: "reasoning", turn: turnId, text: options.thought.text });
+        for (const text of script) emit(conversation, { type: "assistant.delta", turn: turnId, text });
+        rest();
+      }, options.thought.delayMs ?? 0);
+      if (typeof later.unref === "function") later.unref();
+      return;
+    }
     if (options.gap === undefined) {
       for (const text of script) emit(conversation, { type: "assistant.delta", turn: turnId, text });
       rest();
@@ -206,7 +238,7 @@ export function fakeAgentd(options = {}) {
     };
     setTimeout(tick, options.gap);
   }
-  function handle(socket, frame) {
+  function handle(socket: any = undefined, frame: any = undefined) {
     const id = frame.id;
     // The daemon's own decoder: a bad frame is refused and the connection ends.
     const broken = brokenCap(frame);
@@ -324,13 +356,13 @@ export function fakeAgentd(options = {}) {
     // frames. The wait is the event, so no loaded box can turn a real answer
     // into a timeout: the deadline a poll carried was measuring the machine,
     // not the bridge.
-    respondsAtLeast: (count) => {
+    respondsAtLeast: (count: any) => {
       if (state.responses.length >= count) return Promise.resolve();
       return new Promise((resolve) => state.respondWaiters.push({ count, resolve }));
     },
     // push writes one frame to every open socket, unrecorded: a frame the
     // client must refuse because the watch it names is closed.
-    push: (value) => { for (const socket of sockets) socket.write(encode(value)); },
+    push: (value: any) => { for (const socket of sockets) socket.write(encode(value)); },
     // destroyStale tears down every accepted connection but the newest: what a
     // client that dialled once per request leaves behind, and what its close
     // handler used to do to the requests owed an answer on the live one.
@@ -338,8 +370,8 @@ export function fakeAgentd(options = {}) {
       const all = [...sockets];
       for (const socket of all.slice(0, Math.max(0, all.length - 1))) socket.destroy();
     },
-    listen: () => new Promise((resolve) => server.listen(socketPath, resolve)),
-    close: () => new Promise((resolve) => {
+    listen: () => new Promise<any>((resolve) => server.listen(socketPath, () => resolve(null))),
+    close: () => new Promise<void>((resolve) => {
       for (const socket of sockets) socket.destroy();
       server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve(); });
     }),
@@ -377,7 +409,7 @@ const PRESET_ROWS = [
   },
 ];
 
-function rowHost(row) {
+function rowHost(row: any = undefined) {
   try {
     return new URL(row.upstream).host;
   } catch {
@@ -388,17 +420,17 @@ function rowHost(row) {
 // fakeAdminRelay implements the relay's admin socket: PUT and DELETE on
 // /v1/model and GET on /v1/status and /v1/providers. It records every byte it
 // answers so a test can prove the key never travels back.
-export function fakeAdminRelay(options = {}) {
+export function fakeAdminRelay(options: any = {}) {
   const dir = tempSocketDir("j4c-relay-");
   const socketPath = join(dir, "admin.sock");
-  const state = { key: null, provider: "", kvVersion: 0, bodies: [], status: options.status ?? null, requests: [], refusals: 0 };
+  const state: any = { key: null, provider: "", kvVersion: 0, bodies: [], status: options.status ?? null, requests: [], refusals: 0 };
   const server = createHttpServer((req, res) => {
-    const chunks = [];
+    const chunks: any = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
       state.requests.push({ method: req.method, path: req.url, body });
-      const send = (code, value) => {
+      const send = (code: any, value: any) => {
         const text = value === undefined ? "" : JSON.stringify(value);
         state.bodies.push(text);
         res.writeHead(code, { "Content-Type": "application/json" });
@@ -451,7 +483,7 @@ export function fakeAdminRelay(options = {}) {
   return {
     state,
     socketPath,
-    listen: () => new Promise((resolve) => server.listen(socketPath, resolve)),
-    close: () => new Promise((resolve) => { server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve(); }); }),
+    listen: () => new Promise<any>((resolve) => server.listen(socketPath, () => resolve(null))),
+    close: () => new Promise<void>((resolve) => { server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve(); }); }),
   };
 }

@@ -1,4 +1,4 @@
-# Pi Durable (piercloud) — bb-plugin-pc-agentd
+# Pi Durable (piercloud) — the provider-pi-durable bb plugin
 
 The bb provider plugin that runs bb threads on **Pi Durable (piercloud)**: a bb thread becomes a durable conversation on a **pc-agentd** daemon, over the daemon's `pc-agent/1` socket protocol.
 
@@ -10,38 +10,50 @@ This repository is the public home of an adapter that used to ship as source ins
 
 Three artifacts in one package, declared by the `bb` block in `package.json`:
 
-- `src/server.js` — the provider registration and the privileged calls (model key set/delete/status through the relay's admin socket, the site rate-limit read, the certificate witness read).
-- `src/host.js` — the host artifact: one bb thread maps to one durable `pc-agent/1` conversation, one bb turn to one `submit`, and one `watch` stream carries the turn's events back. It also fixes what the agent may never touch (the host's managed plugins).
-- `src/app.js` — the browser source: the key-entry settings section and the read-only cards.
+- `src/server.ts` — the provider registration and the privileged calls (model key set/delete/status through the relay's admin socket, the site rate-limit read, the certificate witness read).
+- `src/host.ts` — the host artifact: one bb thread maps to one durable `pc-agent/1` conversation, one bb turn to one `submit`, and one `watch` stream carries the turn's events back. It also fixes what the agent may never touch (the host's managed plugins).
+- `src/app.ts` — the browser source: the key-entry settings section and the read-only cards.
 
-bb 0.49.0 builds a **path** plugin itself — `dist/app.js` at install, `dist/host.js` at load, the server bundle into its own cache — so this package ships source only and `dist/` belongs to the host process, never to this repository.
+bb builds a **path** plugin itself, with its own esbuild: `dist/app.js` at install, `dist/host.js` at load, the server bundle into its own cache. esbuild picks each entry's loader from its extension, so a `.ts` entry builds exactly like a `.js` one and this package ships **TypeScript source only** — `dist/` belongs to the host process, never to this repository.
+
+## TypeScript
+
+The source and the suite are TypeScript: `tsc` checks them in `strict` mode here, and bb builds them with esbuild at install (types are erased, so nothing extra runs on a slice):
+
+    npm run check     # tsc --noEmit, strict; typescript is fetched on demand, never carried
+
+Two rules keep that honest: a value read off a `pc-agent/1` frame is typed where the frame is handled, and the adapter's own bookkeeping bags (`state`, a scratch object per request) are annotated `any` once at their declaration rather than at every use. `src/bb-ambient.d.ts` declares the two modules bb provides at build time (`react`, `@get-bb/plugin-sdk/app`), which this repository does not carry.
 
 ## Install on a slice
 
 The host does this, not the tenant:
 
 ```
-bb plugin install --yes path:/opt/pc-bb/plugins/pc-agentd
+bb plugin install --yes path:/opt/pc-bb/plugins/provider-pi-durable
 ```
 
-The host fetches the pinned release tarball, checks its sha256, stages the five declared files root-owned, and leaves exactly one writable directory (`dist/`) to the bb user. The `bb` block in `package.json` and the plugin id `pc-agentd` are load-bearing and must not change between releases:
+The host fetches the pinned release tarball, checks its sha256, stages the declared files root-owned, and leaves exactly one writable directory (`dist/`) to the bb user. The `bb` block in `package.json` and the plugin id `provider-pi-durable` are load-bearing and must not change between releases:
 
 | field | value |
 | --- | --- |
-| package name | `bb-plugin-pc-agentd` |
-| plugin id | `pc-agentd` (bb derives it: `bb-plugin-` stripped from the package name) |
+| package name | `bb-plugin-provider-pi-durable` |
+| plugin id | `provider-pi-durable` (bb derives it: `bb-plugin-` stripped from the package name) |
 | provider id | `pi-durable` (unchanged: threads already stored on a slice carry it, see below) |
-| display name | `Pi Durable (piercloud)` |
-| staged files | `package.json`, `icons/pi-durable.svg`, `src/{host,server,app}.js` |
+| display name | `Pi (durable)` |
+| staged files | `package.json`, `icons/pi-durable.svg`, `src/{host,server,app}.ts` |
 
 ## Relation to other plugins
 
 This is an **independent implementation, not a fork**, and not a substitute: it is the client half of a two-process design, while the marketplace plugin is the whole thing in one process.
 
-- **This plugin** ships plain JavaScript with no dependencies. It dials a `pc-agentd` daemon on a socket (`PC_AGENT_SOCKET`, default `/run/pc-agent/agent.sock`) and speaks `pc-agent/1` to it. Without that daemon nothing runs: the first turn is refused with a sentence that says so.
+- **This plugin** ships TypeScript with no dependencies. It dials a `pc-agentd` daemon on a socket (`PC_AGENT_SOCKET`, default `/run/pc-agent/agent.sock`) and speaks `pc-agent/1` to it. Without that daemon nothing runs: the first turn is refused with a sentence that says so.
 - **[`VanDalkvist/bb-plugin-provider-pi-durable`](https://github.com/VanDalkvist/bb-plugin-provider-pi-durable)** (marketplace `provider-pi-durable`) runs the pi-durable runtime *inside* the plugin and needs no daemon. If you want Pi Durable standalone, use that one.
 
 No code is shared in either direction, and the icons differ.
+
+### Why the plugin id stays `provider-pi-durable`
+
+0.1.1 renamed the package to `bb-plugin-pc-agentd`, which moves the plugin id to `pc-agentd`. No slice ever ran that release, and the plugin id is a route/storage/CLI key that the slice's install, its staging path and the plugin's own RPC calls all name, so 0.2.0 puts the package name back where the id has always been. The **repository** keeps its name.
 
 ### Why the provider id stays `pi-durable`
 
@@ -64,12 +76,12 @@ The host passes these through the unit's environment; every one has a default so
 
 ## Tests
 
-Zero dependencies; node 22 and nothing else:
+Zero dependencies; node 22.18 or newer (the suite runs the TypeScript directly, through node's own type stripping) and nothing else:
 
 ```
-node test/run.mjs        # the suite: a fake pc-agentd, a fake relay admin socket
-node test/mutants.mjs    # every claim's test must be able to go red
-node test/real-agentd.mjs # a SKIPPED stub until a daemon binary is available
+node test/run.ts         # the suite: a fake pc-agentd, a fake relay admin socket
+node test/mutants.ts     # every claim's test must be able to go red
+node test/real-agentd.ts  # a SKIPPED stub until a daemon binary is available
 ```
 
 `protocol/pc-agent-1.json` is the wire schema the suite validates every frame against; `PC_AGENT_SCHEMA` overrides its path.
