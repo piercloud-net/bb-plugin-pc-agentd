@@ -335,6 +335,11 @@ function statusView(answer: any = undefined) {
     kv_version: Number.isInteger(answer.kv_version) ? answer.kv_version : 0,
     requests: answer.requests && typeof answer.requests === "object" ? answer.requests : {},
     last_upstream_status: Number.isInteger(answer.last_upstream_status) ? answer.last_upstream_status : 0,
+    // How the active record authenticates: "key" (a pasted key) or
+    // "subscription" (a sign-in the relay renews). account is the sign-in's
+    // own label (an email or a login), never a token.
+    auth: answer.auth === "subscription" || answer.auth === "key" ? answer.auth : "",
+    account: boundedLabel(answer.account),
     providers: Array.isArray(answer.providers)
       ? answer.providers
         .filter((row: any) => row !== null && typeof row === "object" && !Array.isArray(row))
@@ -342,8 +347,66 @@ function statusView(answer: any = undefined) {
           id: typeof row.id === "string" ? row.id : "",
           label: typeof row.label === "string" ? row.label : "",
           custom: row.custom === true,
+          auth: row.auth === "subscription" ? "subscription" : "",
+          login: row.login === true,
         }))
       : [],
+  };
+}
+
+// boundedLabel is a short display string or "": an account label, a
+// sign-in's fixed sentence. Control and bidi characters are refused, so a
+// label cannot rearrange the line it is printed in.
+function boundedLabel(value: any = undefined, cap = 200) {
+  if (typeof value !== "string" || value.length > cap) return "";
+  if (/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value)) return "";
+  return value;
+}
+
+// --- sign-in with a subscription (cad0p/pc-tenant#1778) ---------------------
+//
+// The relay runs every sign-in: it holds the PKCE verifier, the device code
+// and every token, and answers only LoginView. This side forwards the one
+// paste code a person types (a one-time code bound to a verifier it never
+// sees) and narrows the answer to the fields below. The link a card opens is
+// checked against the provider's own sign-in hosts here as well, so a relay
+// answer can never turn the button into a link elsewhere.
+const LOGIN_ID = /^[0-9a-f]{32}$/;
+const LOGIN_PROVIDERS: Record<string, { flow: string; hosts: string[] }> = {
+  "anthropic": { flow: "paste", hosts: ["claude.ai"] },
+  "openai-codex": { flow: "device", hosts: ["auth.openai.com"] },
+  "github-copilot": { flow: "device", hosts: ["github.com"] },
+};
+const LOGIN_STATES = ["pending", "done", "failed"];
+const USER_CODE = /^[A-Za-z0-9-]{4,24}$/;
+const MAX_LOGIN_CODE = 2048;
+
+function loginURL(provider: string, value: any = undefined) {
+  if (typeof value !== "string" || value.length > 4096) return "";
+  const spec = LOGIN_PROVIDERS[provider];
+  if (spec === undefined) return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return "";
+    return spec.hosts.includes(url.hostname) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function loginView(answer: any = undefined) {
+  const provider = typeof answer?.provider === "string" && LOGIN_PROVIDERS[answer.provider] !== undefined ? answer.provider : "";
+  const status = LOGIN_STATES.includes(answer?.status) ? answer.status : "failed";
+  return {
+    id: typeof answer?.id === "string" && LOGIN_ID.test(answer.id) ? answer.id : "",
+    provider,
+    flow: provider === "" ? "" : LOGIN_PROVIDERS[provider].flow,
+    url: loginURL(provider, answer?.url),
+    user_code: typeof answer?.user_code === "string" && USER_CODE.test(answer.user_code) ? answer.user_code : "",
+    status,
+    account: boundedLabel(answer?.account),
+    message: boundedLabel(answer?.message, 400),
+    expires_at: Number.isInteger(answer?.expires_at) ? answer.expires_at : 0,
   };
 }
 
@@ -371,12 +434,17 @@ function providersView(answer: any = undefined) {
       custom,
       default_model: typeof row.default_model === "string" ? row.default_model : "",
       thinking_level: typeof row.thinking_level === "string" ? row.thinking_level : "",
+      auth: row.auth === "subscription" ? "subscription" : "",
       host: upstreamHost(row.upstream),
     }))
     .filter((row) => PROVIDER_PATTERN.test(row.id) && row.host !== "");
   return {
     providers: rows(answer.presets, false).concat(rows(answer.custom, true)),
     rows_version: Number.isInteger(answer.rows_version) ? answer.rows_version : 0,
+    // The rows this relay can sign in to (an older relay answers none).
+    logins: Array.isArray(answer.logins)
+      ? answer.logins.filter((id: any) => typeof id === "string" && LOGIN_PROVIDERS[id] !== undefined)
+      : [],
   };
 }
 
@@ -914,6 +982,42 @@ const setInput = objectSchema((value: any) => {
   return null;
 });
 
+function exactKeys(value: any, keys: string[]) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  return null;
+}
+
+const loginStartInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["provider"]);
+  if (problem !== null) return problem;
+  if (typeof value.provider !== "string" || LOGIN_PROVIDERS[value.provider] === undefined) return "provider must be one this slice can sign in to";
+  return null;
+});
+
+const loginIdInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["id"]);
+  if (problem !== null) return problem;
+  if (typeof value.id !== "string" || !LOGIN_ID.test(value.id)) return "id must be a sign-in id";
+  return null;
+});
+
+const loginFinishInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["id", "code"]);
+  if (problem !== null) return problem;
+  if (typeof value.id !== "string" || !LOGIN_ID.test(value.id)) return "id must be a sign-in id";
+  if (typeof value.code !== "string" || value.code.trim() === "" || value.code.length > MAX_LOGIN_CODE) return "code must be 1.." + MAX_LOGIN_CODE + " characters";
+  if (/[\u0000-\u001f\u007f]/.test(value.code)) return "code must not carry control characters";
+  return null;
+});
+
+const loginOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || !LOGIN_STATES.includes(value.status)) return "expected a sign-in view";
+  return null;
+});
+
 const statusOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null) return "expected an object";
   return null;
@@ -1117,6 +1221,13 @@ const contract = {
   "model.set": { input: setInput, output: setOutput },
   "model.delete": { input: emptyInput, output: okOutput },
   "provider.list": { input: emptyInput, output: listOutput },
+  // Sign in with a subscription (cad0p/pc-tenant#1778): the relay runs the
+  // sign-in; these verbs start it, hand it the pasted code, read a device
+  // sign-in's state and cancel it. No answer carries a token.
+  "login.start": { input: loginStartInput, output: loginOutput },
+  "login.finish": { input: loginFinishInput, output: loginOutput },
+  "login.poll": { input: loginIdInput, output: loginOutput },
+  "login.cancel": { input: loginIdInput, output: okOutput },
   "plugin.approval": { input: approvalInput, output: approvalOutput },
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
@@ -1198,6 +1309,16 @@ function handlers(bb: any = undefined) {
       return { ok: true };
     },
     "provider.list": async () => providersView(await adminRequest("GET", "/v1/providers")),
+    "login.start": async (input: any) =>
+      loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider }))),
+    // The pasted code is used once, here, and dropped with this stack frame.
+    "login.finish": async (input: any) =>
+      loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() }))),
+    "login.poll": async (input: any) => loginView(await adminRequest("GET", "/v1/login/" + input.id)),
+    "login.cancel": async (input: any) => {
+      await adminRequest("DELETE", "/v1/login/" + input.id);
+      return { ok: true };
+    },
     // seen.status reads the card's file and nothing else: a missing file is
     // never_fetched, an unreadable one is unavailable, and a file older than
     // the fetch interval (or one whose last fetch failed) is stale.

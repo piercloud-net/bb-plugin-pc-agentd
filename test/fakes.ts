@@ -535,7 +535,45 @@ export function fakeAdminRelay(options: any = {}) {
         });
       }
       if (req.method === "GET" && req.url === "/v1/providers") {
-        return send(200, { presets: PRESET_ROWS, custom: [], rows_version: 1 });
+        return send(200, { presets: PRESET_ROWS, custom: [], rows_version: 1, logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"] });
+      }
+      // The sign-in verbs (cad0p/pc-tenant#1778). options.login shapes the
+      // answer a test needs (a hostile url, a token field); by default a paste
+      // sign-in for anthropic and a device sign-in for the others.
+      if (req.method === "POST" && req.url === "/v1/login") {
+        let ask: any = null;
+        try { ask = JSON.parse(body); } catch { ask = null; }
+        const id = "0123456789abcdef0123456789abcdef";
+        const paste = ask?.provider === "anthropic";
+        state.login = { id, provider: ask?.provider, polls: 0 };
+        return send(200, options.login ?? {
+          id,
+          provider: ask?.provider,
+          flow: paste ? "paste" : "device",
+          url: paste ? "https://claude.ai/oauth/authorize?code=true&client_id=x" : ask?.provider === "github-copilot" ? "https://github.com/login/device" : "https://auth.openai.com/codex/device",
+          ...(paste ? {} : { user_code: "ABCD-1234" }),
+          status: "pending",
+          expires_at: 1900000000,
+          // Never forwarded: the view is an allowlist.
+          access: "tok-leak-value",
+          device_code: "device-leak-value",
+        });
+      }
+      const loginPath = /^\/v1\/login\/([0-9a-f]{32})$/.exec(req.url ?? "");
+      if (loginPath !== null && state.login?.id === loginPath[1]) {
+        if (req.method === "DELETE") { state.login = null; return send(200, { cancelled: true }); }
+        if (req.method === "POST") {
+          state.loginCode = JSON.parse(body).code;
+          const ok = state.loginCode === "good-code#state";
+          return send(200, { id: loginPath[1], provider: state.login.provider, flow: "paste", url: "", status: ok ? "done" : "failed",
+            ...(ok ? { account: "pier@example.com" } : { message: "That code did not work. Start again and paste the new code." }), expires_at: 1900000000, refresh: "tok-leak-value" });
+        }
+        if (req.method === "GET") {
+          state.login.polls += 1;
+          const done = state.login.polls >= 2;
+          return send(200, { id: loginPath[1], provider: state.login.provider, flow: "device", url: "https://auth.openai.com/codex/device", user_code: "ABCD-1234",
+            status: done ? "done" : "pending", ...(done ? { account: "pier@example.com" } : {}), expires_at: 1900000000 });
+        }
       }
       return send(404, { type: "error", error: { type: "not_found", message: "no such verb" } });
     });

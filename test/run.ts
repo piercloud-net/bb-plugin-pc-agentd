@@ -836,7 +836,8 @@ cases.server = async () => {
   // Re-derived from the file on day/bb-section: this list had not gained
   // updates.* when those landed, and the pin was red on dev before this branch.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["certificates.status", "fork.choice", "model.delete", "model.set", "model.status", "plugin.approval",
+    ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
+      "model.delete", "model.set", "model.status", "plugin.approval",
       "provider.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.restart", "updates.setReleaseRestart", "updates.setWindow",
       "updates.status"]);
@@ -865,7 +866,8 @@ cases.server = async () => {
   eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", thinking_level: "max", host: "api.mistral.ai" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", thinking_level: "max", auth: "", host: "api.mistral.ai" });
+  eq("provider.list names only the sign-ins this plugin knows", listed.logins, ["anthropic", "openai-codex", "github-copilot"]);
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
   check("provider.list has no auth material", !/auth_header|auth_prefix|upstream/.test(JSON.stringify(listed)));
   check("no relay answer carried the key", relay.state.bodies.every((body: any) => !body.includes(secret)));
@@ -944,6 +946,67 @@ cases.approval = async () => {
   try { await registered.handlers["plugin.approval"](input); } catch (error: any) { failed = String(error.message); }
   check("a card that cannot be shown is an error", /no such thread/.test(failed));
   await relay.close();
+};
+
+// cases.login: the sign-in verbs forward to the relay and narrow its answer to
+// the view's fields. No token, device code or verifier ever comes back, and a
+// link outside the provider's own sign-in host is dropped.
+cases.login = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+  eq("login.start refuses a provider with no sign-in", validate("login.start", { provider: "mistral" }), 1);
+  eq("login.start refuses an unknown field", validate("login.start", { provider: "anthropic", url: "https://x" }), 1);
+  eq("login.start takes a sign-in provider", validate("login.start", { provider: "anthropic" }), 0);
+  eq("login.finish refuses a malformed id", validate("login.finish", { id: "../model", code: "x" }), 1);
+  eq("login.finish refuses an empty code", validate("login.finish", { id: "0123456789abcdef0123456789abcdef", code: " " }), 1);
+  eq("login.finish refuses a control character", validate("login.finish", { id: "0123456789abcdef0123456789abcdef", code: "a\nb" }), 1);
+  eq("login.poll refuses a malformed id", validate("login.poll", { id: "abc" }), 1);
+
+  const started = await registered.handlers["login.start"]({ provider: "anthropic" });
+  eq("a paste sign-in starts", [started.flow, started.status, started.url.startsWith("https://claude.ai/")], ["paste", "pending", true]);
+  check("the start view carries no token or device code", !/leak-value/.test(JSON.stringify(started)));
+  eq("the start request names the provider", JSON.parse(relay.state.requests.at(-1).body), { provider: "anthropic" });
+  const wrong = await registered.handlers["login.finish"]({ id: started.id, code: "bad-code" });
+  eq("a wrong code is a failed view with the relay's sentence", [wrong.status, wrong.message], ["failed", "That code did not work. Start again and paste the new code."]);
+  const done = await registered.handlers["login.finish"]({ id: started.id, code: "  good-code#state  " });
+  eq("the pasted code is trimmed before it goes to the relay", relay.state.loginCode, "good-code#state");
+  eq("a good code is done with the account", [done.status, done.account], ["done", "pier@example.com"]);
+  check("the finish view carries no token", !/leak-value/.test(JSON.stringify(done)));
+
+  const device = await registered.handlers["login.start"]({ provider: "openai-codex" });
+  eq("a device sign-in answers its code and link", [device.flow, device.user_code, device.url], ["device", "ABCD-1234", "https://auth.openai.com/codex/device"]);
+  eq("the first poll is pending", (await registered.handlers["login.poll"]({ id: device.id })).status, "pending");
+  eq("the second poll is done", (await registered.handlers["login.poll"]({ id: device.id })).account, "pier@example.com");
+  eq("cancel answers ok", await registered.handlers["login.cancel"]({ id: device.id }), { ok: true });
+  await relay.close();
+
+  // A relay answer whose link points elsewhere: the button must not become a
+  // link to a host the plugin does not name for that provider.
+  for (const url of ["https://evil.example/codex/device", "http://auth.openai.com/codex/device", "https://user:pw@auth.openai.com/x", "javascript:alert(1)"]) {
+    const hostile = fakeAdminRelay({ login: { id: "0123456789abcdef0123456789abcdef", provider: "openai-codex", flow: "device", url, user_code: "ABCD-1234", status: "pending", expires_at: 1 } });
+    await hostile.listen();
+    const loaded = await loadServer(hostile.socketPath);
+    let handlers: any;
+    loaded.default({ providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {}, rpc: { register: (_c: any, h: any) => { handlers = h; } } });
+    eq("a sign-in link off the provider's host is dropped: " + url, (await handlers["login.start"]({ provider: "openai-codex" })).url, "");
+    await hostile.close();
+  }
+  const odd = fakeAdminRelay({ login: { id: "x", provider: "mistral", status: "weird", user_code: "<b>", account: "a\u202eb" } });
+  await odd.listen();
+  const oddServer = await loadServer(odd.socketPath);
+  let oddHandlers: any;
+  oddServer.default({ providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {}, rpc: { register: (_c: any, h: any) => { oddHandlers = h; } } });
+  eq("a malformed view is narrowed to a failed one", await oddHandlers["login.start"]({ provider: "anthropic" }),
+    { id: "", provider: "", flow: "", url: "", user_code: "", status: "failed", account: "", message: "", expires_at: 0 });
+  await odd.close();
 };
 
 cases.serverRefusal = async () => {
@@ -1057,6 +1120,7 @@ cases.app = async () => {
     "    navPanel: (spec) => { slots.push(spec); return spec; },",
     "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
     "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
+    "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
     "  } });",
     "  return { slots };",
     "};",
@@ -1082,7 +1146,30 @@ cases.app = async () => {
     // into new thread and Edit message, and pi's three choices come as a card
     // after the fork. No tab and no message action of this plugin's may come
     // back.
-    eq("the app registers five slots", app.slots.length, 5);
+    // Six since #1778: the setup guide's "Which AI do you already use?"
+    // section, the same component as the Model settings section.
+    eq("the app registers six slots", app.slots.length, 6);
+    const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
+    eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
+    check("the guide section has a component", typeof guide?.component === "function");
+    eq("the cards are the six choices, in order",
+      loaded.CONNECT_CARDS.map((card: any) => card.title).concat(["Not now"]),
+      ["Claude", "ChatGPT", "GitHub Copilot", "Google Gemini", "I have an API key", "Not now"]);
+    eq("each sign-in card names a relay sign-in row",
+      loaded.CONNECT_CARDS.filter((card: any) => card.kind !== "key").map((card: any) => [card.provider, card.kind]),
+      [["anthropic", "paste"], ["openai-codex", "device"], ["github-copilot", "device"]]);
+    eq("a sign-in card is offered only when the relay can run it",
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, ["anthropic"])), [true, false, false, true, true]);
+    eq("an older relay offers the key cards only",
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, undefined)), [false, false, false, true, true]);
+    eq("a sign-in reads as connected with its account",
+      loaded.connectedLine({ key_set: true, provider: "openai-codex", auth: "subscription", account: "pier@example.com", providers: [{ id: "openai-codex", label: "ChatGPT" }] },
+        [{ id: "openai-codex", default_model: "gpt-5.5" }]),
+      "Connected to ChatGPT as pier@example.com. Your agent uses gpt-5.5.");
+    eq("a key reads as connected with an API key",
+      loaded.connectedLine({ key_set: true, provider: "google", auth: "key", providers: [{ id: "google", label: "Google" }] }, []),
+      "Connected to Google with an API key.");
+    eq("nothing set reads as nothing", loaded.connectedLine({ key_set: false, provider: "" }, []), "");
     eq("the app registers no panel tab", app.slots.filter((slot: any) => slot.kind === "tab").length, 0);
     eq("the app registers no message action", app.slots.filter((slot: any) => slot.kind === "messageAction").length, 0);
     const choiceCard = app.slots.find((slot: any) => slot.id === "branch-choice");
@@ -1100,7 +1187,7 @@ cases.app = async () => {
     check("the home line has a component", typeof home?.component === "function");
     const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
-    eq("the section title", section?.title, "Model key");
+    eq("the section title", section?.title, "Model");
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
@@ -1203,9 +1290,10 @@ cases.app = async () => {
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
-  eq("the app calls only the seven pinned rpc methods",
+  // Eleven since #1778: the four sign-in verbs.
+  eq("the app calls only the eleven pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
