@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.4] - 2026-12-14
+
+<!-- USER-EDITABLE SECTION START -->
+- **pi's three choices on bb's own icons.** Fork into new thread (on an answer) and Edit message (on a message you sent) now ask what to do with the part of the conversation left behind: no summary, pi's default branch summary, or a summary with your own focus. The question is a card in the thread, asked right after the fork; a fork at the last answer leaves nothing behind and asks nothing.
+- **Rewind here… is gone.** The extra message action and its side panel are removed, with the `rewind.arm` rpc and `deriveProviderOptions`: bb's own Edit message is the rewind.
+- **How it works.** The fork lands at once with no summary (bb's fork request has a two-minute clock and its edit refuses while a card is open), then the card asks. Summarize forks again from the same point with pi's branch summary and the thread follows it; No summary, a closed card or a summary that fails keep the first fork. The edited message waits for the choice, so the summary is in context before it runs.
+- **`protocol/pc-agent-1.json` re-vendored** with the fork answer's `left` (sha256 `3b306ea21b8371947428eda675fb48c3c5a92e07a0a10868265b18edd308ce48`).
+<!-- USER-EDITABLE SECTION END -->
+
+
 ## [0.2.3] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
