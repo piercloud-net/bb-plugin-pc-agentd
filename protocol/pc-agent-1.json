@@ -32,6 +32,7 @@
             "create",
             "submit",
             "steer",
+            "fork",
             "watch",
             "abort",
             "respond",
@@ -100,6 +101,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "fresh": {
+              "description": "bb's thread/start: a new provider session for the thread. When the thread's conversation has already run a turn, a NEW conversation is created and bound to the thread (the old one stays in the journal as the branch the thread left); a conversation that never ran is reused, so a retried start never forks. Absent or false: the thread's conversation, as before.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -185,6 +190,61 @@
             "conversation",
             "requestId",
             "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A rewind or a branch (pi's /tree; bb's message edit and thread fork): a NEW conversation that sees the source conversation's entries through 'at' (absent: the source's tip) and continues on its own, bound to 'thread' (the newest conversation bound to a thread is the one create, list and hello report). With 'summary', the branch the fork leaves (the source's entries after 'at') is summarized first with pi's branch-summary prompt by the slice's active model, and placed in the fork as a pc.branch-summary entry whose model message is pi's 'summary of a branch that this conversation came back from' block: 'default' is pi's prompt, 'custom' appends the person's 'instructions' as its additional focus. A summary that fails refuses the fork (conflict) and nothing is written; an 'at' the source does not show is not-found. The source conversation is never changed.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "fork"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "thread": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "workspace": {
+              "description": "The fork's tool directory, validated like create's; one that differs from the source's at 'at' is followed.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "at": {
+              "description": "The entry id the fork keeps through (inclusive): a turn.completed event's checkpoint. Absent: the source's tip.",
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,15}$"
+            },
+            "summary": {
+              "enum": [
+                "default",
+                "custom"
+              ]
+            },
+            "instructions": {
+              "description": "The custom summary's focus; required with summary=custom and refused without it.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "thread",
+            "workspace"
           ],
           "additionalProperties": false
         },
@@ -630,6 +690,35 @@
             "const": true
           },
           "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "fork": {
+        "type": "object",
+        "required": [
+          "conversation",
+          "thread",
+          "lastSeq",
+          "created",
+          "summarized"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created": {
+            "const": true
+          },
+          "summarized": {
             "type": "boolean"
           }
         },
@@ -1102,6 +1191,10 @@
                 },
                 "error": {
                   "type": "string"
+                },
+                "checkpoint": {
+                  "description": "The entry id a rewind forks at to keep this turn and drop what followed (the turn's committed answer entry): bb's providerCheckpointId. Present on a completed turn only; the same on every read.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -1144,6 +1237,7 @@
     "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots or in the home's excluded set fails closed with no fallback; a create for a known thread with a different workspace switches the conversation's folder",
     "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands",
     "steer": "a message typed while the turn is running, placed INSIDE that turn at its next boundary (after the tool call in flight) instead of queued behind it: the harness admits it with whenBusy=steer and pi-durable places it at the run's own postTools boundary, so the run that was live answers it and no second turn opens. With no run to steer nothing is written and the op is refused conflict, which is the daemon half of bb's staleTurn hint: the client then starts an ordinary turn with the same text. A requestId already admitted is never admitted twice, and a text identical to a steer of the same conversation still waiting for its boundary is the same instruction (duplicate=true, nothing written) — an agent stuck on one call is exactly where a person types the same word again",
+    "fork": "a rewind or a branch: a new conversation from the source as of entry 'at' (inclusive; absent = tip), bound to 'thread' by its own first entry, so the thread's next create finds it (newest bound conversation wins); with summary=default|custom the abandoned branch (source entries after 'at') is summarized FIRST, with pi coding-agent's branch-summary prompt and the active model through the relay, and placed as a pc.branch-summary entry (never pi.user, so it opens no turn); a failed summary refuses the fork and writes nothing; the source is never changed, so the branch the thread left stays in the journal",
     "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
     "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",

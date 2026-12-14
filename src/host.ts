@@ -75,8 +75,14 @@ const MAX_TEXT_CHARS = 262144;
 const MAX_PATH_CHARS = 4096;
 const MAX_NAME_CHARS = 128;
 const MAX_HASH_CHARS = 64;
+// The schema's maxLength on fork.instructions (a custom summary's focus) and
+// the digits-only entry id fork.at names.
+const MAX_INSTRUCTIONS_CHARS = 4096;
+const ENTRY_ID = /^[0-9]{1,20}$/;
 const FIELD_CAPS: Record<string, any> = {
   create: { thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
+  // fork's optional at / summary / instructions are checked by forkFrame().
+  fork: { conversation: MAX_ID_CHARS, thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
   submit: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, text: MAX_TEXT_CHARS },
   // A steer carries no workspace: the run it joins already resolved its
   // environment, and the schema gives it no field for one.
@@ -628,7 +634,7 @@ function closeOpenItem(threadId: any = undefined, status: any = undefined) {
 // carrying it was missed: a state idle is emitted only for a settled
 // submission, so it is the daemon saying the turn is over, and one second
 // later the bridge says so too if the turn.completed frame never arrived.
-function sendTurnClose(threadId: any = undefined, providerTurnId: any = undefined, status: any = undefined, error: any = undefined) {
+function sendTurnClose(threadId: any = undefined, providerTurnId: any = undefined, status: any = undefined, error: any = undefined, checkpoint: any = undefined) {
   const turn = state.turns.get(threadId);
   if (!turn || turn.boundarySent) return false;
   turn.boundarySent = true;
@@ -640,6 +646,11 @@ function sendTurnClose(threadId: any = undefined, providerTurnId: any = undefine
       ...(error === undefined ? {} : { error: { message: error } }),
       claimIfIdle: true,
       ...(providerTurnId === null || providerTurnId === undefined ? {} : { providerTurnId }),
+      // The turn's answer entry (pc-agentd's turn.completed checkpoint): where
+      // bb's Edit message forks when a LATER message is edited. A close the
+      // guard sent for a missed frame has none, and that turn is then not a
+      // point bb can rewind to — bb says so instead of guessing.
+      ...(typeof checkpoint === "string" && checkpoint !== "" ? { providerCheckpointId: checkpoint } : {}),
     },
     { kind: "turn.mainRun", state: "idle" },
   ]);
@@ -868,7 +879,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
         void explainFailedTurn(threadId, event);
         break;
       }
-      sendTurnClose(threadId, event.turn, event.status, event.error ? event.error : undefined);
+      sendTurnClose(threadId, event.turn, event.status, event.error ? event.error : undefined, event.checkpoint);
       // A steer needs nothing done here. It was handed to the daemon when bb
       // asked for it, the run that was live consumed it at its own boundary,
       // and a run that ended before the boundary (an interrupt, a failure)
@@ -1960,7 +1971,8 @@ const CAPABILITIES = {
   threadArchive: false,
   threadRename: true,
   threadGoalClear: false,
-  fork: "none",
+  // thread/fork below: bb's Edit message (a rewind) and its fork at a message.
+  fork: "checkpoint",
   approvalEnforcedBy: "runtime",
   grammarVersions: [3, 3],
   steerMode: STEER_MODE,
@@ -2008,6 +2020,37 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // fails to open leaves the record: the turn is live and the caller reports.
   await openWatch(threadId, record, result.seq);
   return result;
+}
+
+// forkFrame() builds pc-agentd's fork from bb's thread/fork: the source is the
+// session bb names, the workspace is the cwd bb sends (translated like every
+// other), and the summary is the armed choice — only with a checkpoint, and
+// "none" is no summary at all. Every field is checked against the schema before
+// anything is written.
+function forkFrame(params: any = undefined) {
+  const checkpoint = params?.sourceProviderCheckpointId;
+  const frame: any = {
+    conversation: params?.sourceProviderThreadId,
+    thread: params?.threadId,
+    workspace: threadWorkspace(params?.cwd),
+  };
+  checkFields("fork", frame);
+  if (checkpoint !== undefined && checkpoint !== null) {
+    if (typeof checkpoint !== "string" || !ENTRY_ID.test(checkpoint)) throw new AgentFrameError("at", "an entry id is required");
+    frame.at = checkpoint;
+    const rewind = params?.options?.providerOptions?.rewind;
+    if (rewind !== null && typeof rewind === "object" && (rewind.mode === "default" || rewind.mode === "custom")) {
+      frame.summary = rewind.mode;
+      if (rewind.mode === "custom") {
+        if (typeof rewind.instructions !== "string" || rewind.instructions.trim() === "") throw new AgentFrameError("instructions", "a custom summary needs its focus");
+        if (rewind.instructions.length > MAX_INSTRUCTIONS_CHARS) {
+          throw new AgentFrameError("instructions", String(rewind.instructions.length) + " characters, the schema's cap is " + String(MAX_INSTRUCTIONS_CHARS));
+        }
+        frame.instructions = rewind.instructions;
+      }
+    }
+  }
+  return frame;
 }
 
 async function dispatch(message: any = undefined) {
@@ -2075,7 +2118,20 @@ async function dispatch(message: any = undefined) {
       return;
     case "thread/start": {
       try {
-        const record = await ensureConversation(params.threadId, params.cwd);
+        // bb sends thread/start for a NEW provider session: a new thread, an
+        // edited first message, a cleared context. fresh tells pc-agentd so: a
+        // thread whose conversation already ran a turn gets a new one (the old
+        // stays as the branch it left), and the cache is bypassed, because it
+        // still names the old conversation.
+        const workspace = threadWorkspace(params.cwd);
+        const result = await state.client.request("create", { thread: params.threadId, workspace, fresh: true });
+        const held = threadRecord(params.threadId);
+        if (held !== null && held.conversation !== result.conversation) {
+          stopWatch(params.threadId);
+          state.turns.delete(params.threadId);
+        }
+        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace };
+        state.threads.set(params.threadId, record);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
       } catch (error: any) {
@@ -2170,11 +2226,37 @@ async function dispatch(message: any = undefined) {
       }
       return;
     }
+    case "thread/fork": {
+      // bb's rewind (Edit message on an earlier message) arrives as TWO forks:
+      // first into a staged thread id ("<thread>:rewind:<lease>") at the
+      // preceding turn's checkpoint, then, when the edited text is sent, into
+      // the real thread at the staged session's tip; bb discards the staged id
+      // after. pc-agentd's fork binds each new conversation to the thread it
+      // names, so the real thread's next create finds the second one. pi's
+      // summary choice (providerOptions.rewind, armed by the Rewind dialog)
+      // applies only to the fork that names a checkpoint: that is the one that
+      // leaves a branch behind.
+      const threadId = params.threadId;
+      try {
+        const frame = forkFrame(params);
+        const result = await state.client.request("fork", frame);
+        stopWatch(threadId);
+        state.turns.delete(threadId);
+        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace };
+        state.threads.set(threadId, record);
+        sendThreadIdentity(threadId, record.providerThreadId);
+        sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
+      } catch (error: any) {
+        sendError(id, -32000, String(error?.message ?? error));
+      }
+      return;
+    }
     case "thread/discard": {
       // The conversation is durable and stays in the harness; discarding the
-      // bb thread only drops bb's view of it.
+      // bb thread only drops bb's view of it (and a staged rewind's record).
       stopWatch(params.threadId);
       state.turns.delete(params.threadId);
+      state.threads.delete(params.threadId);
       sendResult(id, { ok: true });
       return;
     }

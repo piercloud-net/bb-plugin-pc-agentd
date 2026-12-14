@@ -28,7 +28,7 @@
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
-import { definePluginApp, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, useBbNavigate, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -1552,6 +1552,131 @@ PIERCLOUD_EXTRA_PANELS.push({
   homeLine: AdminAccessHomeLine,
 });
 
+// --- Rewind: go back to an earlier message, with pi's three choices ---------
+//
+// pi /tree takes a conversation back to an earlier point and asks what to do
+// with the branch it leaves: nothing (no summary), pi's default branch summary,
+// or a summary with your own focus. Here the same choice is a message action,
+// "Rewind here…", on a message you sent. It opens a side panel tab (bb's own
+// side panel: a dialog with no extra slot) showing the message's text to send
+// again, edited or not, and the three choices. On Rewind the panel ARMS the
+// choice for the thread (rpc rewind.arm; the server hands it to the bridge as
+// providerOptions.rewind for five minutes) and then asks bb for its own Edit
+// message (sdk.threads.editMessage): bb stops the thread, forks the session at
+// the turn before the message (pc-agentd's fork, which makes the summary),
+// cuts its timeline there and sends the text. Nothing is deleted: the branch
+// left stays in the harness's journal.
+//
+// Only a message YOU sent can be the point: bb's edit names a sent message
+// (expectedRequestSequence is its request sequence, which experimental_messageSeq
+// is for a sent message). To go back to just after an answer, rewind the
+// message that followed it. pi also lets you rewind onto an answer itself; bb
+// has no hook for that yet (the upstream note, 2026-12-14).
+const REWIND_TAB_ID = "rewind";
+const REWIND_COPY: Record<string, any> = {
+  title: "Rewind",
+  heading: "Go back to this message",
+  body: "The thread goes back to just before this message, and the text below is sent in its place. The part of the conversation after it is left behind; it is kept, not deleted.",
+  text: "Message to send",
+  choice: "What the agent keeps from the part left behind",
+  none: "Nothing (no summary)",
+  noneHint: "The agent continues as if the later messages never happened.",
+  default: "A summary",
+  defaultHint: "The agent writes a summary of what happened after this point and keeps it.",
+  custom: "A summary with my focus",
+  customHint: "As above, focused on what you say here.",
+  customPlaceholder: "For example: keep the file paths and the decision about the schema",
+  go: "Rewind and send",
+  busy: "Going back… (a summary takes a few seconds)",
+  done: "Done: the thread went back to that message.",
+  assistant: "Rewind goes back to a message you sent. To go back to just after this answer, use Rewind here… on the message you sent after it.",
+  empty: "Use Rewind here… on a message you sent to go back to it.",
+};
+
+function rewindParams(value: any = undefined) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  if (typeof value.threadId !== "string" || value.threadId === "") return null;
+  return {
+    threadId: value.threadId,
+    role: value.role === "user" ? "user" : "assistant",
+    text: typeof value.text === "string" ? value.text : "",
+    seq: Number.isInteger(value.seq) ? value.seq : null,
+  };
+}
+
+function newOperationId() {
+  const c: any = (globalThis as any).crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return "rewind-" + String(Date.now()) + "-" + Math.random().toString(16).slice(2);
+}
+
+function RewindPanel({ params }: any = undefined) {
+  const parsed = rewindParams(params);
+  const rpc = useRpc();
+  const sdk = useSdk();
+  const [text, setText] = useState(parsed?.text ?? "");
+  const [mode, setMode] = useState("none");
+  const [focus, setFocus] = useState("");
+  const [phase, setPhase] = useState("edit");
+  const [error, setError] = useState("");
+  // A new message opened in the same tab starts over.
+  const key = parsed === null ? "" : parsed.threadId + ":" + String(parsed.seq);
+  useEffect(() => {
+    setText(parsed?.text ?? "");
+    setMode("none");
+    setFocus("");
+    setPhase("edit");
+    setError("");
+  }, [key]);
+  const go = useCallback(async () => {
+    if (parsed === null || parsed.seq === null || phase === "busy") return;
+    setPhase("busy");
+    setError("");
+    try {
+      await rpc.call("rewind.arm", { threadId: parsed.threadId, mode, ...(mode === "custom" ? { instructions: focus } : {}) });
+      await sdk.threads.editMessage({
+        threadId: parsed.threadId,
+        operationId: newOperationId(),
+        expectedRequestSequence: parsed.seq,
+        input: [{ type: "text", text, mentions: [] }],
+      });
+      setPhase("done");
+    } catch (failure: any) {
+      setError(String(failure?.message ?? failure));
+      setPhase("edit");
+    }
+  }, [parsed?.threadId, parsed?.seq, phase, mode, focus, text, rpc, sdk]);
+  if (parsed === null) return h("p", { className: "p-3 text-sm text-muted-foreground" }, REWIND_COPY.empty);
+  if (parsed.role !== "user" || parsed.seq === null) return h("p", { className: "p-3 text-sm text-muted-foreground" }, REWIND_COPY.assistant);
+  if (phase === "done") return h("p", { className: "p-3 text-sm" }, REWIND_COPY.done);
+  const busy = phase === "busy";
+  const option = (value: string, label: string, hint: string) =>
+    h("label", { key: value, className: "flex cursor-pointer items-start gap-2" },
+      h("input", { type: "radio", name: "rewind-mode", value, checked: mode === value, disabled: busy, onChange: () => setMode(value), className: "mt-1" }),
+      h("span", { className: "flex flex-col" }, h("span", null, label), h("span", { className: "text-xs text-muted-foreground" }, hint)),
+    );
+  const ready = text.trim() !== "" && (mode !== "custom" || focus.trim() !== "");
+  return h("div", { className: "flex flex-col gap-3 p-3 text-sm" },
+    h("p", { className: "font-medium" }, REWIND_COPY.heading),
+    h("p", { className: "text-muted-foreground" }, REWIND_COPY.body),
+    h("label", { className: "flex flex-col gap-1" },
+      h("span", { className: "text-xs text-muted-foreground" }, REWIND_COPY.text),
+      h("textarea", { value: text, rows: 4, disabled: busy, onChange: (e: any) => setText(e.target.value), className: "rounded-md border border-border bg-transparent p-2" }),
+    ),
+    h("fieldset", { className: "flex flex-col gap-2" },
+      h("legend", { className: "mb-1 text-xs text-muted-foreground" }, REWIND_COPY.choice),
+      option("none", REWIND_COPY.none, REWIND_COPY.noneHint),
+      option("default", REWIND_COPY.default, REWIND_COPY.defaultHint),
+      option("custom", REWIND_COPY.custom, REWIND_COPY.customHint),
+      mode === "custom"
+        ? h("textarea", { value: focus, rows: 3, maxLength: 4096, disabled: busy, placeholder: REWIND_COPY.customPlaceholder, onChange: (e: any) => setFocus(e.target.value), className: "rounded-md border border-border bg-transparent p-2" })
+        : null,
+    ),
+    error !== "" ? h("p", { className: "text-destructive" }, error) : null,
+    h("button", { type: "button", disabled: busy || !ready, onClick: go, className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? REWIND_COPY.busy : REWIND_COPY.go),
+  );
+}
+
 export default definePluginApp((app: any) => {
   // The section: one destination in bb's own navigation (New thread, Search
   // threads, Plugins, and every plugin's navPanel), the rows in its sidebar, and
@@ -1576,4 +1701,32 @@ export default definePluginApp((app: any) => {
   });
   // The one rendererId the server artifact raises: the approval card.
   app.slots.pendingInteraction({ id: "plugin-approval", component: ApprovalCard });
+  // Rewind (pi /tree in a bb thread): the panel tab the message action opens.
+  app.slots.experimental_tab({
+    id: REWIND_TAB_ID,
+    title: REWIND_COPY.title,
+    icon: "ArrowTurnBackward",
+    context: { kind: "thread" },
+    availability: "action",
+    component: RewindPanel,
+  });
+  app.slots.messageAction({
+    id: "rewind",
+    title: "Rewind here…",
+    icon: "ArrowTurnBackward",
+    experimental_surfaces: ["thread-view"],
+    run(context: any) {
+      const message = context.message;
+      context.panel.openTab({
+        tab: { id: REWIND_TAB_ID, context: { kind: "thread" }, availability: "action" },
+        title: REWIND_COPY.title,
+        params: {
+          threadId: context.threadId,
+          role: message.role,
+          text: typeof message.text === "string" ? message.text : "",
+          seq: Number.isInteger(message.experimental_messageSeq) ? message.experimental_messageSeq : null,
+        },
+      });
+    },
+  });
 });

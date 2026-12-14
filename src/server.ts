@@ -72,6 +72,34 @@ function approvalPayload(input: any = undefined) {
   };
 }
 
+// --- rewind: pi's three choices for the branch a thread leaves ------------
+//
+// pi /tree offers three choices when you go back: no summary, the default
+// branch summary, or a summary with your own focus. bb's Edit message has no
+// such choice, so the "Rewind here…" message action (app.ts) ARMS the choice
+// for its thread through rewind.arm, then calls bb's own threads.editMessage.
+// bb builds the rewind's thread/fork with the providerOptions this plugin's
+// deriveProviderOptions returns for that thread, so the bridge reads the choice
+// there and passes it to pc-agentd. An armed choice lives five minutes, in this
+// process only: a restart forgets it and the rewind lands with no summary, the
+// pi default. The text never leaves the slice; the summary is made by
+// pc-agentd through the same relay every turn uses.
+const REWIND_TTL_MS = 5 * 60 * 1000;
+const REWIND_MODES = ["none", "default", "custom"];
+const MAX_REWIND_INSTRUCTIONS = 4096;
+const armedRewinds = new Map<string, { mode: string; instructions?: string; expires: number }>();
+
+function armedRewind(threadId: any = undefined) {
+  if (typeof threadId !== "string") return undefined;
+  const armed = armedRewinds.get(threadId);
+  if (armed === undefined) return undefined;
+  if (armed.expires <= Date.now()) {
+    armedRewinds.delete(threadId);
+    return undefined;
+  }
+  return armed;
+}
+
 function declaration() {
   return {
     id: "pi-durable",
@@ -88,7 +116,12 @@ function declaration() {
     capabilities: {
       supportsServiceTier: false,
       supportsNativeUserQuestion: false,
-      fork: "none",
+      // "checkpoint" turns on bb's own Edit message, which is how a thread goes
+      // back to an earlier message: bb forks the session at the preceding
+      // turn's providerCheckpointId (the bridge's thread/fork, pc-agentd's fork
+      // op) and truncates its timeline there. pi's summary choice for the
+      // branch left rides providerOptions.rewind (deriveProviderOptions below).
+      fork: "checkpoint",
       supportsManualCompaction: false,
       supportsThreadArchive: false,
       supportsThreadRename: true,
@@ -108,6 +141,14 @@ function declaration() {
     // The composer's picker: the same one level, under the label a tenant sees.
     reasoningLevels: [{ id: "medium", label: "Set by the provider" }],
     composerActions: [],
+    // Called on every command bb builds for a thread, the rewind's thread/fork
+    // included. Only an armed rewind adds anything; the bridge applies it to a
+    // fork with a checkpoint and ignores it everywhere else.
+    deriveProviderOptions(ctx: any = undefined) {
+      const armed = armedRewind(ctx?.threadId);
+      if (armed === undefined) return {};
+      return { rewind: { mode: armed.mode, ...(armed.instructions === undefined ? {} : { instructions: armed.instructions }) } };
+    },
   };
 }
 
@@ -952,6 +993,23 @@ const tapInput = objectSchema((value: any) => {
   return null;
 });
 
+// rewind.arm: the thread, the choice, and the focus a custom summary carries.
+const rewindInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "threadId" && key !== "mode" && key !== "instructions") return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.threadId !== "string" || value.threadId === "" || value.threadId.length > 256) return "threadId must be a thread id";
+  if (!REWIND_MODES.includes(value.mode)) return "mode must be none, default or custom";
+  if (value.mode === "custom") {
+    if (typeof value.instructions !== "string" || value.instructions.trim() === "") return "a custom summary needs its focus";
+    if (value.instructions.length > MAX_REWIND_INSTRUCTIONS) return "the focus is longer than " + String(MAX_REWIND_INSTRUCTIONS) + " characters";
+  } else if (value.instructions !== undefined) {
+    return "only a custom summary takes a focus";
+  }
+  return null;
+});
+
 const windowInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   const problem = windowProblem(value);
@@ -1053,6 +1111,8 @@ const contract = {
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
   "updates.setReleaseRestart": { input: releaseRestartInput, output: tapOutput },
+  // The rewind dialog's choice for one thread, read back by deriveProviderOptions.
+  "rewind.arm": { input: rewindInput, output: okOutput },
 };
 
 function handlers(bb: any = undefined) {
@@ -1133,6 +1193,14 @@ function handlers(bb: any = undefined) {
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
     "updates.setReleaseRestart": async (input: any) => tapRequest("set-release-restart", "", null, input.enabled),
+    "rewind.arm": async (input: any) => {
+      armedRewinds.set(input.threadId, {
+        mode: input.mode,
+        ...(input.mode === "custom" ? { instructions: input.instructions.trim() } : {}),
+        expires: Date.now() + REWIND_TTL_MS,
+      });
+      return { ok: true };
+    },
   };
 }
 
