@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.1] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
 - **Add a passkey** in the admin access panel goes through the slice door instead of linking the account page (which asks for a re-auth with a passkey the person may not hold): the tap POSTs the door's additive verb, opens the page it answers, and says whether the passkeys already on the account were put back.
