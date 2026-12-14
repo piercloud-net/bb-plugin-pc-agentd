@@ -48,6 +48,13 @@ function describe(status: any = undefined) {
   return labelFor(status, status.provider) + ": " + parts.join(", ") + ".";
 }
 
+// modelName is what a person reads for a row's model: the catalog's display
+// name ("Claude Opus 5.5"), or the id when the relay predates the name.
+export function modelName(row: any = undefined) {
+  if (!row) return "";
+  return row.default_model_name || row.default_model || "";
+}
+
 function describeRow(rows: any = undefined, provider: any = undefined) {
   const row = rows.find((entry: any) => entry.id === provider);
   if (!row) return "";
@@ -55,7 +62,7 @@ function describeRow(rows: any = undefined, provider: any = undefined) {
   // read as a mismatch when a row's default model carries another vendor's
   // name (Mistral serves deepseek-v4-1-flash-1017, the owner's 2026-11-16
   // ruling).
-  return (row.label || row.id) + " serves model " + row.default_model + " (thinking " + row.thinking_level
+  return (row.label || row.id) + " serves model " + modelName(row) + " (thinking " + row.thinking_level
     + "). Your key will be sent to " + row.host + ".";
 }
 
@@ -180,7 +187,7 @@ export function connectedLine(status: any = undefined, rows: any = undefined) {
   if (!status || !status.key_set || !status.provider) return "";
   const row = (rows ?? []).find((entry: any) => entry.id === status.provider);
   const label = labelFor(status, status.provider);
-  const model = row && row.default_model ? " Your agent uses " + row.default_model + "." : "";
+  const model = modelName(row) ? " Your agent uses " + modelName(row) + "." : "";
   if (status.auth === "subscription") {
     // A sign-in is named the way the person chose it (Claude, not Anthropic).
     const card = CONNECT_CARDS.find((entry) => entry.provider === status.provider && entry.kind !== "key");
