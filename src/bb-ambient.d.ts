@@ -16,4 +16,5 @@ declare module "@get-bb/plugin-sdk/app" {
   export const definePluginApp: any;
   export const useBbNavigate: any;
   export const useRpc: any;
+  export const useSdk: any;
 }
