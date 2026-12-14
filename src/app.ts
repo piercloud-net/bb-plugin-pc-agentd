@@ -1294,6 +1294,17 @@ export const ACCESS_COPY: Record<string, any> = {
   copy: "Copy",
   copied: "Copied",
   addDevice: "Add a passkey",
+  // The tap that ADDS a passkey, which is the one a person who already has a
+  // passkey on this account needs (a second device for the same admin account).
+  // It is the first enrolment's road - a POST to the slice door and then the
+  // page it answers - not the account page: that page wants a re-auth with an
+  // existing passkey, and the person asking does not hold it. The sentence
+  // before the tap says what happens to the ones already there, and the answer
+  // says which of the two outcomes it got.
+  addBody: "This opens the page to make another passkey. The ones that already sign in keep working.",
+  addKept: (count: any) => (count === 1 ? "The passkey that already signed in is still there."
+    : "The " + String(count) + " passkeys that already signed in are still there."),
+  addLost: "Your other passkeys could not be put back. Make this one now, then add the others again from your admin page.",
   replace: "Lost your passkey? Replace it",
   replaceWarn: "This removes every passkey that signs in to your admin access and opens the page to make a new one.",
   replaceGo: "Replace my passkey",
@@ -1363,6 +1374,10 @@ function useAdminAccess() {
   // as a real link: the person taps it, so no popup blocker is asked to allow
   // a tab this page opened on their behalf .
   const [invite, setInvite] = useState("");
+  // The tap that ADDS keeps the passkeys that are already there, and the door
+  // answers kept/restored/restore_failed beside the invitation: held so the
+  // panel can say which of the two happened instead of promising one.
+  const [added, setAdded] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -1392,10 +1407,17 @@ function useAdminAccess() {
     setBusy(true);
     setMessage("");
     setInvite("");
+    setAdded(null);
     try {
       const answer = await accessEnroll(mode);
       if (typeof answer.invite === "string" && answer.invite.startsWith("https://")) {
         setInvite(answer.invite);
+        if (mode === "add") {
+          setAdded({
+            kept: Number(answer.kept) || 0,
+            failed: answer.restore_failed === true,
+          });
+        }
       } else if (typeof answer.state !== "string") {
         // No invitation and no state to draw: the answer is not one this panel
         // knows, and the refresh below cannot tell the person anything better.
@@ -1410,7 +1432,7 @@ function useAdminAccess() {
     }
   }, [refresh]);
 
-  return { view, state, busy, message, invite, start };
+  return { view, state, busy, message, invite, added, start };
 }
 
 // The one control of the pending state, on both surfaces: the invitation, once
@@ -1444,7 +1466,7 @@ export function AdminAccessHomeLine() {
 }
 
 export function AdminAccessPanel() {
-  const { view, state, busy, message, invite, start } = useAdminAccess();
+  const { view, state, busy, message, invite, added, start } = useAdminAccess();
   const [confirmReset, setConfirmReset] = useState(false);
   useEffect(() => { if (state !== "enrolled") setConfirmReset(false); }, [state]);
 
@@ -1484,12 +1506,23 @@ export function AdminAccessPanel() {
       body.push(h(CopyLine, { key: "tshh", text: view.tsh_headless }));
     }
     body.push(h("div", { key: "more", className: "flex flex-wrap gap-2" },
-      h("a", { href: view.account, target: "_blank", rel: "noreferrer", className: ACCESS_BUTTON }, ACCESS_COPY.addDevice),
+      h("button", {
+        type: "button", disabled: busy, className: ACCESS_BUTTON,
+        onClick: () => { void start("add"); },
+      }, busy ? ACCESS_COPY.starting : ACCESS_COPY.addDevice),
       confirmReset ? null : h("button", {
         type: "button", disabled: busy, className: ACCESS_BUTTON,
         onClick: () => { setConfirmReset(true); },
       }, ACCESS_COPY.replace),
     ));
+    if (invite === "" || added === null) {
+      body.push(muted(ACCESS_COPY.addBody, "addb"));
+    } else {
+      body.push(h("div", { key: "add", className: "flex flex-col gap-2" },
+        muted(added.failed === true ? ACCESS_COPY.addLost : ACCESS_COPY.addKept(added.kept), "addm"),
+        h("a", { href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY },
+          ACCESS_COPY.openAgain)));
+    }
     if (confirmReset) {
       body.push(h("div", { key: "confirm", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
         h("p", null, ACCESS_COPY.replaceWarn),
