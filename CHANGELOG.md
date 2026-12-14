@@ -1,14 +1,5 @@
 # Changelog
 
-## [0.2.0]
-
-- **TypeScript, strict.** `src/{app,host,server}.ts` and `test/*.ts` replace the JavaScript. bb picks a plugin entry's esbuild loader from its extension, so the `bb` block now names `.ts` and the plugin builds exactly as before, with the types erased; `npm run check` type-checks the repository (`tsc --noEmit`, `strict`) and CI runs it. The suite runs the TypeScript directly on node >= 22.18, so it still needs no install step and no dependency.
-- **Re-synced with the source that has been running on piercloud slices since 0.1.1**, which is where the two weeks of fixes went. The user-visible ones: one bb item per committed assistant message, so a turn's answer is drawn after its narration; a thinking block is opened when the model begins it and closed when its text commits, so bb shows the block's real length instead of "Thought for 15 ms"; steered text queued under its own `clientRequestId`; the plugin's skills announced; the updates card and its three taps; the side chat; the rate-limit records card; the Certificates card; the model-key section.
-- **The agent addresses the person by name and never as "owner"**: the eight model-facing strings in the side-chat, plugin-approval and bound errors now say "they" / "them", matching the daemon's own copy.
-- **Package name back to `bb-plugin-provider-pi-durable`**, so the derived plugin id stays `provider-pi-durable` — the id every slice's install path and RPC call already names. 0.1.1's rename to `bb-plugin-pc-agentd` never reached a slice; the repository keeps its name.
-- **`protocol/pc-agent-1.json` re-vendored**: the schema now carries the `skills` and `side-chat-result` verbs and the `reason` a `respond` frame answers with, which the bridge was already writing.
-- MIT, as 0.1.1 relicensed it, with `SPDX-License-Identifier: MIT` on every source file.
-
 ## [0.1.1]
 
 - **Renamed** to `bb-plugin-pc-agentd`: the plugin is the client of a `pc-agentd` daemon over
