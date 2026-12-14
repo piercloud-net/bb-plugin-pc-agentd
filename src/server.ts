@@ -433,6 +433,9 @@ function providersView(answer: any = undefined) {
       label: typeof row.label === "string" ? row.label : "",
       custom,
       default_model: typeof row.default_model === "string" ? row.default_model : "",
+      // The catalog's display name ("Claude Opus 5.5"); "" from a relay that
+      // predates it, and the app then shows the id.
+      default_model_name: boundedLabel(row.default_model_name, 64),
       thinking_level: typeof row.thinking_level === "string" ? row.thinking_level : "",
       auth: row.auth === "subscription" ? "subscription" : "",
       host: upstreamHost(row.upstream),

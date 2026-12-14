@@ -868,7 +868,8 @@ cases.server = async () => {
   eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", thinking_level: "max", auth: "", host: "api.mistral.ai" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai" });
+  eq("a relay that predates the display name lists it as empty", listed.providers[1].default_model_name, "");
   eq("provider.list names only the sign-ins this plugin knows", listed.logins, ["anthropic", "openai-codex", "github-copilot"]);
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
   check("provider.list has no auth material", !/auth_header|auth_prefix|upstream/.test(JSON.stringify(listed)));
@@ -1168,6 +1169,11 @@ cases.app = async () => {
       loaded.connectedLine({ key_set: true, provider: "openai-codex", auth: "subscription", account: "pier@example.com", providers: [{ id: "openai-codex", label: "ChatGPT" }] },
         [{ id: "openai-codex", default_model: "gpt-5.5" }]),
       "Connected to ChatGPT as pier@example.com. Your agent uses gpt-5.5.");
+    eq("a sign-in names the card and the model's display name",
+      loaded.connectedLine({ key_set: true, provider: "anthropic", auth: "subscription", account: "pier@example.com", providers: [{ id: "anthropic", label: "Anthropic" }] },
+        [{ id: "anthropic", default_model: "claude-opus-5-5", default_model_name: "Claude Opus 5.5" }]),
+      "Connected to Claude as pier@example.com. Your agent uses Claude Opus 5.5.");
+    eq("modelName falls back to the id", loaded.modelName({ default_model: "glm-5.3", default_model_name: "" }), "glm-5.3");
     eq("a key reads as connected with an API key",
       loaded.connectedLine({ key_set: true, provider: "google", auth: "key", providers: [{ id: "google", label: "Google" }] }, []),
       "Connected to Google with an API key.");

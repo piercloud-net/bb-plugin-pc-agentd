@@ -450,6 +450,7 @@ const PRESET_ROWS = [
     auth_prefix: "Bearer ",
     api: "mistral-conversations",
     default_model: "deepseek-v4-1-flash-1017",
+    default_model_name: "DeepSeek V4.1 Flash 1017",
     thinking_level: "max",
     context_window: 262144,
     max_tokens: 32768,
