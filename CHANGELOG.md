@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Go back to an earlier message with pi's three choices for the branch left (closes #13)
+
+
 ## [0.2.2] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
