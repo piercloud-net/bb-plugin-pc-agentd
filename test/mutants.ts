@@ -57,6 +57,7 @@ const REASONING_CLAIM = "the declared reasoning level is bb's default, so a fres
 // W3 : the plugin request path.
 const STAGED_CLAIM = "the installed plugin is always the staged copy, never the agent's tree";
 const APPROVAL_FIRST_CLAIM = "nothing is installed before the owner answers";
+const FORK_CHOICE_CLAIM = "pi's choice for the branch a fork leaves is asked after bb's own fork, in the thread, before the next turn runs";
 const FINGERPRINT_CLAIM = "the fingerprint is the sorted tree's sha256, and the owner approves that fingerprint";
 const MANAGED_CLAIM = "a converge-managed or release-disabled plugin is refused without a card";
 const SYMLINK_CLAIM = "a tree carrying a symlink is refused, not followed";
@@ -822,6 +823,57 @@ const mutants = [
     from: 'reasoningLevels: ["medium"],',
     to: 'reasoningLevels: ["none"],',
     case: "server",
+  },
+  // pi's three choices for the branch a fork leaves (#17), on bb's own Fork
+  // into new thread and Edit message.
+  {
+    // A fork at the last answer leaves nothing; asking there is noise.
+    claim: FORK_CHOICE_CLAIM,
+    name: "a fork that left nothing asks anyway",
+    file: "src/host.ts",
+    from: "if (Number.isInteger(result?.left) && result.left > 0) origin =",
+    to: "if (true) origin =",
+    case: "forkChoice",
+  },
+  {
+    // The staged rewind is no thread anyone sees: a card there is lost, and the
+    // real thread then never asks.
+    claim: FORK_CHOICE_CLAIM,
+    name: "the staged rewind asks instead of handing on",
+    file: "src/host.ts",
+    from: "  if (STAGED_REWIND.test(String(threadId))) {",
+    to: "  if (false) {",
+    case: "forkChoice",
+  },
+  {
+    // The edited text runs before the person chose: a summary would land after
+    // the turn it was meant for.
+    claim: FORK_CHOICE_CLAIM,
+    name: "the held turn does not wait for the choice",
+    file: "src/host.ts",
+    from: "          await choice.settled;\n",
+    to: "",
+    case: "forkChoice",
+  },
+  {
+    // The summary must be of the branch the ORIGINAL source left, from its
+    // point; the first fork has no branch after its tip.
+    claim: FORK_CHOICE_CLAIM,
+    name: "the summary fork names the first fork, not the source",
+    file: "src/host.ts",
+    from: "const frame: any = { conversation: origin.from,",
+    to: "const frame: any = { conversation: state.threads.get(threadId)?.conversation ?? origin.from,",
+    case: "forkChoice",
+  },
+  {
+    // A summary bb is never told about: the thread keeps running on the fork
+    // without it.
+    claim: FORK_CHOICE_CLAIM,
+    name: "the thread is not moved to the summarized fork",
+    file: "src/host.ts",
+    from: "      state.threads.set(threadId, record);\n      sendThreadIdentity(threadId, record.providerThreadId);\n    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
+    to: "    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
+    case: "forkChoice",
   },
 ];
 

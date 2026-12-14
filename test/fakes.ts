@@ -315,6 +315,26 @@ export function fakeAgentd(options: any = {}) {
         state.conversations.set(conversation, { thread: frame.thread, lastSeq: 0, events: [], watchers: new Set() });
         return reply(socket, id, { conversation, thread: frame.thread, lastSeq: 0, created: true });
       }
+      // pc-agentd's fork (protocol/pc-agent-1.json): a new conversation bound
+      // to `thread`, newest bound wins. `left` is the branch the fork leaves:
+      // options.forkLeft (default 2) for a fork at a point, 0 at the tip. Every
+      // fork frame is kept in state.forks, in order, so a case reads which fork
+      // carried a summary. options.refuseSummary refuses a fork with a summary
+      // the way the daemon refuses one whose summary failed: nothing written.
+      case "fork": {
+        const source = state.conversations.get(frame.conversation);
+        if (!source) return refuse(socket, id, "not-found", "no such conversation");
+        state.forks = state.forks ?? [];
+        state.forks.push(frame);
+        if (frame.summary !== undefined && (state.refuseSummary || options.refuseSummary)) {
+          return refuse(socket, id, "conflict", "pc-agent/1: the branch summary failed: the model gave an empty branch summary");
+        }
+        const conversation = "conv-" + String(state.conversations.size + 1);
+        state.byThread.set(frame.thread, conversation);
+        state.conversations.set(conversation, { thread: frame.thread, lastSeq: 0, events: [], watchers: new Set() });
+        const left = frame.at === undefined ? 0 : (state.forkLeft ?? options.forkLeft ?? 2);
+        return reply(socket, id, { conversation, thread: frame.thread, lastSeq: 0, created: true, summarized: frame.summary !== undefined && left > 0, left });
+      }
       case "submit": {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");

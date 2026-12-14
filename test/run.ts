@@ -836,8 +836,8 @@ cases.server = async () => {
   // Re-derived from the file on day/bb-section: this list had not gained
   // updates.* when those landed, and the pin was red on dev before this branch.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["certificates.status", "model.delete", "model.set", "model.status", "plugin.approval",
-      "provider.list", "rewind.arm", "seen.status", "sidechat.open",
+    ["certificates.status", "fork.choice", "model.delete", "model.set", "model.status", "plugin.approval",
+      "provider.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.restart", "updates.setReleaseRestart", "updates.setWindow",
       "updates.status"]);
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
@@ -1077,15 +1077,18 @@ cases.app = async () => {
     // plugin's sidebar destination through `slots.navPanel`, so the stub has to
     // offer it: a stub without the slot makes the module throw on registration
     // instead of proving what it registers.
-    // Six since rewind (#13): the Rewind side panel tab and the "Rewind here…"
-    // message action that opens it.
-    eq("the app registers six slots", app.slots.length, 6);
-    const rewindTab = app.slots.find((slot: any) => slot.kind === "tab");
-    eq("one slot is the Rewind tab", rewindTab?.id, "rewind");
-    eq("the Rewind tab is a thread action tab", rewindTab?.availability, "action");
-    const rewindAction = app.slots.find((slot: any) => slot.kind === "messageAction");
-    eq("one slot is the Rewind here… message action", rewindAction?.title, "Rewind here…");
-    check("the message action runs", typeof rewindAction?.run === "function");
+    // Five since #17: the branch-choice card. The Rewind tab and the "Rewind
+    // here…" message action of #13 are gone: the person uses bb's own Fork
+    // into new thread and Edit message, and pi's three choices come as a card
+    // after the fork. No tab and no message action of this plugin's may come
+    // back.
+    eq("the app registers five slots", app.slots.length, 5);
+    eq("the app registers no panel tab", app.slots.filter((slot: any) => slot.kind === "tab").length, 0);
+    eq("the app registers no message action", app.slots.filter((slot: any) => slot.kind === "messageAction").length, 0);
+    const choiceCard = app.slots.find((slot: any) => slot.id === "branch-choice");
+    check("one slot is the branch-choice card", typeof choiceCard?.component === "function");
+    const choiceRenderer = /const CHOICE_RENDERER = "([^"]+)"/.exec(readFileSync(join(pluginDir, "src", "server.ts"), "utf8"));
+    eq("the choice card's id is the server artifact's rendererId", choiceCard?.id, choiceRenderer?.[1]);
     const panel = app.slots.find((slot: any) => slot.id === "piercloud" && slot.path !== undefined);
     eq("one slot is the Your piercloud navigation panel", panel?.title, "Your piercloud");
     eq("the panel's route segment", panel?.path, "piercloud");
@@ -1199,10 +1202,10 @@ cases.app = async () => {
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
-  // Eight since rewind (#13): the Rewind tab arms the thread's choice.
-  eq("the app calls only the eight pinned rpc methods",
+  // Seven again since #17: the Rewind tab and its rewind.arm are gone.
+  eq("the app calls only the seven pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("rewind.arm"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -2978,6 +2981,161 @@ cases.seen = async () => {
   } finally {
     delete process.env.PC_SEEN_SNAPSHOT;
     await relay.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+
+// pi's three choices for the branch a fork leaves (#17), on bb's OWN Fork into
+// new thread and Edit message. The fork lands at once with no summary; the
+// card is asked in the thread after it (a fake bb CLI stands in for the server
+// artifact's fork.choice); a chosen summary is a second fork from the same
+// source and point, which the thread then follows; a turn bb sends while the
+// card is open is answered at once and submitted after the choice.
+function fakeChoiceCli(dir: any = undefined) {
+  const log = join(dir, "choice-calls.jsonl");
+  const hold = join(dir, "hold");
+  mkdirSync(hold, { recursive: true });
+  const script = join(dir, "bb-choice");
+  writeFileSync(script, [
+    "#!/usr/bin/env node",
+    'const { appendFileSync, existsSync, readFileSync, unlinkSync, writeSync } = require("node:fs");',
+    'const { join } = require("node:path");',
+    "const args = process.argv.slice(2);",
+    'const input = JSON.parse(readFileSync(args[args.indexOf("--input-file") + 1], "utf8"));',
+    'appendFileSync(' + JSON.stringify(log) + ', JSON.stringify({ args, input }) + "\\n");',
+    'const key = String(input.threadId).replace(/[^A-Za-z0-9_-]/g, "_");',
+    'const answer = join(' + JSON.stringify(hold) + ', key + ".answer");',
+    "const sleeper = new Int32Array(new SharedArrayBuffer(4));",
+    "for (let waited = 0; !existsSync(answer); waited += 10) {",
+    "  if (waited > 20000) process.exit(3);",
+    "  Atomics.wait(sleeper, 0, 0, 10);",
+    "}",
+    // One answer per card: the next card in the same thread waits for its own.
+    'const text = readFileSync(answer, "utf8");',
+    "unlinkSync(answer);",
+    'writeSync(1, text + "\\n");',
+    "process.exit(0);",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return {
+    path: script,
+    calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []),
+    // Written under another name and renamed in: the CLI never reads half an answer.
+    answer: (threadId: any, value: any) => {
+      const key = String(threadId).replace(/[^A-Za-z0-9_-]/g, "_");
+      writeFileSync(join(hold, key + ".tmp"), JSON.stringify(value));
+      renameSync(join(hold, key + ".tmp"), join(hold, key + ".answer"));
+    },
+  };
+}
+
+cases.forkChoice = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-choice-"));
+  const cli = fakeChoiceCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  let next = 100;
+  const call = async (method: any, params: any) => {
+    const id = next++;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    await waitFor(method + " " + id, () => out.messages.some((m: any) => m.id === id));
+    return out.messages.find((m: any) => m.id === id);
+  };
+  const fork = (threadId: any, source: any, at: any) => call("thread/fork", {
+    threadId, cwd: "/", sourceProviderThreadId: source, ...(at === undefined ? {} : { sourceProviderCheckpointId: at }),
+    options: {}, instructionMode: "default",
+  });
+  const forks = () => agent.state.forks ?? [];
+  const submits = () => agent.state.frames.filter((f: any) => f.op === "submit");
+  const identityOf = (threadId: any) => out.messages.filter((m: any) => m.method === "thread/identity" && m.params.threadId === threadId).map((m: any) => m.params.providerThreadId);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+    await startThread(bridge, out, 1, "thr_src");
+
+    // bb's fork at the LAST answer leaves nothing: no card, no second fork.
+    agent.state.forkLeft = 0;
+    const atTip = await fork("thr_tip", "conv-1", "9");
+    eq("a fork at the tip answers its conversation", atTip.result.providerThreadId, "conv-2");
+    eq("the fork itself carries no summary", forks()[0].summary, undefined);
+    await settle();
+    eq("a fork that left nothing asks nothing", cli.calls().length, 0);
+    agent.state.forkLeft = 2;
+
+    // bb's Fork into new thread at an earlier answer: the fork lands, then
+    // the card is asked in the NEW thread with the fork icon's long clock.
+    const forked = await fork("thr_fork", "conv-1", "5");
+    eq("the fork lands at once, before any answer", forked.result.providerThreadId, "conv-3");
+    eq("still no summary on the fork", forks()[1].summary, undefined);
+    await waitFor("the card in the new thread", () => cli.calls().length === 1);
+    eq("the card is the server artifact's fork.choice", cli.calls()[0].args.slice(0, 5), ["plugin", "rpc", "call", "provider-pi-durable", "fork.choice"]);
+    eq("the card names the new thread, as a fork, with the fork icon's clock", cli.calls()[0].input, { threadId: "thr_fork", kind: "fork", timeoutMs: 900000 });
+    cli.answer("thr_fork", { mode: "custom", instructions: "  the parser bug  " });
+    await waitFor("the summary fork", () => forks().length === 3);
+    eq("the summary is a second fork from the same source and point",
+      [forks()[2].conversation, forks()[2].thread, forks()[2].at, forks()[2].summary, forks()[2].instructions],
+      ["conv-1", "thr_fork", "5", "custom", "the parser bug"]);
+    await waitFor("the thread follows the summarized fork", () => identityOf("thr_fork").includes("conv-4"));
+    const typed = await call("turn/start", { threadId: "thr_fork", clientRequestId: "t-fork", input: [{ type: "text", text: "go on" }], options: {} });
+    check("the next turn is answered", typed.result !== undefined);
+    await waitFor("the next turn's submit", () => submits().some((f: any) => f.requestId === "t-fork"));
+    eq("the next turn runs on the summarized fork", submits().find((f: any) => f.requestId === "t-fork").conversation, "conv-4");
+
+    // bb's Edit message: a staged fork at the checkpoint (no card: it is not a
+    // thread anyone sees), then the real thread from the staged tip, then the
+    // edited text at once. The card is asked in the real thread as an edit,
+    // the turn is answered before the person answers, and it is submitted only
+    // after: here No summary, so it runs on the second fork as it is.
+    const staged = await fork("thr_src:rewind:L1", "conv-1", "3");
+    const stagedConv = staged.result.providerThreadId;
+    await settle();
+    eq("a staged rewind asks nothing", cli.calls().length, 1);
+    const real = await fork("thr_src", stagedConv, undefined);
+    const realConv = real.result.providerThreadId;
+    await waitFor("the card in the edited thread", () => cli.calls().length === 2);
+    eq("the card names the real thread, as an edit, with the short clock", cli.calls()[1].input, { threadId: "thr_src", kind: "edit", timeoutMs: 100000 });
+    const held = await call("turn/start", { threadId: "thr_src", clientRequestId: "t-edit", input: [{ type: "text", text: "edited" }], options: {} });
+    check("the held turn is answered at once", held.result !== undefined);
+    await settle();
+    eq("nothing is submitted while the card is open", submits().some((f: any) => f.requestId === "t-edit"), false);
+    await call("thread/discard", { threadId: "thr_src:rewind:L1" });
+    cli.answer("thr_src", { mode: "none" });
+    await waitFor("the held turn's submit", () => submits().some((f: any) => f.requestId === "t-edit"));
+    eq("No summary: the turn runs on the fork as it is", submits().find((f: any) => f.requestId === "t-edit").conversation, realConv);
+    eq("No summary: no second fork", forks().filter((f: any) => f.thread === "thr_src").length, 1);
+
+    // The same edit with Summarize: the summary fork comes from the ORIGINAL
+    // source at the edit's checkpoint, before the held turn is submitted.
+    await waitFor("the first edit's turn ended", () => deltasFor(out.messages, "thr_src").filter((d: any) => d.kind === "turn.boundary").length >= 1);
+    const staged2 = await fork("thr_src:rewind:L2", realConv, "7");
+    const real2 = await fork("thr_src", staged2.result.providerThreadId, undefined);
+    await waitFor("the second edit's card", () => cli.calls().length === 3);
+    await call("turn/start", { threadId: "thr_src", clientRequestId: "t-edit2", input: [{ type: "text", text: "edited again" }], options: {} });
+    cli.answer("thr_src", { mode: "default" });
+    await waitFor("the held turn's submit", () => submits().some((f: any) => f.requestId === "t-edit2"));
+    const summaryFork = forks().find((f: any) => f.summary === "default");
+    eq("the summary fork is the edit's own source and point", [summaryFork?.conversation, summaryFork?.at, summaryFork?.thread], [realConv, "7", "thr_src"]);
+    const edit2 = submits().find((f: any) => f.requestId === "t-edit2");
+    check("the held turn runs on the summarized fork", edit2.conversation !== real2.result.providerThreadId && identityOf("thr_src").includes(edit2.conversation));
+
+    // A summary the daemon refuses leaves the fork as it is and the turn runs.
+    agent.state.refuseSummary = true;
+    await fork("thr_refused", "conv-1", "5");
+    await waitFor("the card", () => cli.calls().some((c: any) => c.input.threadId === "thr_refused"));
+    const refusedConv = identityOf("thr_refused")[0];
+    await call("turn/start", { threadId: "thr_refused", clientRequestId: "t-ref", input: [{ type: "text", text: "x" }], options: {} });
+    cli.answer("thr_refused", { mode: "default" });
+    await waitFor("the turn after a refused summary", () => submits().some((f: any) => f.requestId === "t-ref"));
+    eq("a refused summary keeps the first fork", submits().find((f: any) => f.requestId === "t-ref").conversation, refusedConv);
+  } finally {
+    out.restore();
+    await agent.close();
+    delete process.env.PC_BB_CLI;
     rmSync(dir, { recursive: true, force: true });
   }
 };
