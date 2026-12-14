@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.0] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
 - **TypeScript, strict.** `src/{app,host,server}.ts` and `test/*.ts` replace the JavaScript. bb picks a plugin entry's esbuild loader from its extension, so the `bb` block now names `.ts` and the build is unchanged: types are erased, nothing extra runs on a slice. `tsc --noEmit` in `strict` mode (`npm run check`, and a CI `typecheck` job) checks it, and the suite runs the TypeScript directly through node's own type stripping, so the package keeps its zero dependencies.
