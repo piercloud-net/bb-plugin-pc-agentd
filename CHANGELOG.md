@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-14
+
+<!-- USER-EDITABLE SECTION START -->
+- **A steer goes into the run.** A message typed while the agent is working is no longer held and replayed: the bridge advertises `steerMode: "inject"`, hands the text to pc-agentd's `steer` op (pi-durable places it after the tool call in flight, inside the same run), and tells bb the text was taken by the running turn, so the row reads "Steer" instead of staying pending. What the bridge used to do — hold every steer and submit it as its own turn at the turn's boundary — was the fan-out where a stuck thread "continued to send all the 'continue'" when it unblocked.
+- **No queue behind a turn.** A steer with nothing running to join answers bb's staleTurn hint (and so does the daemon's own `conflict` refusal), so the text opens an ordinary turn instead of waiting on a queue that does not exist.
+- **`protocol/pc-agent-1.json` re-vendored** to the daemon's current artifact: `steer`, `tool.progress`, `skills` and `side-chat-result`, byte-identical again.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- steer: a message typed while the turn runs goes into that turn (closes #9)
+
+
 ## [0.2.1] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
