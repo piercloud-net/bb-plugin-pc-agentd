@@ -59,11 +59,11 @@ function describeRow(rows: any = undefined, provider: any = undefined) {
     + "). Your key will be sent to " + row.host + ".";
 }
 
-function KeyForm() {
+function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   const rpc = useRpc();
   const [status, setStatus] = useState(null);
   const [rows, setRows] = useState([]);
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(initialProvider);
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,7 +80,9 @@ function KeyForm() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const options = status?.providers ?? [];
+  // A sign-in-only row (ChatGPT, Copilot) takes no pasted key: it is offered
+  // by the sign-in cards above, never in this select.
+  const options = (status?.providers ?? []).filter((row: any) => row.auth !== "subscription");
   // The preselection is the active provider, else the first offered row; a
   // pick the tenant already made always wins over a refresh.
   const provider = picked ?? (status?.provider || options[0]?.id || "");
@@ -95,6 +97,7 @@ function KeyForm() {
       setKey("");
       setMessage("Key saved.");
       await refresh();
+      if (typeof onSaved === "function") onSaved(provider);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -147,6 +150,227 @@ function KeyForm() {
     h("p", { className: "text-xs text-muted-foreground" },
       "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
   );
+}
+
+// --- "Which AI do you already use?" (cad0p/pc-tenant#1778) ----------------
+//
+// One component, two places: the first section of bb's setup guide (the
+// slice patches bb's Agent step to mount this plugin's setupGuideSection) and
+// the Model settings section. A card either signs in to a subscription the
+// person already pays for, or takes an API key. The relay runs every sign-in:
+// this component holds a sign-in id, a link, a short user code and the code
+// the person pastes, and never a token.
+export const CONNECT_CARDS = [
+  { id: "claude", provider: "anthropic", kind: "paste", title: "Claude", plan: "Pro or Max",
+    hint: "Sign in with Claude. Claude shows a code; paste it here." },
+  { id: "chatgpt", provider: "openai-codex", kind: "device", title: "ChatGPT", plan: "Plus or Pro",
+    hint: "Sign in with ChatGPT and type the code we show." },
+  { id: "copilot", provider: "github-copilot", kind: "device", title: "GitHub Copilot", plan: "Any Copilot plan",
+    hint: "Sign in with GitHub and type the code we show." },
+  { id: "gemini", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
+    hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it.",
+    link: "https://aistudio.google.com/apikey", linkText: "Get a key in Google AI Studio" },
+  { id: "key", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
+    hint: "Pick the provider and paste its key." },
+];
+
+const LOGIN_POLL_MS = 3000;
+
+export function connectedLine(status: any = undefined, rows: any = undefined) {
+  if (!status || !status.key_set || !status.provider) return "";
+  const row = (rows ?? []).find((entry: any) => entry.id === status.provider);
+  const label = labelFor(status, status.provider);
+  const model = row && row.default_model ? " Your agent uses " + row.default_model + "." : "";
+  if (status.auth === "subscription") {
+    // A sign-in is named the way the person chose it (Claude, not Anthropic).
+    const card = CONNECT_CARDS.find((entry) => entry.provider === status.provider && entry.kind !== "key");
+    return "Connected to " + (card ? card.title : label) + (status.account ? " as " + status.account : "") + "." + model;
+  }
+  return "Connected to " + label + " with an API key." + model;
+}
+
+export function cardAvailable(card: any = undefined, logins: any = undefined) {
+  return card.kind === "key" || (Array.isArray(logins) && logins.includes(card.provider));
+}
+
+function SignIn({ card, onDone, onCancel }: any = undefined) {
+  const rpc = useRpc();
+  const [view, setView] = useState(null as any);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    rpc.call("login.start", { provider: card.provider }).then((next: any) => {
+      if (!live) return;
+      setView(next);
+      if (next.status === "failed") setMessage(next.message || "The sign-in could not start. Try again.");
+    }).catch((error: any) => { if (live) setMessage(error instanceof Error ? error.message : String(error)); });
+    return () => { live = false; };
+  }, [rpc, card.provider]);
+
+  // A device sign-in finishes on the provider's page: poll until it does.
+  useEffect(() => {
+    if (!view || view.flow !== "device" || view.status !== "pending" || view.id === "") return undefined;
+    const timer = setTimeout(async () => {
+      try {
+        const next: any = await rpc.call("login.poll", { id: view.id });
+        setView(next);
+        if (next.status === "done") onDone(next);
+        if (next.status === "failed") setMessage(next.message || "The sign-in did not finish. Try again.");
+      } catch (error: any) {
+        setMessage(error instanceof Error ? error.message : String(error));
+      }
+    }, LOGIN_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [rpc, view, onDone]);
+
+  const cancel = async () => {
+    if (view && view.id !== "" && view.status === "pending") {
+      try { await rpc.call("login.cancel", { id: view.id }); } catch { /* the relay forgets it on its own */ }
+    }
+    onCancel();
+  };
+
+  const finish = async (event: any) => {
+    event.preventDefault();
+    if (busy || !view || code.trim() === "") return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const next: any = await rpc.call("login.finish", { id: view.id, code });
+      setCode("");
+      setView(next);
+      if (next.status === "done") onDone(next);
+      else setMessage(next.message || "That code did not work. Start again.");
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const open = view && view.url
+    ? h("a", { href: view.url, target: "_blank", rel: "noreferrer noopener", className: CONNECT_PRIMARY },
+      "Open " + card.title + " sign-in")
+    : null;
+  let body: any = h("p", { className: "text-muted-foreground" }, "Starting the sign-in…");
+  if (view && view.status === "pending" && view.flow === "paste") {
+    body = h("form", { onSubmit: finish, className: "flex flex-col gap-2" },
+      h("p", null, "1. Sign in with your " + card.title + " account."),
+      open,
+      h("p", null, "2. Claude shows a code. Paste it here."),
+      h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+        h("input", {
+          type: "password", value: code, autoComplete: "off", spellCheck: false, disabled: busy,
+          placeholder: "Paste the code", "aria-label": "The code " + card.title + " shows",
+          onChange: (event: any) => setCode(event.target.value),
+          className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+        }),
+        h("button", { type: "submit", disabled: busy || code.trim() === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Connecting…" : "Connect"),
+      ),
+    );
+  } else if (view && view.status === "pending" && view.flow === "device") {
+    body = h("div", { className: "flex flex-col gap-2" },
+      h("p", null, "1. Open the " + card.title + " page and sign in."),
+      open,
+      h("p", null, "2. Type this code there:"),
+      h("p", { className: "font-mono text-2xl tracking-widest", "aria-live": "polite" }, view.user_code || "…"),
+      h("p", { className: "text-xs text-muted-foreground" }, "This page notices by itself when you are done."),
+    );
+  } else if (view && view.status === "done") {
+    body = h("p", null, "Connected" + (view.account ? " as " + view.account : "") + ".");
+  }
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+    h("p", { className: "font-medium" }, card.title + " (" + card.plan + ")"),
+    body,
+    message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
+    h("button", { type: "button", onClick: cancel, className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
+  );
+}
+
+const CONNECT_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground no-underline";
+
+export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) {
+  const rpc = useRpc();
+  const [status, setStatus] = useState(null as any);
+  const [rows, setRows] = useState([] as any[]);
+  const [logins, setLogins] = useState([] as string[]);
+  const [open, setOpen] = useState(null as any);
+  const [later, setLater] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      const [nextStatus, listed]: any = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
+      setStatus(nextStatus);
+      setRows(listed.providers ?? []);
+      setLogins(listed.logins ?? []);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, [rpc]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const choose = (card: any) => {
+    setOpen(card);
+    setMessage("");
+    if (typeof onSetupStarted === "function") onSetupStarted();
+  };
+  const done = useCallback(() => { setOpen(null); void refresh(); }, [refresh]);
+  const line = connectedLine(status, rows);
+
+  if (later) {
+    return h("p", { className: "text-sm text-muted-foreground" },
+      "No AI connected yet. You can connect one later in Settings, under Model.");
+  }
+  let content: any;
+  if (open && open.kind !== "key") {
+    content = h(SignIn, { card: open, onDone: done, onCancel: () => setOpen(null) });
+  } else if (open) {
+    content = h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+      h("p", { className: "font-medium" }, open.title),
+      h("p", { className: "text-muted-foreground" }, open.hint),
+      open.link ? h("a", { href: open.link, target: "_blank", rel: "noreferrer noopener", className: CONNECT_PRIMARY }, open.linkText) : null,
+      h(KeyForm, { initialProvider: open.provider, onSaved: done }),
+      h("button", { type: "button", onClick: () => setOpen(null), className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
+    );
+  } else {
+    content = h("div", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+      CONNECT_CARDS.map((card) => {
+        const available = cardAvailable(card, logins);
+        return h("button", {
+          key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
+          "data-connect-card": card.id,
+          className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
+        },
+        h("span", { className: "font-medium" }, card.title),
+        h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
+      }),
+      inGuide ? h("button", {
+        type: "button", onClick: () => setLater(true), "data-connect-card": "later",
+        className: "flex flex-col items-start gap-1 rounded-lg border border-dashed border-border p-3 text-left text-sm",
+      }, h("span", { className: "font-medium" }, "Not now"), h("span", { className: "text-xs text-muted-foreground" }, "Connect one later in Settings")) : null,
+    );
+  }
+  return h("section", { className: "flex flex-col gap-3", "aria-label": "Connect your AI" },
+    inGuide ? h("div", { className: "flex flex-col gap-1" },
+      h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
+      h("p", { className: "text-sm text-muted-foreground" },
+        "Connect the subscription you already pay for, and your agent runs on it. Your sign-in stays encrypted in your piercloud.")) : null,
+    line === "" ? null : h("p", { className: "text-sm", "data-connect-status": "connected" }, line),
+    content,
+    message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
+  );
+}
+
+function ConnectAIGuide({ onSetupStarted }: any = undefined) {
+  return h(ConnectAI, { inGuide: true, onSetupStarted });
+}
+
+function ConnectAISettings() {
+  return h(ConnectAI, { inGuide: false });
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -1617,10 +1841,17 @@ export default definePluginApp((app: any) => {
   app.slots.homepageSection({ id: "piercloud", title: PIERCLOUD_COPY.title, component: PiercloudHome });
   app.slots.settingsSection({
     id: "model-key",
-    title: "Model key",
-    description: "Set or delete the key your piercloud's model relay uses, and pick its provider. The key is never shown again.",
-    component: KeyForm,
+    title: "Model",
+    description: "Connect the AI you already pay for, or paste an API key. Your sign-in and your key stay encrypted in your piercloud and are never shown again.",
+    component: ConnectAISettings,
   });
+  // The same component as the first section of bb's setup guide. bb mounts a
+  // plugin's setupGuideSection only where the guide asks for it; the slice's
+  // onboarding patch asks for this plugin's in the Agent step
+  // (pc-tenant ansible/roles/slice_bb/files/bb-onboarding).
+  if (typeof app.slots.internal_DO_NOT_USE_setupGuideSection === "function") {
+    app.slots.internal_DO_NOT_USE_setupGuideSection({ id: "connect-ai", component: ConnectAIGuide });
+  }
   // The two rendererIds the server artifact raises: the approval card, and
   // pi's three choices after bb's own fork icon or Edit message (#17). There
   // is no message action and no panel of this plugin's for either: the person
