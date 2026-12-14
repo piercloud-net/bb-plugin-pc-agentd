@@ -11,10 +11,6 @@ All notable changes to this project will be documented in this file.
 - **`protocol/pc-agent-1.json` re-vendored** with the fork answer's `left` (sha256 `3b306ea21b8371947428eda675fb48c3c5a92e07a0a10868265b18edd308ce48`).
 <!-- USER-EDITABLE SECTION END -->
 
-### 💼 Other
-
-- pi's three choices on bb's own Fork and Edit message; drop Rewind here… (closes #17)
-
 
 ## [0.2.3] - 2026-12-14
 
