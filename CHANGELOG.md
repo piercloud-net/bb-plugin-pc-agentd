@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.5] - 2026-12-14
+
+<!-- USER-EDITABLE SECTION START -->
+- **bb commands for the agent.** pc-agentd's new `bb_command` tool commits a `bb.cli-request`; the bridge runs it here, inside bb as pc-bb, in the thread's own workspace, and answers with the new `bb-cli-result` op. Until now the tenant's agent was told by the Tasks, Automations and memory skills to run `bb tasks ...` / `bb automation ...`, and the dev zone's `bb` refuses every verb but plugin authoring: the agent was told it could plan work and schedule itself and could not (pc-tenant #1787).
+- **What may run is one table, and it is deny-by-default.** `projects list`; `tasks list|show|create|comment`; `automations list|show|create|pause|resume|run`. argv is built here from validated values, never from a shell string, and a field the table does not name is refused before the CLI is spawned.
+- **A scheduled run the agent creates is an agent automation.** `script` and `scriptFile` are refused by name: script mode runs a stored script on the slice as pc-bb, outside the harness, and stays a thing a person does in bb's UI, where they see what runs and as whom.
+- **`protocol/pc-agent-1.json` re-vendored** with the `bb.cli-request` event and the `bb-cli-result` op (sha256 `35279de43019fd02a29ece6cac85b57c16a1d6999f97c7669b6410cd511e1876`).
+<!-- USER-EDITABLE SECTION END -->
+
+### 🚀 Features
+
+- *(bridge)* Run the bb plugins' own commands for the agent, bb-cli-result (closes #20) ([#21](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/21))
+
+
 ## [0.2.4] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
