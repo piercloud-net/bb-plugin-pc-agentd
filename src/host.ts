@@ -1792,6 +1792,7 @@ function bbArgv(plugin: any = undefined, verb: any = undefined, rawArgs: any = u
     }
     if (verb === "create") {
       if (one("name") === "") return { refusal: "bad-args", detail: "automations create needs a name." };
+      if (project === "") return { refusal: "bad-args", detail: "automations create needs the project id (run projects list first)." };
       if (one("prompt") === "") return { refusal: "bad-args", detail: "automations create needs the prompt the agent runs when it is due." };
       const schedules = ["cron", "at", "in"].filter((key) => one(key) !== "");
       if (schedules.length !== 1) return { refusal: "bad-args", detail: "automations create needs exactly one of cron, at or in." };
