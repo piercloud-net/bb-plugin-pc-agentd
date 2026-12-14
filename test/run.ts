@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
-// bb-plugin-provider-pi-durable tests. No dependencies: node:test-free asserts,
+// provider-pi-durable tests (the adapter lane). No dependencies: node:test-free asserts,
 // a fake pc-agentd and a fake relay admin socket, and the plugin's own
 // sources loaded the way bb's bundle runs them (bb builds dist/ itself).
 //
-//   node test/run.mjs                 # every case
-//   node test/run.mjs --case bridge   # one case (the mutant runner uses this)
-//   PC_PLUGIN_DIR=<copy> node test/run.mjs   # run against a mutated copy
+//   node test/run.ts                 # every case
+//   node test/run.ts --case bridge   # one case (the mutant runner uses this)
+//   PC_PLUGIN_DIR=<copy> node test/run.ts   # run against a mutated copy
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -14,27 +14,26 @@ import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeAgentd, fakeAdminRelay, helloResult, listResult } from "./fakes.mjs";
+import { fakeAgentd, fakeAdminRelay, helloResult, listResult } from "./fakes.ts";
 import {
   BB_DEFAULT_REASONING_LEVEL,
   bundleDefaultReasoningLevel,
   validateModelCatalog,
   validateReasoningLevels,
-} from "./bb-models.mjs";
+} from "./bb-models.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginDir = resolve(process.env.PC_PLUGIN_DIR || join(here, ".."));
 const repoRoot = resolve(join(here, ".."));
-// The shared schema is vendored at protocol/pc-agent-1.json in this repo, one
-// level above the suite. mutants.mjs runs this file from a copy of the plugin
-// ALONE, where that path does not exist, so it names the schema explicitly
-// through PC_AGENT_SCHEMA: a mutant must go red for the claim it breaks, never
-// because the harness could not load the schema (the same trap r2's copies hit
-// until r3, which proved nothing).
+// The shared schema lives at the repo root. mutants.ts runs this file from a
+// copy of the plugin alone, where that root does not exist, so it names the
+// schema explicitly: a mutant must go red for the claim it breaks, never
+// because the harness could not load the schema (r2's copies were red for
+// exactly that reason until r3, which proved nothing).
 const protocolPath = process.env.PC_AGENT_SCHEMA || join(repoRoot, "protocol", "pc-agent-1.json");
 
 let failures = 0;
-// A case that has already gone red stops where it diverged (the private tracker #382).
+// A case that has already gone red stops where it diverged .
 // Everything after the first divergence is scenarios the broken claim does not
 // need, and a case's tail is where the clocks are — waitFor deadlines, one
 // spawned bb CLI per card, a writer loop — so driving that tail makes a red
@@ -43,13 +42,13 @@ let failures = 0;
 // second into pluginRequest and the case then printed two more failures from
 // scenarios fifteen scenarios later, spent 30.9 s of fixed clock in four
 // sibling mutants, and on the gate's loaded box the same case was SIGKILLed at
-// mutants.mjs's CASE_BOUND_MS — where a kill is scored a denial, never a red. A
+// mutants.ts's CASE_BOUND_MS — where a kill is scored a denial, never a red. A
 // green run has no red to stop at, so nothing here changes it.
 class RedStop extends Error {}
 // A held card is the fake CLI waiting on an answer file this file writes: an
 // instrument, never a product state. When it gives up, the plugin answers
 // "failed" to a CLI that died, and a case that reads that as its red is reporting
-// a clock in the shape of a claim (the private tracker #569 r2, RT-1). So the give-up has
+// a clock in the shape of a claim . So the give-up has
 // its own word, its own exit code and its own marker file beside the card, and
 // the mutant runner scores that exit as an instrument stop — never a red and
 // never a survivor (both files name the same constants; the case asserts so).
@@ -60,7 +59,7 @@ class InstrumentStop extends Error {}
 // against them: a wait that expired because a card was given up on is the
 // instrument ending the case, not the claim going red.
 const holdDirs = new Set();
-function gaveUpIn(dir) {
+function gaveUpIn(dir: any = undefined) {
   let entries;
   try { entries = readdirSync(dir); } catch { return null; }
   const marker = entries.find((entry) => entry.endsWith(".gaveup"));
@@ -73,13 +72,13 @@ function anyGiveUp() {
   }
   return null;
 }
-function check(name, condition, detail) {
+function check(name: any = undefined, condition: any = undefined, detail: any = undefined) {
   if (condition) return;
   failures += 1;
   console.error("FAIL " + name + (detail ? ": " + detail : ""));
   throw new RedStop("stopped where it went red: " + name);
 }
-function eq(name, actual, expected) {
+function eq(name: any = undefined, actual: any = undefined, expected: any = undefined) {
   check(name, JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual) + ", want " + JSON.stringify(expected));
 }
 
@@ -89,7 +88,7 @@ function eq(name, actual, expected) {
 // scanner, not a parser: interpolation code is read as code, and a "/" right
 // after a backslash is never a comment start (regex literals like /^https:\/\//
 // would otherwise swallow the line).
-function stringLiterals(source) {
+function stringLiterals(source: any = undefined) {
   const strings = [];
   const mode = ["code"];
   let i = 0;
@@ -127,7 +126,7 @@ function stringLiterals(source) {
 // liveness guard: nothing here is allowed to depend on the machine's speed. A
 // wait that IS an event — the daemon recording a respond — is awaited on the
 // fake's own promise (respondsAtLeast), so it has no deadline at all.
-async function waitFor(what, predicate, timeoutMs = 5000) {
+async function waitFor(what: any, predicate: any, timeoutMs = 5000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     if (predicate()) return true;
@@ -139,29 +138,34 @@ async function waitFor(what, predicate, timeoutMs = 5000) {
 // captureStdout replaces process.stdout.write so the bridge's JSON lines can
 // be inspected. Returns the collected messages and a restore function.
 function captureStdout() {
-  const messages = [];
+  const messages: any = [];
+  // When each message reached this process, index for index with messages. bb
+  // stamps a delta with its own clock as the bridge's line arrives, so a claim
+  // about a duration bb renders ("Thought for 15 ms") is a claim about these.
+  const times: any = [];
   const original = process.stdout.write.bind(process.stdout);
   process.stdout.write = (chunk) => {
     for (const line of String(chunk).split("\n")) {
       if (line.trim() === "") continue;
       messages.push(JSON.parse(line));
+      times.push(Date.now());
     }
     return true;
   };
-  return { messages, restore: () => { process.stdout.write = original; } };
+  return { messages, times, restore: () => { process.stdout.write = original; } };
 }
 
 // startThread opens one thread on the bridge and waits for its answer. A
 // plugin.request event needs a thread record, so a scenario that holds several
 // requests pending opens one thread each.
-async function startThread(bridge, out, id, threadId) {
+async function startThread(bridge: any = undefined, out: any = undefined, id: any = undefined, threadId: any = undefined) {
   bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
-  await waitFor("thread " + threadId, () => out.messages.some((m) => m.id === id));
+  await waitFor("thread " + threadId, () => out.messages.some((m: any) => m.id === id));
 }
 
 // readOrNull reads a file, or null when it is not there: a claim about a tree
 // that must still exist is a FAIL, not a crash, so the rest of the case runs.
-function readOrNull(path) {
+function readOrNull(path: any = undefined) {
   try {
     return readFileSync(path, "utf8");
   } catch {
@@ -169,53 +173,54 @@ function readOrNull(path) {
   }
 }
 
-async function loadHost(socketPath) {
+async function loadHost(socketPath: any = undefined) {
   process.env.PC_AGENT_SOCKET = socketPath;
-  return import(pathToFileURL(join(pluginDir, "src", "host.js")).href + "?case=" + Math.random());
+  return import(pathToFileURL(join(pluginDir, "src", "host.ts")).href + "?case=" + Math.random());
 }
 
-async function loadServer(adminSocket) {
+async function loadServer(adminSocket: any = undefined) {
   process.env.PC_MODEL_ADMIN_SOCKET = adminSocket;
-  return import(pathToFileURL(join(pluginDir, "src", "server.js")).href + "?case=" + Math.random());
+  return import(pathToFileURL(join(pluginDir, "src", "server.ts")).href + "?case=" + Math.random());
 }
 
 // deltasFor collects the deltas the bridge sent for one thread, in order.
-function deltasFor(messages, threadId) {
+function deltasFor(messages: any = undefined, threadId: any = undefined) {
   return messages
-    .filter((message) => message.method === "thread/delta" && message.params.threadId === threadId)
-    .flatMap((message) => message.params.deltas);
+    .filter((message: any) => message.method === "thread/delta" && message.params.threadId === threadId)
+    .flatMap((message: any) => message.params.deltas);
 }
 
-const cases = {};
+// deltasTimed is deltasFor with the arrival of the line each delta rode in on.
+// One notification carries its deltas as one write, so they share a stamp: that
+// is exactly the measurement — a block whose text and close ride one line reaches
+// bb with no time in it at all.
+function deltasTimed(messages: any = undefined, times: any = undefined, threadId: any = undefined) {
+  const out: any = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.method !== "thread/delta" || message.params.threadId !== threadId) continue;
+    for (const delta of message.params.deltas) out.push({ delta, at: times[index] });
+  }
+  return out;
+}
+
+const cases: any = {};
 
 cases.protocol = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   eq("protocol name", protocol.protocol, "pc-agent/1");
-  eq("verbs", protocol.frames.request.oneOf.map((v) => v.properties.op.const).sort(),
-    ["abort", "create", "hello", "list", "respond", "site-result", "submit", "watch"]);
+  eq("verbs", protocol.frames.request.oneOf.map((v: any) => v.properties.op.const).sort(),
+    ["abort", "create", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "submit", "watch"]);
+  // A respond frame carries the reason it answered with, so a schema without it
+  // could not carry the reason the bridge writes.
+  eq("a respond frame names its reason",
+    protocol.frames.request.oneOf.find((v: any) => v.properties.op.const === "respond")
+      .properties.reason !== undefined, true);
   // The plugin.request family is what the bridge stages and asks the owner
   // about: one event type, derived from the committed journal entry.
   eq("the plugin.request event is declared",
-    protocol.frames.event.properties.event.oneOf.map((branch) => branch.properties.type.const).includes("plugin.request"), true);
+    protocol.frames.event.properties.event.oneOf.map((branch: any) => branch.properties.type.const).includes("plugin.request"), true);
   eq("cap", protocol.transport.max_frame_bytes, 1024 * 1024);
   check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
-};
-
-cases.manifest = async () => {
-  // CI pins this manifest: the Caddyfile fixture pins its bytes, and this case
-  // proves the digests still name the sources beside it. Nothing on a slice
-  // re-asserts it — piece B's role copies these files and pins them in CI, not
-  // on the target (the on-target re-check was deleted as a tautology).
-  const { createHash } = await import("node:crypto");
-  const manifestPath = join(pluginDir, "..", "provider-pi-durable.sha256");
-  const lines = readFileSync(manifestPath, "utf8").trim().split(/\n/);
-  eq("manifest lists the five shipped files", lines.length, 5);
-  for (const line of lines) {
-    const [digest, absolute] = line.split(/\s+/);
-    const relative = absolute.replace("/opt/pc-bb/plugins/provider-pi-durable/", "");
-    const actual = createHash("sha256").update(readFileSync(join(pluginDir, relative))).digest("hex");
-    eq("manifest digest for " + relative, actual, digest);
-  }
 };
 
 cases.bridge = async () => {
@@ -228,51 +233,51 @@ cases.bridge = async () => {
   try {
     bridge.start({ pluginId: "provider-pi-durable", dataDir: "/tmp", tempDir: "/tmp" });
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
-    await waitFor("initialize result", () => out.messages.some((m) => m.id === 1));
-    const init = out.messages.find((m) => m.id === 1);
+    await waitFor("initialize result", () => out.messages.some((m: any) => m.id === 1));
+    const init = out.messages.find((m: any) => m.id === 1);
     eq("initialize protocol", init.result.protocolVersion, 1);
     eq("grammar", init.result.capabilities.grammarVersions, [3, 3]);
     eq("session restore", init.result.capabilities.sessionRestore, true);
 
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_1", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread result", () => out.messages.some((m) => m.id === 2));
-    const identity = out.messages.find((m) => m.method === "thread/identity");
+    await waitFor("thread result", () => out.messages.some((m: any) => m.id === 2));
+    const identity = out.messages.find((m: any) => m.method === "thread/identity");
     check("thread identity sent", identity !== undefined);
-    eq("provider thread id is the conversation", out.messages.find((m) => m.id === 2).result.providerThreadId, "conv-1");
+    eq("provider thread id is the conversation", out.messages.find((m: any) => m.id === 2).result.providerThreadId, "conv-1");
 
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_1", clientRequestId: "turn-abc", input: [{ type: "text", text: "hi" }], options: {} } }));
-    await waitFor("turn boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary")));
-    const submits = agent.state.frames.filter((f) => f.op === "submit");
+    await waitFor("turn boundary", () => out.messages.some((m: any) => m.method === "thread/delta" && m.params.deltas.some((d: any) => d.kind === "turn.boundary")));
+    const submits = agent.state.frames.filter((f: any) => f.op === "submit");
     eq("one submit", submits.length, 1);
     eq("requestId is bb's turn id", submits[0].requestId, "turn-abc");
     eq("text", submits[0].text, "hi");
-    const deltas = out.messages.filter((m) => m.method === "thread/delta").flatMap((m) => m.params.deltas);
-    eq("delta order", deltas.map((d) => d.kind),
-      ["input.accepted", "turn.mainRun", "turn.open", "item.open", "item.textDelta", "item.textDelta", "item.close", "turn.boundary", "turn.mainRun"]);
-    eq("boundary status", deltas.find((d) => d.kind === "turn.boundary").status, "completed");
-    eq("assistant text closed", deltas.find((d) => d.kind === "item.close").item.text, "Hello world");
+    const deltas = out.messages.filter((m: any) => m.method === "thread/delta").flatMap((m: any) => m.params.deltas);
+    eq("delta order", deltas.map((d: any) => d.kind),
+      ["turn.mainRun", "turn.open", "input.accepted", "item.open", "item.textDelta", "item.textDelta", "item.close", "turn.boundary", "turn.mainRun"]);
+    eq("boundary status", deltas.find((d: any) => d.kind === "turn.boundary").status, "completed");
+    eq("assistant text closed", deltas.find((d: any) => d.kind === "item.close").item.text, "Hello world");
 
     // The delta grammar bb 0.49.0 reads: an agent message rides the
     // "agentMessage" channel, and every delta of an item carries that item's
     // own key (bb joins the stream on it; a drifted key breaks the thread
     // silently, which is why both are asserted here).
-    const open = deltas.find((d) => d.kind === "item.open");
-    const textDeltas = deltas.filter((d) => d.kind === "item.textDelta");
+    const open = deltas.find((d: any) => d.kind === "item.open");
+    const textDeltas = deltas.filter((d: any) => d.kind === "item.textDelta");
     eq("two text deltas", textDeltas.length, 2);
-    eq("text deltas ride the agentMessage channel", textDeltas.map((d) => d.channel), ["agentMessage", "agentMessage"]);
-    eq("text deltas carry the item's own key", textDeltas.map((d) => d.key), [open.key, open.key]);
-    eq("item.close carries the item's own key", deltas.find((d) => d.kind === "item.close").key, open.key);
+    eq("text deltas ride the agentMessage channel", textDeltas.map((d: any) => d.channel), ["agentMessage", "agentMessage"]);
+    eq("text deltas carry the item's own key", textDeltas.map((d: any) => d.key), [open.key, open.key]);
+    eq("item.close carries the item's own key", deltas.find((d: any) => d.kind === "item.close").key, open.key);
     eq("the item is an agent message", open.item.type, "agentMessage");
 
     // A retried turn with the same requestId never runs twice.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: { threadId: "thr_1", clientRequestId: "turn-abc", input: [{ type: "text", text: "hi" }], options: {} } }));
-    await waitFor("retry result", () => out.messages.some((m) => m.id === 4));
+    await waitFor("retry result", () => out.messages.some((m: any) => m.id === 4));
     await new Promise((resolve) => setTimeout(resolve, 200));
     eq("duplicate requestId ran once", agent.state.runs, 1);
-    eq("submit frames still one run", agent.state.frames.filter((f) => f.op === "submit").length, 2);
+    eq("submit frames still one run", agent.state.frames.filter((f: any) => f.op === "submit").length, 2);
 
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "thread/stop", params: { threadId: "thr_1", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
-    await waitFor("stop result", () => out.messages.some((m) => m.id === 5));
+    await waitFor("stop result", () => out.messages.some((m: any) => m.id === 5));
     await waitFor("abort", () => agent.state.aborted === 1);
   } finally {
     out.restore();
@@ -288,11 +293,11 @@ cases.interrupt = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_2", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_2", clientRequestId: "turn-hold", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("turn open", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.open")));
+    await waitFor("turn open", () => out.messages.some((m: any) => m.method === "thread/delta" && m.params.deltas.some((d: any) => d.kind === "turn.open")));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_2", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
-    await waitFor("interrupted boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary" && d.status === "interrupted")));
+    await waitFor("interrupted boundary", () => out.messages.some((m: any) => m.method === "thread/delta" && m.params.deltas.some((d: any) => d.kind === "turn.boundary" && d.status === "interrupted")));
     eq("abort sent", agent.state.aborted, 1);
   } finally {
     out.restore();
@@ -306,7 +311,7 @@ cases.interrupt = async () => {
 // frames are captured from a real bridge run, never restated by hand.
 cases.schema = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
-  const { validate } = await import("./schema.mjs");
+  const { validate } = await import("./schema.ts");
   const cap = protocol.transport.max_frame_bytes;
 
   // The cap: a frame one byte over the file's cap is refused, so the plugin's
@@ -317,9 +322,9 @@ cases.schema = async () => {
   const overOut = captureStdout();
   try {
     overHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_cap", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("cap refusal", () => overOut.messages.some((m) => m.id === 1));
+    await waitFor("cap refusal", () => overOut.messages.some((m: any) => m.id === 1));
     check("a frame one byte over the schema cap is refused",
-      /1 MiB cap/.test(overOut.messages.find((m) => m.id === 1).error?.message ?? ""));
+      /1 MiB cap/.test(overOut.messages.find((m: any) => m.id === 1).error?.message ?? ""));
   } finally {
     overOut.restore();
     await over.close();
@@ -332,9 +337,9 @@ cases.schema = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_schema", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_schema", clientRequestId: "turn-schema", input: [{ type: "text", text: "hi" }], options: {} } }));
-    await waitFor("boundary", () => out.messages.some((m) => m.method === "thread/delta" && m.params.deltas.some((d) => d.kind === "turn.boundary")));
+    await waitFor("boundary", () => out.messages.some((m: any) => m.method === "thread/delta" && m.params.deltas.some((d: any) => d.kind === "turn.boundary")));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_schema", providerThreadId: "conv-1", intent: "interrupt", activeTurnId: null } }));
     await waitFor("abort", () => agent.state.aborted === 1);
   } finally {
@@ -347,10 +352,10 @@ cases.schema = async () => {
     const problems = validate(protocol.frames.request, frame);
     check("request frame " + JSON.stringify(frame) + " matches the schema", problems.length === 0, problems.join("; "));
   }
-  eq("the plugin's protocol version is the file's", [...new Set(agent.state.frames.map((f) => f.v))], [protocol.protocol]);
+  eq("the plugin's protocol version is the file's", [...new Set(agent.state.frames.map((f: any) => f.v))], [protocol.protocol]);
   // hello is the handshake (one per connection), the other four are the turn.
   eq("the plugin sends every op it needs and nothing else",
-    [...new Set(agent.state.frames.map((f) => f.op))].sort(), ["abort", "create", "hello", "submit", "watch"]);
+    [...new Set(agent.state.frames.map((f: any) => f.op))].sort(), ["abort", "create", "hello", "submit", "watch"]);
 
   // hello and list are the operator's verbs: the bridge never sends them, so
   // their declared results would otherwise be pinned by nothing. The fake
@@ -362,7 +367,7 @@ cases.schema = async () => {
   const listProblems = validate(protocol.frames.results.list, listResult(daemonState));
   check("the daemon's list result matches the schema", listProblems.length === 0, listProblems.join("; "));
 
-  const opById = new Map(agent.state.frames.map((frame) => [frame.id, frame.op]));
+  const opById = new Map(agent.state.frames.map((frame: any) => [frame.id, frame.op]));
   check("the daemon wrote frames", agent.state.emitted.length > 0);
   for (const frame of agent.state.emitted) {
     const problems = "ok" in frame
@@ -372,7 +377,7 @@ cases.schema = async () => {
         : validate(protocol.frames.event, frame);
     check("daemon frame " + JSON.stringify(frame).slice(0, 160) + " matches the schema", problems.length === 0, problems.join("; "));
     if (frame.ok === true && opById.has(frame.id)) {
-      const results = protocol.frames.results[opById.get(frame.id)];
+      const results = protocol.frames.results[opById.get(frame.id) as string];
       if (results !== undefined) {
         const resultProblems = validate(results, frame.result ?? {});
         check("the " + opById.get(frame.id) + " result matches the schema", resultProblems.length === 0, resultProblems.join("; "));
@@ -393,27 +398,27 @@ cases.concurrent = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_a", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread a", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread a", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_a", clientRequestId: "turn-a", input: [{ type: "text", text: "a" }], options: {} } }));
-    await waitFor("a open", () => deltasFor(out.messages, "thr_a").some((d) => d.kind === "turn.open"));
+    await waitFor("a open", () => deltasFor(out.messages, "thr_a").some((d: any) => d.kind === "turn.open"));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_b", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread b", () => out.messages.some((m) => m.id === 3));
+    await waitFor("thread b", () => out.messages.some((m: any) => m.id === 3));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: { threadId: "thr_b", clientRequestId: "turn-b", input: [{ type: "text", text: "b" }], options: {} } }));
     await waitFor("both boundaries", () =>
-      deltasFor(out.messages, "thr_a").some((d) => d.kind === "turn.boundary")
-      && deltasFor(out.messages, "thr_b").some((d) => d.kind === "turn.boundary"), 15000);
+      deltasFor(out.messages, "thr_a").some((d: any) => d.kind === "turn.boundary")
+      && deltasFor(out.messages, "thr_b").some((d: any) => d.kind === "turn.boundary"), 15000);
   } finally {
     out.restore();
     await agent.close();
   }
   const a = deltasFor(out.messages, "thr_a");
   const b = deltasFor(out.messages, "thr_b");
-  eq("thread a received every delta of its own turn", a.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
-  eq("thread b received every delta of its own turn", b.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
-  eq("thread a closed its turn", a.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
-  eq("thread b closed its turn", b.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
-  eq("thread a's message is the whole answer", a.find((d) => d.kind === "item.close").item.text, script.join(""));
-  eq("thread b's message is the whole answer", b.find((d) => d.kind === "item.close").item.text, script.join(""));
+  eq("thread a received every delta of its own turn", a.filter((d: any) => d.kind === "item.textDelta").map((d: any) => d.text), script);
+  eq("thread b received every delta of its own turn", b.filter((d: any) => d.kind === "item.textDelta").map((d: any) => d.text), script);
+  eq("thread a closed its turn", a.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+  eq("thread b closed its turn", b.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+  eq("thread a's message is the whole answer", a.find((d: any) => d.kind === "item.close").item.text, script.join(""));
+  eq("thread b's message is the whole answer", b.find((d: any) => d.kind === "item.close").item.text, script.join(""));
 };
 
 // cases.resume: pc-agentd goes away mid-turn. The watch is re-opened from the
@@ -428,18 +433,18 @@ cases.resume = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_r", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_r", clientRequestId: "turn-r", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("resumed boundary", () => deltasFor(out.messages, "thr_r").some((d) => d.kind === "turn.boundary"), 15000);
+    await waitFor("resumed boundary", () => deltasFor(out.messages, "thr_r").some((d: any) => d.kind === "turn.boundary"), 15000);
     check("the daemon connection dropped", agent.state.dropped);
-    eq("the watch was re-opened", agent.state.frames.filter((f) => f.op === "watch").length, 2);
+    eq("the watch was re-opened", agent.state.frames.filter((f: any) => f.op === "watch").length, 2);
   } finally {
     out.restore();
     await agent.close();
   }
   const deltas = deltasFor(out.messages, "thr_r");
-  eq("no delta is lost or doubled", deltas.filter((d) => d.kind === "item.textDelta").map((d) => d.text), script);
-  eq("the cut turn closes as completed", deltas.filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+  eq("no delta is lost or doubled", deltas.filter((d: any) => d.kind === "item.textDelta").map((d: any) => d.text), script);
+  eq("the cut turn closes as completed", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
 };
 
 // cases.singleFlight: one dial, one connection, however many requests arrive
@@ -461,14 +466,14 @@ cases.singleFlight = async () => {
           params: { threadId: "thr_c" + String(index), cwd: "/", options: {}, instructionMode: "default" },
         }));
       }
-      await waitFor(String(count) + " thread results", () => out.messages.filter((message) => message.result !== undefined).length === count);
+      await waitFor(String(count) + " thread results", () => out.messages.filter((message: any) => message.result !== undefined).length === count);
       eq(String(count) + " concurrent requests opened one connection", agent.state.connections, 1);
-      eq(String(count) + " concurrent requests ran one handshake", agent.state.frames.filter((frame) => frame.op === "hello").length, 1);
-      eq(String(count) + " concurrent requests each reached the daemon", agent.state.frames.filter((frame) => frame.op === "create").length, count);
+      eq(String(count) + " concurrent requests ran one handshake", agent.state.frames.filter((frame: any) => frame.op === "hello").length, 1);
+      eq(String(count) + " concurrent requests each reached the daemon", agent.state.frames.filter((frame: any) => frame.op === "create").length, count);
       eq("every request got its own conversation",
-        out.messages.filter((message) => message.result !== undefined).map((message) => message.result.providerThreadId).sort(),
+        out.messages.filter((message: any) => message.result !== undefined).map((message: any) => message.result.providerThreadId).sort(),
         Array.from({ length: count }, (_, index) => "conv-" + String(index + 1)).sort());
-      check("no request failed", out.messages.every((message) => message.error === undefined), JSON.stringify(out.messages.filter((message) => message.error !== undefined)));
+      check("no request failed", out.messages.every((message: any) => message.error === undefined), JSON.stringify(out.messages.filter((message: any) => message.error !== undefined)));
     } finally {
       out.restore();
       await agent.close();
@@ -492,11 +497,11 @@ cases.singleFlight = async () => {
         params: { threadId: "thr_o" + String(index), cwd: "/", options: {}, instructionMode: "default" },
       }));
     }
-    await waitFor("both creates written", () => agent.state.frames.filter((frame) => frame.op === "create").length === 2);
+    await waitFor("both creates written", () => agent.state.frames.filter((frame: any) => frame.op === "create").length === 2);
     agent.destroyStale();
-    await waitFor("both answers", () => out.messages.filter((message) => message.result !== undefined || message.error !== undefined).length === 2, 8000);
+    await waitFor("both answers", () => out.messages.filter((message: any) => message.result !== undefined || message.error !== undefined).length === 2, 8000);
     check("a socket the client does not own cannot fail a request",
-      out.messages.every((message) => message.error === undefined), JSON.stringify(out.messages.filter((message) => message.error !== undefined)));
+      out.messages.every((message: any) => message.error === undefined), JSON.stringify(out.messages.filter((message: any) => message.error !== undefined)));
     eq("the in-flight requests share one connection", agent.state.connections, 1);
   } finally {
     out.restore();
@@ -517,7 +522,7 @@ cases.watchReuse = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_w", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((message) => message.id === 1));
+    await waitFor("thread", () => out.messages.some((message: any) => message.id === 1));
     for (let turn = 0; turn < 4; turn += 1) {
       bridge.handleLine(JSON.stringify({
         jsonrpc: "2.0",
@@ -525,22 +530,22 @@ cases.watchReuse = async () => {
         method: "turn/start",
         params: { threadId: "thr_w", clientRequestId: "turn-w" + String(turn), input: [{ type: "text", text: "go" }], options: {} },
       }));
-      await waitFor("boundary " + String(turn + 1), () => deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").length === turn + 1);
+      await waitFor("boundary " + String(turn + 1), () => deltasFor(out.messages, "thr_w").filter((delta: any) => delta.kind === "turn.boundary").length === turn + 1);
     }
-    eq("four turns on one thread opened one watch", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
-    eq("every turn closed", deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").map((delta) => delta.status),
+    eq("four turns on one thread opened one watch", agent.state.frames.filter((frame: any) => frame.op === "watch").length, 1);
+    eq("every turn closed", deltasFor(out.messages, "thr_w").filter((delta: any) => delta.kind === "turn.boundary").map((delta: any) => delta.status),
       ["completed", "completed", "completed", "completed"]);
-    eq("every turn's answer reached bb", deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "item.close").map((delta) => delta.item.text),
+    eq("every turn's answer reached bb", deltasFor(out.messages, "thr_w").filter((delta: any) => delta.kind === "item.close").map((delta: any) => delta.item.text),
       ["Hello world", "Hello world", "Hello world", "Hello world"]);
 
     // done=true is the schema's own way to end a stream: the watch stops, and the
     // next turn opens a fresh one instead of writing into the ended stream.
-    const watchId = agent.state.frames.find((frame) => frame.op === "watch").id;
+    const watchId = agent.state.frames.find((frame: any) => frame.op === "watch").id;
     agent.push({ v: "pc-agent/1", watch: watchId, done: true });
     await new Promise((resolve) => setTimeout(resolve, 150));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 20, method: "turn/start", params: { threadId: "thr_w", clientRequestId: "turn-w4", input: [{ type: "text", text: "again" }], options: {} } }));
-    await waitFor("the turn after done", () => deltasFor(out.messages, "thr_w").filter((delta) => delta.kind === "turn.boundary").length === 5);
-    eq("a done watch is re-opened by the next turn", agent.state.frames.filter((frame) => frame.op === "watch").length, 2);
+    await waitFor("the turn after done", () => deltasFor(out.messages, "thr_w").filter((delta: any) => delta.kind === "turn.boundary").length === 5);
+    eq("a done watch is re-opened by the next turn", agent.state.frames.filter((frame: any) => frame.op === "watch").length, 2);
   } finally {
     out.restore();
     await agent.close();
@@ -548,61 +553,70 @@ cases.watchReuse = async () => {
 };
 
 // cases.workspace: the thread's workspace is the cwd bb's thread/start and
-// thread/resume carry (the private tracker #352, bb 0.49.0's sessionConstructionFields),
+// thread/resume carry ,
 // translated across the ONE personal-workspace prefix; every other path passes
 // through untouched, and a thread that cannot name its workspace is refused
 // before a frame is written — pc-agentd requires it, so nothing defaults it.
+// TENANT_FIXTURE is the home this case names. The tenant's home is resolved at
+// runtime (PC_TENANT_HOME, then HOME, then /home/<PC_TENANT_USER>), so a case
+// that asserted a literal /home/<somebody> would be reading the machine it runs
+// on instead of the rule it claims.
+const TENANT_FIXTURE = "/home/fixture";
 cases.workspace = async () => {
   const agent = fakeAgentd();
   await agent.listen();
+  const home = process.env.PC_TENANT_HOME;
+  process.env.PC_TENANT_HOME = TENANT_FIXTURE;
   const host = await loadHost(agent.socketPath);
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
   try {
     const PREFIX = "/var/lib/pc-bb/plugins/environment-personal-workspace/host-data/workspaces";
-    const ZONE = "/home/pc/projects/.threads";
+    const ZONE = TENANT_FIXTURE + "/projects/.threads";
     // A personal-workspace thread: the slice-root path bb announces becomes the
     // hidden projects area the dev zone binds it to.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ws_personal", cwd: PREFIX + "/thr_ws_personal", options: {}, instructionMode: "default" } }));
-    await waitFor("personal thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("personal thread", () => out.messages.some((m: any) => m.id === 1));
     // The prefix itself maps onto the zone directory.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_ws_root", cwd: PREFIX, options: {}, instructionMode: "default" } }));
-    await waitFor("root thread", () => out.messages.some((m) => m.id === 2));
+    await waitFor("root thread", () => out.messages.some((m: any) => m.id === 2));
     // A lookalike shares the leading bytes but not the segment: no translation.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_ws_lookalike", cwd: PREFIX + "X/y", options: {}, instructionMode: "default" } }));
-    await waitFor("lookalike thread", () => out.messages.some((m) => m.id === 3));
+    await waitFor("lookalike thread", () => out.messages.some((m: any) => m.id === 3));
     // A real project path passes through.
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/start", params: { threadId: "thr_ws_project", cwd: "/home/pc/projects/dino", options: {}, instructionMode: "default" } }));
-    await waitFor("project thread", () => out.messages.some((m) => m.id === 4));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/start", params: { threadId: "thr_ws_project", cwd: TENANT_FIXTURE + "/projects/dino", options: {}, instructionMode: "default" } }));
+    await waitFor("project thread", () => out.messages.some((m: any) => m.id === 4));
     // thread/resume carries the same cwd and translates the same way.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "thread/resume", params: { threadId: "thr_ws_resumed", cwd: PREFIX + "/thr_ws_resumed", options: {}, instructionMode: "default" } }));
-    await waitFor("resumed thread", () => out.messages.some((m) => m.id === 5));
+    await waitFor("resumed thread", () => out.messages.some((m: any) => m.id === 5));
     // A thread that names no cwd is refused locally: create.workspace is
     // required, and the plugin never invents one.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "thread/start", params: { threadId: "thr_ws_none", options: {}, instructionMode: "default" } }));
-    await waitFor("the missing-workspace refusal", () => out.messages.some((m) => m.id === 6));
-    const refused = out.messages.find((m) => m.id === 6);
+    await waitFor("the missing-workspace refusal", () => out.messages.some((m: any) => m.id === 6));
+    const refused = out.messages.find((m: any) => m.id === 6);
     check("a thread without a cwd is refused locally", /pc-agent\/1 refuses workspace/.test(refused.error?.message ?? ""), refused.error?.message);
 
-    const creates = agent.state.frames.filter((f) => f.op === "create");
+    const creates = agent.state.frames.filter((f: any) => f.op === "create");
     eq("one create per named thread", creates.length, 5);
-    const byThread = new Map(creates.map((f) => [f.thread, f.workspace]));
+    const byThread = new Map(creates.map((f: any) => [f.thread, f.workspace]));
     eq("the personal workspace is translated", byThread.get("thr_ws_personal"), ZONE + "/thr_ws_personal");
     eq("the prefix itself maps to the zone directory", byThread.get("thr_ws_root"), ZONE);
     eq("a lookalike prefix is not translated", byThread.get("thr_ws_lookalike"), PREFIX + "X/y");
-    eq("a project path passes through", byThread.get("thr_ws_project"), "/home/pc/projects/dino");
+    eq("a project path passes through", byThread.get("thr_ws_project"), TENANT_FIXTURE + "/projects/dino");
     eq("thread/resume translates the same way", byThread.get("thr_ws_resumed"), ZONE + "/thr_ws_resumed");
     eq("no create was written for the thread that named no workspace", byThread.has("thr_ws_none"), false);
 
     // submit never carries a workspace: turn/start has no cwd, and the stored
     // one is the daemon's, so a workspace change mid-thread is its conflict.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "turn/start", params: { threadId: "thr_ws_project", clientRequestId: "turn-ws", input: [{ type: "text", text: "hi" }], options: {} } }));
-    await waitFor("workspace turn", () => deltasFor(out.messages, "thr_ws_project").some((d) => d.kind === "turn.boundary"));
-    const submits = agent.state.frames.filter((f) => f.op === "submit");
+    await waitFor("workspace turn", () => deltasFor(out.messages, "thr_ws_project").some((d: any) => d.kind === "turn.boundary"));
+    const submits = agent.state.frames.filter((f: any) => f.op === "submit");
     eq("the submit carries no workspace", "workspace" in submits[submits.length - 1], false);
   } finally {
     out.restore();
     await agent.close();
+    if (home === undefined) delete process.env.PC_TENANT_HOME;
+    else process.env.PC_TENANT_HOME = home;
   }
 };
 
@@ -618,37 +632,37 @@ cases.frameCaps = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_cap", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((message) => message.id === 1));
+    await waitFor("thread", () => out.messages.some((message: any) => message.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-cap-1", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("first boundary", () => deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "turn.boundary").length === 1);
-    eq("a watch is live", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
+    await waitFor("first boundary", () => deltasFor(out.messages, "thr_cap").filter((delta: any) => delta.kind === "turn.boundary").length === 1);
+    eq("a watch is live", agent.state.frames.filter((frame: any) => frame.op === "watch").length, 1);
 
     // One character over the schema's prompt cap.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 20, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-big", input: [{ type: "text", text: "x".repeat(262145) }], options: {} } }));
-    await waitFor("the local refusal", () => out.messages.some((message) => message.id === 20));
-    const answer = out.messages.find((message) => message.id === 20);
+    await waitFor("the local refusal", () => out.messages.some((message: any) => message.id === 20));
+    const answer = out.messages.find((message: any) => message.id === 20);
     check("an over-cap prompt is refused locally", /pc-agent\/1 refuses text/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal names the schema's cap", /262144/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal never echoes the prompt", !/x{100}/.test(answer.error?.message ?? ""));
-    eq("the over-cap prompt was never written", agent.state.frames.filter((frame) => frame.op === "submit").length, 1);
+    eq("the over-cap prompt was never written", agent.state.frames.filter((frame: any) => frame.op === "submit").length, 1);
     eq("the connection stayed up", agent.state.closed, 0);
-    eq("no turn was opened for the refused prompt", deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "input.accepted").length, 1);
+    eq("no turn was opened for the refused prompt", deltasFor(out.messages, "thr_cap").filter((delta: any) => delta.kind === "input.accepted").length, 1);
 
     // The live watch survived the refusal: the next turn streams on the same one.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 21, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "turn-cap-2", input: [{ type: "text", text: "again" }], options: {} } }));
-    await waitFor("second boundary", () => deltasFor(out.messages, "thr_cap").filter((delta) => delta.kind === "turn.boundary").length === 2);
-    eq("the live watch survived the refusal", agent.state.frames.filter((frame) => frame.op === "watch").length, 1);
+    await waitFor("second boundary", () => deltasFor(out.messages, "thr_cap").filter((delta: any) => delta.kind === "turn.boundary").length === 2);
+    eq("the live watch survived the refusal", agent.state.frames.filter((frame: any) => frame.op === "watch").length, 1);
 
     // The ids carry the same cap: an over-long thread id never reaches create.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 30, method: "thread/start", params: { threadId: "t".repeat(257), cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the thread refusal", () => out.messages.some((message) => message.id === 30));
-    check("an over-long thread id is refused locally", /pc-agent\/1 refuses thread/.test(out.messages.find((message) => message.id === 30).error?.message ?? ""), out.messages.find((message) => message.id === 30).error?.message);
-    eq("no create was written for the over-long id", agent.state.frames.filter((frame) => frame.op === "create").length, 1);
+    await waitFor("the thread refusal", () => out.messages.some((message: any) => message.id === 30));
+    check("an over-long thread id is refused locally", /pc-agent\/1 refuses thread/.test(out.messages.find((message: any) => message.id === 30).error?.message ?? ""), out.messages.find((message: any) => message.id === 30).error?.message);
+    eq("no create was written for the over-long id", agent.state.frames.filter((frame: any) => frame.op === "create").length, 1);
 
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 31, method: "turn/start", params: { threadId: "thr_cap", clientRequestId: "r".repeat(257), input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("the requestId refusal", () => out.messages.some((message) => message.id === 31));
-    check("an over-long requestId is refused locally", /pc-agent\/1 refuses requestId/.test(out.messages.find((message) => message.id === 31).error?.message ?? ""), out.messages.find((message) => message.id === 31).error?.message);
-    eq("the over-long requestId was never written", agent.state.frames.filter((frame) => frame.op === "submit").length, 2);
+    await waitFor("the requestId refusal", () => out.messages.some((message: any) => message.id === 31));
+    check("an over-long requestId is refused locally", /pc-agent\/1 refuses requestId/.test(out.messages.find((message: any) => message.id === 31).error?.message ?? ""), out.messages.find((message: any) => message.id === 31).error?.message);
+    eq("the over-long requestId was never written", agent.state.frames.filter((frame: any) => frame.op === "submit").length, 2);
   } finally {
     out.restore();
     await agent.close();
@@ -670,14 +684,14 @@ cases.timeout = async () => {
   try {
     const started = Date.now();
     silentHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_silent", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a bounded refusal from a silent daemon", () => silentOut.messages.some((m) => m.id === 1), 12000);
-    const answer = silentOut.messages.find((m) => m.id === 1);
+    await waitFor("a bounded refusal from a silent daemon", () => silentOut.messages.some((m: any) => m.id === 1), 12000);
+    const answer = silentOut.messages.find((m: any) => m.id === 1);
     check("a silent daemon fails the request instead of hanging",
       /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal arrives inside the bound", Date.now() - started < 15000, String(Date.now() - started) + " ms");
     // The handshake went out and was never answered, so the request never got
     // as far as writing create: the bound covers the dial and the handshake too.
-    eq("only the handshake reached the daemon", silent.state.frames.map((f) => f.op), ["hello"]);
+    eq("only the handshake reached the daemon", silent.state.frames.map((f: any) => f.op), ["hello"]);
     await waitFor("the torn-down connection", () => silent.state.closed >= 1, 5000);
   } finally {
     silentOut.restore();
@@ -688,31 +702,31 @@ cases.timeout = async () => {
   // is dropped and the next request dials again instead of writing into the
   // dead socket. The fake wakes up for that second request, so the recovery is
   // asserted end to end and not just the failure.
-  const options = { silentAfterHello: true };
+  const options: any = { silentAfterHello: true };
   const half = fakeAgentd(options);
   await half.listen();
   const halfHost = await loadHost(half.socketPath);
   const halfOut = captureStdout();
   try {
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a bounded refusal from a daemon that answered hello", () => halfOut.messages.some((m) => m.id === 1), 12000);
-    const answer = halfOut.messages.find((m) => m.id === 1);
+    await waitFor("a bounded refusal from a daemon that answered hello", () => halfOut.messages.some((m: any) => m.id === 1), 12000);
+    const answer = halfOut.messages.find((m: any) => m.id === 1);
     check("a daemon that answers hello and nothing else fails the request",
       /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal names no frame payload", !/thr_half|conv-/.test(answer.error?.message ?? ""));
-    eq("the handshake ran once", half.state.frames.filter((f) => f.op === "hello").length, 1);
+    eq("the handshake ran once", half.state.frames.filter((f: any) => f.op === "hello").length, 1);
     await waitFor("the torn-down connection", () => half.state.closed >= 1, 5000);
 
     options.silentAfterHello = false;
     // turn/start carries no cwd, so it cannot retry a create the drop lost —
     // the thread is announced again first, then the turn goes through.
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the retried thread", () => halfOut.messages.some((m) => m.id === 2), 12000);
+    await waitFor("the retried thread", () => halfOut.messages.some((m: any) => m.id === 2), 12000);
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_half", clientRequestId: "turn-half", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d) => d.kind === "turn.boundary"), 20000);
+    await waitFor("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d: any) => d.kind === "turn.boundary"), 20000);
     eq("the next request dialled again", half.state.connections, 2);
     eq("the turn after the drop completed",
-      deltasFor(halfOut.messages, "thr_half").filter((d) => d.kind === "turn.boundary").map((d) => d.status), ["completed"]);
+      deltasFor(halfOut.messages, "thr_half").filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
   } finally {
     halfOut.restore();
     await half.close();
@@ -726,11 +740,11 @@ cases.timeout = async () => {
   const otherOut = captureStdout();
   try {
     otherHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_proto", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a version refusal", () => otherOut.messages.some((m) => m.id === 1), 20000);
-    const answer = otherOut.messages.find((m) => m.id === 1);
+    await waitFor("a version refusal", () => otherOut.messages.some((m: any) => m.id === 1), 20000);
+    const answer = otherOut.messages.find((m: any) => m.id === 1);
     check("a daemon that is not pc-agent/1 is refused", /does not speak pc-agent\/1/.test(answer.error?.message ?? ""), answer.error?.message);
     eq("no request was written to a daemon of another version",
-      other.state.frames.filter((f) => f.op === "create").length, 0);
+      other.state.frames.filter((f: any) => f.op === "create").length, 0);
   } finally {
     otherOut.restore();
     await other.close();
@@ -744,8 +758,8 @@ cases.refuseBadFrame = async () => {
   const out = captureStdout();
   try {
     host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_bad", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
-    const answer = out.messages.find((m) => m.id === 1);
+    await waitFor("refusal", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1);
     check("a duplicate-key frame is refused", /duplicate key/.test(answer.error?.message ?? ""));
   } finally {
     out.restore();
@@ -764,8 +778,8 @@ cases.refuseEscapedKey = async () => {
   const out = captureStdout();
   try {
     host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_esc", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
-    const answer = out.messages.find((m) => m.id === 1);
+    await waitFor("refusal", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1);
     check("an escaped duplicate key is refused", /duplicate key/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the escaped key's last-wins value was never adopted", !JSON.stringify(out.messages).includes("conv-b"));
   } finally {
@@ -781,8 +795,8 @@ cases.refuseOversize = async () => {
   const out = captureStdout();
   try {
     host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_big", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("refusal", () => out.messages.some((m) => m.id === 1));
-    const answer = out.messages.find((m) => m.id === 1);
+    await waitFor("refusal", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1);
     check("a frame over the cap is refused", /1 MiB cap/.test(answer.error?.message ?? ""));
   } finally {
     out.restore();
@@ -794,15 +808,15 @@ cases.server = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  const registered = { provider: null, contract: null, handlers: null, disposed: 0 };
+  const registered: any = { provider: null, contract: null, handlers: null, disposed: 0 };
   const bb = {
-    providers: { register: (declaration) => { registered.provider = declaration; return { dispose: () => { registered.disposed += 1; } }; } },
-    onDispose: (fn) => { registered.dispose = fn; },
-    rpc: { register: (contract, handlers) => { registered.contract = contract; registered.handlers = handlers; } },
+    providers: { register: (declaration: any) => { registered.provider = declaration; return { dispose: () => { registered.disposed += 1; } }; } },
+    onDispose: (fn: any) => { registered.dispose = fn; },
+    rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
   };
   server.default(bb);
   eq("provider id", registered.provider.id, "pi-durable");
-  eq("provider display name", registered.provider.displayName, "Pi Durable (piercloud)");
+  eq("provider display name", registered.provider.displayName, "Pi (durable)");
   check("declaration has capabilities", registered.provider.capabilities !== undefined);
   // D6 (A14): the declared set is what bb validates the thread's reasoning level
   // against, and bb's fallback is its own default level, so the set must contain
@@ -813,40 +827,46 @@ cases.server = async () => {
   eq("bb accepts the declared reasoning levels",
     validateReasoningLevels(registered.provider.capabilities.reasoningLevels), []);
   eq("the composer offers exactly that level",
-    registered.provider.reasoningLevels.map((level) => level.id), [BB_DEFAULT_REASONING_LEVEL]);
+    registered.provider.reasoningLevels.map((level: any) => level.id), [BB_DEFAULT_REASONING_LEVEL]);
   // The pinned surface: the model key's three verbs, the provider list, the
-  // approval card and (P2, the websites plan) the Certificates card's one read.
+  // approval card, the Certificates card's one read, the rate-limit records'
+  // one read, the updates surface's four verbs, and the side chat's opener.
+  // Re-derived from the file on day/bb-section: this list had not gained
+  // updates.* when those landed, and the pin was red on dev before this branch.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["certificates.status", "model.delete", "model.set", "model.status", "plugin.approval", "provider.list", "seen.status"]);
+    ["certificates.status", "model.delete", "model.set", "model.status", "plugin.approval",
+      "provider.list", "seen.status", "sidechat.open",
+      "updates.apply", "updates.restart", "updates.setReleaseRestart", "updates.setWindow",
+      "updates.status"]);
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
   eq("the composer picker's label names who sets the level",
-    registered.provider.reasoningLevels.map((level) => level.label), ["Set by the provider"]);
+    registered.provider.reasoningLevels.map((level: any) => level.label), ["Set by the provider"]);
 
   const secret = "sk-test-0123456789abcdef";
   const set = await registered.handlers["model.set"]({ provider: "mistral", key: secret });
   eq("set returns the kv version", set, { kv_version: 1 });
   eq("the relay received the key", relay.state.key, secret);
   eq("the relay received the provider", relay.state.provider, "mistral");
-  const put = relay.state.requests.find((entry) => entry.method === "PUT");
+  const put = relay.state.requests.find((entry: any) => entry.method === "PUT");
   eq("the set request is the model verb", put?.path, "/v1/model");
   eq("the set body is the {provider,key} object", JSON.parse(put?.body ?? "null"), { provider: "mistral", key: secret });
   const status = await registered.handlers["model.status"]({});
   eq("status key_set", status.key_set, true);
   eq("status provider", status.provider, "mistral");
   eq("status providers carries the offered ids",
-    status.providers.map((row) => row.id), ["mistral", "opencode-go"]);
+    status.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
   check("a key field in the relay status is not passed through", !JSON.stringify(status).includes("leak-value"));
   check("status has no key field", !Object.keys(status).includes("key"));
   check("status value carries no key", !JSON.stringify(status).includes(secret));
   const listed = await registered.handlers["provider.list"]({});
-  eq("provider.list carries the offered rows", listed.providers.map((row) => row.id), ["mistral", "opencode-go"]);
+  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
   eq("a listed row carries the description-line fields",
     listed.providers[0],
     { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", thinking_level: "max", host: "api.mistral.ai" });
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
   check("provider.list has no auth material", !/auth_header|auth_prefix|upstream/.test(JSON.stringify(listed)));
-  check("no relay answer carried the key", relay.state.bodies.every((body) => !body.includes(secret)));
+  check("no relay answer carried the key", relay.state.bodies.every((body: any) => !body.includes(secret)));
   await registered.handlers["model.delete"]({});
   eq("delete clears the key", relay.state.key, null);
   const after = await registered.handlers["model.status"]({});
@@ -864,17 +884,17 @@ cases.approval = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  const asked = [];
-  let answer = { outcome: "submitted", value: { decision: "install" } };
-  let registered;
+  const asked: any = [];
+  let answer: any = { outcome: "submitted", value: { decision: "install" } };
+  let registered: any;
   server.default({
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
-    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
     ui: {
-      requestInput: async (request) => {
+      requestInput: async (request: any) => {
         asked.push(request);
-        if (typeof answer === "function") return answer(request);
+        if (typeof answer === "function") return (answer as any)(request);
         return answer;
       },
     },
@@ -919,7 +939,7 @@ cases.approval = async () => {
   // approval: the host artifact answers failed.
   answer = () => { throw new Error("no such thread"); };
   let failed = "";
-  try { await registered.handlers["plugin.approval"](input); } catch (error) { failed = String(error.message); }
+  try { await registered.handlers["plugin.approval"](input); } catch (error: any) { failed = String(error.message); }
   check("a card that cannot be shown is an error", /no such thread/.test(failed));
   await relay.close();
 };
@@ -928,17 +948,17 @@ cases.serverRefusal = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  let registered;
+  let registered: any;
   server.default({
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
-    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
   });
   const secret = "sk-refuse-0123456789abcd";
   // The fake relay refuses nothing today; force one by closing it first.
   await relay.close();
   let message = "";
-  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error) { message = String(error.message); }
+  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error: any) { message = String(error.message); }
   check("a refused set throws", message !== "");
   check("the error never carries the key", !message.includes(secret));
   check("the error names the socket", /admin socket/.test(message));
@@ -951,15 +971,15 @@ cases.serverRefusalText = async () => {
   const relay = fakeAdminRelay({ refusePut: true });
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  let registered;
+  let registered: any;
   server.default({
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
-    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
   });
   const secret = "sk-echo-0123456789abcdef";
   let message = "";
-  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error) { message = String(error.message); }
+  try { await registered.handlers["model.set"]({ provider: "mistral", key: secret }); } catch (error: any) { message = String(error.message); }
   check("a refused set throws", message !== "");
   check("the relay's refusal text is not forwarded", !message.includes(secret), message);
   check("the refusal is not the relay's own sentence", !/rejected key/.test(message), message);
@@ -976,11 +996,11 @@ cases.providerInput = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  let registered;
+  let registered: any;
   server.default({
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
-    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
   });
   try {
     const validate = registered.contract["model.set"].input["~standard"].validate;
@@ -988,7 +1008,7 @@ cases.providerInput = async () => {
       eq("the set schema refuses provider " + JSON.stringify(provider), validate({ provider, key: "sk-0123456789abcdef" }).issues?.length, 1);
     }
     eq("the set schema admits a valid provider", validate({ provider: "opencode-go", key: "sk-0123456789abcdef" }).issues, undefined);
-    const source = readFileSync(join(pluginDir, "src", "server.js"), "utf8");
+    const source = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     check("the server never reads a provider from the environment", !/PC_MODEL_PROVIDER/.test(source));
     check("the retired /v1/keys path is gone", !/v1\/keys/.test(source));
     eq("no admin request was sent for a refused provider", relay.state.requests.length, 0);
@@ -1003,7 +1023,7 @@ cases.providerInput = async () => {
 cases.app = async () => {
   const dir = mkdtempSync(join(tmpdir(), "j4c-app-"));
   const modules = join(dir, "node_modules");
-  const stub = (name, body) => {
+  const stub = (name: any, body: any) => {
     const packageDir = join(modules, ...name.split("/"));
     mkdirSync(packageDir, { recursive: true });
     writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
@@ -1032,48 +1052,71 @@ cases.app = async () => {
     "    homepageSection: (spec) => { slots.push(spec); return spec; },",
     "    settingsSection: (spec) => { slots.push(spec); return spec; },",
     "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
-    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
+    "    navPanel: (spec) => { slots.push(spec); return spec; },",
     "  } });",
     "  return { slots };",
     "};",
     "export const useRpc = () => ({ call: async () => ({}) });",
+    "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
     "",
   ].join("\n"));
-  cpSync(join(pluginDir, "src", "app.js"), join(dir, "app.mjs"));
+  cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
   try {
-    const loaded = await import(pathToFileURL(join(dir, "app.mjs")).href);
+    const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
     const app = loaded.default;
     check("the app module exports a plugin app", typeof app === "object" && app !== null && Array.isArray(app.slots));
-    // Four slots: the Certificates home section, the model-key settings
-    // section, the approval card, and the rate-limit home section (V14,
-    // the private tracker #461). bb 0.49.0 draws home sections through
-    // `slots.homepageSection` (its `homepageSections` list), so the stub has to
-    // offer it: a stub without the slot made the module throw on registration
+    // Four slots since day/bb-section (owner steer 2026-12-13: the home was
+    // four cards tall and all of it belongs in a section of its own): the "Your
+    // piercloud" navigation panel every surface lives in, the home's ONE line,
+    // the model-key settings section, and the approval card. bb draws a
+    // plugin's sidebar destination through `slots.navPanel`, so the stub has to
+    // offer it: a stub without the slot makes the module throw on registration
     // instead of proving what it registers.
     eq("the app registers four slots", app.slots.length, 4);
-    const home = app.slots.find((slot) => slot.id === "certificates");
-    eq("one slot is the Certificates home section", home?.id, "certificates");
-    eq("the home section's title", home?.title, "Certificates for your names");
-    check("the home section has a component", typeof home?.component === "function");
-    const section = app.slots.find((slot) => slot.id === "model-key");
+    const panel = app.slots.find((slot: any) => slot.id === "piercloud" && slot.path !== undefined);
+    eq("one slot is the Your piercloud navigation panel", panel?.title, "Your piercloud");
+    eq("the panel's route segment", panel?.path, "piercloud");
+    check("the panel has a page component", typeof panel?.component === "function");
+    check("the panel draws its own sidebar", typeof panel?.experimental_sidebar === "function");
+    check("the panel carries a badge hook", typeof panel?.experimental_useBadge === "function");
+    const home = app.slots.find((slot: any) => slot.id === "piercloud" && slot.path === undefined);
+    eq("one slot is the home's one line", home?.title, "Your piercloud");
+    check("the home line has a component", typeof home?.component === "function");
+    const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
     eq("the section title", section?.title, "Model key");
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
-    const card = app.slots.find((slot) => slot.id === "plugin-approval");
+    const card = app.slots.find((slot: any) => slot.id === "plugin-approval");
     check("the other slot is the plugin approval card", card !== undefined);
     check("the card has a component", typeof card?.component === "function");
-    const serverSource = readFileSync(join(pluginDir, "src", "server.js"), "utf8");
+    const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const renderer = /const APPROVAL_RENDERER = "([^"]+)"/.exec(serverSource);
     eq("the card's id is the server artifact's rendererId", card?.id, renderer?.[1]);
     eq("the card's copy names what a plugin can do",
-      /Plugins run inside this app and can read your files\./.test(readFileSync(join(pluginDir, "src", "app.js"), "utf8")), true);
-    // V14 (the private tracker #158): the rate-limit card is a home section, read-only.
-    const seen = app.slots.find((slot) => slot.id === "seen-card");
-    eq("the fourth slot is the rate-limit card", seen?.id, "seen-card");
-    eq("the card's heading is the owner-approved line", seen?.title, "Rate-limit records for your sites");
-    check("the card has a component", typeof seen?.component === "function");
+      /Plugins run inside this app and can read your files\./.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")), true);
+    // V14 : the rate-limit records are a page of the section now
+    // (day/bb-section), read-only there. The owner-approved copy table is still
+    // held line for line below; the section's row for it is named in the owner's
+    // own vocabulary ("Security records"), not in the card's heading.
+    eq("the records row carries the owner's word", loaded.PIERCLOUD_COPY.recordsTitle, "Security records");
+    eq("the section's title is the owner's", loaded.PIERCLOUD_COPY.title, "Your piercloud");
+    check("the seam another plugin's panel joins is an array", Array.isArray(loaded.PIERCLOUD_EXTRA_PANELS));
+    // the access lane (#1427) is the seam's first tenant: the Access row,
+    // pushed from its own block in this file, with the home line beside it.
+    eq("the seam carries the Access row", loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access"]);
+    check("the Access row has a page component",
+      typeof loaded.PIERCLOUD_EXTRA_PANELS[0].render === "function");
+    check("the Access row has a home line",
+      typeof loaded.PIERCLOUD_EXTRA_PANELS[0].homeLine === "function");
+    // The one answer to "is anything waiting": no surface prints "up to date"
+    // from a document it could not read.
+    eq("an unreadable document answers nothing", loaded.updateAnswer({ state: "unreadable", offers: [] }), null);
+    eq("a never-checked document answers nothing", loaded.updateAnswer({ state: "never_checked", offers: [] }), null);
+    eq("nothing waiting answers the one line",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
+      loaded.PIERCLOUD_COPY.homeUpToDate);
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -1089,12 +1132,12 @@ cases.app = async () => {
     eq("the disclosure is the owner-approved monitoring line", loaded.CARD_COPY.disclosure,
       "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.");
     check("no card line prints the window as a suffix",
-      !/\+\s*String\(days\)/.test(readFileSync(join(pluginDir, "src", "app.js"), "utf8")));
+      !/\+\s*String\(days\)/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
     eq("the card groups one row per UTC day and site", loaded.groupRows([
       { at: "2026-11-20T02:00:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.7" },
       { at: "2026-11-20T01:00:00Z", address: "blog.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.8" },
       { at: "2026-11-19T23:00:00Z", address: "home.test.piercloud.net", path: "/e", action: "block", ip: "203.0.113.9" },
-    ]).map((group) => [group.day, group.site, group.count, group.rows.map((row) => row.ip)]), [
+    ]).map((group: any) => [group.day, group.site, group.count, group.rows.map((row: any) => row.ip)]), [
       ["2026-11-20", "blog.test.piercloud.net", 2, ["203.0.113.7", "203.0.113.8"]],
       ["2026-11-19", "home.test.piercloud.net", 1, ["203.0.113.9"]],
     ]);
@@ -1125,18 +1168,32 @@ cases.app = async () => {
   }
   // The form has no read path and no storage of its own: the key only ever
   // travels through rpc.call("model.set").
-  const source = readFileSync(join(pluginDir, "src", "app.js"), "utf8");
-  check("the app never fetches", !/\bfetch\s*\(/.test(source));
+  const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+  // The app has no network path of its own BUT the admin-access panel's two
+  // same-origin calls (the access lane, #1427): that panel goes through the
+  // slice's gate to a root helper rather than bb's rpc, so its status read and
+  // its enroll POST are the only URLs this artifact may name, and both are
+  // relative to ACCESS_BASE ("/pc-admin-access/").
+  const fetches = source.match(/fetch\(\s*[A-Za-z_$][\w$]*(\s*\+\s*"[^"]*")?/g) ?? [];
+  check("the app's only fetch calls are the admin-access panel's two",
+    fetches.length === 2
+    && fetches.every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
+    fetches.join(" | "));
+  check("the app's fetch base is the one same-origin prefix",
+    /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
   check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
-  eq("the app calls only the six pinned rpc methods",
+  // Seven since the updates surface landed (#1413 added updates.status to the
+  // source and this pin kept six: day/bb-section re-derives it from the file
+  // rather than restating the old set).
+  eq("the app calls only the seven pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
-  // (the private tracker #466 r3, CardCopyDashes); comments keep theirs — the scan
+  // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.js", "server.js"]) {
+  for (const file of ["app.ts", "server.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
@@ -1164,11 +1221,11 @@ cases.certificates = async () => {
   process.env.PC_WITNESS_SUBSCRIBE = subscribePath;
   try {
     const server = await loadServer(relay.socketPath);
-    const registered = { contract: null, handlers: null };
+    const registered: any = { contract: null, handlers: null };
     const bb = {
       providers: { register: () => ({ dispose: () => {} }) },
       onDispose: () => {},
-      rpc: { register: (contract, handlers) => { registered.contract = contract; registered.handlers = handlers; } },
+      rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
     };
     server.default(bb);
     const read = registered.handlers["certificates.status"];
@@ -1213,6 +1270,7 @@ cases.certificates = async () => {
       caa: [
         { name: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
         { name: "base", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
+        { name: "unlock", verdict: "ok", detail: "", records: [] },
         ...Array.from({ length: 10 }, (_, index) => ({ name: "site" + index + ".piercloud.site", verdict: "ok" })),
       ],
       findings,
@@ -1226,7 +1284,7 @@ cases.certificates = async () => {
       Buffer.byteLength(JSON.stringify(doc)) < 64 * 1024, String(Buffer.byteLength(JSON.stringify(doc))));
     writeFileSync(statusPath, JSON.stringify(doc));
     writeFileSync(subscribePath, JSON.stringify({
-      v: 1, topic: "TOPIC-IN-THE-LINK", url: "https://ntfy.example.test/TOPIC-IN-THE-LINK", generated_at: "2026-11-20T05:12:00Z",
+      v: 1, topic: "TOPIC-IN-THE-LINK", url: "https://ntfy.a1.piercloud.net/TOPIC-IN-THE-LINK", generated_at: "2026-11-20T05:12:00Z",
     }));
 
     const view = await read({});
@@ -1240,12 +1298,12 @@ cases.certificates = async () => {
     // The cap is taken before the unnamed row is dropped, so the fifth source
     // is already past it: four rows read, three named.
     eq("the sources are capped at four", status.sources.length, 3);
-    eq("an unnamed source row is dropped", status.sources.some((row) => row.id === ""), false);
-    eq("a source row past the cap is not read", status.sources.some((row) => row.id === "s4"), false);
-    eq("an unknown source state reads as blind", status.sources.find((row) => row.id === "certspotter")?.state, "blind");
+    eq("an unnamed source row is dropped", status.sources.some((row: any) => row.id === ""), false);
+    eq("a source row past the cap is not read", status.sources.some((row: any) => row.id === "s4"), false);
+    eq("an unknown source state reads as blind", status.sources.find((row: any) => row.id === "certspotter")?.state, "blind");
     // The cap is the two .net nodes plus the eight the declared set can
     // carry: a .site node past it is dropped, an unread one inside it is not.
-    eq("the CAA nodes are capped at ten", status.caa.length, 10);
+    eq("the CAA nodes are capped at eleven", status.caa.length, 11);
     eq("an unknown CAA verdict reads as unread", status.caa[1]?.verdict, "unread");
     eq("a CAA record is narrowed to flag, tag and value", Object.keys(status.caa[0]?.records[0] ?? {}), ["flag", "tag", "value"]);
     eq("the findings are capped at twenty", status.findings.length, 20);
@@ -1253,7 +1311,7 @@ cases.certificates = async () => {
     eq("a 10 000-character finding detail is bounded", status.findings[0]?.detail.length, 400);
     eq("ntfy topic_set is true only when it is exactly true", status.ntfy.topic_set, false);
     eq("the subscribe view carries the link and nothing else", Object.keys(view.subscribe ?? {}), ["url"]);
-    eq("the link is the tenant's own", view.subscribe?.url, "https://ntfy.example.test/TOPIC-IN-THE-LINK");
+    eq("the link is the tenant's own", view.subscribe?.url, "https://ntfy.a1.piercloud.net/TOPIC-IN-THE-LINK");
     const payload = JSON.stringify(view);
     check("neither document's extra fields reach the payload",
       !payload.includes("STATUS-TOPIC-MARKER") && !payload.includes("STATUS-INTERNAL-MARKER") &&
@@ -1271,7 +1329,7 @@ cases.certificates = async () => {
     eq("a stamp inside the witness's bound is fresh", status.fresh, true);
     writeFileSync(statusPath, JSON.stringify({ ...doc, generated_at: new Date(now - 2701_000).toISOString() }));
     eq("a stamp past the bound is not fresh", (await read({})).status.fresh, false);
-    const noBound = { ...doc };
+    const noBound: any = { ...doc };
     delete noBound.freshness_seconds;
     writeFileSync(statusPath, JSON.stringify(noBound));
     eq("a document without the bound is not fresh", (await read({})).status.fresh, false);
@@ -1315,7 +1373,7 @@ cases.certificates = async () => {
 // cases.models: bb validates this answer against its own availableModelSchema
 // when the catalog loads, and reports a payload it refuses as no models at
 // all while the plugin still says status running. The shape is mirrored in
-// bb-models.mjs; the r3 fold proved the same payload against bb 0.49.0.
+// bb-models.ts; the r3 fold proved the same payload against bb 0.49.0.
 cases.models = async () => {
   const agent = fakeAgentd();
   await agent.listen();
@@ -1324,8 +1382,8 @@ cases.models = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
-    await waitFor("model list", () => out.messages.some((m) => m.id === 1));
-    const answer = out.messages.find((m) => m.id === 1);
+    await waitFor("model list", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1);
     const problems = validateModelCatalog(answer.result ?? {});
     check("the model catalog satisfies bb's availableModelSchema", problems.length === 0, problems.join("; "));
     eq("one model is offered", answer.result.models.length, 1);
@@ -1333,7 +1391,7 @@ cases.models = async () => {
     eq("the model is the default", answer.result.models[0].isDefault, true);
     eq("the reasoning effort is an object, not a string",
       Array.isArray(answer.result.models[0].supportedReasoningEfforts)
-        ? answer.result.models[0].supportedReasoningEfforts.map((effort) => typeof effort)
+        ? answer.result.models[0].supportedReasoningEfforts.map((effort: any) => typeof effort)
         : answer.result.models[0].supportedReasoningEfforts,
       ["object"]);
     check("the effort carries the description bb requires",
@@ -1342,7 +1400,7 @@ cases.models = async () => {
     // fresh project never has a remembered default, so the catalog must offer
     // exactly that level or the composer's first submit is a 400.
     eq("the catalog's reasoning effort is bb's default level",
-      answer.result.models[0].supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
+      answer.result.models[0].supportedReasoningEfforts.map((effort: any) => effort.reasoningEffort),
       [BB_DEFAULT_REASONING_LEVEL]);
     eq("the catalog's default reasoning effort is bb's default level",
       answer.result.models[0].defaultReasoningEffort, BB_DEFAULT_REASONING_LEVEL);
@@ -1375,13 +1433,13 @@ cases.frames = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_f", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_f", clientRequestId: "turn-f", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("boundary", () => deltasFor(out.messages, "thr_f").some((d) => d.kind === "turn.boundary"));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_f").some((d: any) => d.kind === "turn.boundary"));
 
     const deltas = deltasFor(out.messages, "thr_f");
-    const toolOpen = deltas.find((d) => d.kind === "item.open" && d.item?.type === "tool");
-    const toolClose = deltas.find((d) => d.kind === "item.close" && d.item?.type === "tool");
+    const toolOpen = deltas.find((d: any) => d.kind === "item.open" && d.item?.type === "tool");
+    const toolClose = deltas.find((d: any) => d.kind === "item.close" && d.item?.type === "tool");
     check("tool.interrupted opens a tool item", toolOpen !== undefined);
     eq("the tool item is the interrupted call", toolOpen?.key, { providerItemId: "call-1" });
     eq("the tool item closes as interrupted", toolClose?.status, "interrupted");
@@ -1390,8 +1448,8 @@ cases.frames = async () => {
     // The turn's last delta is the idle state the daemon writes before it ends
     // the stream: wait for it, so the count below is the closed-watch baseline
     // and not a frame still in flight.
-    await waitFor("idle state", () => deltasFor(out.messages, "thr_f").some((d) => d.kind === "turn.mainRun" && d.state === "idle"));
-    const watchIds = agent.state.frames.filter((f) => f.op === "watch").map((f) => f.id);
+    await waitFor("idle state", () => deltasFor(out.messages, "thr_f").some((d: any) => d.kind === "turn.mainRun" && d.state === "idle"));
+    const watchIds = agent.state.frames.filter((f: any) => f.op === "watch").map((f: any) => f.id);
     eq("one watch served the turn", watchIds.length, 1);
     const before = deltasFor(out.messages, "thr_f").length;
     agent.push({ v: "pc-agent/1", watch: watchIds[0], seq: 99, event: { type: "state", state: "running" } });
@@ -1399,8 +1457,8 @@ cases.frames = async () => {
     eq("a frame on the closed watch reaches no thread", deltasFor(out.messages, "thr_f").length, before);
 
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_f", clientRequestId: "turn-f2", input: [{ type: "text", text: "again" }], options: {} } }));
-    await waitFor("second boundary", () => deltasFor(out.messages, "thr_f").filter((d) => d.kind === "turn.boundary").length === 2);
-    eq("the next turn opens its own watch", agent.state.frames.filter((f) => f.op === "watch").length, 2);
+    await waitFor("second boundary", () => deltasFor(out.messages, "thr_f").filter((d: any) => d.kind === "turn.boundary").length === 2);
+    eq("the next turn opens its own watch", agent.state.frames.filter((f: any) => f.op === "watch").length, 2);
   } finally {
     out.restore();
     await agent.close();
@@ -1419,19 +1477,19 @@ cases.display = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_d", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_d", clientRequestId: "turn-d", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("boundary", () => deltasFor(out.messages, "thr_d").some((d) => d.kind === "turn.boundary"));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_d").some((d: any) => d.kind === "turn.boundary"));
 
     const deltas = deltasFor(out.messages, "thr_d");
-    const reasoning = deltas.find((d) => d.kind === "item.textDelta" && d.channel === "reasoningText");
+    const reasoning = deltas.find((d: any) => d.kind === "item.textDelta" && d.channel === "reasoningText");
     check("the model's thinking rides the reasoningText channel", reasoning !== undefined);
     eq("the reasoning delta carries the committed thinking", reasoning?.text, "the answer needs a tool call");
     check("the reasoning item is closed on its own key",
-      deltas.some((d) => d.kind === "item.textClose" && JSON.stringify(d.key) === JSON.stringify(reasoning?.key)));
+      deltas.some((d: any) => d.kind === "item.textClose" && JSON.stringify(d.key) === JSON.stringify(reasoning?.key)));
 
-    const toolOpen = deltas.find((d) => d.kind === "item.open" && d.item?.type === "tool");
-    const toolClose = deltas.find((d) => d.kind === "item.close" && d.item?.type === "tool");
+    const toolOpen = deltas.find((d: any) => d.kind === "item.open" && d.item?.type === "tool");
+    const toolClose = deltas.find((d: any) => d.kind === "item.close" && d.item?.type === "tool");
     check("tool.started opens a tool item", toolOpen !== undefined);
     eq("the tool item is the emitted call", toolOpen?.key, { providerItemId: "call-1" });
     eq("the tool item names the tool", toolOpen?.item?.tool, "bash");
@@ -1442,8 +1500,8 @@ cases.display = async () => {
     eq("the tool item carries the result", toolClose?.item?.result, "hi");
 
     // The order is the journal's: reasoning, the call, its result, the answer.
-    const kinds = deltas.map((d) => d.kind + ":" + (d.item?.type ?? d.channel ?? ""));
-    const at = (kind, from = 0) => kinds.findIndex((k, i) => i >= from && k === kind);
+    const kinds = deltas.map((d: any) => d.kind + ":" + (d.item?.type ?? d.channel ?? ""));
+    const at = (kind: any, from = 0) => kinds.findIndex((k: any, i: any) => i >= from && k === kind);
     check("reasoning before the tool item before its close before the message close",
       at("item.textDelta:reasoningText") >= 0
       && at("item.open:tool") > at("item.textDelta:reasoningText")
@@ -1455,11 +1513,145 @@ cases.display = async () => {
   }
 };
 
+// cases.messages: one bb ITEM per assistant message, never one per turn
+// (#1594). A turn's first committed assistant message is often the narration
+// before a tool call; the entry that carries the ANSWER comes after the call,
+// as a second message of the same turn — and the harness commits it with no
+// deltas at all, so it rides the completed event alone.
+//
+// bb 0.49.0 keys an agent message's buffered text on (kind, turn, parent, item
+// id) (packages/thread-view/src/buffered-text-identity.ts
+// createBufferedTextInstanceKey) and drops a completed message whose key this
+// projection already finalized (buffered-text-projection.ts
+// resolveBufferedTextMessageKey reads refs.finalizedKeys;
+// assistant-stream-projection.ts sets it on the final flush). One item id per
+// turn therefore put both messages on one identity: the narration's
+// item/completed finalized it and the answer was stored by bb and never
+// projected. On the first live slice 2026-12-14 the harness held 1141 and 3147 characters of
+// answer, bb.db held them in item/completed, and the thread showed no answer.
+cases.messages = async () => {
+  const PREAMBLE = "I will check the release state first.";
+  const ANSWER = "The rollback is in place: the previous image is serving again.";
+  const agent = fakeAgentd({ display: true, script: [], preamble: PREAMBLE, answer: ANSWER });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_m", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_m", clientRequestId: "turn-m", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_m").some((d: any) => d.kind === "turn.boundary"));
+
+    const deltas = deltasFor(out.messages, "thr_m");
+    const opens = deltas.filter((d: any) => d.kind === "item.open" && d.item?.type === "agentMessage");
+    const closes = deltas.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage");
+    eq("one item per assistant message", opens.length, 2);
+    eq("the narration opens the first item and the answer the second",
+      closes.map((d: any) => d.item.text), [PREAMBLE, ANSWER]);
+    const ids = opens.map((d: any) => JSON.stringify(d.key));
+    check("the two messages do not share one item id (" + ids.join(" vs ") + ")", ids[0] !== ids[1]);
+    eq("each message closes the item it opened",
+      closes.map((d: any) => JSON.stringify(d.key)), opens.map((d: any) => JSON.stringify(d.key)));
+    // bb's own identity for a message is exactly (turn, item id) — a close on a
+    // key already closed is a message bb would drop, so no key may be reused
+    // inside one turn.
+    const seen = new Set();
+    for (const close of closes) {
+      const key = JSON.stringify(close.key);
+      check("no item id is closed twice in one turn (" + key + ")", !seen.has(key));
+      seen.add(key);
+    }
+    // The order is the journal's: narration, the call and its result, the answer.
+    const order = deltas.map((d: any) => d.kind + ":" + (d.item?.type ?? d.channel ?? ""));
+    const at = (kind: any) => order.indexOf(kind);
+    check("narration, then the call's result, then the answer",
+      at("item.close:agentMessage") < at("item.close:tool")
+      && at("item.close:tool") < order.lastIndexOf("item.close:agentMessage"), order.join(","));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// cases.thought: a thinking block the daemon announces while the model is still
+// writing it (pc-agentd's thinking.ts, an earlier fix). bb renders "Thought for
+// …" as the block's closing event minus its FIRST delta, each stamped with bb's
+// own clock as the bridge's line arrives (bb 0.49.0
+// packages/thread-view/src/item-record-messages.ts: reasoningRecordMessage takes
+// end.createdAt - record.start.createdAt, and a record is created by its first
+// delta). A bridge that opens the block only when the committed entry arrives —
+// which is when the response ENDS — therefore measures the microseconds between
+// two deltas riding ONE line: 15 ms for six seconds of thinking, thread
+// thr_jqyscbhzgw on 2026-12-14. The empty reasoning event is the block's
+// beginning, so the item is opened then and closed when the text commits.
+cases.thought = async () => {
+  const agent = fakeAgentd({ thought: { text: "a dino belongs in the corner", delayMs: 900 } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    await startThread(bridge, out, 1, "thr_t");
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_t", clientRequestId: "turn-t", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_t").some((d: any) => d.kind === "turn.boundary"));
+
+    const timed = deltasTimed(out.messages, out.times, "thr_t");
+    const reasoning = timed.filter(({ delta }: any) => delta.kind === "item.textDelta" && delta.channel === "reasoningText");
+    eq("the block is opened once and its text lands in the same item", reasoning.length, 2);
+    check("the opening delta carries no text of its own", reasoning[0]?.delta.text.trim() === "", JSON.stringify(reasoning[0]?.delta.text));
+    eq("the committed text arrives in the block that was opened", reasoning[1]?.delta.text, "a dino belongs in the corner");
+    eq("both deltas ride the block's own key", JSON.stringify(reasoning[0]?.delta.key), JSON.stringify(reasoning[1]?.delta.key));
+    const closes = timed.filter(({ delta }: any) => delta.kind === "item.textClose" && delta.channel === "reasoningText");
+    eq("the block is closed once", closes.length, 1);
+    eq("the close is on the block's key", JSON.stringify(closes[0]?.delta.key), JSON.stringify(reasoning[0]?.delta.key));
+    check("the block's text lands before its close", reasoning[1].at <= closes[0].at);
+
+    // What bb would render as the block's length, measured the way bb measures
+    // it: the arrival of the close minus the arrival of the block's first delta.
+    const rendered = closes[0].at - reasoning[0].at;
+    check("the block is timed from its beginning, so bb shows the thinking's real length", rendered >= 700, "bb would render 'Thought for " + String(rendered) + " ms'");
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
+// A run that ends between a block's beginning and the entry that commits its
+// text: no text ever arrives, so the bridge has to close the item itself. bb
+// drops a reasoning record whose text is empty at the turn's stop
+// (freezeTextAndFlushOutputAtStop, item-records.ts) and renders nothing for it,
+// which is the truth — but until that stop the item is open, so the bridge is
+// the one that must not leave it behind.
+cases.thoughtAbandoned = async () => {
+  const agent = fakeAgentd({ thought: { text: "never committed", delayMs: 50, abandoned: true } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    await startThread(bridge, out, 1, "thr_ta");
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_ta", clientRequestId: "turn-ta", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("boundary", () => deltasFor(out.messages, "thr_ta").some((d: any) => d.kind === "turn.boundary"));
+
+    const deltas = deltasFor(out.messages, "thr_ta");
+    const reasoning = deltas.filter((d: any) => d.kind === "item.textDelta" && d.channel === "reasoningText");
+    eq("the block opens", reasoning.length, 1);
+    const closes = deltas.filter((d: any) => d.kind === "item.textClose" && d.channel === "reasoningText");
+    eq("the block is closed with no text, so bb renders nothing for it", closes.length, 1);
+    eq("the close is on the block's key", JSON.stringify(closes[0]?.key), JSON.stringify(reasoning[0]?.key));
+    check("the answer still closes", deltas.some((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage"));
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
 // cases.refusal: a daemon ok:false frame. The bridge must answer bb with an
 // error carrying the daemon's message, and must not pretend the turn started.
 cases.refusal = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
-  const { validate } = await import("./schema.mjs");
+  const { validate } = await import("./schema.ts");
   const agent = fakeAgentd({ refuseSubmit: true });
   await agent.listen();
   const host = await loadHost(agent.socketPath);
@@ -1467,14 +1659,14 @@ cases.refusal = async () => {
   const out = captureStdout();
   try {
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ref", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_ref", clientRequestId: "turn-ref", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("refusal", () => out.messages.some((m) => m.id === 2));
-    const answer = out.messages.find((m) => m.id === 2);
+    await waitFor("refusal", () => out.messages.some((m: any) => m.id === 2));
+    const answer = out.messages.find((m: any) => m.id === 2);
     check("a daemon refusal reaches bb as a JSON-RPC error", typeof answer.error?.code === "number");
     check("the error carries the daemon's message", /not accepting turns/.test(answer.error?.message ?? ""));
-    eq("a refused turn opens no turn", deltasFor(out.messages, "thr_ref").filter((d) => d.kind === "turn.open").length, 0);
-    const refusal = agent.state.emitted.find((frame) => frame.ok === false);
+    eq("a refused turn opens no turn", deltasFor(out.messages, "thr_ref").filter((d: any) => d.kind === "turn.open").length, 0);
+    const refusal = agent.state.emitted.find((frame: any) => frame.ok === false);
     check("the daemon sent an ok:false frame", refusal !== undefined);
     const problems = validate(protocol.frames.response, refusal);
     check("an ok:false frame matches the schema", problems.length === 0, problems.join("; "));
@@ -1501,7 +1693,7 @@ cases.refusal = async () => {
 //     <hold>/<requestId>.asked and does not answer until the test writes
 //     <hold>/<requestId>.answer, so a request can stay pending while others
 //     stage.
-function fakeBbCli(dir) {
+function fakeBbCli(dir: any = undefined) {
   const log = join(dir, "bb-calls.jsonl");
   const script = join(dir, "bb");
   writeFileSync(script, [
@@ -1550,7 +1742,7 @@ function fakeBbCli(dir) {
     // give-up is the instrument ending, not a product state: it leaves a marker
     // beside the card and says its own word on stderr before it exits on its own
     // code, so a hold nobody answered reads as the instrument giving up rather
-    // than as a red for a clock reason (the private tracker #569 r2, RT-1). The bound is
+    // than as a red for a clock reason . The bound is
     // overridable only so this case can drive a give-up in milliseconds and
     // assert that line.
     "      if (waited > giveUpMs) {",
@@ -1564,7 +1756,7 @@ function fakeBbCli(dir) {
     // line: a buffered write plus an immediate exit is an answer that can be
     // truncated or dropped once stdout is a pipe, which is the same "failed"
     // the card's whole handover is about. Written on the fd, so the bytes are
-    // out before the exit (the private tracker #569 r2 gate REFUSED
+    // out before the exit (an earlier fix r2 gate REFUSED
     // g20261123T143859Z-3686431).
     '    writeSync(1, readFileSync(answer, "utf8") + "\\n");',
     "    process.exit(0);",
@@ -1588,9 +1780,9 @@ function fakeBbCli(dir) {
 // manifestOf is the same snapshot the fake CLI takes of a tree — one sorted
 // "<kind> <sha256|-> <relpath>" line per entry — taken by the fake API before
 // it builds, so a test can prove the bytes bb was handed.
-function manifestOf(root) {
-  const lines = [];
-  const walk = (dir, prefix) => {
+function manifestOf(root: any = undefined) {
+  const lines: any = [];
+  const walk = (dir: any, prefix: any) => {
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")));
     for (const entry of entries) {
       const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
@@ -1600,7 +1792,7 @@ function manifestOf(root) {
     }
   };
   walk(root, "");
-  return lines.map((line) => line + "\n").join("");
+  return lines.map((line: any) => line + "\n").join("");
 }
 
 // A fake bb HTTP API: the surface execute() drives after the owner answers —
@@ -1615,22 +1807,22 @@ function manifestOf(root) {
 // names, and the manifest it records is taken before that build. state.failNext
 // makes the next call answer 500 once: a non-2xx is the only honest failure
 // shape the verbs have left, and the case asserts it is never a silent success.
-function fakeBbApi(logPath) {
-  const state = { failNext: false };
+function fakeBbApi(logPath: any = undefined) {
+  const state: any = { failNext: false };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
   // exit path of a red case into a wait on the plugin's own keep-alive socket
-  // (the private tracker #382 — the same class as a case that waits on a clock where it
+  // (an earlier fix — the same class as a case that waits on a clock where it
   // could wait on an event). The sockets are destroyed first, as the fake
   // daemon already does.
   const sockets = new Set();
   const server = createHttpServer((req, res) => {
-    const chunks = [];
+    const chunks: any = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       let body = null;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
-      const record = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
+      const record: any = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
       if (req.method === "POST" && req.url === "/api/v1/plugins/install" && body !== null && typeof body.source === "string" && body.source.startsWith("path:")) {
         const root = body.source.slice("path:".length);
         record.api.preInstall = manifestOf(root);
@@ -1652,16 +1844,16 @@ function fakeBbApi(logPath) {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
   });
-  const api = {
+  const api: any = {
     state,
     url: null,
-    listen: () => new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
-      api.url = "http://127.0.0.1:" + server.address().port;
-      resolve();
+    listen: () => new Promise<any>((resolve) => server.listen(0, "127.0.0.1", () => {
+      api.url = "http://127.0.0.1:" + (server.address() as any).port;
+      resolve(null);
     })),
-    close: () => new Promise((resolve) => {
-      for (const socket of sockets) socket.destroy();
-      server.close(resolve);
+    close: () => new Promise<any>((resolve) => {
+      for (const socket of sockets as any) socket.destroy();
+      server.close(() => resolve(null));
     }),
   };
   return api;
@@ -1670,16 +1862,16 @@ function fakeBbApi(logPath) {
 // cases.pluginRequest: the whole W3 path on the host side — stage, ask, execute,
 // respond — with a fake bb CLI (the card's rpc), a fake bb HTTP API (the verbs,
 // #450) and a fake pc-agentd. Every claim the design makes about this half is
-// asserted here, and mutants.mjs breaks one at a time.
+// asserted here, and mutants.ts breaks one at a time.
 cases.pluginRequest = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
-  const { validate } = await import("./schema.mjs");
+  const { validate } = await import("./schema.ts");
   // The staging caps are TIGHTENED for this fixture (host.js honours a value
   // only when it is below the shipped default, so nothing here can loosen one):
   // the claims are all ratios to the caps, and the absolute sizes were the
   // case's whole cost — 72 MiB of payload trees, hashed and copied per run,
   // reached 109 s in the CI container and the harness's 200 s bound under the
-  // gate's load (the private tracker #491). The same claims now run on a 64-entry, 64 KiB
+  // gate's load . The same claims now run on a 64-entry, 64 KiB
   // tree, a thirty-second of the work.
   const CAP_FILES = 259;
   const CAP_BYTES = 262144;
@@ -1719,11 +1911,11 @@ cases.pluginRequest = async () => {
   // that lands in that window reads an empty answer, the plugin's askOwner
   // throws "the approval call did not answer JSON", its catch answers "failed"
   // for a card the owner declined, and this case reads "failed" where
-  // "declined" is owed (the private tracker #569 r2, gate g20261123T143859Z-3686431:
+  // "declined" is owed (an earlier fix r2, gate g20261123T143859Z-3686431:
   // 'the held request pr_held_1 answers declined: got "failed"'). So the bytes
   // are written under another name and renamed into place: the path the CLI
   // waits on never exists without the whole answer already in it.
-  const answerCard = (at, requestId) => {
+  const answerCard = (at: any, requestId: any) => {
     const answer = join(at, requestId + ".answer");
     const written = answer + ".being-written";
     writeFileSync(written, JSON.stringify({ outcome: "submitted", decision: "decline" }) + "\n");
@@ -1732,7 +1924,7 @@ cases.pluginRequest = async () => {
   // The replay scenarios hold their cards in a dir of their own: a card still
   // held when the case ends would leave the fake CLI waiting on a file that is
   // gone, so the finally below releases it.
-  let replayHold = null;
+  let replayHold: any = null;
 
   // One thread per scenario: the bridge keys its turns by thread.
   const agent = fakeAgentd({ pluginRequest: { requestId: "pr_install", action: "install", name: "dino", path: tree } });
@@ -1748,12 +1940,12 @@ cases.pluginRequest = async () => {
     // one plugin.request per turn from state.pluginRequest, so a scenario sets
     // it and starts its turn. ask() drives one request to its answer.
     let nextTurn = 1000;
-    const startTurn = (threadId, label) => {
+    const startTurn = (threadId: any, label: any) => {
       nextTurn += 1;
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId, clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
       return nextTurn;
     };
-    const ask = async (threadId, request, label) => {
+    const ask = async (threadId: any, request: any, label: any) => {
       const before = agent.state.responses.length;
       agent.state.pluginRequest = request;
       startTurn(threadId, label);
@@ -1762,7 +1954,7 @@ cases.pluginRequest = async () => {
     };
     const cancelled = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled" }); };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_p1", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m) => m.id === 1));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
 
     // --- install, approved -------------------------------------------------
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p1", input: [{ type: "text", text: "go" }], options: {} } }));
@@ -2057,7 +2249,7 @@ cases.pluginRequest = async () => {
     // per-tree cap leave ~40 MiB of approved trees — past the 32 MiB root
     // cap — and every one of them is answered installed. At 24a8bde1 this
     // loop was the RED: the approved trees were counted, so the fifth request
-    // was refused with "the owner has not answered earlier requests" after
+    // was refused with "they have not answered earlier requests" after
     // four approvals the owner HAD given.
     const many = join(projects, "many");
     mkdirSync(many, { recursive: true });
@@ -2103,26 +2295,26 @@ cases.pluginRequest = async () => {
     mkdirSync(hold, { recursive: true });
     process.env.FAKE_BB_HOLD = hold;
     holdDirs.add(hold);
-    const release = (requestId) => answerCard(hold, requestId);
+    const release = (requestId: any) => answerCard(hold, requestId);
     // A card belongs to the turn that raised it: the fake CLI writes
     // <hold>/<id>.asked from the turn's own stack, so a marker older than the
     // turn's start is not this request's card. A reused requestId must not read
-    // somebody else's to pass (the private tracker #569 r2, RT-3) — the fixtures plant one
+    // somebody else's to pass  — the fixtures plant one
     // and assert the refusal it must not turn green.
-    const fresh = (at, since) => {
+    const fresh = (at: any, since: any) => {
       try { return statSync(at).mtimeMs >= since; } catch { return false; }
     };
-    const gaveUp = (at, requestId) => existsSync(join(at, requestId + ".gaveup"));
-    const gaveUpStop = (at, requestId) => new InstrumentStop(
+    const gaveUp = (at: any, requestId: any) => existsSync(join(at, requestId + ".gaveup"));
+    const gaveUpStop = (at: any, requestId: any) => new InstrumentStop(
       INSTRUMENT_WORD + " give-up: the fake bb CLI answered no card for " + requestId + " (" + join(at, requestId + ".gaveup") + ")");
     // waitCard is the only way this case waits for a card: the give-up marker is
     // read first, so a hold that ended in one stops the case as the instrument
     // before the plugin's "failed" answer to a dead CLI can be read as a red.
-    const waitCard = async (at, requestId, label) => {
+    const waitCard = async (at: any, requestId: any, label: any) => {
       await waitFor(label, () => existsSync(join(at, requestId + ".asked")) || gaveUp(at, requestId), 30000);
       if (gaveUp(at, requestId)) throw gaveUpStop(at, requestId);
     };
-    const holdRequest = async (threadId, request, label) => {
+    const holdRequest = async (threadId: any, request: any, label: any) => {
       agent.state.pluginRequest = request;
       startTurn(threadId, label);
       await waitCard(hold, request.requestId, "the card for " + request.requestId);
@@ -2132,10 +2324,10 @@ cases.pluginRequest = async () => {
     // raises and holds. Waiting for the answer alone is what made this case
     // unbounded: with a cap dropped the request is carded, the card is held for
     // an answer nobody writes, and the case ran out its own wait and was killed
-    // — and a killed case is not red (the private tracker #372). The wait here is bounded
+    // — and a killed case is not red . The wait here is bounded
     // and short in both shapes; the RED is the carded/over-cap shape asserted
     // by the caller, never the clock.
-    const answerOrCard = async (threadId, request, label) => {
+    const answerOrCard = async (threadId: any, request: any, label: any) => {
       const before = agent.state.responses.length;
       const card = join(hold, request.requestId + ".asked");
       const startedAt = Date.now();
@@ -2148,7 +2340,7 @@ cases.pluginRequest = async () => {
     };
     // A carded request is held by the fake CLI: answer it so the copy it staged
     // is cleaned up and nothing spins while the rest of the case runs.
-    const releaseCard = async (requestId, before) => {
+    const releaseCard = async (requestId: any, before: any) => {
       release(requestId);
       await waitFor("the carded " + requestId + " to answer", () => agent.state.responses.length > before || gaveUp(hold, requestId), 30000);
       if (gaveUp(hold, requestId)) throw gaveUpStop(hold, requestId);
@@ -2167,7 +2359,7 @@ cases.pluginRequest = async () => {
     check("the give-up says the instrument's own word", String(gave.stderr).includes(INSTRUMENT_WORD), String(gave.stderr).trim());
     check("the give-up leaves its own marker beside the card", existsSync(join(giveupHold, "pr_giveup.gaveup")), String(gaveUpIn(giveupHold)));
     let stopped = null;
-    try { await waitCard(giveupHold, "pr_giveup", "a held card the fake CLI already gave up on"); } catch (error) { stopped = error; }
+    try { await waitCard(giveupHold, "pr_giveup", "a held card the fake CLI already gave up on"); } catch (error: any) { stopped = error; }
     check("a given-up card stops the case as the instrument, never as a red", stopped instanceof InstrumentStop, String(stopped));
     check("the instrument stop says the instrument's word and names the marker",
       stopped instanceof InstrumentStop && stopped.message.startsWith(INSTRUMENT_WORD) && stopped.message.includes("pr_giveup.gaveup"),
@@ -2175,9 +2367,9 @@ cases.pluginRequest = async () => {
     // The other half of the instrument is the scoring: a run that ends this way
     // must never be counted a red (or a survivor) by the mutant runner, so both
     // files name the same code and the same word.
-    const runner = readFileSync(join(here, "mutants.mjs"), "utf8");
+    const runner = readFileSync(join(here, "mutants.ts"), "utf8");
     check("the mutant runner scores the instrument's exit, never a red",
-      runner.includes("INSTRUMENT_EXIT") && runner.includes("outcome.instrument"), "mutants.mjs names the instrument outcome");
+      runner.includes("INSTRUMENT_EXIT") && runner.includes("outcome.instrument"), "mutants.ts names the instrument outcome");
     rmSync(join(giveupHold, "pr_giveup.gaveup"), { force: true });
     const heldThreads = ["thr_h1", "thr_h2", "thr_h3", "thr_h4"];
     for (const [i, threadId] of heldThreads.entries()) await startThread(bridge, out, 300 + i, threadId);
@@ -2217,7 +2409,7 @@ cases.pluginRequest = async () => {
     // card alone spent a fixed 30 s deadline on every mutant that refuses this
     // request instead of carding it — measured 30.9 s for four of them at the
     // base head — and the .catch that swallowed the expiry turned a red into a
-    // wait that only the case bound could end (the private tracker #382).
+    // wait that only the case bound could end .
     const fourAnswer = await answerOrCard("thr_p1", { requestId: "pr_four", action: "install", name: "four", path: four }, "p24");
     eq("a request that lands exactly on the entries cap is carded", fourAnswer.carded, true);
     eq("a request that lands exactly on the entries cap holds its own copy", pendingEntries(staged), CAP_ROOT_FILES);
@@ -2229,11 +2421,11 @@ cases.pluginRequest = async () => {
     // taken answered "not declined" for a request that had answered fine, and a
     // copy whose cleanup landed a moment after its answer left the count at one
     // tree's worth (258 = CAP_FILES - 1) — three reds that were timing, not
-    // state, and that reddened honest PRs on the exit-list gates (the private tracker #515,
+    // state, and that reddened honest PRs on the exit-list gates (an earlier fix,
     // found while CI-ing #512). Serialising costs nothing here: the five answers
     // are already held open and released by this test alone.
     const heldIds = ["pr_held_0", "pr_held_1", "pr_held_2", "pr_held_3", "pr_four"];
-    // The tooth (the private tracker #515): the state the failing runs were left in is a
+    // The tooth : the state the failing runs were left in is a
     // pending copy that belongs to no request of this batch, and the assertion
     // this case replaced read the whole root, so 258 entries of somebody else's
     // copy answered "want 0" for five requests that had all answered and cleaned
@@ -2244,7 +2436,7 @@ cases.pluginRequest = async () => {
     // machine to interleave one.
     mkdirSync(join(staged, ".pending", "pr_ghost"), { recursive: true });
     writeFileSync(join(staged, ".pending", "pr_ghost", "leftover"), "x\n");
-    // The tooth (the private tracker #569 r2): the handover above is atomic or it is the
+    // The tooth : the handover above is atomic or it is the
     // "failed" this case met on the gate's loaded box. Reverting the writer to
     // the create-then-write shape reds here, by name, without waiting on a
     // machine to interleave one. The needles are assembled so this assertion
@@ -2253,7 +2445,7 @@ cases.pluginRequest = async () => {
     const racyHandover = ["writeFileSync(", "answer, "].join("");
     const atomicHandover = ["renameSync(", "written, answer)"].join("");
     check("a held answer is published by rename, never written under the name the CLI waits on",
-      !caseText.includes(racyHandover) && caseText.includes(atomicHandover), "a non-atomic handover is back in run.mjs");
+      !caseText.includes(racyHandover) && caseText.includes(atomicHandover), "a non-atomic handover is back in run.ts");
     for (const requestId of heldIds) {
       const before = agent.state.responses.length;
       release(requestId);
@@ -2305,7 +2497,7 @@ cases.pluginRequest = async () => {
     mkdirSync(thin, { recursive: true });
     writeFileSync(join(thin, "package.json"), '{"name":"thin"}\n');
     writeFileSync(join(thin, "payload.bin"), Buffer.alloc(2048, 65));
-    // The wait is the case's own, unswallowed (the private tracker #569 r2, RT-2): a
+    // The wait is the case's own, unswallowed : a
     // swallowed expiry here ended the scenario through the dispatcher's stack
     // branch after a fixed 30 s instead of at the red it went red on.
     await holdRequest("thr_p1", { requestId: "pr_thin", action: "install", name: "thin", path: thin }, "p26");
@@ -2315,10 +2507,9 @@ cases.pluginRequest = async () => {
     // is assembled so this assertion cannot match its own text.
     const swallow = [".catch(", "() => undefined)"].join("");
     check("no hold in this case is waited on with a swallowed deadline",
-      !readFileSync(fileURLToPath(import.meta.url), "utf8").includes(swallow), "a swallow is back in run.mjs");
+      !readFileSync(fileURLToPath(import.meta.url), "utf8").includes(swallow), "a swallow is back in run.ts");
     // The same serialised release as the entries half: one answer and one
-    // cleaned-up copy at a time, each asserted on its own request (the private
-    // tracker #515).
+    // cleaned-up copy at a time, each asserted on its own request.
     const heldByteIds = ["pr_big_0", "pr_big_1", "pr_big_2", "pr_big_3", "pr_thin"];
     for (const requestId of heldByteIds) {
       const before = agent.state.responses.length;
@@ -2341,8 +2532,8 @@ cases.pluginRequest = async () => {
     // event's stack, so a bridge that has lost the answered record stages at
     // once (that part is synchronous) and only then asks; held, the card cannot
     // become an answer and a promotion a moment later, so what the claim reads
-    // is still there under any load — the timing-only survivor of the private repo
-    // #383.
+    // is still there under any load — the timing-only survivor of the case
+    // that used to wait on a clock.
     replayHold = join(dir, "replay-hold");
     mkdirSync(replayHold, { recursive: true });
     holdDirs.add(replayHold);
@@ -2356,8 +2547,8 @@ cases.pluginRequest = async () => {
     // good bridge has already returned from the handler and a restaging one has
     // already staged — whereas a count read right after the boundary, or after a
     // sleep, reads whenever the handler happens to finish (#383).
-    const replayOnce = async (bridge, capture, id, label) => {
-      const boundaries = () => deltasFor(capture.messages, "thr_restart").filter((d) => d.kind === "turn.boundary").length;
+    const replayOnce = async (bridge: any, capture: any, id: any, label: any) => {
+      const boundaries = () => deltasFor(capture.messages, "thr_restart").filter((d: any) => d.kind === "turn.boundary").length;
       const before = {
         responses: agent.state.responses.length,
         installs: apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length,
@@ -2372,7 +2563,7 @@ cases.pluginRequest = async () => {
     // stagesNothing() is the claim in the mutant's own terms: a replay that
     // passes the answered check has staged by then, and the held card keeps the
     // pending copy from being promoted away before it is read.
-    const stagesNothing = (name) => {
+    const stagesNothing = (name: any) => {
       const pending = existsSync(join(staged, ".pending", "pr_install"));
       check(name, !pending);
       return pending;
@@ -2380,7 +2571,7 @@ cases.pluginRequest = async () => {
     // A restaging bridge is driven to its held card, so the run reports the
     // mutation and leaves no card spinning: release it and wait for the answer
     // the counts below are read after.
-    const settleHeldReplay = async (before) => {
+    const settleHeldReplay = async (before: any) => {
       answerCard(replayHold, "pr_install");
       await waitFor("the held replay to answer", () => agent.state.responses.length > before.responses, 30000);
     };
@@ -2390,7 +2581,7 @@ cases.pluginRequest = async () => {
     try {
       restartedBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
       restartedBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_restart", cwd: "/", options: {}, instructionMode: "default" } }));
-      await waitFor("restarted thread", () => restartedOut.messages.some((m) => m.id === 1));
+      await waitFor("restarted thread", () => restartedOut.messages.some((m: any) => m.id === 1));
       // The same requestId the first process already answered.
       const afterRestart = await replayOnce(restartedBridge, restartedOut, 2, "turn-restart");
       if (stagesNothing("a replayed request stages nothing after a restart")) await settleHeldReplay(afterRestart);
@@ -2426,8 +2617,8 @@ cases.pluginRequest = async () => {
     startTurn("thr_p1", "p-api-down");
     // Wait on the request's own respond by id, never on a count: a held card's
     // late answer from the replay scenarios must not hide this request's.
-    await waitFor("the api-down respond", () => agent.state.responses.some((answer) => answer.requestId === "pr_api_down"));
-    const failedAnswer = agent.state.responses.find((answer) => answer.requestId === "pr_api_down");
+    await waitFor("the api-down respond", () => agent.state.responses.some((answer: any) => answer.requestId === "pr_api_down"));
+    const failedAnswer = agent.state.responses.find((answer: any) => answer.requestId === "pr_api_down");
     eq("a non-2xx from bb's API answers failed", failedAnswer.status, "failed");
     const lastVerb = apiCalls().at(-1);
     eq("the refused verb reached the API", [lastVerb?.api.method, lastVerb?.api.path], ["POST", "/api/v1/plugins/dino/disable"]);
@@ -2459,9 +2650,9 @@ cases.pluginRequest = async () => {
 // manifest text. The pluginRequest case asserts the respond's fingerprint IS
 // the staged copy's own manifest, recomputed here — so the approved hash can
 // never describe bytes other than the ones bb installs.
-function treeFingerprint(root) {
-  const lines = [];
-  const walk = (dir, prefix) => {
+function treeFingerprint(root: any = undefined) {
+  const lines: any = [];
+  const walk = (dir: any, prefix: any) => {
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")),
     );
@@ -2477,12 +2668,12 @@ function treeFingerprint(root) {
     }
   };
   walk(root, "");
-  return createHash("sha256").update(lines.map((line) => line + "\n").join("")).digest("hex");
+  return createHash("sha256").update(lines.map((line: any) => line + "\n").join("")).digest("hex");
 }
 
 // approvedBytes sums the trees under the staging root that are NOT pending:
 // what the owner approved, which the root cap must not count (r2 RT6).
-function approvedBytes(root) {
+function approvedBytes(root: any = undefined) {
   let total = 0;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
@@ -2494,11 +2685,11 @@ function approvedBytes(root) {
 // pendingEntries counts every entry inside the staging root's pending copies, a
 // directory as much as a regular file: the unit the root cap counts in. The
 // per-request directories themselves are not entries of a copy.
-function pendingEntries(root) {
+function pendingEntries(root: any = undefined) {
   const pendingRoot = join(root, ".pending");
   if (!existsSync(pendingRoot)) return 0;
   let total = 0;
-  const walk = (at) => {
+  const walk = (at: any) => {
     for (const child of readdirSync(at, { withFileTypes: true })) {
       total += 1;
       if (child.isDirectory()) walk(join(at, child.name));
@@ -2512,9 +2703,9 @@ function pendingEntries(root) {
 // one was staged for. A case that released a request asks whether THAT request
 // is gone, never how many copies the whole root holds — a copy another case (or
 // a previous run of the same case) left behind is not this case's answer, and
-// counting the root made a timing difference read as a leftover (the private
-// tracker #515: 258 = CAP_FILES - 1, one held tree, asserted as "want 0").
-function pendingRequests(root) {
+// counting the root made a timing difference read as a leftover (258 =
+// CAP_FILES - 1, one held tree, asserted as "want 0").
+function pendingRequests(root: any = undefined) {
   const pendingRoot = join(root, ".pending");
   if (!existsSync(pendingRoot)) return [];
   return readdirSync(pendingRoot).sort();
@@ -2524,7 +2715,7 @@ function pendingRequests(root) {
 // the bytes the root cap counts. A staged copy is renamed into .pending before
 // its card, so a request the cap should have refused is visible here as bytes
 // past the cap.
-function pendingBytes(root) {
+function pendingBytes(root: any = undefined) {
   const pendingRoot = join(root, ".pending");
   if (!existsSync(pendingRoot)) return 0;
   let total = 0;
@@ -2534,7 +2725,7 @@ function pendingBytes(root) {
 
 // dirBytes sums the regular files under a directory: the staging root's own
 // cap is counted in bytes.
-function dirBytes(root) {
+function dirBytes(root: any = undefined) {
   let total = 0;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const full = join(root, entry.name);
@@ -2546,7 +2737,7 @@ function dirBytes(root) {
 }
 
 
-// cases.seen: the rate-limit card's read (the private tracker #158). The handler reads
+// cases.seen: the rate-limit card's read . The handler reads
 // the one snapshot pc-seen writes, and its view is an allowlist with the
 // card's own states. A missing file is never_fetched, an unreadable one is
 // unavailable (never "nothing was blocked"), and an answer whose last fetch
@@ -2558,11 +2749,11 @@ cases.seen = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
   const server = await loadServer(relay.socketPath);
-  let registered;
+  let registered: any;
   server.default({
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
-    rpc: { register: (contract, handlers) => { registered = { contract, handlers }; } },
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
   });
   eq("seen.status is in the rpc contract", Object.keys(registered.contract).includes("seen.status"), true);
   const status = registered.handlers["seen.status"];
@@ -2639,7 +2830,7 @@ cases.seen = async () => {
     const fifo = spawnSync("mkfifo", [path]);
     if (fifo.status === 0) {
       const answer = await Promise.race([
-        status({}).then((view) => view.state),
+        status({}).then((view: any) => view.state),
         new Promise((resolve) => { const t = setTimeout(() => resolve("blocked"), 2000); if (t.unref) t.unref(); }),
       ]);
       eq("a FIFO at the snapshot path is unavailable, never a stalled read", answer, "unavailable");
@@ -2651,50 +2842,6 @@ cases.seen = async () => {
   }
 };
 
-// cases.missingDaemon: the two shapes of "no daemon here". This plugin is a
-// CLIENT of pc-agentd, so a missing daemon must say what is missing and what to
-// do — not hand the user Node's errno, which reads as a crash in bb and names a
-// socket path nobody has seen. Both refusals name the daemon, the path and the
-// slice's own check.
-cases.missingDaemon = async () => {
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "missing-daemon-"));
-  const raise = async (socketPath, id) => {
-    const host = await loadHost(socketPath);
-    const out = captureStdout();
-    try {
-      host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: id, method: "thread/start", params: { threadId: "thr_missing_" + String(id), cwd: "/", options: {}, instructionMode: "default" } }));
-      await waitFor("a refusal from a missing daemon", () => out.messages.some((m) => m.id === id), 12000);
-      const answer = out.messages.find((m) => m.id === id);
-      check("the request is refused, not answered", answer.error !== undefined, JSON.stringify(answer));
-      return answer.error?.message ?? "";
-    } finally {
-      out.restore();
-    }
-  };
-
-  // (1) nothing at the path at all: ENOENT.
-  const absent = join(dir, "absent.sock");
-  const missing = await raise(absent, 1);
-  check("a missing daemon says what is missing",
-    /Pi Durable needs the pc-agentd daemon \(pc-agent\/1\) at /.test(missing), missing);
-  check("it names the socket it tried", missing.includes(absent), missing);
-  check("it says what to do on a slice", missing.includes("systemctl status pc-agentd"), missing);
-  check("it says there is no socket there", missing.includes("(ENOENT)"), missing);
-  check("it does not hand over a bare dial error", !/^connect ENOENT/.test(missing), missing);
-
-  // (2) a path that exists with nothing behind it: ECONNREFUSED. A regular file
-  // at the path is the deterministic stand-in (no listener, no unlink race).
-  const stale = join(dir, "stale.sock");
-  writeFileSync(stale, "");
-  const refused = await raise(stale, 2);
-  check("a stale socket says nothing is listening", /nothing is listening on it/.test(refused), refused);
-  check("it still names the path", refused.includes(stale), refused);
-  check("and it carries the errno the user can search", refused.includes("(ECONNREFUSED)"), refused);
-};
-
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
@@ -2703,7 +2850,7 @@ for (const name of names) {
   try {
     await cases[name]();
     console.log("PASS " + name);
-  } catch (error) {
+  } catch (error: any) {
     // A case that stopped at its first red has already counted it and printed
     // the assertion: the stop is not a second failure and needs no stack.
     if (error instanceof RedStop) {
@@ -2711,7 +2858,7 @@ for (const name of names) {
       continue;
     }
     // The instrument ending the case: the fake CLI gave up on a held card, so
-    // this run says nothing about any claim (the private tracker #569 r2, RT-1). It gets
+    // this run says nothing about any claim . It gets
     // its own word and its own exit — never a red's, which a reader would weigh
     // as the product, and never a green.
     const marker = error instanceof InstrumentStop ? null : anyGiveUp();

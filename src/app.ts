@@ -1,0 +1,1546 @@
+// SPDX-License-Identifier: MIT
+// Copyright 2026 Pier Carlo Cadoppi
+// provider-pi-durable — the bb app SOURCE (the adapter lane, OQ-R1); bb 0.49.0 bundles
+// it into dist/app.js itself at install and at load.
+//
+// The tenant's key entry: a settings section with the provider select, set /
+// delete / status only. The key is typed into a password field, posted once
+// through the plugin's backend rpc (which PUTs it to the relay's admin
+// socket), and dropped from this component's state; nothing here reads a key
+// back, echoes it or stores it. bb's own backend runs as pc-bb, the member of
+// pc-model-admin that the relay's admin socket admits.
+//
+// SURFACES (day/bb-section, owner steer 2026-12-13: "the initial screen is huge,
+// all of this stuff needs to be moved to another section"):
+//   navPanel "piercloud"        "Your piercloud", the one section the surfaces
+//                               this plugin owns live in: Updates,
+//                               Certificates and names, Access, Security
+//                               records, Sites, each its own page inside the
+//                               panel and its own row in the panel's sidebar.
+//   homepageSection "piercloud" the home's ONE compact line: is anything
+//                               waiting, its one action, and the link into the
+//                               section. Nothing else lives on the home.
+//   settingsSection "model-key" the model key form (a provider setting).
+//   pendingInteraction          the plugin approval card.
+//
+// bb has the slot this needed: navPanel IS the sidebar-destination slot, and
+// bb's own Skills and Automations sections are built-in plugins' navPanels
+// (server/dist/builtin-plugins/{skills,automations} register exactly this),
+// so a section here costs no patch to bb's document at all.
+import { createElement as h, useCallback, useEffect, useState } from "react";
+import { definePluginApp, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+
+function labelFor(status: any = undefined, id: any = undefined) {
+  const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
+  return row && row.label !== "" ? row.label : id;
+}
+
+function describe(status: any = undefined) {
+  if (!status) return "Loading the relay status…";
+  const parts = [status.key_set ? "a key is set" : "no key is set"];
+  if (status.kv_version > 0) parts.push("version " + status.kv_version);
+  if (!status.store_ok) parts.push("the secret store is not reachable");
+  if (status.last_upstream_status > 0) parts.push("last upstream status " + status.last_upstream_status);
+  // No record yet: the provider is "", and a bare ": no key is set." read as a
+  // broken line (the first live slice, 2026-12-14). Say what to do instead.
+  if (!status.provider) return "No model key is set yet: pick a provider below and paste its key. Until then the agent cannot answer.";
+  return labelFor(status, status.provider) + ": " + parts.join(", ") + ".";
+}
+
+function describeRow(rows: any = undefined, provider: any = undefined) {
+  const row = rows.find((entry: any) => entry.id === provider);
+  if (!row) return "";
+  // Said as "<provider> serves model X": a bare "Model X … sent to <host>"
+  // read as a mismatch when a row's default model carries another vendor's
+  // name (Mistral serves deepseek-v4-1-flash-1017, the owner's 2026-11-16
+  // ruling).
+  return (row.label || row.id) + " serves model " + row.default_model + " (thinking " + row.thinking_level
+    + "). Your key will be sent to " + row.host + ".";
+}
+
+function KeyForm() {
+  const rpc = useRpc();
+  const [status, setStatus] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [picked, setPicked] = useState(null);
+  const [key, setKey] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [nextStatus, listed] = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
+      setStatus(nextStatus);
+      setRows(listed.providers ?? []);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, [rpc]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const options = status?.providers ?? [];
+  // The preselection is the active provider, else the first offered row; a
+  // pick the tenant already made always wins over a refresh.
+  const provider = picked ?? (status?.provider || options[0]?.id || "");
+
+  const submit = async (event: any) => {
+    event.preventDefault();
+    if (busy || key.length === 0 || provider === "") return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const answer = await rpc.call("model.set", { provider, key });
+      setKey("");
+      setMessage("Key saved.");
+      await refresh();
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await rpc.call("model.delete");
+      setMessage("Key deleted.");
+      await refresh();
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "text-muted-foreground" }, describe(status)),
+    h("form", { onSubmit: submit, className: "flex flex-col gap-2" },
+      h("select", {
+        name: "provider",
+        value: provider,
+        disabled: busy || options.length === 0,
+        onChange: (event: any) => setPicked(event.target.value),
+        className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+      }, options.map((option: any) => h("option", { key: option.id, value: option.id }, option.label + " (" + option.id + ")"))),
+      h("p", { className: "text-xs text-muted-foreground" }, describeRow(rows, provider)),
+      h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+        h("input", {
+          type: "password",
+          value: key,
+          autoComplete: "off",
+          spellCheck: false,
+          placeholder: "Model provider key",
+          disabled: busy,
+          onChange: (event: any) => setKey(event.target.value),
+          className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+        }),
+        h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
+        h("button", { type: "button", disabled: busy, onClick: remove, className: "rounded-md border border-border px-3 py-2 text-sm" }, "Delete key"),
+      ),
+    ),
+    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message),
+    h("p", { className: "text-xs text-muted-foreground" },
+      "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
+  );
+}
+
+// The plugin approval card (W3, an earlier fix). bb replaces the thread's
+// composer with this component only while a pending interaction names this
+// slot's id, and the id must equal the server artifact's rendererId
+// (frontend-core-slots.md: "id must equal the backend request's rendererId").
+// The answer is the button the owner clicks: submit() returns it to the waiting
+// backend call, and nothing the agent writes can reach it.
+function ApprovalCard({ interaction, submit, cancel }: any = undefined) {
+  const payload = (interaction && interaction.payload) || {};
+  const [busy, setBusy] = useState(false);
+  const answer = (decision: any) => {
+    if (busy) return;
+    setBusy(true);
+    submit({ decision });
+  };
+  const headline = typeof payload.headline === "string" && payload.headline !== ""
+    ? payload.headline
+    : "Your agent asks about a plugin.";
+  const body = typeof payload.body === "string" ? payload.body : "Plugins run inside this app and can read your files.";
+  const yes = typeof payload.install === "string" && payload.install !== "" ? payload.install : "Install";
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "font-medium" }, headline),
+    h("p", { className: "text-muted-foreground" }, body),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("install"),
+      }, yes),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("decline"),
+      }, no),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => { if (!busy) cancel(); },
+      }, "Not now"),
+    ),
+  );
+}
+
+
+// The V14 rate-limit card : the tenant's own blocked requests,
+// read from the snapshot pc-seen.service writes. Read-only: no control here
+// changes anything, and every string is the owner-approved set of 2026-11-06
+// , never a sentence this file invents.
+//
+// CARD_COPY is that set and nothing more. The timestamp line used to carry the
+// window as " · <n> days"; no approved line has that suffix, so it was dropped
+// whole (r2 of #461, PCT461-F3) rather than reworded. The disclosure is the
+// owner-approved monitoring line (approved 2026-11-05) and is printed from
+// THIS constant: the snapshot's
+// bytes are never the sentence on the screen.
+export const CARD_COPY: Record<string, any> = {
+  heading: "Rate-limit records for your sites",
+  empty: "No blocked requests in the last 30 days.",
+  sampled: "This list may not be complete.",
+  unavailable: "These records are unavailable right now.",
+  asOf: (asOf: any) => "Updated every few minutes; as of " + asOf,
+  row: (day: any, site: any, count: any) => day + " · " + site + " · " + String(count) + " requests limited",
+  disclosure: "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.",
+};
+
+// groupRows is shape C: one row per UTC day and site, newest first, each
+// opening to the per-request rows behind it.
+export function groupRows(rows: any = undefined) {
+  const groups = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row === null || typeof row !== "object") continue;
+    const at = typeof row.at === "string" ? row.at : "";
+    const site = typeof row.address === "string" ? row.address : "";
+    if (at.length < 10 || site === "") continue;
+    const day = at.slice(0, 10);
+    const key = day + " " + site;
+    if (!groups.has(key)) groups.set(key, { key, day, site, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  const out = [...groups.values()];
+  for (const group of out as any[]) {
+    group.rows.sort((a: any, b: any) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    group.count = group.rows.length;
+  }
+  out.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.site < b.site ? -1 : a.site > b.site ? 1 : 0));
+  return out;
+}
+
+// cardModel turns the server's view into what the card renders. null means
+// "not loaded yet": the card draws no state it has no words for. Never_fetched
+// and unavailable share the one approved unavailable line (the card cannot
+// tell the tenant's data from nothing), and an answer whose rows the platform
+// had to cut or sample, or whose last fetch failed, carries the one approved
+// completeness line.
+//
+// The disclosure is the approved constant in every state, including the two
+// that carry no answer at all: it describes the platform's monitoring, which is
+// true whether or not the list loaded, and it is the one approved sentence for
+// it. The timestamp line prints the answer's as_of and stops there; the pair
+// as_of/window_days is still required before it prints (the reader refuses a
+// snapshot without both), but the window itself has no approved words.
+export function cardModel(view: any = undefined) {
+  if (view === null || view === undefined) return null;
+  const model: any = { lines: [], groups: [], asOf: "", disclosure: CARD_COPY.disclosure };
+  if (view.state === "never_fetched" || view.state === "unavailable") {
+    model.lines.push(CARD_COPY.unavailable);
+    return model;
+  }
+  if (view.state === "empty") model.lines.push(CARD_COPY.empty);
+  if (view.state === "rows") model.groups = groupRows(view.rows);
+  if (view.sampled === true || view.truncated === true || view.stale === true) model.lines.push(CARD_COPY.sampled);
+  if (typeof view.as_of === "string" && view.as_of !== "" && Number.isInteger(view.window_days)) {
+    model.asOf = CARD_COPY.asOf(view.as_of);
+  }
+  return model;
+}
+
+function SeenCard() {
+  const rpc = useRpc();
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("seen.status").then((next: any) => {
+      if (live) setView(next);
+    }).catch(() => {
+      if (live) setView({ state: "unavailable", reason: "rpc_failed" });
+    });
+    return () => { live = false; };
+  }, [rpc]);
+  const model = cardModel(view);
+  if (model === null) return null;
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    model.groups.length === 0 ? null : h("ul", { className: "flex flex-col gap-2" },
+      model.groups.map((group: any) => h("li", { key: group.key },
+        h("details", null,
+          h("summary", { className: "cursor-pointer" }, CARD_COPY.row(group.day, group.site, group.count)),
+          h("ul", { className: "mt-1 flex flex-col gap-1 text-xs text-muted-foreground" },
+            group.rows.map((row: any) => h("li", { key: row.at + " " + row.path + " " + row.ip },
+              row.at + " · " + row.path + " · " + row.ip))))))),
+    model.lines.map((line: any) => h("p", { key: line, className: "text-muted-foreground" }, line)),
+    model.asOf === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, model.asOf),
+    h("p", { className: "text-xs text-muted-foreground" }, model.disclosure),
+  );
+}
+
+// --- the Certificates card (websites plan piece P2) -----------------------
+//
+// COPY-PENDING (D10): these sentences are this release's own, and the owner has
+// not approved copy for the card yet. The claim is the slice's: "only your
+// piercloud can get a certificate for these names" holds only after measured
+// boot, so the pre-SNP floor is stated next to it (V9) and no unqualified
+// "cannot" appears here.
+//
+// The card is READ-ONLY (V15): it shows what the witness recorded and, when a
+// topic exists, the one link that subscribes the tenant's phone. Anything it
+// would change is the agent's job.
+const FINDING_SENTENCE: Record<string, any> = {
+  "foreign-cert": "A certificate for one of your names was issued and your piercloud did not ask for it.",
+  "caa-drift": "Another account is still allowed to get certificates for one of your names.",
+  "ct-blind": "The last check could not get up-to-date certificate records, so a new certificate may not show here yet.",
+  "ledger-gap": "Your piercloud has a certificate that is missing from its list of certificates it asked for.",
+  "registry-unread": "The last check could not read your piercloud's public names, so it checked the names it already knew.",
+};
+const CAA_SENTENCE: Record<string, any> = {
+  ok: "only your piercloud's account may issue here",
+  drift: "another account is still authorized here",
+  unread: "not checked yet",
+};
+const SOURCE_SENTENCE: Record<string, any> = { ok: "fresh", delayed: "delayed", blind: "no fresh read" };
+
+function when(value: any = undefined) {
+  if (typeof value !== "string" || value === "") return "";
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return "";
+  return new Date(parsed).toLocaleString();
+}
+
+function CertificatesSection() {
+  const rpc = useRpc();
+  const [view, setView] = useState(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      setView(await rpc.call("certificates.status", {}));
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [rpc]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const status = view !== null && view.status !== null && typeof view.status === "object" ? view.status : null;
+  const findings = status !== null ? status.findings : [];
+  const sources = status !== null ? status.sources : [];
+  const caa = status !== null ? status.caa : [];
+  const names = status !== null ? status.names : [];
+  const subscribe = view !== null && view.subscribe !== null && typeof view.subscribe === "object" ? view.subscribe : null;
+  const problems = view !== null && Array.isArray(view.problems) ? view.problems : [];
+
+  // The strong claim is earned, not printed: it holds only while the last
+  // check inside the witness's own freshness window saw no finding, a
+  // readable ledger, every source fresh and every CAA node ok — and its
+  // "you are told" half needs an alerts topic to exist (r2: TM1, TOLD-NOTOPIC,
+  // PollEarlyStale, CAA-CLAIM-UNREAD — a card that claims what the state
+  // cannot prove is the failure the witness exists to prevent). The window
+  // is judged server-side now (r3: STALE-HEADLINE, CARD-CLOCK-SKEW): the
+  // witness writes its own bound into the status document and the slice's
+  // clock, not this browser's, decides — a document that carries no bound
+  // reads as not fresh. And the graded CAA set must be complete
+  // (CAA-CAP-DROP): an answer the cap cut is not "every node ok".
+  const fresh = status !== null && status.fresh === true;
+  const proven = status !== null && fresh && status.caa_complete === true && findings.length === 0 &&
+    status.ledger.readable === true &&
+    caa.length > 0 && caa.every((node: any) => node.verdict === "ok") &&
+    sources.length > 0 && sources.every((source: any) => source.state === "ok");
+  const headline = proven && status.ntfy.topic_set === true
+    ? "Only your piercloud can get a certificate for these names, and you are told about every certificate anyone obtains for them."
+    : proven
+      ? "As of the last check, only your piercloud can get a certificate for these names. Alerts are not set up yet, so a new certificate would show here but not on your phone."
+      : "Your piercloud watches who gets certificates for these names. Below is what the last check found, and what it could not check.";
+
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", null, headline),
+    h("p", { className: "text-muted-foreground" },
+      "Add an anchor, a tiny server only you own, and it unlocks itself and alerts you if anything looks wrong."),
+    h("p", { className: "text-muted-foreground" },
+      "Your anchor cannot alert you yet if your piercloud goes offline. That is coming. Until measured boot is available, whoever runs the server your piercloud is on could read its memory. We tell you this so nothing is hidden."),
+    status === null
+      ? h("p", { className: "text-muted-foreground" }, "The certificate check has not run on your piercloud yet.")
+      : h("div", { className: "flex flex-col gap-3" },
+        names.length > 0
+          ? h("p", { className: "text-muted-foreground" }, "Names: " + names.join(", "))
+          : null,
+        findings.length === 0
+          ? h("p", null,
+            proven
+              ? "No certificate for these names came from anywhere but your piercloud, and the CAA records allow only its account."
+              : "The last check saw no certificate for these names from anywhere but your piercloud. It could not read every record, and what it missed is listed below.")
+          : h("ul", { className: "flex flex-col gap-2" },
+            findings.map((finding: any) => h("li", { key: finding.class + ":" + finding.key, className: "rounded-md border border-border px-3 py-2" },
+              h("p", { className: "font-medium" }, FINDING_SENTENCE[finding.class] || FINDING_SENTENCE["ledger-gap"]),
+              finding.detail !== "" ? h("p", { className: "text-muted-foreground" }, finding.detail) : null,
+              h("p", { className: "text-muted-foreground" },
+                (finding.first_seen !== "" ? "First seen " + when(finding.first_seen) : "") +
+                (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
+            )),
+          ),
+        caa.length > 0
+          ? h("ul", { className: "flex flex-col gap-1" },
+            caa.map((node: any) => h("li", { key: "caa-" + node.name, className: "text-muted-foreground" },
+              "CAA at " + (node.name === "wildcard" ? "the wildcard node" : node.name === "base" ? "the name itself" : node.name) + ": " +
+              (CAA_SENTENCE[node.verdict] || CAA_SENTENCE.unread) +
+              (node.detail !== "" ? " (" + node.detail + ")" : ""))))
+          : null,
+        sources.length > 0
+          ? h("p", { className: "text-muted-foreground" },
+            "Watching: " + sources.map((source: any) => source.id + " " + (SOURCE_SENTENCE[source.state] || SOURCE_SENTENCE.blind)).join(", ") + ".")
+          : null,
+        h("p", { className: "text-muted-foreground" },
+          status.ledger.readable
+            ? status.ledger.entries + " certificate" + (status.ledger.entries === 1 ? "" : "s") +
+              " requested by this piercloud" + (status.ledger.last_at !== "" ? ", last recorded " + when(status.ledger.last_at) : "") + "."
+            : "We cannot show the certificates your piercloud asked for right now. Reload this page in a minute."),
+        subscribe !== null
+          ? h("p", null, h("a", { href: subscribe.url, className: "underline", rel: "noreferrer", target: "_blank" },
+            "Subscribe your phone to alerts"), " (this link does not work yet; it will in a coming update.)")
+          : h("p", { className: "text-muted-foreground" },
+            status.ntfy.topic_set
+              ? "Your alerts are set up, but the subscribe link is not available yet."
+              : "Alerts are not set up on your piercloud yet."),
+        subscribe !== null && status.ntfy.detail !== ""
+          ? h("p", { className: "text-muted-foreground" }, status.ntfy.detail)
+          : null,
+        h("p", { className: "text-muted-foreground" },
+          "Checked " + (status.generated_at !== "" ? when(status.generated_at) : "at an unknown time") +
+          (fresh ? "" : ". This check is outside the watch's freshness window, so what is above may be out of date") +
+          ". Anyone with these names can see the records above."),
+      ),
+    problems.length > 0 ? h("p", { className: "text-muted-foreground" }, problems.join(" ")) : null,
+    message !== "" ? h("p", { className: "text-muted-foreground" }, message) : null,
+    h("div", null,
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => { void refresh(); },
+      }, busy ? "Reading…" : "Refresh"),
+    ),
+  );
+}
+
+// --- the updates card (T-C, an earlier fix; the door #1041 lacked) --------
+//
+// The tenant's own path to an update: the root tool (pc-release-update.service,
+// T-B) stages and verifies a release and writes /var/lib/pc-update/update-status.json;
+// this card reads it through the server artifact and taps the spool. Nothing on
+// this page names a path, a command, a unit or a secret, and no sentence here is
+// invented from the browser: every fact printed comes from the document.
+//
+// Copy (V10): "your piercloud", never "slice"; no em dash; device neutral.
+export const UPDATE_COPY: Record<string, any> = {
+  sectionDescription: "Install a signed update now, or set the window in which it installs by itself.",
+  loading: "Checking for updates…",
+  neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
+  unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
+  upToDate: (version: any) => "Your piercloud runs version " + version + ". It is up to date.",
+  restartHeadline: "An update is installed. A restart finishes it.",
+  running: (version: any) => "Your piercloud runs version " + version + ".",
+  available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
+  availableNoRunning: (to: any) => "Update available: " + to + ".",
+  // The owner's three labels (2026-12-13): "This update is low." was broken copy,
+  // so the line is the priority word alone and the buckets are named rather than
+  // adjectived.
+  severityWord: { critical: "Critical", high: "High", medium: "Normal", low: "Low" },
+  severity: (word: any) => word + " priority.",
+  security: "This update closes a security hole.",
+  body: "This update keeps your data.",
+  bootBody: "This update restarts your piercloud and keeps all your data. You approve it with your passkey on your piercloud's update page. If your piercloud does not start after the update, it goes back to the version it had.",
+  // A boot-image update is NOT installed by itself: it changes the boot chain, so
+  // the owner ruling of 2026-12-12  makes it the tenant's own
+  // passkey tap, on the piercloud's own page. The sentence that said otherwise is
+  // what this line replaces.
+  bootAvailable: (from: any, to: any) => "An update is waiting for your approval: " + from + " → " + to + ".",
+  bootApprove: "Approve the update",
+  apply: "Update now",
+  applying: "Starting the update…",
+  installing: (version: any, progress: any, since: any) => {
+    const started = Date.parse(typeof since === "string" ? since : "");
+    const minutes = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 60000)) : -1;
+    return "Installing " + (version === "" ? "the update" : version)
+      + (progress !== null && typeof progress === "object" ? ": step " + String(progress.step) + " of " + String(progress.of) : "")
+      + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
+      + ". Your piercloud keeps working while it runs.";
+  },
+  applied: "Your piercloud is installing the update. This page shows the new version when it finishes. Your piercloud may restart.",
+  applyFailed: "We could not start the update. Nothing changed. Try again.",
+  restart: "Restart to finish the update",
+  restarting: "Restarting…",
+  restarted: "Your piercloud is restarting. This page comes back when it does.",
+  restartFailed: "We could not restart your piercloud. Try again.",
+  installBy: (when: any) => "At the latest, your piercloud installs it by " + when + ".",
+  overdue: "The install-by date has passed. The update installs in your next window.",
+  windowTitle: "When updates install by themselves",
+  windowNone: "No window is set, so an update waits until you tap Update now.",
+  windowSet: (text: any) => "Updates install by themselves " + text + ".",
+  windowDay: "Day",
+  windowEveryDay: "Every day",
+  windowStart: "Start",
+  windowMinutes: "Length",
+  windowZone: "Time zone",
+  windowSave: "Save window",
+  windowSaving: "Saving…",
+  windowSaved: "Your window is saved. An update installs inside it.",
+  windowFailed: "We could not save your window. Try again.",
+  minutesOption: (minutes: any) => (minutes % 60 === 0 ? String(minutes / 60) + " h" : String(minutes) + " min"),
+  // The owner's own switch : the
+  // window says WHEN, this says WHETHER. It is the slice's own answer and the
+  // only surface that sets it: the console can read it and cannot sign it.
+  restartTitle: "Restart for piercloud updates in my window",
+  restartOn: "Updates restart your piercloud automatically, inside your window.",
+  restartOff: "Updates wait for your approval before restarting your piercloud.",
+  // The sentence the owner asked for, in the tenant's own words: a restart the
+  // platform runs can leave the disk locked, and only the owner can unlock it.
+  restartDesc: "A restart can leave your piercloud locked until you unlock it.",
+  restartToggle: "Restart for updates by itself",
+  restartSettingSaving: "Saving your restart setting…",
+  restartSettingSaved: "Your restart setting is saved.",
+  restartSettingFailed: "We could not save your restart setting. Try again.",
+  lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
+  lastFailed: (version: any, when: any) => "The update to version " + version + " did not install (" + when + ").",
+  lastRestarted: (when: any) => "Last restart requested " + when + ".",
+  switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
+  lastChecked: (when: any) => "Checked " + when + ".",
+  // an earlier fix / pc-status/5: the security updates the piercloud installs by
+  // itself, and the restart that finishes them in the window.
+  patchTitle: "Security updates",
+  // The secondary line under the card's one headline: the security patches install
+  // by themselves, so they are a sentence and never a second headline beside a
+  // pending update (owner report 2026-12-13).
+  patchUpToDate: "Security updates are up to date. They install by themselves.",
+  patchSecondary: (when: any) => "Security updates install by themselves." + (when === "" ? "" : " Last run " + when + "."),
+  patchPending: (count: any) => (count === 1 ? "1 security update is" : String(count) + " security updates are")
+    + " waiting. Your piercloud installs them by itself, usually within a day.",
+  patchOther: (count: any) => (count === 1 ? "1 other update is" : String(count) + " other updates are") + " waiting.",
+  // The severity of the pending security updates (an earlier fix, owner answer
+  // F2/B1 2026-12-09): Canonical's own words, and the sentence that says which
+  // updates carry the safe default instead of one.
+  patchSeverity: (parts: any) => "By Ubuntu's own priority: " + parts + ".",
+  patchSeverityUnread: "We could not get Ubuntu's priority list today, so each update installs within the safe default of 7 days.",
+  patchSeverityUnnamed: (count: any) => (count === 1
+    ? "1 update is not on Ubuntu's priority list, so it keeps the safe default of 7 days."
+    : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
+  patchUnknown: "Your piercloud cannot check for security updates right now.",
+  patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",
+  patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
+  patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
+  patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
+  patchKernelDiffers: (running: any, release: any) => "It runs kernel " + running + ". Kernel " + release + " starts at the next full restart.",
+  patchRebootKernel: "A kernel update is waiting. It comes with the next piercloud update.",
+  patchRebootWindow: "An installed update needs a restart. It happens in your window.",
+  patchRestart: (kind: any, when: any) => (kind === "soft-reboot" ? "The last restart for updates" : "The last service restart for updates")
+    + " ran " + when + ".",
+  patchRestartFailed: (when: any) => "The last restart for updates (" + when + ") did not finish. We'll try again in your next window.",
+};
+const UPDATE_DAY_LABEL: Record<string, any> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+const UPDATE_MINUTES = [60, 120, 180, 240, 360, 480, 720];
+
+// minuteChoices is the preset list, plus the document's own length when it is not
+// one of them (a window the root tool wrote at 90 minutes must show 90, not the
+// select's first option).
+function minuteChoices(minutes: any = undefined) {
+  const list = UPDATE_MINUTES.includes(minutes) ? UPDATE_MINUTES : [...UPDATE_MINUTES, minutes].sort((a, b) => a - b);
+  return list;
+}
+
+function updateWhen(value: any = undefined) {
+  const parsed = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : "";
+}
+
+// EVERY_DAY is the seven-day window the form offers as "Every day"; the line above
+// the form says it in words rather than listing the week (owner report
+// 2026-12-13: the line listed Monday through Sunday while the form said "Every
+// day", so a summary and its own form disagreed).
+const EVERY_DAY = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+function daysText(days: any = undefined) {
+  const list = Array.isArray(days) ? days : [];
+  if (EVERY_DAY.every((day) => list.includes(day))) return UPDATE_COPY.windowEveryDay.toLowerCase();
+  return list.map((day) => UPDATE_DAY_LABEL[day] || day).join(", ");
+}
+
+function windowText(window: any = undefined) {
+  if (window === null || typeof window !== "object") return "";
+  const parts = (window.slots || []).map((slot: any) =>
+    daysText(slot.days) + " at " + slot.start +
+    " for " + UPDATE_COPY.minutesOption(slot.minutes));
+  return parts.join("; ") + " (" + window.timezone + ")";
+}
+
+// approvalPageURL is the piercloud's own approval page. This page runs on the
+// piercloud's home name and the passkey page runs on its identity name: same zone,
+// same piercloud, the first label apart. The control plane composes the same
+// URL from the tenant's alias, and that page is the only
+// origin whose passkey can sign a boot switch.
+function approvalPageURL() {
+  const host = typeof window === "object" && window.location ? String(window.location.hostname || "") : "";
+  const dot = host.indexOf(".");
+  const scheme = typeof window === "object" && window.location && window.location.protocol === "http:" ? "http:" : "https:";
+  if (dot <= 0) return scheme + "//id." + host + "/pc-update/";
+  return scheme + "//id." + host.slice(dot + 1) + "/pc-update/";
+}
+
+function UpdateOffer({ offer, running, busy, onApply }: any = undefined) {
+  const headline = offer.kind === "boot-image"
+    ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
+    : running === "" ? UPDATE_COPY.availableNoRunning(offer.version) : UPDATE_COPY.available(running, offer.version);
+  return h("div", { className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+    h("p", { className: "font-medium" }, headline),
+    h("p", { className: "text-muted-foreground" },
+      UPDATE_COPY.severity(UPDATE_COPY.severityWord[offer.severity] || UPDATE_COPY.severityWord.low) +
+      (offer.security ? " " + UPDATE_COPY.security : "")),
+    offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
+    offer.deadline === "" ? null : h("p", { className: "text-xs text-muted-foreground" },
+      offer.deadline_reached ? UPDATE_COPY.overdue : UPDATE_COPY.installBy(updateWhen(offer.deadline))),
+    h("p", { className: "text-xs text-muted-foreground" },
+      offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body),
+    // A boot-image move is the tenant's own tap (owner ruling 2026-12-12):
+    // its passkey's relying party is the piercloud's own identity name,
+    // which only the piercloud's own page serves, so the button is a link there and
+    // never a tap on this page.
+    offer.kind === "boot-image"
+      ? h("div", null,
+        h("a", {
+          href: approvalPageURL(),
+          className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
+          rel: "noreferrer",
+        }, UPDATE_COPY.bootApprove))
+      : h("div", null,
+        h("button", {
+          type: "button",
+          disabled: busy,
+          className: "rounded-md border border-border px-3 py-2 text-sm",
+          onClick: () => onApply(offer.version),
+        }, busy ? UPDATE_COPY.applying : UPDATE_COPY.apply)),
+  );
+}
+
+// A tap is answered by the root tool's next run, not by the RPC: settledStamp
+// reads the status document's generated_at (and shows the document when a
+// setter is given), so the tap can wait for the run that answered it.
+const TAP_SETTLE_MS = 1000;
+const TAP_SETTLE_TRIES = 20;
+async function settledStamp(rpc: any = undefined, show: any = undefined) {
+  try {
+    const doc = await rpc.call("updates.status");
+    if (typeof show === "function") show(doc);
+    return doc !== null && typeof doc === "object" && typeof doc.generated_at === "string" ? doc.generated_at : "";
+  } catch {
+    return "";
+  }
+}
+
+const APPLY_POLL_MS = 5000;
+function UpdatesSection() {
+  const rpc = useRpc();
+  const [view, setView] = useState(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  // The form starts at the piercloud's REAL window (owner report 2026-12-13: the
+  // line said "Monday … Sunday at 03:00 for 1 h" while the form said Sunday and
+  // 2 h, i.e. this file's old defaults). "every" is the seven-day slot the root
+  // tool writes and is what the select offers for it.
+  const [day, setDay] = useState("every");
+  const [start, setStart] = useState("03:00");
+  const [minutes, setMinutes] = useState(60);
+  const [windowPicked, setWindowPicked] = useState(false);
+  // The zone field starts at the piercloud's OWN zone, not the browser's
+  // (owner report 2026-12-13: the window line said Europe/Rome while the field
+  // said Europe/Dublin, i.e. the document and the form disagreed). The browser's
+  // zone is only the first guess, used while no window is set and until the
+  // tenant edits the field.
+  const [zone, setZone] = useState(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch {
+      return "UTC";
+    }
+  });
+  const [zonePicked, setZonePicked] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await rpc.call("updates.status"));
+    } catch (error: any) {
+      setView({ state: "unreadable", offers: [], restart_owed: false });
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, [rpc]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  const applyingNow = view !== null && view !== undefined && view.state === "applying";
+  useEffect(() => {
+    if (!applyingNow) return undefined;
+    const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);
+    return () => clearInterval(id);
+  }, [applyingNow, refresh]);
+
+  // The document's own zone wins over the browser's guess (the window line and
+  // the field must not disagree), and a tenant's edit wins over both.
+  useEffect(() => {
+    if (windowPicked) return;
+    const window = view !== null && view !== undefined && view.window !== null && typeof view.window === "object"
+      ? view.window : null;
+    if (window === null) return;
+    if (!zonePicked && typeof window.timezone === "string" && window.timezone !== "") setZone(window.timezone);
+    const slot = Array.isArray(window.slots) && window.slots.length > 0 ? window.slots[0] : null;
+    if (slot === null || slot === undefined) return;
+    const days = Array.isArray(slot.days) ? slot.days : [];
+    // A seven-day slot is "every"; a single day is itself. A window of two to
+    // six days has no option in this form yet, so it keeps its first day and
+    // saving it narrows the window (owed: a multi-day select).
+    if (days.length === 7) setDay("every");
+    else if (days.length > 0) setDay(days[0]);
+    if (typeof slot.start === "string" && slot.start !== "") setStart(slot.start);
+    if (Number.isInteger(slot.minutes) && slot.minutes > 0) setMinutes(slot.minutes);
+  }, [view, windowPicked, zonePicked]);
+
+  const tap = useCallback(async (method: any, input: any, done: any) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const before = await settledStamp(rpc);
+      await rpc.call(method, input);
+      setMessage(done);
+      await refresh();
+      // The tap only writes a spool file; the root tool answers it a moment
+      // later, so the first read above still shows the old document (a saved
+      // window read "no maintenance window set" until a reload). Re-read until
+      // the document is a newer run's, bounded.
+      for (let attempt = 0; attempt < TAP_SETTLE_TRIES; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, TAP_SETTLE_MS));
+        const next = await settledStamp(rpc, setView);
+        if (next !== before) break;
+      }
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refresh, rpc]);
+
+  if (view === null) return h("p", { className: "text-sm text-muted-foreground" }, UPDATE_COPY.loading);
+  const offers = Array.isArray(view.offers) ? view.offers : [];
+  const primary = primaryOffer(view);
+  const last = view.last_result;
+  const window = view.window;
+  // The owner's setting as the document states it: absent is off, never the
+  // component's idea of a default.
+  const restarts = view.release_restart === true;
+  const running = typeof view.running === "string" ? view.running : "";
+  const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
+
+  return h("div", { className: "flex flex-col gap-4 text-sm" },
+    view.state === "never_checked"
+      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)
+      : null,
+    view.state === "unreadable"
+      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)
+      : null,
+    running === "" ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)),
+    view.state === "up_to_date" && offers.length === 0 && running !== ""
+      ? h("p", null, UPDATE_COPY.upToDate(running))
+      : null,
+    (view as any).state === "applying"
+      ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
+      : null,
+    primary === null || (view as any).state === "applying" ? null : h(UpdateOffer, {
+      key: primary.kind + ":" + primary.version,
+      offer: primary,
+      running,
+      busy,
+      onApply: (version: any) => { void tap("updates.apply", { version }, UPDATE_COPY.applied); },
+    }),
+    view.restart_owed === true
+      ? h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
+        h("div", null,
+          h("button", {
+            type: "button",
+            disabled: busy,
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+            onClick: () => { void tap("updates.restart", { version: running || offers[0]?.version || "0.0.1" }, UPDATE_COPY.restarted); },
+          }, busy ? UPDATE_COPY.restarting : UPDATE_COPY.restart)))
+      : null,
+    switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
+    h(PatchLines, { patch: view.patch }),
+    h("div", { className: "flex flex-col gap-2" },
+      h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
+      window === null
+        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone)
+        : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(window))),
+      h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
+          h("select", {
+            value: day,
+            disabled: busy,
+            onChange: (event: any) => { setWindowPicked(true); setDay(event.target.value); },
+            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+          }, ["every", "mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((id) => h("option", { key: id, value: id },
+            id === "every" ? UPDATE_COPY.windowEveryDay : UPDATE_DAY_LABEL[id])))),
+        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowStart,
+          h("input", {
+            type: "time",
+            value: start,
+            disabled: busy,
+            onChange: (event: any) => { setWindowPicked(true); setStart(event.target.value); },
+            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+          })),
+        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowMinutes,
+          h("select", {
+            value: String(minutes),
+            disabled: busy,
+            onChange: (event: any) => { setWindowPicked(true); setMinutes(Number(event.target.value)); },
+            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+          }, minuteChoices(minutes).map((value) => h("option", { key: value, value: String(value) }, UPDATE_COPY.minutesOption(value))))),
+        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowZone,
+          h("input", {
+            type: "text",
+            value: zone,
+            disabled: busy,
+            spellCheck: false,
+            onChange: (event: any) => { setZonePicked(true); setZone(event.target.value); },
+            className: "w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground sm:w-48",
+          })),
+        h("div", null,
+          h("button", {
+            type: "button",
+            disabled: busy,
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+            onClick: () => {
+              void tap("updates.setWindow", { timezone: zone, day, start, minutes }, UPDATE_COPY.windowSaved);
+            },
+          }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave)),
+      ),
+    ),
+    // The restart setting: one toggle, one sentence about what it does, and the
+    // warning the owner asked for. It sits after the window because the window
+    // is when, and this is whether.
+    h("div", { className: "flex flex-col gap-2" },
+      h("p", { className: "font-medium" }, UPDATE_COPY.restartTitle),
+      h("p", { className: "text-muted-foreground" }, restarts ? UPDATE_COPY.restartOn : UPDATE_COPY.restartOff),
+      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
+      h("label", { className: "flex items-center gap-2 text-sm" },
+        h("input", {
+          type: "checkbox",
+          checked: restarts,
+          disabled: busy,
+          onChange: (event: any) => {
+            void tap("updates.setReleaseRestart", { enabled: event.target.checked }, UPDATE_COPY.restartSettingSaved);
+          },
+        }),
+        h("span", null, UPDATE_COPY.restartToggle))),
+    last === null || typeof last !== "object"
+      ? null
+      : h("p", { className: "text-xs text-muted-foreground" },
+        last.outcome === "applied" && last.version !== "" ? UPDATE_COPY.lastApplied(last.version, updateWhen(last.at))
+          : last.outcome === "failed" && last.version !== "" ? UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))
+            : last.outcome === "restarting" || last.outcome === "restarted" ? UPDATE_COPY.lastRestarted(updateWhen(last.at))
+              : last.detail),
+    message === "" ? null : h("p", { className: "text-muted-foreground" }, message),
+  );
+}
+
+// PatchLines: the security-update facts of the same document (an earlier fix,
+// the `apt` and `patch_restart` objects as server.js's updatePatch allows them).
+// Every word comes from UPDATE_COPY, and a fact the root tool could not read
+// draws nothing rather than a claim.
+// The severity counts as one sentence fragment: the buckets that are not zero,
+// in Canonical's order, joined the way a sentence joins them.
+const UPDATE_SEVERITY_ORDER = ["critical", "high", "medium", "low", "none"];
+const UPDATE_SEVERITY_LABEL: Record<string, any> = { critical: "critical", high: "high", medium: "medium", low: "low", none: "unrated" };
+
+function severityParts(counts: any = undefined) {
+  if (counts === null || typeof counts !== "object" || Array.isArray(counts)) return "";
+  const parts = [];
+  for (const word of UPDATE_SEVERITY_ORDER) {
+    const value = counts[word];
+    if (Number.isInteger(value) && value > 0) parts.push(String(value) + " " + UPDATE_SEVERITY_LABEL[word]);
+  }
+  if (parts.length === 0) return "";
+  return parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
+}
+
+function PatchLines({ patch }: any = undefined) {
+  if (patch === null || typeof patch !== "object") return null;
+  const lines = [];
+  const security = patch.pending_security;
+  if (Number.isInteger(security)) {
+    // This is the one surface that says whether the security patches install by
+    // themselves: the home draws a single line now (day/bb-section), so the sentence
+    // that used to sit under the home card lives here, above the facts.
+    if (security > 0) lines.push(UPDATE_COPY.patchPending(security));
+    else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(updateWhen(patch.last_success)));
+    if (Number.isInteger(patch.pending) && patch.pending > security) lines.push(UPDATE_COPY.patchOther(patch.pending - security));
+    const parts = severityParts(patch.severity_counts);
+    if (security > 0 && parts !== "") lines.push(UPDATE_COPY.patchSeverity(parts));
+    if (security > 0) {
+      if (patch.severity_feed !== "fresh") lines.push(UPDATE_COPY.patchSeverityUnread);
+      else if (Number.isInteger(patch.severity_unresolved) && patch.severity_unresolved > 0) {
+        lines.push(UPDATE_COPY.patchSeverityUnnamed(patch.severity_unresolved));
+      }
+    }
+  } else {
+    lines.push(UPDATE_COPY.patchUnknown);
+  }
+  if (patch.unattended === false) lines.push(UPDATE_COPY.patchUnattendedOff);
+  if (patch.kernel_blacklist === "absent" || patch.kernel_blacklist === "other") lines.push(UPDATE_COPY.patchBlacklist);
+  if (patch.reboot_required === true) {
+    lines.push(patch.reboot_kernel_only === true ? UPDATE_COPY.patchRebootKernel : UPDATE_COPY.patchRebootWindow);
+  }
+  if (patch.kernel_running !== "" && patch.kernel_release !== "") {
+    lines.push(patch.kernel_running === patch.kernel_release
+      ? UPDATE_COPY.patchKernelSame(patch.kernel_running)
+      : UPDATE_COPY.patchKernelDiffers(patch.kernel_running, patch.kernel_release));
+  }
+  const restart = patch.last_restart;
+  if (restart !== null && typeof restart === "object" && restart.at !== "") {
+    lines.push(restart.outcome === "failed"
+      ? UPDATE_COPY.patchRestartFailed(updateWhen(restart.at))
+      : UPDATE_COPY.patchRestart(restart.kind, updateWhen(restart.at)));
+  }
+  if (patch.last_success !== "") lines.push(UPDATE_COPY.patchLastRun(updateWhen(patch.last_success)));
+  return h("div", { className: "flex flex-col gap-1" },
+    h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),
+    lines.map((line) => h("p", { key: line, className: "text-muted-foreground" }, line)));
+}
+
+// --- the piercloud section (day/bb-section) -------------------------------
+//
+// The owner's steer of 2026-12-13: the home was four cards tall, and all of it
+// belongs in a section of its own. bb's navigation is built from plugin
+// navPanels (server/dist/builtin-plugins/skills and .../automations are the two
+// the owner named), so ONE navPanel named "Your piercloud" is the section, and
+// each surface this plugin owns is a page of it.
+//
+// V10: "your piercloud", no em dash, no internal word (no path, no unit, no
+// service, no plugin id) in any string a tenant reads.
+export const PIERCLOUD_COPY: Record<string, any> = {
+  title: "Your piercloud",
+  open: "Open your piercloud",
+  // The home's one line when nothing is waiting. "Everything" and not "your
+  // piercloud is up to date" under a card titled "Your piercloud": one subject
+  // per screen, and the title already carries it.
+  homeUpToDate: "Everything is up to date.",
+  // The section's rows, in the owner's order (Updates, Certificates and names,
+  // Access, Security records, Sites).
+  updatesTitle: "Updates",
+  updatesDescription: UPDATE_COPY.sectionDescription,
+  certificatesTitle: "Certificates and names",
+  certificatesDescription: "The names this piercloud serves, and who can get a certificate for them.",
+  accessTitle: "Access",
+  accessDescription: "Your terminal and admin access to this piercloud.",
+  recordsTitle: "Security records",
+  recordsDescription: "Requests to your sites that the shared rate limit blocked.",
+  sitesTitle: "Sites",
+  sitesDescription: "Your websites, and what the last check saw of each one.",
+  sitesOpen: "Open your sites",
+  badgeLabel: "An update waits for your piercloud",
+};
+
+// The panel's route and the links into it. bb serves a plugin panel at
+// /plugins/<plugin id>/<panel path>/<sub path>, so a row is one href and the
+// panel is reachable from anywhere a plain link works (the home card included).
+const PIERCLOUD_PLUGIN_ID = "provider-pi-durable";
+const PIERCLOUD_PANEL_PATH = "piercloud";
+
+function panelHref(subPath: any = undefined) {
+  return "/plugins/" + PIERCLOUD_PLUGIN_ID + "/" + PIERCLOUD_PANEL_PATH + "/" + subPath;
+}
+
+function sitesPanelHref() {
+  // The sites plugin's own panel: it reads its own rpc (sites.status,
+  // sites.rollback), and bb renders a plugin panel from the plugin that
+  // registered it, so the Sites panel keeps its own page.
+  return "/plugins/sites/sites";
+}
+
+// PIERCLOUD_EXTRA_PANELS is the seam a panel registered by ANOTHER plugin joins
+// the section through. bb runs each plugin's app artifact in its own rpc scope,
+// so a panel whose data belongs to another plugin is registered by that
+// plugin's artifact, not imported here. The seam is one line, in the same file,
+// appended before definePluginApp runs:
+//
+//   PIERCLOUD_EXTRA_PANELS.push({
+//     id: "access",
+//     title: PIERCLOUD_COPY.accessTitle,
+//     description: PIERCLOUD_COPY.accessDescription,
+//     render: AdminAccessPanel,     // no props
+//     homeLine: AdminAccessHomeLine, // optional: renders null unless it needs the tenant
+//   });
+//
+// tenant-teleport-enroll's "Terminal and admin access" panel is the first
+// tenant of it, and it belongs here and not on the home.
+export const PIERCLOUD_EXTRA_PANELS: any[] = [];
+
+// piercloudPanels is the section's rows in the owner's order. The extras land
+// between Certificates and names and Security records, which is where Access
+// belongs in that order.
+function piercloudPanels() {
+  return [
+    {
+      id: "updates",
+      title: PIERCLOUD_COPY.updatesTitle,
+      description: PIERCLOUD_COPY.updatesDescription,
+      render: UpdatesSection,
+    },
+    {
+      id: "certificates",
+      title: PIERCLOUD_COPY.certificatesTitle,
+      description: PIERCLOUD_COPY.certificatesDescription,
+      render: CertificatesSection,
+    },
+    ...PIERCLOUD_EXTRA_PANELS,
+    {
+      id: "records",
+      title: PIERCLOUD_COPY.recordsTitle,
+      description: PIERCLOUD_COPY.recordsDescription,
+      render: SeenCard,
+    },
+    {
+      id: "sites",
+      title: PIERCLOUD_COPY.sitesTitle,
+      description: PIERCLOUD_COPY.sitesDescription,
+      render: SitesRow,
+    },
+  ];
+}
+
+// The Sites row hands off instead of drawing a second copy of the sites panel:
+// one reader for that snapshot, in the plugin that owns it (V9: a card that
+// renders what a file says must be the file's own reader).
+function SitesRow() {
+  return h("p", { className: "text-sm" },
+    h("a", { href: sitesPanelHref(), className: "underline" }, PIERCLOUD_COPY.sitesOpen));
+}
+
+// The section's page body. bb gives a navPanel the full-bleed body below its own
+// title bar and no padding, so this is the scroll region and the column
+// everything in the section shares (frontend-core-slots.md, navPanel).
+function PiercloudSection({ subPath }: any = undefined) {
+  const panels = piercloudPanels();
+  const chosen = panels.find((panel) => panel.id === subPath) || panels[0];
+  const Body = chosen.render;
+  return h("div", { className: "h-full overflow-auto" },
+    h("div", { className: "mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-5" },
+      h("div", { className: "flex flex-col gap-1" },
+        h("h2", { className: "text-base font-medium" }, chosen.title),
+        chosen.description === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, chosen.description)),
+      h(Body)));
+}
+
+// The panel's own sidebar: the section's rows, in the same order, drawn where
+// bb draws Settings' and Skills' section lists. Navigation goes through
+// useBbNavigate so bb owns the history, and on a compact screen bb closes the
+// drawer after it.
+function PiercloudSidebar({ subPath }: any = undefined) {
+  const navigate = useBbNavigate();
+  const panels = piercloudPanels();
+  const chosen = panels.find((panel) => panel.id === subPath) || panels[0];
+  return h("nav", { className: "flex flex-col gap-1 p-2", "aria-label": PIERCLOUD_COPY.title },
+    panels.map((panel) => h("a", {
+      key: panel.id,
+      href: panelHref(panel.id),
+      "aria-current": panel.id === chosen.id ? "page" : undefined,
+      className: panel.id === chosen.id
+        ? "rounded-md bg-surface-raised px-2 py-1.5 text-sm text-foreground"
+        : "rounded-md px-2 py-1.5 text-sm text-muted-foreground",
+      onClick: (event: any) => {
+        event.preventDefault();
+        navigate.toPluginPanel(PIERCLOUD_PANEL_PATH, { subPath: panel.id });
+      },
+    }, panel.title)));
+}
+
+// updateAnswer is the ONE answer to "is anything waiting for this piercloud",
+// in the owner's priority order (owner report 2026-12-13: two surfaces answered
+// that question at once, and one of them said "nothing to tap" about the update
+// that does need a tap):
+//
+//   1. an update waiting for the tenant: a boot-image offer is the tenant's own
+//      passkey tap on the piercloud's own page, so its one action is a link
+//      there; a release offer installs from here;
+//   2. an update installed, a restart owed;
+//   3. nothing waiting.
+//
+// It returns the words and the action and renders nothing, so the home line and
+// the section cannot disagree: the section's Updates page draws the ONE card
+// primaryOffer() names, and this answers for that same one. An unreadable or
+// never-checked document answers null: no surface invents "up to date" from a
+// document it could not read.
+export function updateAnswer(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  if (view.state === "unreadable" || view.state === "never_checked") return null;
+  const running = typeof view.running === "string" ? view.running : "";
+  const primary = primaryOffer(view);
+  // An apply is running (the root tool wrote "applying" before it started the
+  // converge): say so, with the converge's own position and the time since the
+  // run began, and offer no action, so Update now cannot be tapped twice.
+  if (view.state === "applying") {
+    return { headline: UPDATE_COPY.installing(primary === null ? "" : primary.version, view.progress, view.generated_at), action: null };
+  }
+  if (primary !== null && primary.kind === "boot-image") {
+    return {
+      headline: UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version),
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
+    };
+  }
+  if (primary !== null) {
+    return {
+      headline: running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      action: { kind: "apply", label: UPDATE_COPY.apply, version: primary.version },
+    };
+  }
+  if (view.restart_owed === true) {
+    return {
+      headline: UPDATE_COPY.restartHeadline,
+      action: { kind: "restart", label: UPDATE_COPY.restart, version: running === "" ? "0.0.1" : running },
+    };
+  }
+  return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
+}
+
+// primaryOffer is the ONE offer a surface draws for the ONE release it is about,
+// in updateAnswer()'s order: a release that carries new boot files is a boot
+// switch, and the passkey approval on the piercloud's own page is its only
+// action, so its converge-only half is not a second card (owner report
+// 2026-12-13: the same version appeared twice, "Update available … Update now"
+// beside "waiting for your approval … Approve the update").
+export function primaryOffer(view: any = undefined) {
+  const offers = view !== null && view !== undefined && Array.isArray(view.offers) ? view.offers : [];
+  return offers.find((offer: any) => offer.kind === "boot-image")
+    || offers.find((offer: any) => offer.kind === "release")
+    || null;
+}
+
+// UpdateAction is the answer's one action. A boot-image move stays the tenant's
+// passkey tap on the piercloud's own page (owner ruling 2026-12-12), so it
+// is a link and never a button on this page.
+function UpdateAction({ action, busy, onTap }: any = undefined) {
+  if (action.kind === "approve") {
+    return h("p", null,
+      h("a", {
+        href: action.href,
+        rel: "noreferrer",
+        className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
+      }, action.label));
+  }
+  const applying = action.kind === "apply";
+  return h("p", null,
+    h("button", {
+      type: "button",
+      disabled: busy,
+      className: "rounded-md border border-border px-3 py-2 text-sm",
+      onClick: () => {
+        void onTap(
+          applying ? "updates.apply" : "updates.restart",
+          { version: action.version },
+          applying ? UPDATE_COPY.applied : UPDATE_COPY.restarted,
+        );
+      },
+    }, busy ? (applying ? UPDATE_COPY.applying : UPDATE_COPY.restarting) : action.label));
+}
+
+// The home's one card: is anything waiting, its one action, and the link into
+// the section. Every other card this plugin used to draw on the home is a page
+// of "Your piercloud" now (owner steer 2026-12-13).
+function PiercloudHome() {
+  const rpc = useRpc();
+  const [view, setView] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await rpc.call("updates.status"));
+    } catch (error: any) {
+      setView({ state: "unreadable", offers: [], restart_owed: false });
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+  }, [rpc]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  const applyingNow = view !== null && view !== undefined && view.state === "applying";
+  useEffect(() => {
+    if (!applyingNow) return undefined;
+    const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);
+    return () => clearInterval(id);
+  }, [applyingNow, refresh]);
+
+  const tap = useCallback(async (method: any, input: any, done: any) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const before = await settledStamp(rpc);
+      await rpc.call(method, input);
+      setMessage(done);
+      await refresh();
+      // The tap only writes a spool file; the root tool answers it a moment
+      // later, so the first read above still shows the old document (a saved
+      // window read "no maintenance window set" until a reload). Re-read until
+      // the document is a newer run's, bounded.
+      for (let attempt = 0; attempt < TAP_SETTLE_TRIES; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, TAP_SETTLE_MS));
+        const next = await settledStamp(rpc, setView);
+        if (next !== before) break;
+      }
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refresh, rpc]);
+
+  const answer = updateAnswer(view);
+  const homeLines = PIERCLOUD_EXTRA_PANELS
+    .filter((panel) => typeof panel.homeLine === "function")
+    .map((panel) => h(panel.homeLine, { key: panel.id }));
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    answer === null ? null : h("p", { className: "font-medium" }, answer.headline),
+    answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
+    homeLines.length === 0 ? null : homeLines,
+    h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, PIERCLOUD_COPY.open)),
+    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message));
+}
+
+// useWaitingBadge is the section's badge: a dot on "Your piercloud" in bb's
+// navigation while an update waits for the tenant. bb calls it once in this
+// plugin's scope for the registered panel, and a hook that throws draws no
+// badge, so an unreadable document never becomes a claim.
+function useWaitingBadge() {
+  const rpc = useRpc();
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    let live = true;
+    rpc.call("updates.status").then((view: any) => {
+      const answer = updateAnswer(view);
+      if (live) setWaiting(answer !== null && answer.action !== null);
+    }).catch(() => {
+      if (live) setWaiting(false);
+    });
+    return () => { live = false; };
+  }, [rpc]);
+  return waiting ? { count: 1, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
+}
+
+// --- Terminal and admin access  ----------------
+//
+// The owner's way to turn on their piercloud's own Teleport sign-in and come
+// back to it. Not a bb rpc: the reads and the one write go same-origin to
+// /pc-admin-access/, which the slice OIDC gate forwards to slice_teleport's
+// pc-teleport-door with the signed-in Pocket ID username, so the slice checks
+// WHO is asking (the owner only; anyone else gets 404 and this panel draws
+// nothing). The tap creates the owner's Teleport user inside the slice and
+// answers the invitation to its passkey page on teleport.<alias>; this panel
+// renders that invitation as a link the person taps, and keeps polling so it
+// turns into "You're in" by itself when the passkey lands.
+export const ACCESS_COPY: Record<string, any> = {
+  title: "Terminal and admin access",
+  description: "A terminal on your piercloud and its admin tools, with a passkey of their own.",
+  loading: "Reading your admin access…",
+  offHeadline: "Get a terminal on your piercloud.",
+  offBody: "This creates your admin sign-in. You then make its passkey on its own page.",
+  turnOn: "Turn on admin access",
+  starting: "Getting the passkey page ready…",
+  pendingHeadline: "Make your passkey.",
+  pendingBody: "Open the passkey page, then give the passkey a short name: 30 characters or less. This page updates by itself when it is done.",
+  openAgain: "Open the passkey page",
+  // The home line is the only one of these a person reads with no panel around it,
+  // so it cannot lean on the section's own title for the word "admin": on the home
+  // page "your admin passkey" names nothing a tenant has ever seen (measured on
+  // the first live slice, 2026-12-14 - the line sat under "Everything is up to date", which is
+  // also why it reads as a fault rather than an offer). It says what it is about,
+  // a terminal and admin tools on this piercloud, and it says which state it is.
+  homeLine: "Terminal and admin access: not set up yet.",
+  inHeadline: "You're in.",
+  inBody: (count: any, last: any) => (count === 1 ? "1 passkey signs in" : String(count) + " passkeys sign in") +
+    " to your admin access" + (last === "" ? "." : "; last used " + last + "."),
+  terminal: "Open the terminal",
+  admin: "Open admin",
+  tshLabel: "From your own terminal:",
+  tshHeadlessLabel: "Or approve each command with this passkey in the browser:",
+  copy: "Copy",
+  copied: "Copied",
+  addDevice: "Add a passkey",
+  replace: "Lost your passkey? Replace it",
+  replaceWarn: "This removes every passkey that signs in to your admin access and opens the page to make a new one.",
+  replaceGo: "Replace my passkey",
+  cancel: "Cancel",
+  doorDown: "Admin access is not running on your piercloud right now. It starts again by itself.",
+  unreadable: "We cannot show your admin access right now. Reload this page in a minute.",
+  failed: "That did not work. Try again in a minute.",
+  // The door admits one call per five seconds, so a double tap is answered 429
+  // and a tap after that is a real call. Saying "a minute" to a five-second cap
+  // is the wrong advice, and it is the one a person reads twice .
+  slowDown: "That was a moment too soon. Tap again in a few seconds.",
+};
+
+const ACCESS_BASE = "/pc-admin-access/";
+
+async function accessRead() {
+  const res = await fetch(ACCESS_BASE + "status", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (res.status === 404) return { state: "hidden" };
+  if (!res.ok) return { state: "unavailable" };
+  const doc = await res.json();
+  return doc !== null && typeof doc === "object" && typeof doc.state === "string" ? doc : { state: "unreadable" };
+}
+
+async function accessEnroll(mode: any = undefined) {
+  const res = await fetch(ACCESS_BASE + "enroll", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) {
+    const busy: any = new Error(String(res.status));
+    busy.status = res.status;
+    throw busy;
+  }
+  return res.json();
+}
+
+function CopyLine({ text }: any = undefined) {
+  const [done, setDone] = useState(false);
+  return h("div", { className: "flex items-center gap-2" },
+    h("code", { className: "min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs" }, text),
+    h("button", {
+      type: "button",
+      className: "shrink-0 rounded-md border border-border px-2 py-1 text-xs",
+      onClick: () => {
+        void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }, () => {});
+      },
+    }, done ? ACCESS_COPY.copied : ACCESS_COPY.copy));
+}
+
+const ACCESS_BUTTON = "self-start rounded-md border border-border px-3 py-2 text-sm no-underline";
+const ACCESS_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground no-underline";
+
+// One hook for both surfaces (the Access panel and the home's needs-action
+// line), so the state, the poll and the tap are one implementation.
+function useAdminAccess() {
+  const [view, setView] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  // The invitation the slice just minted, held only so the panel can render it
+  // as a real link: the person taps it, so no popup blocker is asked to allow
+  // a tab this page opened on their behalf .
+  const [invite, setInvite] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await accessRead());
+    } catch {
+      setView({ state: "unavailable" });
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  // Self-advancing: poll fast while a passkey is being made in the other tab,
+  // slowly otherwise, and at once when this tab regains focus.
+  const state = view === null ? "loading" : view.state;
+  useEffect(() => {
+    const every = state === "pending" ? 2500 : 30000;
+    const id = setInterval(() => { void refresh(); }, every);
+    const onFocus = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    return () => { clearInterval(id); window.removeEventListener("focus", onFocus); };
+  }, [state, refresh]);
+
+  // The tap mints the invitation; nothing navigates here. The answer is the
+  // panel's state, and the person opens it with a tap of their own, which is
+  // the one thing a browser will not block .
+  const start = useCallback(async (mode: any) => {
+    setBusy(true);
+    setMessage("");
+    setInvite("");
+    try {
+      const answer = await accessEnroll(mode);
+      if (typeof answer.invite === "string" && answer.invite.startsWith("https://")) {
+        setInvite(answer.invite);
+      } else if (typeof answer.state !== "string") {
+        // No invitation and no state to draw: the answer is not one this panel
+        // knows, and the refresh below cannot tell the person anything better.
+        setMessage(ACCESS_COPY.failed);
+      }
+      await refresh();
+    } catch (err: any) {
+      setMessage(err !== null && typeof err === "object" && err.status === 429
+        ? ACCESS_COPY.slowDown : ACCESS_COPY.failed);
+    } finally {
+      setBusy(false);
+    }
+  }, [refresh]);
+
+  return { view, state, busy, message, invite, start };
+}
+
+// The one control of the pending state, on both surfaces: the invitation, once
+// the slice has minted it, is a link the person taps. Until then it is the tap
+// that mints one, wearing the same words, so there is never a claim about a
+// page this code opened.
+function AccessOpen(props: any = undefined) {
+  const { busy, invite, start } = props;
+  if (invite !== "") {
+    return h("a", {
+      href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY,
+    }, ACCESS_COPY.openAgain);
+  }
+  return h("button", {
+    type: "button", disabled: busy, className: ACCESS_PRIMARY,
+    onClick: () => { void start("first"); },
+  }, busy ? ACCESS_COPY.starting : ACCESS_COPY.openAgain);
+}
+
+// The home's needs-action line: draws only while a passkey is waiting to be
+// made, and carries the same control as the panel's pending state (the link
+// once the invitation exists, the tap that mints it until then).
+export function AdminAccessHomeLine() {
+  const { state, busy, message, invite, start } = useAdminAccess();
+  if (state !== "pending") return null;
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    h("div", { className: "flex flex-wrap items-center gap-2" },
+      h("p", { className: "flex-1" }, ACCESS_COPY.homeLine),
+      h(AccessOpen, { busy, invite, start })),
+    message === "" ? null : h("p", { className: "text-muted-foreground" }, message));
+}
+
+export function AdminAccessPanel() {
+  const { view, state, busy, message, invite, start } = useAdminAccess();
+  const [confirmReset, setConfirmReset] = useState(false);
+  useEffect(() => { if (state !== "enrolled") setConfirmReset(false); }, [state]);
+
+  if (state === "hidden" || state === "unavailable") return null;
+  const body = [];
+  const muted = (text: any, key: any) => h("p", { key, className: "text-muted-foreground" }, text);
+
+  if (state === "loading") {
+    body.push(muted(ACCESS_COPY.loading, "loading"));
+  } else if (state === "door_down") {
+    body.push(muted(ACCESS_COPY.doorDown, "down"));
+  } else if (state === "unreadable") {
+    body.push(muted(ACCESS_COPY.unreadable, "unreadable"));
+  } else if (state === "off") {
+    body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.offHeadline));
+    body.push(muted(ACCESS_COPY.offBody, "b"));
+    body.push(h("button", {
+      key: "go", type: "button", disabled: busy, className: ACCESS_PRIMARY,
+      onClick: () => { void start("first"); },
+    }, busy ? ACCESS_COPY.starting : ACCESS_COPY.turnOn));
+  } else if (state === "pending") {
+    body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.pendingHeadline));
+    body.push(muted(ACCESS_COPY.pendingBody, "b"));
+    body.push(h(AccessOpen, { key: "open", busy, invite, start }));
+  } else if (state === "enrolled") {
+    const devices = Array.isArray(view.devices) ? view.devices : [];
+    body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.inHeadline));
+    body.push(muted(ACCESS_COPY.inBody(devices.length, when(view.last_login)), "b"));
+    body.push(h("div", { key: "links", className: "flex flex-wrap gap-2" },
+      h("a", { href: view.terminal, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY }, ACCESS_COPY.terminal),
+      h("a", { href: view.web, target: "_blank", rel: "noreferrer", className: ACCESS_BUTTON }, ACCESS_COPY.admin),
+    ));
+    body.push(muted(ACCESS_COPY.tshLabel, "tl"));
+    body.push(h(CopyLine, { key: "tsh", text: view.tsh }));
+    if (typeof view.tsh_headless === "string" && view.tsh_headless !== "") {
+      body.push(muted(ACCESS_COPY.tshHeadlessLabel, "thl"));
+      body.push(h(CopyLine, { key: "tshh", text: view.tsh_headless }));
+    }
+    body.push(h("div", { key: "more", className: "flex flex-wrap gap-2" },
+      h("a", { href: view.account, target: "_blank", rel: "noreferrer", className: ACCESS_BUTTON }, ACCESS_COPY.addDevice),
+      confirmReset ? null : h("button", {
+        type: "button", disabled: busy, className: ACCESS_BUTTON,
+        onClick: () => { setConfirmReset(true); },
+      }, ACCESS_COPY.replace),
+    ));
+    if (confirmReset) {
+      body.push(h("div", { key: "confirm", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+        h("p", null, ACCESS_COPY.replaceWarn),
+        h("div", { className: "flex flex-wrap gap-2" },
+          h("button", { type: "button", disabled: busy, className: ACCESS_PRIMARY, onClick: () => { void start("reset"); } },
+            busy ? ACCESS_COPY.starting : ACCESS_COPY.replaceGo),
+          h("button", { type: "button", disabled: busy, className: ACCESS_BUTTON, onClick: () => { setConfirmReset(false); } },
+            ACCESS_COPY.cancel)),
+      ));
+    }
+  }
+  if (message !== "") body.push(muted(message, "msg"));
+  return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
+}
+
+// tenant-teleport-enroll's panel joins the section through the seam above
+// (the access lane, #1427): the Access row sits where the owner's order puts
+// it, between Certificates and names and Security records, and its home line
+// draws nothing unless a passkey invite is actually pending. Neither one
+// registers a slot of its own: the section is the only surface, and the home
+// shows the line only while something needs the tenant.
+PIERCLOUD_EXTRA_PANELS.push({
+  id: "access",
+  title: PIERCLOUD_COPY.accessTitle,
+  description: PIERCLOUD_COPY.accessDescription,
+  render: AdminAccessPanel,
+  homeLine: AdminAccessHomeLine,
+});
+
+export default definePluginApp((app: any) => {
+  // The section: one destination in bb's own navigation (New thread, Search
+  // threads, Plugins, and every plugin's navPanel), the rows in its sidebar, and
+  // a badge while an update waits.
+  app.slots.navPanel({
+    id: "piercloud",
+    title: PIERCLOUD_COPY.title,
+    icon: "Cloud",
+    path: PIERCLOUD_PANEL_PATH,
+    component: PiercloudSection,
+    experimental_sidebar: PiercloudSidebar,
+    experimental_useBadge: useWaitingBadge,
+  });
+  // The home's one line. The three cards that used to be here (Certificates,
+  // the rate-limit records, Updates) are pages of the section now.
+  app.slots.homepageSection({ id: "piercloud", title: PIERCLOUD_COPY.title, component: PiercloudHome });
+  app.slots.settingsSection({
+    id: "model-key",
+    title: "Model key",
+    description: "Set or delete the key your piercloud's model relay uses, and pick its provider. The key is never shown again.",
+    component: KeyForm,
+  });
+  // The one rendererId the server artifact raises: the approval card.
+  app.slots.pendingInteraction({ id: "plugin-approval", component: ApprovalCard });
+});
