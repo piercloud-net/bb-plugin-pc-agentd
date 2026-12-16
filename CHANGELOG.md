@@ -9,6 +9,20 @@ All notable changes to this project will be documented in this file.
 <!-- USER-EDITABLE SECTION END -->
 
 
+## [0.2.6] - 2026-12-16
+
+<!-- USER-EDITABLE SECTION START -->
+- **A screenshot a person attaches reaches the agent as a file it can open.** bb hands a provider a project attachment as one more prompt part (`{type:"localImage", path, name, mimeType}`, where `path` is a stored name under `<data dir>/attachments/<project>/`; `{type:"image", url}` for one on the web) and this bridge's prompt reader carried text parts only, so the part was dropped where it stood. A person attached a PNG on tutto, watched bb draw its thumbnail, asked "describe the image", and the agent answered that nothing had been attached (pc-tenant #2013).
+- **What the turn carries now.** An absolute path is read as it is; a stored name is resolved under `<data dir>/attachments/<project>/` and only when exactly one project holds it; the bytes are copied into `<projects>/.agent-thread-files/<threadId>/<sha8>-<name>` (0644, newest 64 per thread) and the prompt says where: `[Attached image "screenshot.png" (image/png, 1234 bytes). It is on disk at <path> — open it with the Read tool to see it.]`. The agent's Read tool opens an image, so the model sees the picture — the shape `provider-claude-code` already uses for its staged runtime attachments.
+- **A picture served by this slice's own bb is fetched** (same origin as `BB_SERVER_URL`, loopback) and staged the same way. Any other URL is named and never fetched: the bridge is not the tenant's browser.
+- **A refusal is a sentence, per part** — over the 8 MiB cap (`PC_BB_MAX_ATTACHMENT_BYTES`, tighten-only), no file matches, two projects match, bb answered 404 — because a note that only said "an image was attached" is answered as if it had been seen.
+<!-- USER-EDITABLE SECTION END -->
+
+### 🐛 Bug Fixes
+
+- *(bridge)* A person's screenshot reaches the agent as a file it can open (closes #28) ([#29](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/29))
+
+
 ## [0.2.5] - 2026-12-14
 
 <!-- USER-EDITABLE SECTION START -->
