@@ -3236,6 +3236,132 @@ cases.forkChoice = async () => {
   }
 };
 
+// cases.attachments: a picture a person attaches reaches the agent as a file it
+// can open (pc-tenant#2013). bb hands a provider {type:"localImage", path,
+// name, mimeType} — the path a STORED NAME under <data dir>/attachments/
+// <project>/, not a cwd-relative file — and the prompt reader here carried text
+// parts only, so the part was dropped where it stood and the agent answered "no
+// image came through" about a screenshot the person could see drawn in bb.
+// pc-agent/1's submit carries text, so the picture cannot ride the frame; the
+// agent's Read tool opens an image, so the bytes are staged into the projects
+// tree at the one path both sides see and the prompt names it.
+cases.attachments = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-attachments-"));
+  const dataDir = join(dir, "data");
+  const attachments = join(dataDir, "attachments");
+  const filesRoot = join(dir, "projects", ".agent-thread-files");
+  const stored = "screenshot-1797461769670-fsla10.png";
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(120, 7)]);
+  mkdirSync(join(attachments, "proj_1"), { recursive: true });
+  writeFileSync(join(attachments, "proj_1", stored), png);
+  process.env.PC_BB_DATA_DIR = dataDir;
+  process.env.PC_BB_THREAD_FILES = filesRoot;
+  // The shipped cap is 8 MiB; a case reads the same rule on 1 KiB, so an
+  // over-cap attachment is proved without writing eight megabytes.
+  process.env.PC_BB_MAX_ATTACHMENT_BYTES = "1024";
+  const agent = fakeAgentd({ script: ["seen"] });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const send = (id: any, method: any, params: any) => bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  const submits = () => agent.state.frames.filter((f: any) => f.op === "submit");
+  const stagedFiles = () => {
+    const found: any[] = [];
+    const walk = (path: any) => {
+      for (const entry of readdirSync(path, { withFileTypes: true })) {
+        const full = join(path, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else found.push(full);
+      }
+    };
+    try { walk(filesRoot); } catch { /* nothing staged */ }
+    return found;
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: "/tmp", tempDir: "/tmp" });
+    send(1, "initialize", { protocolVersion: 1, client: { name: "test", version: "0" } });
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    send(2, "thread/start", { threadId: "thr_pic", cwd: "/", options: {}, instructionMode: "default" });
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+
+    // ONE turn, one picture and one sentence: the person's own screenshot.
+    send(3, "turn/start", {
+      threadId: "thr_pic",
+      clientRequestId: "turn-pic",
+      input: [
+        { type: "text", text: "describe the image" },
+        { type: "localImage", path: stored, name: "screenshot.png", mimeType: "image/png", sizeBytes: png.length },
+      ],
+      options: {},
+    });
+    await waitFor("the turn's submit", () => submits().some((f: any) => f.requestId === "turn-pic"));
+    const submit = submits().find((f: any) => f.requestId === "turn-pic");
+    check("the prompt keeps the person's sentence", submit.text.startsWith("describe the image"));
+    check("the prompt names the picture", /screenshot\.png/.test(submit.text));
+    check("the prompt says how big it is", submit.text.includes(String(png.length) + " bytes"));
+    check("the prompt says it is on disk", submit.text.includes("It is on disk at "));
+    check("the prompt says how to open it", /Read tool/.test(submit.text));
+    const staged = stagedFiles();
+    eq("exactly one file was staged", staged.length, 1);
+    check("it is under the thread's own directory", staged[0].startsWith(join(filesRoot, "thr_pic")));
+    check("the prompt names the staged file", submit.text.includes(staged[0]));
+    check("the staged bytes are the attachment's", Buffer.compare(readFileSync(staged[0]), png) === 0);
+    check("the staged file is readable by the person's own account", (statSync(staged[0]).mode & 0o004) !== 0);
+
+    // The same stored name in two projects is not a guess this side may make:
+    // either picture could be the one, so neither is handed over and the agent
+    // is told, instead of being told nothing.
+    mkdirSync(join(attachments, "proj_2"), { recursive: true });
+    writeFileSync(join(attachments, "proj_2", stored), png);
+    send(4, "turn/start", {
+      threadId: "thr_pic",
+      clientRequestId: "turn-ambiguous",
+      input: [{ type: "localImage", path: stored, name: "screenshot.png", mimeType: "image/png" }],
+      options: {},
+    });
+    await waitFor("the ambiguous submit", () => submits().some((f: any) => f.requestId === "turn-ambiguous"));
+    const ambiguous = submits().find((f: any) => f.requestId === "turn-ambiguous").text;
+    check("an ambiguous name is refused, never guessed", /did not come through/.test(ambiguous));
+    check("the refusal says why", /no file this side can read matches that name/.test(ambiguous));
+    check("nothing more was staged for it", stagedFiles().length === 1);
+
+    // A picture over the cap is NAMED, not silently skipped: a note that only
+    // said "an image was attached" would be answered as if it had been seen.
+    writeFileSync(join(attachments, "proj_1", "big.png"), Buffer.alloc(2048, 3));
+    send(5, "turn/start", {
+      threadId: "thr_pic",
+      clientRequestId: "turn-big",
+      input: [{ type: "localImage", path: "big.png", name: "big.png", mimeType: "image/png" }],
+      options: {},
+    });
+    await waitFor("the over-cap submit", () => submits().some((f: any) => f.requestId === "turn-big"));
+    const big = submits().find((f: any) => f.requestId === "turn-big").text;
+    check("an over-cap image says it did not come through", /did not come through/.test(big));
+    check("the cap it met is named", /over the 0\.0 MiB this side hands over/.test(big) || /over the .* MiB/.test(big));
+    eq("no file was staged for it", stagedFiles().length, 1);
+
+    // A remote picture is fetched only from the slice's OWN bb: any other URL is
+    // named and not fetched, because this side is not the tenant's browser.
+    send(6, "turn/start", {
+      threadId: "thr_pic",
+      clientRequestId: "turn-url",
+      input: [{ type: "image", url: "https://example.com/cat.png" }],
+      options: {},
+    });
+    await waitFor("the url submit", () => submits().some((f: any) => f.requestId === "turn-url"));
+    const remote = submits().find((f: any) => f.requestId === "turn-url").text;
+    check("a third-party url is not fetched", /did not come through/.test(remote) && /it is on the web and this agent has no browser/.test(remote));
+  } finally {
+    out.restore();
+    await agent.close();
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_BB_THREAD_FILES;
+    delete process.env.PC_BB_MAX_ATTACHMENT_BYTES;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);

@@ -1989,6 +1989,235 @@ function promptText(input: any = undefined) {
   return texts.join("\n").trim();
 }
 
+// --- attachments: a screenshot reaches the agent as a picture, not a name ---
+//
+// bb hands an attachment to a provider as a prompt part: {type:"localImage",
+// path, name, mimeType, sizeBytes} or {type:"image", url}. This bridge carried
+// TEXT parts only, so the two were dropped where they stood: a person attached
+// a screenshot, saw bb draw its thumbnail, and the agent answered "no image came
+// through" (pc-tenant#2013, tutto 2026-12-16 22:45Z). The parts are not tiny
+// secrets to be discarded; they are the message.
+//
+// What this side can do about it TODAY, without a protocol change: pc-agent/1's
+// submit carries text (text is the whole prompt: protocol/pc-agent-1.json), so
+// the picture cannot travel inside it. The agent CAN read a file, though — its
+// Read tool opens an image and puts it in the model's context — and the one
+// place both sides see at the same path is the projects tree (the skills mirror
+// already relies on exactly that: .agent-skills is written here and read there).
+// So the bytes are copied into a hidden per-thread directory of the projects
+// tree and the prompt carries the note the provider-pi bridge gives a file it
+// has staged: the name, the size, and the path to open.
+//
+// Two rules the note obeys. It never claims to have handed over something it
+// did not: a refused image says so, with the reason, so the agent asks again
+// instead of describing a picture it cannot see. And it never grows the prompt
+// without bound: one note per part, one read per part, under a size cap, and
+// the directory is pruned to the newest entries so a long thread cannot fill
+// the tenant's disk.
+const ATTACHMENT_ROOT = join(BB_DATA_DIR, "attachments");
+const THREAD_FILES_ROOT = process.env.PC_BB_THREAD_FILES || join(PROJECTS_ROOT, ".agent-thread-files");
+// A prompt attachment bb itself allows is far larger than a model should be
+// handed (bb's own upload cap is megabytes of screenshot); this is the ceiling
+// this side reads, and a picture over it is named rather than silently skipped.
+const MAX_ATTACHMENT_BYTES = tightenOnly("PC_BB_MAX_ATTACHMENT_BYTES", 8 * 1024 * 1024);
+// Per thread directory. A thread with more than this many distinct attachments
+// keeps its newest ones; the note a person reads still names the file.
+const MAX_THREAD_FILES = 64;
+const MAX_URL_FETCH_MS = 10000;
+
+/** The last segment of a path, for a name that has to be said out loud. */
+const baseName = (path: any) => String(path ?? "").split("/").filter(Boolean).pop() ?? "attachment";
+
+/** One thread's directory under the projects tree: the zone reads the same
+ * absolute path, and a thread id is bb-authored (thr_...), so it is safe as one
+ * path segment. */
+function threadFilesDir(threadId: any = undefined) {
+  const segment = String(threadId ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+  return join(THREAD_FILES_ROOT, segment === "" ? "unknown" : segment);
+}
+
+/** Where bb keeps a project attachment, as prompt input names it.
+ *
+ * A project attachment arrives as the STORED NAME, not a path: bb's
+ * resolvePromptAttachmentReferences strips the project (packages/apps/server
+ * services/projects/attachments.ts) and leaves {path: "shot-1797...png"}, which
+ * is a file under <data dir>/attachments/<project>/. An absolute path is the
+ * other shape, a file already on this machine. Anything that resolves to no
+ * file, or to more than one project's copy, is not read: guessing which of two
+ * projects' files a name means would send the wrong picture. */
+function attachmentSource(path: any = undefined) {
+  const named = String(path ?? "");
+  if (named === "") return null;
+  if (named.startsWith("/")) return isReadableFile(named) ? named : null;
+  if (named.includes("..")) return null;
+  let projects;
+  try { projects = readdirSync(ATTACHMENT_ROOT); } catch { return null; }
+  const found = [];
+  for (const project of projects) {
+    const candidate = join(ATTACHMENT_ROOT, project, named);
+    if (isReadableFile(candidate)) found.push(candidate);
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+const isReadableFile = (path: any) => {
+  try {
+    const info = statSync(path);
+    return info.isFile();
+  } catch { return false; }
+};
+
+/** Copy one attachment into the thread's directory and answer its path, or
+ * throw the reason it was not handed over. The copy is named by the first 8 hex
+ * of its own sha256 so the same bytes under the same name are one file, and the
+ * original name is kept whole so the note and the person's file agree. */
+function stageAttachment(threadId: any = undefined, source: any = undefined, name: any = undefined) {
+  const info = statSync(source);
+  if (info.size > MAX_ATTACHMENT_BYTES) {
+    throw new Error(mib(info.size) + " MiB is over the " + mib(MAX_ATTACHMENT_BYTES) + " MiB this side hands over");
+  }
+  const bytes = readFileSync(source);
+  const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
+  const dir = threadFilesDir(threadId);
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
+  const safeName = String(name ?? baseName(source)).replace(/[^A-Za-z0-9._-]/g, "_").slice(-120) || "attachment";
+  const target = join(dir, digest + "-" + safeName);
+  if (!existsSync(target)) {
+    pruneThreadFiles(dir);
+    cpSync(source, target);
+    chmodSync(target, 0o644);
+  }
+  return { path: target, bytes: info.size };
+}
+
+/** Keep a thread's directory to its newest entries. Best effort: a directory
+ * that cannot be read or written prunes nothing and the attachment still
+ * lands. */
+function pruneThreadFiles(dir: any = undefined) {
+  let entries;
+  try { entries = readdirSync(dir); } catch { return; }
+  if (entries.length < MAX_THREAD_FILES) return;
+  const aged = [];
+  for (const entry of entries) {
+    try { aged.push({ entry, at: statSync(join(dir, entry)).mtimeMs }); } catch { /* gone */ }
+  }
+  aged.sort((a, b) => a.at - b.at);
+  for (const { entry } of aged.slice(0, aged.length - MAX_THREAD_FILES + 1)) {
+    try { rmSync(join(dir, entry), { force: true }); } catch { /* held open */ }
+  }
+}
+
+/** A URL an attachment names, read only when the slice's own bb serves it: the
+ * same bytes the page draws, over loopback. Any other URL is named and not
+ * fetched — this side is not the tenant's browser and must not become one. */
+function sameOriginImage(source: any = undefined) {
+  const raw = String(source ?? "");
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  let bbOrigin;
+  try { bbOrigin = new URL(BB_SERVER_URL).origin; } catch { return null; }
+  if (url.origin !== bbOrigin) return null;
+  return url;
+}
+
+function fetchAttachmentBytes(url: any = undefined) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const request = httpRequest(url, { method: "GET", timeout: MAX_URL_FETCH_MS }, (response: any = undefined) => {
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error("bb answered " + response.statusCode));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on("data", (chunk: any = undefined) => {
+        size += chunk.length;
+        if (size > MAX_ATTACHMENT_BYTES) {
+          reject(new Error(mib(size) + " MiB is over the " + mib(MAX_ATTACHMENT_BYTES) + " MiB this side hands over"));
+          request.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => resolve(Buffer.concat(chunks)));
+      response.on("error", reject);
+    });
+    request.on("timeout", () => { request.destroy(new Error("no answer in " + MAX_URL_FETCH_MS / 1000 + "s")); });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+/** Write bytes the slice's own bb served into the thread's directory. */
+async function stageRemoteImage(threadId: any = undefined, url: any = undefined, name: any = undefined) {
+  const bytes = await fetchAttachmentBytes(url);
+  const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
+  const dir = threadFilesDir(threadId);
+  mkdirSync(dir, { recursive: true, mode: 0o755 });
+  const safeName = String(name ?? baseName(url.pathname)).replace(/[^A-Za-z0-9._-]/g, "_").slice(-120) || "attachment";
+  const target = join(dir, digest + "-" + safeName);
+  if (!existsSync(target)) {
+    pruneThreadFiles(dir);
+    writeFileSync(target, bytes, { mode: 0o644 });
+  }
+  return { path: target, bytes: bytes.length };
+}
+
+/** The note the model reads in place of a part it cannot be handed directly. */
+function attachmentNote(kind: any = undefined, name: any = undefined, mime: any = undefined, staged: any = undefined) {
+  const what = kind === "image" ? "image" : "file";
+  const label = '"' + baseName(name) + '"' + (mime ? " (" + mime + ", " + staged.bytes + " bytes)" : " (" + staged.bytes + " bytes)");
+  return "[Attached " + what + " " + label + ". It is on disk at " + staged.path
+    + " — open it with the Read tool to see it.]";
+}
+
+/** A part this side could not hand over, said plainly: an agent that is told
+ * only "an image was attached" answers as if it had seen one. */
+function attachmentRefusalNote(kind: any = undefined, name: any = undefined, reason: any = undefined) {
+  const what = kind === "image" ? "image" : "file";
+  return "[Attached " + what + ' "' + baseName(name) + '" did not come through: ' + String(reason).split("\n")[0].slice(0, 200)
+    + ". Tell them it did not arrive and ask them to send it again.]";
+}
+
+/** The prompt text of one turn, with every attachment it named resolved to a
+ * file the agent can open. Order is the person's: the text parts in their own
+ * order, then one line per attachment, because a picture bb placed after a
+ * sentence belongs after it. */
+async function promptTextWithAttachments(threadId: any = undefined, input: any = undefined) {
+  const text = promptText(input);
+  const parts = Array.isArray(input) ? input : [];
+  const notes = [];
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "localImage" || part.type === "localFile") {
+      const kind = part.type === "localImage" ? "image" : "file";
+      const name = part.name ?? part.path;
+      try {
+        const source = attachmentSource(part.path);
+        if (source === null) throw new Error("no file this side can read matches that name");
+        const staged = stageAttachment(threadId, source, name);
+        notes.push(attachmentNote(kind, name, part.mimeType, staged));
+      } catch (error: any) {
+        notes.push(attachmentRefusalNote(kind, name, error?.message ?? error));
+      }
+      continue;
+    }
+    if (part.type === "image") {
+      try {
+        const url = sameOriginImage(part.url);
+        if (url === null) throw new Error("it is on the web and this agent has no browser");
+        const staged = await stageRemoteImage(threadId, url, baseName(url.pathname));
+        notes.push(attachmentNote("image", baseName(url.pathname), null, staged));
+      } catch (error: any) {
+        notes.push(attachmentRefusalNote("image", baseName(String(part.url ?? "")), error?.message ?? error));
+      }
+    }
+  }
+  if (notes.length === 0) return text;
+  return (text === "" ? "" : text + "\n") + notes.join("\n");
+}
+
 // an earlier fix: where bb's skills are listed to the agent. bb keeps a plugin's
 // skills under its own data dir (/var/lib/pc-bb/...) and the builtin ones under
 // /opt/pc-bb/..., neither of which the dev zone can read, and the agent's read
@@ -2423,7 +2652,7 @@ async function dispatch(message: any = undefined) {
         // submitted once the choice is settled, so a chosen summary is in the
         // context before the turn runs and bb's request clock never waits on a
         // person. A submit that then fails closes the turn with its reason.
-        const text = promptText(params.input);
+        const text = await promptTextWithAttachments(threadId, params.input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         sendResult(id, { threadId });
         try {
@@ -2440,7 +2669,7 @@ async function dispatch(message: any = undefined) {
       }
       try {
         const record = await ensureConversation(threadId);
-        const text = promptText(params.input);
+        const text = await promptTextWithAttachments(threadId, params.input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         await submitTurn(threadId, record, params.clientRequestId, text);
         sendResult(id, { threadId });
@@ -2464,7 +2693,9 @@ async function dispatch(message: any = undefined) {
         sendError(id, -32001, NO_TURN_TO_STEER, { recovery: { kind: "staleTurn", message: NO_TURN_TO_STEER, retryable: false } });
         return;
       }
-      const text = promptText(params.input);
+      // A steer carries attachments like a turn does: the same person's same
+      // picture, and the same reason it has to become a file the agent opens.
+      const text = await promptTextWithAttachments(threadId, params.input);
       if (text === "") { sendError(id, -32602, "Missing input text"); return; }
       const steer = { conversation: record.conversation, requestId: params.clientRequestId, text };
       try {
