@@ -813,7 +813,27 @@ export const UPDATE_COPY: Record<string, any> = {
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
   patchKernelDiffers: (running: any, release: any) => "It runs kernel " + running + ". Kernel " + release + " starts at the next full restart.",
   patchRebootKernel: "A kernel update is waiting. It comes with the next piercloud update.",
-  patchRebootWindow: "An installed update needs a restart. It happens in your window.",
+  // The restart a patch needs is drawn with the window it happens in, because the
+  // slice's own patch restart is window-gated by design (scripts/pc-release-update's
+  // patch_restart: "a patch restart waits for it"). It used to be the one sentence
+  // on the card with nothing behind it (owner report 2026-12-17): a restart was
+  // owed and the only controls were the update's own.
+  patchRebootWindowAt: (when: any) => "An installed update needs a restart. It happens in your window (" + when + ").",
+  patchRebootWindowNoWindow: "An installed update needs a restart. No window is set, so nothing restarts it until you set one below.",
+  // ... AND IT WAITS FOR THE INSTALL TO FINISH (owner report 2026-12-17: the
+  // sentence was on the card at 14:14:13Z while the converge for the same
+  // release was still running). A restart is owed by an install, so while one
+  // runs the card says that instead of standing the claim beside it.
+  patchRebootAfterInstall: "An installed update needs a restart. Your piercloud is installing one now: the restart comes after it finishes.",
+  // What waits if the reader does not press it (the setting is on, so the window
+  // takes it; off, so nothing will, and the card says so rather than promising).
+  restartOwedWindow: "If you do not, your piercloud restarts for it inside your window.",
+  restartOwedNoWindow: "If you do not, nothing restarts it: no window is set, and updates wait for you.",
+  // The skipped hop, under Details: an earlier attempt at the SAME release that
+  // did not install, while a later one runs. It is history, so it is not the
+  // card's subject and not a headline the reader can mistake for the current one.
+  lastFailedSuperseded: "An earlier attempt did not install.",
+
   patchRestart: (kind: any, when: any) => (kind === "soft-reboot" ? "The last restart for updates" : "The last service restart for updates")
     + " ran " + when + ".",
   patchRestartFailed: (when: any) => "The last restart for updates (" + when + ") did not finish. We'll try again in your next window.",
@@ -1007,6 +1027,7 @@ function UpdatesSection() {
   const primary = primaryOffer(view);
   const last = view.last_result;
   const window = view.window;
+  const inFlight = updateInFlight(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
   const restarts = view.release_restart === true;
@@ -1040,19 +1061,31 @@ function UpdatesSection() {
       running,
       windowSet: window !== null && typeof window === "object",
     }),
-    view.restart_owed === true && !(view as any).restart
+    // THE RESTART, AND THE ONE THING THAT TAKES IT NOW (owner report 2026-12-17
+    // 14:16Z: an update was installed, a restart was owed, and the card's only
+    // controls were the update's own — there was nothing to press).
+    // `updates.restart` is the slice's own do_restart, the same path the window's
+    // restart takes, and it is the only restart the slice will carry out from a
+    // tap ("the gate is restart_owed, and it is the whole bound"). It says
+    // "Restart now" because that is what it does, and the sentence under it names
+    // the window, so a reader who ignores it knows what waits for them.
+    // ... AND NOT WHILE AN INSTALL RUNS: a restart in the middle of a converge is
+    // the one tap this card must not offer, so the sentence says it comes after.
+    view.restart_owed === true && !(view as any).restart && !inFlight
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
-        h("div", null,
+        h("div", { className: "flex flex-wrap gap-2" },
           h("button", {
             type: "button",
             disabled: busy,
             className: "rounded-md border border-border px-3 py-2 text-sm",
             onClick: () => { void tap("updates.restart", { version: running || offers[0]?.version || "0.0.1" }, UPDATE_COPY.restarted); },
-          }, busy ? UPDATE_COPY.restarting : UPDATE_COPY.restart)))
+          }, busy ? UPDATE_COPY.restarting : UPDATE_COPY.restartNow)),
+        h("p", { className: "text-xs text-muted-foreground" },
+          restarts ? UPDATE_COPY.restartOwedWindow : UPDATE_COPY.restartOwedNoWindow))
       : null,
     switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
-    h(PatchLines, { patch: view.patch }),
+    h(PatchLines, { patch: view.patch, inFlight, window }),
     h("div", { className: "flex flex-col gap-2" },
       h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
       window === null
@@ -1119,8 +1152,16 @@ function UpdatesSection() {
           },
         }),
         h("span", null, UPDATE_COPY.restartToggle))),
-    last === null || typeof last !== "object"
-      ? null
+    last === null || typeof last !== "object" ? null : supersededFailure(last, inFlight)
+      // A FAILED HOP A LATER ATTEMPT SUPERSEDED IS NOT THE CARD'S SUBJECT (owner
+      // report 2026-12-17 14:11:47Z: "The update to version 0.3.115001 did not
+      // install (12/17/2026, 3:11:47 PM)" sat directly above a run installing that
+      // same version, whose converge started at 14:14:13Z). It is history, so it
+      // goes under Details, one tap away, and the card draws the attempt that is
+      // running instead.
+      ? h("details", { className: "text-xs text-muted-foreground" },
+        h("summary", null, UPDATE_COPY.lastFailedSuperseded),
+        h("p", { className: "mt-1" }, UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))))
       : h("p", { className: "text-xs text-muted-foreground" },
         last.outcome === "applied" && last.version !== "" ? UPDATE_COPY.lastApplied(last.version, updateWhen(last.at))
           : last.outcome === "failed" && last.version !== "" ? UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))
@@ -1150,7 +1191,24 @@ function severityParts(counts: any = undefined) {
   return parts.length === 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1];
 }
 
-function PatchLines({ patch }: any = undefined) {
+// patchRebootClaim is the restart a patch owes, in the one form the card can
+// stand behind, or "" where it must say nothing:
+//   - a kernel-only reboot is the release's (it comes with the next piercloud
+//     update), so it is never a restart the reader waits for today;
+//   - while an INSTALL runs nothing is claimed: the restart is what an install
+//     leaves behind, and the 0.3.115001 card said it was owed while the converge
+//     was still running (owner report 2026-12-17 14:14:13Z);
+//   - otherwise it names the window the restart happens in, and says plainly
+//     when there is none, because the slice's own patch restart is window-gated.
+export function patchRebootClaim(patch: any = undefined, inFlight: any = false, window: any = undefined) {
+  if (patch === null || typeof patch !== "object" || patch.reboot_required !== true) return "";
+  if (patch.reboot_kernel_only === true) return UPDATE_COPY.patchRebootKernel;
+  if (inFlight === true) return UPDATE_COPY.patchRebootAfterInstall;
+  const text = window === null || typeof window !== "object" ? "" : windowText(window);
+  return text === "" ? UPDATE_COPY.patchRebootWindowNoWindow : UPDATE_COPY.patchRebootWindowAt(text);
+}
+
+function PatchLines({ patch, inFlight = false, window = undefined }: any = undefined) {
   if (patch === null || typeof patch !== "object") return null;
   const lines = [];
   const security = patch.pending_security;
@@ -1174,9 +1232,8 @@ function PatchLines({ patch }: any = undefined) {
   }
   if (patch.unattended === false) lines.push(UPDATE_COPY.patchUnattendedOff);
   if (patch.kernel_blacklist === "absent" || patch.kernel_blacklist === "other") lines.push(UPDATE_COPY.patchBlacklist);
-  if (patch.reboot_required === true) {
-    lines.push(patch.reboot_kernel_only === true ? UPDATE_COPY.patchRebootKernel : UPDATE_COPY.patchRebootWindow);
-  }
+  const reboot = patchRebootClaim(patch, inFlight, window);
+  if (reboot !== "") lines.push(reboot);
   if (patch.kernel_running !== "" && patch.kernel_release !== "") {
     lines.push(patch.kernel_running === patch.kernel_release
       ? UPDATE_COPY.patchKernelSame(patch.kernel_running)
@@ -1406,7 +1463,11 @@ export function updateAnswer(view: any = undefined) {
   if (view.restart_owed === true) {
     return {
       headline: UPDATE_COPY.restartHeadline,
-      action: { kind: "restart", label: UPDATE_COPY.restart, version: running === "" ? "0.0.1" : running },
+      // "Restart now", the same word the countdown's own button uses: the label
+      // says WHEN, and a reader who wants it before their window should not have
+      // to read "Restart to finish the update" as a second, softer thing
+      // (owner report 2026-12-17).
+      action: { kind: "restart", label: UPDATE_COPY.restartNow, version: running === "" ? "0.0.1" : running },
     };
   }
   return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
@@ -1437,6 +1498,16 @@ export function restartLine(restart: any, left: any) {
   if (left <= 0) return UPDATE_COPY.restartingNow;
   if ((restart.set_by === "hour" || restart.set_by === "window") && left > 120) return UPDATE_COPY.restartAt(restartWhen(restart.due_at));
   return UPDATE_COPY.restartIn(left);
+}
+
+// supersededFailure: an attempt that FAILED and is not the attempt running now.
+// The document's last_result is the last attempt that ENDED, and an install in
+// flight has not ended, so while one runs that record is by construction
+// something a later attempt moved past. It is drawn under Details, never as the
+// card's own line: the reader is looking at the run that replaced it.
+export function supersededFailure(last: any = undefined, inFlight: any = false) {
+  return inFlight === true && last !== null && typeof last === "object"
+    && last.outcome === "failed" && typeof last.version === "string" && last.version !== "";
 }
 
 // UpdateProgress is the progress bar: the phase, the bar and the time left,
@@ -1498,6 +1569,15 @@ function RestartCountdown({ restart, busy, onTap }: any = undefined) {
 function updateBarOnHome(view: any = undefined) {
   if (view === null || view === undefined) return false;
   return view.phase === "installing" || (view.phase === "preparing" && view.state === "applying");
+}
+
+// updateInFlight: an install is running NOW, in the root tool's own word. One
+// predicate because several places on the card ask it, and the 0.3.115001 card
+// answered them differently on 2026-12-17 14:11-14:16Z: it drew a failure of an
+// earlier attempt AND a sentence claiming an installed update needed a restart,
+// both beside a converge that was at that moment running.
+export function updateInFlight(view: any = undefined) {
+  return view !== null && view !== undefined && typeof view === "object" && view.state === "applying";
 }
 
 // updateMoving: a surface polls while the update moves (installing, waiting,
