@@ -690,7 +690,7 @@ function CertificatesSection() {
 //
 // Copy (V10): "your piercloud", never "slice"; no em dash; device neutral.
 export const UPDATE_COPY: Record<string, any> = {
-  sectionDescription: "Install a signed update now, or set the window in which it installs by itself.",
+  sectionDescription: "Approve an update, or set the window in which it installs by itself.",
   loading: "Checking for updates…",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
@@ -713,8 +713,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // what this line replaces.
   bootAvailable: (from: any, to: any) => "An update is waiting for your approval: " + from + " → " + to + ".",
   bootApprove: "Approve the update",
-  apply: "Update now",
-  applying: "Starting the update…",
+  // One approval takes an update from offer to running (pc-tenant
+  // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
+  // piercloud's own update page stages, installs, restarts and checks it. This
+  // page has no second button for half of that; it links to the one action and
+  // shows what follows from the document.
+  approveBody: "You approve it once, with your passkey on your piercloud's update page. Your piercloud then installs it, restarts and checks itself, without another tap.",
+  approveWindow: "If you do not approve it, it installs by itself in your window.",
+  waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
+    + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
   installing: (version: any, progress: any, since: any) => {
     const started = Date.parse(typeof since === "string" ? since : "");
     const minutes = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 60000)) : -1;
@@ -723,16 +730,12 @@ export const UPDATE_COPY: Record<string, any> = {
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
       + ". Your piercloud keeps working while it runs.";
   },
-  applied: "Your piercloud is installing the update. This page shows the new version when it finishes. Your piercloud may restart.",
-  applyFailed: "We could not start the update. Nothing changed. Try again.",
   restart: "Restart to finish the update",
   restarting: "Restarting…",
   restarted: "Your piercloud is restarting. This page comes back when it does.",
   restartFailed: "We could not restart your piercloud. Try again.",
-  installBy: (when: any) => "At the latest, your piercloud installs it by " + when + ".",
-  overdue: "The install-by date has passed. The update installs in your next window.",
   windowTitle: "When updates install by themselves",
-  windowNone: "No window is set, so an update waits until you tap Update now.",
+  windowNone: "No window is set, so an update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
   windowDay: "Day",
   windowEveryDay: "Every day",
@@ -842,7 +845,7 @@ function approvalPageURL() {
   return scheme + "//id." + host.slice(dot + 1) + "/pc-update/";
 }
 
-function UpdateOffer({ offer, running, busy, onApply }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet }: any = undefined) {
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
     : running === "" ? UPDATE_COPY.availableNoRunning(offer.version) : UPDATE_COPY.available(running, offer.version);
@@ -852,28 +855,23 @@ function UpdateOffer({ offer, running, busy, onApply }: any = undefined) {
       UPDATE_COPY.severity(UPDATE_COPY.severityWord[offer.severity] || UPDATE_COPY.severityWord.low) +
       (offer.security ? " " + UPDATE_COPY.security : "")),
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
-    offer.deadline === "" ? null : h("p", { className: "text-xs text-muted-foreground" },
-      offer.deadline_reached ? UPDATE_COPY.overdue : UPDATE_COPY.installBy(updateWhen(offer.deadline))),
     h("p", { className: "text-xs text-muted-foreground" },
-      offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body),
-    // A boot-image move is the tenant's own tap (owner ruling 2026-12-12):
-    // its passkey's relying party is the piercloud's own identity name,
-    // which only the piercloud's own page serves, so the button is a link there and
-    // never a tap on this page.
-    offer.kind === "boot-image"
-      ? h("div", null,
-        h("a", {
-          href: approvalPageURL(),
-          className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
-          rel: "noreferrer",
-        }, UPDATE_COPY.bootApprove))
-      : h("div", null,
-        h("button", {
-          type: "button",
-          disabled: busy,
-          className: "rounded-md border border-border px-3 py-2 text-sm",
-          onClick: () => onApply(offer.version),
-        }, busy ? UPDATE_COPY.applying : UPDATE_COPY.apply)),
+      (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
+    // The offer's install-by date is not printed: with no window it read as a
+    // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
+    // which only a window does. A set window is the one thing that installs an
+    // unapproved update, so only then does the card say so.
+    windowSet ? h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.approveWindow) : null,
+    // Every update is the tenant's own tap (owner ruling 2026-12-12, ADR
+    // 2026-12-17): its passkey's relying party is the piercloud's own identity
+    // name, which only the piercloud's own page serves, so the action is a link
+    // there and never a tap on this page.
+    h("div", null,
+      h("a", {
+        href: approvalPageURL(),
+        className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
+        rel: "noreferrer",
+      }, UPDATE_COPY.bootApprove)),
   );
 }
 
@@ -930,7 +928,7 @@ function UpdatesSection() {
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const applyingNow = view !== null && view !== undefined && view.state === "applying";
+  const applyingNow = view !== null && view !== undefined && (view.state === "applying" || updateWaitingNow(view));
   useEffect(() => {
     if (!applyingNow) return undefined;
     const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);
@@ -1004,15 +1002,14 @@ function UpdatesSection() {
     view.state === "up_to_date" && offers.length === 0 && running !== ""
       ? h("p", null, UPDATE_COPY.upToDate(running))
       : null,
-    (view as any).state === "applying"
+    (view as any).state === "applying" || updateWaitingNow(view)
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
-    primary === null || (view as any).state === "applying" ? null : h(UpdateOffer, {
+    primary === null || (view as any).state === "applying" || updateWaitingNow(view) ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
       running,
-      busy,
-      onApply: (version: any) => { void tap("updates.apply", { version }, UPDATE_COPY.applied); },
+      windowSet: window !== null && typeof window === "object",
     }),
     view.restart_owed === true
       ? h("div", { className: "flex flex-col gap-2" },
@@ -1320,9 +1317,9 @@ function PiercloudSidebar({ subPath }: any = undefined) {
 // that question at once, and one of them said "nothing to tap" about the update
 // that does need a tap):
 //
-//   1. an update waiting for the tenant: a boot-image offer is the tenant's own
+//   1. an update waiting for the tenant: every offer is the tenant's own
 //      passkey tap on the piercloud's own page, so its one action is a link
-//      there; a release offer installs from here;
+//      there (ADR 2026-12-17: one approval, offer to running);
 //   2. an update installed, a restart owed;
 //   3. nothing waiting.
 //
@@ -1336,22 +1333,35 @@ export function updateAnswer(view: any = undefined) {
   if (view.state === "unreadable" || view.state === "never_checked") return null;
   const running = typeof view.running === "string" ? view.running : "";
   const primary = primaryOffer(view);
-  // An apply is running (the root tool wrote "applying" before it started the
-  // converge): say so, with the converge's own position and the time since the
-  // run began, and offer no action, so Update now cannot be tapped twice.
+  // An apply is running (the root tool wrote "applying" and an attempt whose
+  // outcome is still "running"): say so, with the converge's own position and
+  // the time since THAT attempt began (never the document's generated_at, which
+  // a run that only re-wrote the document moves), and offer no action.
   if (view.state === "applying") {
-    return { headline: UPDATE_COPY.installing(primary === null ? "" : primary.version, view.progress, view.generated_at), action: null };
-  }
-  if (primary !== null && primary.kind === "boot-image") {
     return {
-      headline: UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version),
-      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
+      headline: UPDATE_COPY.installing(primary === null ? "" : primary.version, view.progress,
+        typeof view.attempt_started === "string" ? view.attempt_started : ""),
+      action: null,
     };
   }
+  // An approved update the root tool holds until the piercloud's start-up work
+  // ends: it is approved, so there is nothing to tap; and it is not installing,
+  // so the card does not say so.
+  if (updateWaitingNow(view)) {
+    const version = typeof view.waiting.version === "string" && view.waiting.version !== ""
+      ? view.waiting.version : primary === null ? "" : primary.version;
+    return { headline: UPDATE_COPY.waiting(version), action: null };
+  }
+  // Every offer, a boot-image one or a release, has ONE action: the passkey
+  // approval on the piercloud's own page (ADR 2026-12-17). The old Update now
+  // installed only the in-place half and left the restart for a second tap on
+  // another surface.
   if (primary !== null) {
     return {
-      headline: running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
-      action: { kind: "apply", label: UPDATE_COPY.apply, version: primary.version },
+      headline: primary.kind === "boot-image"
+        ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
+        : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
     };
   }
   if (view.restart_owed === true) {
@@ -1361,6 +1371,13 @@ export function updateAnswer(view: any = undefined) {
     };
   }
   return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
+}
+
+// updateWaitingNow: the root tool says an approved update waits for the
+// piercloud's start-up work (its "waiting" field, the one shape it writes).
+export function updateWaitingNow(view: any = undefined) {
+  return view !== null && view !== undefined && typeof view === "object"
+    && view.waiting !== null && typeof view.waiting === "object" && view.waiting.on === "boot-converge";
 }
 
 // primaryOffer is the ONE offer a surface draws for the ONE release it is about,
@@ -1388,20 +1405,15 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
         className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
       }, action.label));
   }
-  const applying = action.kind === "apply";
+  // The only button left is the restart an installed update owes; an update
+  // itself is never a button here (ADR 2026-12-17).
   return h("p", null,
     h("button", {
       type: "button",
       disabled: busy,
       className: "rounded-md border border-border px-3 py-2 text-sm",
-      onClick: () => {
-        void onTap(
-          applying ? "updates.apply" : "updates.restart",
-          { version: action.version },
-          applying ? UPDATE_COPY.applied : UPDATE_COPY.restarted,
-        );
-      },
-    }, busy ? (applying ? UPDATE_COPY.applying : UPDATE_COPY.restarting) : action.label));
+      onClick: () => { void onTap("updates.restart", { version: action.version }, UPDATE_COPY.restarted); },
+    }, busy ? UPDATE_COPY.restarting : action.label));
 }
 
 // The home's one card: is anything waiting, its one action, and the link into
@@ -1423,7 +1435,7 @@ function PiercloudHome() {
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const applyingNow = view !== null && view !== undefined && view.state === "applying";
+  const applyingNow = view !== null && view !== undefined && (view.state === "applying" || updateWaitingNow(view));
   useEffect(() => {
     if (!applyingNow) return undefined;
     const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);

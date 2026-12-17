@@ -1266,6 +1266,34 @@ cases.app = async () => {
     eq("nothing waiting answers the one line",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
       loaded.PIERCLOUD_COPY.homeUpToDate);
+    // One approval, offer to running (ADR 2026-12-17): every offer's one action
+    // is the passkey approval on the piercloud's own page, never an in-place
+    // Update now that installs half of it.
+    const releaseOffer = { kind: "release", version: "0.3.106", severity: "low", security: false, summary: "", deadline: "2027-03-17T00:00:00Z", deadline_reached: false };
+    const offered = loaded.updateAnswer({ state: "staged", running: "0.3.105", offers: [releaseOffer], restart_owed: false });
+    eq("a release offer's action is the approval link", offered?.action?.kind, "approve");
+    check("the approval link is the piercloud's own update page", /\/pc-update\/$/.test(String(offered?.action?.href)));
+    eq("a boot-image offer's action is the same approval link",
+      loaded.updateAnswer({ state: "staged", running: "0.3.105", offers: [{ ...releaseOffer, kind: "boot-image" }], restart_owed: false })?.action?.kind,
+      "approve");
+    check("no copy offers Update now", !Object.values(loaded.UPDATE_COPY).some((value: any) => typeof value === "string" && /Update now/.test(value)));
+    check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
+    // Installing is claimed from a running attempt only, timed from that
+    // attempt's own start, never from the document's generated_at.
+    const installingLine = loaded.updateAnswer({ state: "applying", running: "0.3.105", offers: [releaseOffer], restart_owed: false,
+      generated_at: new Date(Date.now() - 50 * 60_000).toISOString(), attempt_started: new Date(Date.now() - 2 * 60_000).toISOString(), progress: { step: 3, of: 24 } });
+    check("installing names the attempt's own start", /step 3 of 24, started 2 min ago/.test(String(installingLine?.headline)), String(installingLine?.headline));
+    eq("installing offers no action", installingLine?.action, null);
+    const noAttempt = loaded.updateAnswer({ state: "applying", running: "0.3.105", offers: [releaseOffer], restart_owed: false,
+      generated_at: new Date(Date.now() - 50 * 60_000).toISOString(), attempt_started: "" });
+    check("installing with no attempt record claims no start time", !/started/.test(String(noAttempt?.headline)), String(noAttempt?.headline));
+    // The root tool's waiting word: approved, held for the start-up work.
+    const waitingLine = loaded.updateAnswer({ state: "staged", running: "0.3.95", offers: [releaseOffer], restart_owed: false,
+      waiting: { on: "boot-converge", since: "2026-12-16T23:45:00Z", version: "0.3.106" } });
+    check("a held update says it waits for start-up work", /starts by itself when your piercloud finishes its own start-up work/.test(String(waitingLine?.headline)), String(waitingLine?.headline));
+    check("a held update does not claim to install", !/Installing/.test(String(waitingLine?.headline)));
+    eq("a held update offers no second tap", waitingLine?.action, null);
+    eq("an unknown waiting shape is not a wait", loaded.updateWaitingNow({ waiting: { on: "something-else" } }), false);
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");

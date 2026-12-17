@@ -827,7 +827,7 @@ function compareVersions(left: any = undefined, right: any = undefined) {
 // While the root tool applies a release, the converge's pc_timer callback keeps
 // ONE line, "step=<n> of=<m>" (the running role's index, a count and never a
 // name), in /run/pc-boot/converge-progress. The card shows it so a tenant who
-// tapped Update now sees the update moving instead of the old offer. Anything
+// approved the update sees it moving instead of the old offer. Anything
 // else in the file reads as no progress, never as an error.
 const CONVERGE_PROGRESS = "/run/pc-boot/converge-progress";
 function convergeProgress() {
@@ -842,11 +842,18 @@ function convergeProgress() {
   }
 }
 
+function updateWaiting(waiting: any = undefined) {
+  if (waiting === null || typeof waiting !== "object" || Array.isArray(waiting)) return null;
+  if (waiting.on !== "boot-converge") return null;
+  return { on: "boot-converge", since: updateStamp(waiting.since), version: updateVersion(waiting.version) };
+}
+
 function updatesView(doc: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
     release_restart: false, release_restart_set: null,
     restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
+    waiting: null, attempt_started: "",
   };
   if (doc === null) return { ...unreadable, state: "never_checked" };
   if (doc === undefined || typeof doc !== "object" || Array.isArray(doc) || doc.v !== 1) return unreadable;
@@ -889,6 +896,16 @@ function updatesView(doc: any = undefined) {
     },
     generated_at: updateStamp(doc.generated_at),
     patch: updatePatch(doc.apt, doc.patch_restart),
+    // The root tool's own word that an approved update is owed but waits for
+    // the piercloud's start-up work to end (pc-tenant one-approval-update):
+    // the card says it waits instead of claiming an install that is not
+    // running. Only the one shape the root tool writes is read.
+    waiting: updateWaiting(doc.waiting),
+    // When the running attempt began: the attempt record's own started_at,
+    // never the document's generated_at (a run that only re-wrote the document
+    // is not an install that started then).
+    attempt_started: doc.attempt !== null && typeof doc.attempt === "object" && !Array.isArray(doc.attempt)
+      && doc.attempt.outcome === "running" ? updateStamp(doc.attempt.started_at) : "",
   };
   // A staged state with no offer the card could show is not a state the root
   // tool writes; saying "up to date" about it would be the one lie this card
