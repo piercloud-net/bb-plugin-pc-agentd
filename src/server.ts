@@ -516,7 +516,15 @@ const WITNESS_RECORDS = 16;
 const WITNESS_CAA = 11;
 const FINDING_CLASSES = ["foreign-cert", "caa-drift", "ct-blind", "ledger-gap", "registry-unread"];
 const SOURCE_STATES = ["ok", "delayed", "blind"];
-const CAA_VERDICTS = ["ok", "drift", "unread"];
+// The node the set was read at, so the card can say what is true of THAT node:
+// a wildcard, the bare name, the slice-served unlock page and an edge name are
+// four different facts, and one sentence for all of them was wrong for three
+// (the page Pier read on 2026-12-17). An unknown word reads as no kind, and the
+// card then draws no claim about the node at all.
+const CAA_KINDS = ["wildcard", "base", "unlock", "edge"];
+// "unpinned" is the edge name's own verdict: it carries no CAA by decision, so
+// "ok" would claim a pin that is not there.
+const CAA_VERDICTS = ["ok", "drift", "unread", "unpinned"];
 // The sane range the witness's own freshness bound is read inside: the card
 // never invents a bound of its own — a document that carries none, a string
 // or a number outside this range reads as not fresh.
@@ -586,10 +594,15 @@ function witnessView() {
           state: row !== null && typeof row === "object" && SOURCE_STATES.includes(row.state) ? row.state : "blind",
           last_ok: boundedText(row !== null && typeof row === "object" ? row.last_ok : ""),
           detail: boundedText(row !== null && typeof row === "object" ? row.detail : ""),
+          // When a rate-limited source may be read again: the class and the
+          // reason are in detail, and this is the one fact that says whether
+          // waiting is all a person has to do.
+          retry_after: boundedText(row !== null && typeof row === "object" ? row.retry_after : ""),
         }))
         .filter((row) => row.id !== ""),
       caa: boundedArray(status.caa, WITNESS_CAA).map((node) => ({
         name: boundedText(node !== null && typeof node === "object" ? node.name : ""),
+        kind: node !== null && typeof node === "object" && CAA_KINDS.includes(node.kind) ? node.kind : "",
         verdict: node !== null && typeof node === "object" && CAA_VERDICTS.includes(node.verdict) ? node.verdict : "unread",
         detail: boundedText(node !== null && typeof node === "object" ? node.detail : ""),
         records: boundedArray(node !== null && typeof node === "object" ? node.records : null, WITNESS_RECORDS).map((record) => ({
@@ -655,7 +668,12 @@ const UPDATE_STATUS_MAX = 64 * 1024;
 const UPDATE_TEXT = 200;
 const UPDATE_OFFERS = 2;
 const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying"];
+// "failed" is the root tool's own word for an attempt that ran and did not
+// switch the slice (scripts/pc-release-update derives it from last_result while
+// the release stays staged). Without it here the whole document read
+// "unreadable", so tutto's Updates card hid a failed update behind "We cannot
+// show your piercloud's updates right now" (2026-12-17).
+const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // restart-now and restart-later steer the countdown the slice's updater owns

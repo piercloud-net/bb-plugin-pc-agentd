@@ -1395,6 +1395,69 @@ cases.app = async () => {
     eq("never_fetched renders the same approved line", loaded.cardModel({ state: "never_fetched" }).lines,
       ["These records are unavailable right now."]);
     eq("a loading card draws nothing", loaded.cardModel(null), null);
+  // --- the Certificates page's sentences (2026-12-17) ---------------------
+  //
+  // Pier read the page on tutto and it was "not reassuring at all": one
+  // sentence per VERDICT, printed for four different nodes, plus "Watching:
+  // certspotter delayed, crtsh delayed". Every assertion below is one true
+  // sentence for one (node, verdict) pair, and the last one is about the claim
+  // the card makes when everything reads ok.
+  const caddySentence = loaded.caaSentence({ kind: "wildcard", verdict: "ok" });
+  eq("the wildcard's ok names the one account that serves the names", caddySentence,
+    "Only your piercloud's own account may get a certificate for the names it serves.");
+  eq("the bare name's ok says nothing is needed there", loaded.caaSentence({ kind: "base", verdict: "ok" }),
+    "No certificate authority may get a certificate for the bare name itself. That is on purpose: nothing is served there.");
+  eq("the unlock page's ok names BOTH of this piercloud's accounts", loaded.caaSentence({ kind: "unlock", verdict: "ok" }),
+    "Only your piercloud's two accounts may get a certificate for this name: the one that serves your names and the one that unlocks the disk.");
+  eq("an edge name says any CA may issue and that nothing needs doing",
+    loaded.caaSentence({ kind: "edge", verdict: "unpinned" }),
+    "Any certificate authority may get a certificate for this name. The platform's own edge serves it and obtains the certificate, so nothing needs doing here.");
+  check("drift is reported and what follows from it is said",
+    /^Another account can still get a certificate for this name/.test(loaded.caaSentence({ kind: "wildcard", verdict: "drift" })),
+    loaded.caaSentence({ kind: "wildcard", verdict: "drift" }));
+  check("an unread node says the next check reads it",
+    /the next check reads it again/.test(loaded.caaSentence({ kind: "base", verdict: "unread" })));
+  eq("a node the card cannot identify makes no claim", loaded.caaSentence({ name: "id.demo.piercloud.net", verdict: "ok" }), "");
+  // A document written by the witness BEFORE kinds existed still labels the
+  // wildcard and the base by the witness's own two words for them, and the
+  // node it cannot identify draws nothing rather than the wrong sentence.
+  eq("an older document's wildcard is still the wildcard", loaded.caaSentence({ name: "wildcard", verdict: "ok" }), caddySentence);
+  eq("an older document's unlock node makes no claim", loaded.caaSentence({ name: "id", verdict: "ok" }), "");
+  // The strong claim cannot be held down by an edge name, and it cannot be
+  // claimed without a pinned node at all.
+  eq("an unpinned edge name does not block the claim",
+    loaded.caaAllPinned([{ kind: "wildcard", verdict: "ok" }, { kind: "base", verdict: "ok" }, { kind: "edge", verdict: "unpinned" }]), true);
+  eq("a drifting pinned node blocks the claim",
+    loaded.caaAllPinned([{ kind: "wildcard", verdict: "drift" }, { kind: "edge", verdict: "unpinned" }]), false);
+  eq("nothing pinned is no claim", loaded.caaAllPinned([{ kind: "edge", verdict: "unpinned" }]), false);
+  // The certificate logs, in the tenant's words.
+  eq("no log read says a new certificate would not show yet, then why each one failed",
+    loaded.sourcesLines([
+      { id: "certspotter", state: "delayed", retry_after: "2026-12-17T18:20:00Z",
+        detail: "rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it" },
+      { id: "crtsh", state: "blind", detail: "no-coverage: the source listed no certificate at all for names this piercloud holds certificates for" },
+    ]), [
+      "No certificate log could be read this check, so a new certificate for these names would not show here yet.",
+      "certspotter: rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it. It is read again after " + loaded.when("2026-12-17T18:20:00Z") + ".",
+      "crtsh: no-coverage: the source listed no certificate at all for names this piercloud holds certificates for.",
+    ]);
+  eq("one log read names it and still says why the other did not",
+    loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "delayed", detail: "timeout: the source did not answer within 75 seconds" }]), [
+      "Certificate logs read this check: certspotter.",
+      "crtsh: timeout: the source did not answer within 75 seconds.",
+    ]);
+  eq("every log read is one sentence and nothing else",
+    loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "ok" }]),
+    ["Every certificate log was read this check."]);
+  check("the card no longer prints the watching line",
+    stringLiterals(readFileSync(join(pluginDir, "src", "app.ts"), "utf8"))
+      .every((literal: string) => !literal.startsWith("Watching: ")));
+  // The update that failed (tutto, 2026-12-17 15:21:47Z): what failed, when,
+  // what happens next.
+  check("a failed update says nothing was changed and the next press retries it",
+    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116")
+      === "The update to version 0.3.117 did not install (12/17/2026, 3:21:47 PM). Nothing on your piercloud was changed, and it still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
+    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1495,17 +1558,18 @@ cases.certificates = async () => {
       account_uri: "https://acme-v02.api.letsencrypt.org/acme/acct/42",
       ledger: { entries: -3, readable: "yes", last_at: 7, detail: "L".repeat(10_000), extra: "ledger-extra" },
       sources: [
-        { id: "certspotter", state: "green", last_ok: "2026-11-20T05:00:00Z", detail: "" },
+        { id: "certspotter", state: "green", last_ok: "2026-11-20T05:00:00Z", detail: "", retry_after: "2026-11-20T05:30:00Z" },
         { id: "crtsh", state: "ok", last_ok: "", detail: "" },
         { id: "", state: "ok" },
         { id: "s3", state: "delayed" },
         { id: "s4", state: "blind" },
       ],
       caa: [
-        { name: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
-        { name: "base", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
-        { name: "unlock", verdict: "ok", detail: "", records: [] },
-        ...Array.from({ length: 10 }, (_, index) => ({ name: "site" + index + ".piercloud.site", verdict: "ok" })),
+        { name: "wildcard", kind: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
+        { name: "base", kind: "not-a-kind", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
+        { name: "unlock", kind: "unlock", verdict: "ok", detail: "", records: [] },
+        { name: "site0.piercloud.site", kind: "edge", verdict: "unpinned", detail: "", records: [] },
+        ...Array.from({ length: 8 }, (_, index) => ({ name: "site" + (index + 1) + ".piercloud.site", kind: "edge", verdict: "ok" })),
       ],
       findings,
       ntfy: { topic_set: "yes", detail: "".padEnd(10_000, "N"), topic: "STATUS-TOPIC-MARKER" },
@@ -1539,6 +1603,12 @@ cases.certificates = async () => {
     // carry: a .site node past it is dropped, an unread one inside it is not.
     eq("the CAA nodes are capped at eleven", status.caa.length, 11);
     eq("an unknown CAA verdict reads as unread", status.caa[1]?.verdict, "unread");
+    // What is true of a node needs the node's own kind: one sentence per verdict
+    // was wrong for three of the four nodes the witness grades (2026-12-17).
+    eq("the node's kind is projected", status.caa.map((node: any) => node.kind),
+      ["wildcard", "", "unlock", "edge", "edge", "edge", "edge", "edge", "edge", "edge", "edge"]);
+    eq("an unpinned edge name keeps its own verdict", status.caa[3]?.verdict, "unpinned");
+    eq("a source's retry time is projected", status.sources[0]?.retry_after, "2026-11-20T05:30:00Z");
     eq("a CAA record is narrowed to flag, tag and value", Object.keys(status.caa[0]?.records[0] ?? {}), ["flag", "tag", "value"]);
     eq("the findings are capped at twenty", status.findings.length, 20);
     eq("an unknown finding class reads as ledger-gap", status.findings[1]?.class, "ledger-gap");
@@ -3395,6 +3465,22 @@ cases.updatesRestart = async () => {
     doc(null, { version: "0.3.107", at: stamp(Date.now() - 4 * 86400_000), summary: "" });
     view = await registered.handlers["updates.status"]({});
     eq("an update four days old is no longer news", view.updated, null);
+    // The root tool's "failed" is a standing fact, not a moment (pc-tenant
+    // scripts/pc-release-update derives it while the release stays staged).
+    // Without it in this reader's allowlist the WHOLE document read
+    // "unreadable", so tutto's update that failed at 15:21:47Z on 2026-12-17 was
+    // hidden behind "We cannot show your piercloud's updates right now" and the
+    // card said nothing about the attempt.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(Date.now()), running: { version: "0.3.116" },
+      staged: { version: "0.3.117", severity: "medium", security: false, summary: "An update.", arrived_at: stamp(Date.now() - 7200_000) },
+      last_result: { action: "apply", version: "0.3.117", at: stamp(Date.now() - 20 * 60_000), outcome: "failed", detail: "the converge did not finish" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a failed update is the root tool's own state, not unreadable", view.state, "failed");
+    eq("the release that failed is still offered", view.offers.map((offer: any) => offer.version), ["0.3.117"]);
+    eq("the attempt's own record is read", [view.last_result?.outcome, view.last_result?.version], ["failed", "0.3.117"]);
+    eq("the running version is the one it still runs", view.running, "0.3.116");
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
