@@ -183,6 +183,61 @@ async function loadServer(adminSocket: any = undefined) {
   return import(pathToFileURL(join(pluginDir, "src", "server.ts")).href + "?case=" + Math.random());
 }
 
+// loadAppInTemp loads the plugin's app SOURCE the way bb's bundle runs it: its
+// two imports (react and the app SDK) are stubbed on disk in a temp dir and the
+// module is imported for real. Two cases read the app's own exported answers —
+// cases.app for the copy and the home card's one line, cases.updatesRestart for
+// the same line read off a document the server artifact really parsed — so the
+// harness lives here once instead of being copied beside each reader.
+async function loadAppInTemp(prefix: any) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const modules = join(dir, "node_modules");
+  const stub = (name: any, body: any) => {
+    const packageDir = join(modules, ...name.split("/"));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
+    writeFileSync(join(packageDir, "index.js"), body);
+  };
+  stub("react", [
+    "export const createElement = () => null;",
+    "export const useCallback = (fn) => fn;",
+    "export const useEffect = () => {};",
+    "export const useState = (value) => [value, () => {}];",
+    "",
+  ].join("\n"));
+  // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
+  // package root plus an exports map, the way the real SDK resolves.
+  const sdk = join(modules, "@get-bb", "plugin-sdk");
+  mkdirSync(join(sdk, "app"), { recursive: true });
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({
+    name: "@get-bb/plugin-sdk",
+    type: "module",
+    exports: { "./app": "./app/index.js" },
+  }) + "\n");
+  writeFileSync(join(sdk, "app", "index.js"), [
+    "export const definePluginApp = (factory) => {",
+    "  const slots = [];",
+    "  factory({ slots: {",
+    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
+    "    settingsSection: (spec) => { slots.push(spec); return spec; },",
+    "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
+    "    navPanel: (spec) => { slots.push(spec); return spec; },",
+    "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
+    "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
+    "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
+    "  } });",
+    "  return { slots };",
+    "};",
+    "export const useRpc = () => ({ call: async () => ({}) });",
+    "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
+    "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
+    "",
+  ].join("\n"));
+  cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
+  const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
+  return { dir, loaded };
+}
+
 // deltasFor collects the deltas the bridge sent for one thread, in order.
 function deltasFor(messages: any = undefined, threadId: any = undefined) {
   return messages
@@ -1127,52 +1182,8 @@ cases.providerInput = async () => {
 // and the app SDK) are stubbed on disk, the module is imported for real, and
 // its factory must register exactly one settings section.
 cases.app = async () => {
-  const dir = mkdtempSync(join(tmpdir(), "j4c-app-"));
-  const modules = join(dir, "node_modules");
-  const stub = (name: any, body: any) => {
-    const packageDir = join(modules, ...name.split("/"));
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
-    writeFileSync(join(packageDir, "index.js"), body);
-  };
-  stub("react", [
-    "export const createElement = () => null;",
-    "export const useCallback = (fn) => fn;",
-    "export const useEffect = () => {};",
-    "export const useState = (value) => [value, () => {}];",
-    "",
-  ].join("\n"));
-  // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
-  // package root plus an exports map, the way the real SDK resolves.
-  const sdk = join(modules, "@get-bb", "plugin-sdk");
-  mkdirSync(join(sdk, "app"), { recursive: true });
-  writeFileSync(join(sdk, "package.json"), JSON.stringify({
-    name: "@get-bb/plugin-sdk",
-    type: "module",
-    exports: { "./app": "./app/index.js" },
-  }) + "\n");
-  writeFileSync(join(sdk, "app", "index.js"), [
-    "export const definePluginApp = (factory) => {",
-    "  const slots = [];",
-    "  factory({ slots: {",
-    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
-    "    settingsSection: (spec) => { slots.push(spec); return spec; },",
-    "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
-    "    navPanel: (spec) => { slots.push(spec); return spec; },",
-    "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
-    "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
-    "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
-    "  } });",
-    "  return { slots };",
-    "};",
-    "export const useRpc = () => ({ call: async () => ({}) });",
-    "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
-    "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
-    "",
-  ].join("\n"));
-  cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
+  const { dir, loaded } = await loadAppInTemp("j4c-app-");
   try {
-    const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
     const app = loaded.default;
     check("the app module exports a plugin app", typeof app === "object" && app !== null && Array.isArray(app.slots));
     // Four slots since day/bb-section (owner steer 2026-12-13: the home was
@@ -1349,6 +1360,43 @@ cases.app = async () => {
     eq("... and its label says when", owedRestart?.action?.label, "Restart now");
     eq("a slice that owes nothing is offered no restart",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: false })?.action, null);
+    // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
+    // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
+    // document went "applying" -> "failed" and the home card drew the install
+    // first and then NOTHING. A failed release stays STAGED (that is what makes
+    // the next press retry it), so without this arm the offer below answers
+    // "Update available: 0.3.95 → 0.3.126001" about the very release that had
+    // just failed, and the person who pressed is told nothing.
+    const failedRecord = { outcome: "failed", version: "0.3.126001", at: "2026-12-17T23:31:52Z",
+      detail: "The new version could not be set up on your piercloud, so it was not switched to it." };
+    const failedAnswer = loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [releaseOffer], restart_owed: false, last_result: failedRecord });
+    eq("a failed update is the card's headline, not an offer", failedAnswer?.headline,
+      loaded.UPDATE_COPY.failed("0.3.126001", new Date(Date.parse(failedRecord.at)).toLocaleString(), "0.3.95"));
+    check("... it says the update did not finish", /did not finish/.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... it says nothing changed and what still runs",
+      /Nothing changed: your piercloud still runs version 0\.3\.95\./.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
+    eq("the reason is the root tool's own sentence", failedAnswer?.detail, failedRecord.detail);
+    eq("its one action is the approval every offer has", [failedAnswer?.action?.kind, failedAnswer?.action?.label],
+      ["approve", loaded.UPDATE_COPY.bootApprove]);
+    eq("a failure the document cannot name still says it did not finish",
+      loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
+      loaded.UPDATE_COPY.failed("", "", "0.3.95"));
+    // (10) A TAP'S PROMISE ABOUT THE PIERCLOUD STOPS WITH THE DOCUMENT IT WAS
+    // MADE AGAINST: pier's card still read "Your piercloud is installing the
+    // update" minutes after the run it named had stopped (pier-0125).
+    const tapSaid = { method: "updates.apply", stamp: "2026-12-17T23:31:00Z" };
+    eq("a tap's promise stands on the document it was made against",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: tapSaid.stamp }),
+      "Your piercloud is installing the update.");
+    eq("... and is gone the moment a newer one arrives",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: "2026-12-17T23:32:04Z" }), "");
+    eq("... and is gone when the document cannot answer at all",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
+    eq("a saved window is a fact about the tap itself and stays",
+      loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
+        { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -1395,6 +1443,72 @@ cases.app = async () => {
     eq("never_fetched renders the same approved line", loaded.cardModel({ state: "never_fetched" }).lines,
       ["These records are unavailable right now."]);
     eq("a loading card draws nothing", loaded.cardModel(null), null);
+  // --- the Certificates page's sentences (2026-12-17) ---------------------
+  //
+  // Pier read the page on tutto and it was "not reassuring at all": one
+  // sentence per VERDICT, printed for four different nodes, plus "Watching:
+  // certspotter delayed, crtsh delayed". Every assertion below is one true
+  // sentence for one (node, verdict) pair, and the last one is about the claim
+  // the card makes when everything reads ok.
+  const caddySentence = loaded.caaSentence({ kind: "wildcard", verdict: "ok" });
+  eq("the wildcard's ok names the one account that serves the names", caddySentence,
+    "Only your piercloud's own account may get a certificate for the names it serves.");
+  eq("the bare name's ok says nothing is needed there", loaded.caaSentence({ kind: "base", verdict: "ok" }),
+    "No certificate authority may get a certificate for the bare name itself. That is on purpose: nothing is served there.");
+  eq("the unlock page's ok names BOTH of this piercloud's accounts", loaded.caaSentence({ kind: "unlock", verdict: "ok" }),
+    "Only your piercloud's two accounts may get a certificate for this name: the one that serves your names and the one that unlocks the disk.");
+  eq("an edge name says any CA may issue and that nothing needs doing",
+    loaded.caaSentence({ kind: "edge", verdict: "unpinned" }),
+    "Any certificate authority may get a certificate for this name. The platform's own edge serves it and obtains the certificate, so nothing needs doing here.");
+  check("drift is reported and what follows from it is said",
+    /^Another account can still get a certificate for this name/.test(loaded.caaSentence({ kind: "wildcard", verdict: "drift" })),
+    loaded.caaSentence({ kind: "wildcard", verdict: "drift" }));
+  check("an unread node says the next check reads it",
+    /the next check reads it again/.test(loaded.caaSentence({ kind: "base", verdict: "unread" })));
+  eq("a node the card cannot identify makes no claim", loaded.caaSentence({ name: "id.demo.piercloud.net", verdict: "ok" }), "");
+  // A document written by the witness BEFORE kinds existed still labels the
+  // wildcard and the base by the witness's own two words for them, and the
+  // node it cannot identify draws nothing rather than the wrong sentence.
+  eq("an older document's wildcard is still the wildcard", loaded.caaSentence({ name: "wildcard", verdict: "ok" }), caddySentence);
+  eq("an older document's unlock node makes no claim", loaded.caaSentence({ name: "id", verdict: "ok" }), "");
+  // The strong claim cannot be held down by an edge name, and it cannot be
+  // claimed without a pinned node at all.
+  eq("an unpinned edge name does not block the claim",
+    loaded.caaAllPinned([{ kind: "wildcard", verdict: "ok" }, { kind: "base", verdict: "ok" }, { kind: "edge", verdict: "unpinned" }]), true);
+  eq("a drifting pinned node blocks the claim",
+    loaded.caaAllPinned([{ kind: "wildcard", verdict: "drift" }, { kind: "edge", verdict: "unpinned" }]), false);
+  eq("nothing pinned is no claim", loaded.caaAllPinned([{ kind: "edge", verdict: "unpinned" }]), false);
+  // The certificate logs, in the tenant's words.
+  eq("no log read says a new certificate would not show yet, then why each one failed",
+    loaded.sourcesLines([
+      { id: "certspotter", state: "delayed", retry_after: "2026-12-17T18:20:00Z",
+        detail: "rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it" },
+      { id: "crtsh", state: "blind", detail: "no-coverage: the source listed no certificate at all for names this piercloud holds certificates for" },
+    ]), [
+      "No certificate log could be read this check, so a new certificate for these names would not show here yet.",
+      "certspotter: rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it. It is read again after " + loaded.when("2026-12-17T18:20:00Z") + ".",
+      "crtsh: no-coverage: the source listed no certificate at all for names this piercloud holds certificates for.",
+    ]);
+  eq("one log read names it and still says why the other did not",
+    loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "delayed", detail: "timeout: the source did not answer within 75 seconds" }]), [
+      "Certificate logs read this check: certspotter.",
+      "crtsh: timeout: the source did not answer within 75 seconds.",
+    ]);
+  eq("every log read is one sentence and nothing else",
+    loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "ok" }]),
+    ["Every certificate log was read this check."]);
+  check("the card no longer prints the watching line",
+    stringLiterals(readFileSync(join(pluginDir, "src", "app.ts"), "utf8"))
+      .every((literal: string) => !literal.startsWith("Watching: ")));
+  // The update that failed (tutto, 2026-12-17 15:21:47Z): what failed, when,
+  // what happens next. The words are pc-tenant's own /pc-update/ page's —
+  // "did not finish", "Nothing changed: your piercloud still runs <v>." — so the
+  // two surfaces a tenant reads describe one state in one vocabulary
+  // (2026-12-18).
+  check("a failed update says nothing was changed and the next press retries it",
+    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116")
+      === "The update to version 0.3.117 did not finish (12/17/2026, 3:21:47 PM). Nothing changed: your piercloud still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
+    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1495,17 +1609,18 @@ cases.certificates = async () => {
       account_uri: "https://acme-v02.api.letsencrypt.org/acme/acct/42",
       ledger: { entries: -3, readable: "yes", last_at: 7, detail: "L".repeat(10_000), extra: "ledger-extra" },
       sources: [
-        { id: "certspotter", state: "green", last_ok: "2026-11-20T05:00:00Z", detail: "" },
+        { id: "certspotter", state: "green", last_ok: "2026-11-20T05:00:00Z", detail: "", retry_after: "2026-11-20T05:30:00Z" },
         { id: "crtsh", state: "ok", last_ok: "", detail: "" },
         { id: "", state: "ok" },
         { id: "s3", state: "delayed" },
         { id: "s4", state: "blind" },
       ],
       caa: [
-        { name: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
-        { name: "base", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
-        { name: "unlock", verdict: "ok", detail: "", records: [] },
-        ...Array.from({ length: 10 }, (_, index) => ({ name: "site" + index + ".piercloud.site", verdict: "ok" })),
+        { name: "wildcard", kind: "wildcard", verdict: "ok", detail: "", records: [{ Flag: 0, Tag: "issue", Value: "letsencrypt.org", extra: "record-extra" }] },
+        { name: "base", kind: "not-a-kind", verdict: "not-a-verdict", detail: "x".repeat(10_000), records: [] },
+        { name: "unlock", kind: "unlock", verdict: "ok", detail: "", records: [] },
+        { name: "site0.piercloud.site", kind: "edge", verdict: "unpinned", detail: "", records: [] },
+        ...Array.from({ length: 8 }, (_, index) => ({ name: "site" + (index + 1) + ".piercloud.site", kind: "edge", verdict: "ok" })),
       ],
       findings,
       ntfy: { topic_set: "yes", detail: "".padEnd(10_000, "N"), topic: "STATUS-TOPIC-MARKER" },
@@ -1539,6 +1654,12 @@ cases.certificates = async () => {
     // carry: a .site node past it is dropped, an unread one inside it is not.
     eq("the CAA nodes are capped at eleven", status.caa.length, 11);
     eq("an unknown CAA verdict reads as unread", status.caa[1]?.verdict, "unread");
+    // What is true of a node needs the node's own kind: one sentence per verdict
+    // was wrong for three of the four nodes the witness grades (2026-12-17).
+    eq("the node's kind is projected", status.caa.map((node: any) => node.kind),
+      ["wildcard", "", "unlock", "edge", "edge", "edge", "edge", "edge", "edge", "edge", "edge"]);
+    eq("an unpinned edge name keeps its own verdict", status.caa[3]?.verdict, "unpinned");
+    eq("a source's retry time is projected", status.sources[0]?.retry_after, "2026-11-20T05:30:00Z");
     eq("a CAA record is narrowed to flag, tag and value", Object.keys(status.caa[0]?.records[0] ?? {}), ["flag", "tag", "value"]);
     eq("the findings are capped at twenty", status.findings.length, 20);
     eq("an unknown finding class reads as ledger-gap", status.findings[1]?.class, "ledger-gap");
@@ -2184,6 +2305,36 @@ function fakeBbApi(logPath: any = undefined) {
   // could wait on an event). The sockets are destroyed first, as the fake
   // daemon already does.
   const sockets = new Set();
+  // answerApprovalCard is the card's own answer: the decision the scenario set,
+  // or — while a hold is on — nothing until the case releases it. The give-up
+  // marker is written where the fake CLI wrote it, so the case's waitCard reads
+  // one word for both transports, and a card nobody answers ends as the
+  // instrument rather than as a hang.
+  const answerApprovalCard = (input: any = undefined) => new Promise<any>((resolve) => {
+    const hold = process.env.FAKE_BB_HOLD;
+    if (!hold) {
+      try { resolve(JSON.parse(String(process.env.FAKE_BB_DECISION ?? "{}"))); } catch { resolve({ outcome: "submitted", decision: "decline" }); }
+      return;
+    }
+    const requestId = String(input !== null && typeof input === "object" ? input.requestId : "");
+    const answer = join(hold, requestId + ".answer");
+    try { writeFileSync(join(hold, requestId + ".asked"), ""); } catch { /* the hold is gone: nothing is waiting */ }
+    const giveUpMs = Number(process.env.FAKE_BB_HOLD_GIVEUP_MS || 120000);
+    const started = Date.now();
+    const poll = () => {
+      if (existsSync(answer)) {
+        try { resolve(JSON.parse(readFileSync(answer, "utf8"))); } catch { resolve({ outcome: "submitted", decision: "decline" }); }
+        return;
+      }
+      if (Date.now() - started > giveUpMs) {
+        try { writeFileSync(join(hold, requestId + ".gaveup"), String(Date.now() - started) + "\n"); } catch { /* same */ }
+        resolve({ outcome: "cancelled", reason: INSTRUMENT_WORD });
+        return;
+      }
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -2191,6 +2342,25 @@ function fakeBbApi(logPath: any = undefined) {
       let body = null;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
       const record: any = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
+      // THE APPROVAL CARD'S OWN ROUTE (#55). The card is raised over bb's
+      // loopback API now, not through the CLI's HTTP client, so this fake has to
+      // answer where the card actually asks: the decision the scenarios set in
+      // FAKE_BB_DECISION, and the same hold the fake CLI used to keep (with
+      // FAKE_BB_HOLD set, <hold>/<id>.asked appears and nothing answers until the
+      // case writes <hold>/<id>.answer). Without this route every card read "an
+      // approved install answers installed: got declined", because the generic
+      // {ok:true} below carries no decision.
+      const rpcRoute = req.method === "POST" && typeof req.url === "string"
+        ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
+        : null;
+      if (rpcRoute !== null) {
+        appendFileSync(logPath, JSON.stringify(record) + "\n");
+        void answerApprovalCard(body).then((result) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result }));
+        });
+        return;
+      }
       if (req.method === "GET" && req.url === "/api/v1/plugins") {
         appendFileSync(logPath, JSON.stringify(record) + "\n");
         res.writeHead(200, { "content-type": "application/json" });
@@ -2279,6 +2449,13 @@ cases.pluginRequest = async () => {
   await api.listen();
   // The verbs' records live in the same log as the CLI's, tagged api:*.
   const apiCalls = () => cli.calls().filter((call) => call.api !== undefined);
+  // THE CARD'S OWN RECORD (#55): a plugin request is raised over bb's loopback
+  // rpc route now, not through `bb plugin rpc call`, so every "was a card shown
+  // for this request" question in this case asks the route the card actually
+  // asks. Counting the CLI's rpc invocations made those teeth vacuous — zero is
+  // zero — the moment the transport moved.
+  const cardCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/plugin\.approval$/.test(String(call.api?.path ?? "")));
   const staged = join(dir, "staged");
   process.env.PC_BB_CLI = cli.path;
   process.env.PC_BB_SERVER_URL = api.url;
@@ -2355,13 +2532,16 @@ cases.pluginRequest = async () => {
     eq("the respond frame matches the schema", problems, []);
 
     const calls = cli.calls();
-    eq("the approval is asked first", [calls[0]?.args[0], calls[0]?.args[1], calls[0]?.args[2]], ["plugin", "rpc", "call"]);
-    eq("the approval method is the plugin's own rpc method", calls[0]?.args[4], "plugin.approval");
-    eq("the approval input names the thread", calls[0]?.input?.threadId, "thr_p1");
-    eq("the approval input carries the fingerprint", calls[0]?.input?.hash, hash);
-    eq("the approval input counts the tree's files", calls[0]?.input?.files, 2);
-    eq("the CLI runs as the bb user's home", calls[0]?.home, join(dir, "data"));
-    check("the CLI is pointed at bb's loopback API", /^http:\/\/127\.0\.0\.1:/.test(calls[0]?.url ?? ""), calls[0]?.url);
+    // THE CARD IS RAISED OVER BB'S OWN LOOPBACK ROUTE (#55, 2026-12-18): the CLI's
+    // HTTP client died at undici's 300 s headers timeout, so a tap that came five
+    // to ten minutes late failed the whole install. The first thing bb sees is
+    // therefore the plugin's own rpc route, asked once, with the card's input —
+    // not "bb plugin rpc call", which is what this assertion used to require.
+    eq("the approval is asked first", [calls[0]?.api?.method, calls[0]?.api?.path],
+      ["POST", "/api/v1/plugins/provider-pi-durable/rpc/plugin.approval"]);
+    eq("the approval input names the thread", calls[0]?.api?.body?.threadId, "thr_p1");
+    eq("the approval input carries the fingerprint", calls[0]?.api?.body?.hash, hash);
+    eq("the approval input counts the tree's files", calls[0]?.api?.body?.files, 2);
     // The verbs reach bb over its own HTTP API (#450): bb 0.49.0's CLI no-ops
     // for them in pc-bb's environment, so a verb that shelled out leaves nothing
     // here — these records are the tooth against the silent no-op.
@@ -2413,12 +2593,12 @@ cases.pluginRequest = async () => {
     approve();
 
     // --- refused without a card -------------------------------------------
-    const rpcBefore = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBefore = cardCalls().length;
     agent.state.pluginRequest = { requestId: "pr_managed", action: "disable", name: "provider-pi-durable", path: "" };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p5", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(5);
     eq("a converge-managed plugin is refused", agent.state.responses[4].status, "refused");
-    eq("a refused request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBefore);
+    eq("a refused request shows no card", cardCalls().length, rpcBefore);
     agent.state.pluginRequest = { requestId: "pr_env", action: "uninstall", name: "environment-personal-workspace", path: "" };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p6", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(6);
@@ -2461,12 +2641,12 @@ cases.pluginRequest = async () => {
     mkdirSync(planted, { recursive: true });
     writeFileSync(join(planted, "package.json"), '{"name":"bb-plugin-provider-pi-durable","version":"1.0.0"}\n');
     writeFileSync(join(planted, "index.js"), "export default function plugin() {}\n");
-    const rpcBeforePlanted = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforePlanted = cardCalls().length;
     agent.state.pluginRequest = { requestId: "pr_planted", action: "install", name: "planted", path: planted };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p10", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(10);
     eq("a tree declaring a protected id under another name is refused", agent.state.responses[9].status, "refused");
-    eq("a refused declared id shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforePlanted);
+    eq("a refused declared id shows no card", cardCalls().length, rpcBeforePlanted);
     // A declared id that is merely not the directory's name is refused too.
     const other = join(projects, "other");
     mkdirSync(other, { recursive: true });
@@ -2563,8 +2743,8 @@ cases.pluginRequest = async () => {
     await agent.respondsAtLeast(16);
     eq("an approved disable answers disabled", agent.state.responses[15].status, "disabled");
     eq("a disable carries no fingerprint", agent.state.responses[15].hash, "");
-    const disableRpc = cli.calls().filter((call) => call.args[1] === "rpc").at(-1);
-    eq("the card names the disable action", disableRpc?.input?.action, "disable");
+    const disableRpc = cardCalls().at(-1);
+    eq("the card names the disable action", disableRpc?.api?.body?.action, "disable");
     eq("the API disables the named plugin",
       apiCalls().filter((call) => call.api.path === "/api/v1/plugins/dino/disable").at(-1)?.api.method, "POST");
     agent.state.pluginRequest = { requestId: "pr_uninstall", action: "uninstall", name: "dino", path: "" };
@@ -2661,10 +2841,10 @@ cases.pluginRequest = async () => {
     mkdirSync(wide, { recursive: true });
     writeFileSync(join(wide, "package.json"), '{"name":"wide"}\n');
     for (let i = 0; i < CAP_FILES; i += 1) mkdirSync(join(wide, "w" + String(i).padStart(4, "0")));
-    const rpcBeforeWide = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeWide = cardCalls().length;
     const wideAnswer = await ask("thr_p1", { requestId: "pr_wide", action: "install", name: "wide", path: wide }, "p21");
     eq("a tree of 2049 entries is refused", wideAnswer.status, "refused");
-    eq("an over-cap tree shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeWide);
+    eq("an over-cap tree shows no card", cardCalls().length, rpcBeforeWide);
     // The boundary below it still installs: CAP_FILES - 2 directories plus
     // package.json is one entry under the cap.
     const dirs = join(projects, "dirs");
@@ -2778,13 +2958,13 @@ cases.pluginRequest = async () => {
     utimesSync(staleCard, anHourAgo, anHourAgo);
     check("the planted card is older than the turn that must not read it",
       statSync(staleCard).mtimeMs < Date.now() - 60000);
-    const rpcBeforeFive = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeFive = cardCalls().length;
     // Tolerant of the shape a broken cap has (the request is carded and held):
     // the claim is the refusal, and a card is reported as the failure it is.
     const fiveAnswer = await answerOrCard("thr_p1", { requestId: "pr_five", action: "install", name: "five", path: five }, "p23");
     eq("the refused request's card is not the stale one a reused id would find", fiveAnswer.carded, false);
     eq("a request that would cross the entries cap is refused", fiveAnswer.carded ? "carded and held" : fiveAnswer.status, "refused");
-    eq("the over-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFive);
+    eq("the over-cap request shows no card", cardCalls().length, rpcBeforeFive);
     check("the pending root never holds more than the entry cap",
       pendingEntries(staged) <= CAP_ROOT_FILES, String(pendingEntries(staged)));
     if (fiveAnswer.carded) await releaseCard("pr_five", fiveAnswer.before);
@@ -2869,10 +3049,10 @@ cases.pluginRequest = async () => {
     const pendingBeforeFat = pendingBytes(staged);
     check("four held trees fill the pending root to just under the byte cap",
       pendingBeforeFat <= CAP_ROOT_BYTES && pendingBeforeFat + 32 * 1024 > CAP_ROOT_BYTES, String(pendingBeforeFat));
-    const rpcBeforeFat = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeFat = cardCalls().length;
     const fatAnswer = await answerOrCard("thr_p1", { requestId: "pr_fat", action: "install", name: "fat", path: fat }, "p25");
     eq("a request that would cross the byte cap is refused", fatAnswer.carded ? "carded and held" : fatAnswer.status, "refused");
-    eq("the over-byte-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFat);
+    eq("the over-byte-cap request shows no card", cardCalls().length, rpcBeforeFat);
     // The claim in the mutant's own terms: the pending root never holds more
     // bytes than the cap. A staged copy is renamed into .pending before its
     // card, so a cap that is dropped shows up here as an observable over-cap
@@ -2939,7 +3119,7 @@ cases.pluginRequest = async () => {
       const before = {
         responses: agent.state.responses.length,
         installs: apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length,
-        rpcs: cli.calls().filter((call) => call.args[1] === "rpc").length,
+        rpcs: cardCalls().length,
         boundaries: boundaries(),
       };
       agent.state.pluginRequest = { requestId: "pr_install", action: "install", name: "dino", path: tree };
@@ -2976,7 +3156,7 @@ cases.pluginRequest = async () => {
       eq("a replayed request installs nothing after a restart",
         apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length, afterRestart.installs);
       eq("a replayed request raises no card after a restart",
-        cli.calls().filter((call) => call.args[1] === "rpc").length, afterRestart.rpcs);
+        cardCalls().length, afterRestart.rpcs);
     } finally {
       restartedOut.restore();
     }
@@ -3020,7 +3200,7 @@ cases.pluginRequest = async () => {
     // already done and then sat there for its whole bound. A request for an id
     // bb's table does not hold answers the verb's own status, and no card is
     // drawn at all — the owner is not asked to click "done".
-    const rpcCalls = () => cli.calls().filter((call: any) => call.args[1] === "rpc").length;
+    const rpcCalls = () => cardCalls().length;
     approve();
     api.state.plugins = [{ id: "dino", enabled: true }];
     const rpcBeforeGone = rpcCalls();
@@ -3395,6 +3575,38 @@ cases.updatesRestart = async () => {
     doc(null, { version: "0.3.107", at: stamp(Date.now() - 4 * 86400_000), summary: "" });
     view = await registered.handlers["updates.status"]({});
     eq("an update four days old is no longer news", view.updated, null);
+    // The root tool's "failed" is a standing fact, not a moment (pc-tenant
+    // scripts/pc-release-update derives it while the release stays staged).
+    // Without it in this reader's allowlist the WHOLE document read
+    // "unreadable", so tutto's update that failed at 15:21:47Z on 2026-12-17 was
+    // hidden behind "We cannot show your piercloud's updates right now" and the
+    // card said nothing about the attempt.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(Date.now()), running: { version: "0.3.116" },
+      staged: { version: "0.3.117", severity: "medium", security: false, summary: "An update.", arrived_at: stamp(Date.now() - 7200_000) },
+      last_result: { action: "apply", version: "0.3.117", at: stamp(Date.now() - 20 * 60_000), outcome: "failed", detail: "the converge did not finish" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a failed update is the root tool's own state, not unreadable", view.state, "failed");
+    eq("the release that failed is still offered", view.offers.map((offer: any) => offer.version), ["0.3.117"]);
+    eq("the attempt's own record is read", [view.last_result?.outcome, view.last_result?.version], ["failed", "0.3.117"]);
+    eq("the running version is the one it still runs", view.running, "0.3.116");
+    // AND THE HOME CARD ANSWERS FROM THIS SAME VIEW (2026-12-18): the app source
+    // is loaded here and fed the document this server artifact just built, so a
+    // card that drifts from the record the slice wrote goes red here, not on a
+    // tenant's screen. pier's card drew "installing" and then nothing at all for
+    // a converge that had failed at 23:31Z (pier-0125).
+    const app = await loadAppInTemp("pc-updates-failed-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      check("a failed converge is the home card's line, not an install",
+        /did not finish/.test(answer?.headline) && !/[Ii]nstalling/.test(answer?.headline), answer?.headline);
+      check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
+      eq("... with the attempt's own reason", answer?.detail, "the converge did not finish");
+      eq("... and the same one act as any offer", answer?.action?.kind, "approve");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;

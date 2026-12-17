@@ -546,14 +546,104 @@ const FINDING_SENTENCE: Record<string, any> = {
   "ledger-gap": "Your piercloud has a certificate that is missing from its list of certificates it asked for.",
   "registry-unread": "The last check could not read your piercloud's public names, so it checked the names it already knew.",
 };
-const CAA_SENTENCE: Record<string, any> = {
-  ok: "only your piercloud's account may issue here",
-  drift: "another account is still authorized here",
-  unread: "not checked yet",
-};
-const SOURCE_SENTENCE: Record<string, any> = { ok: "fresh", delayed: "delayed", blind: "no fresh read" };
+// --- what is true of each graded node (2026-12-17) ------------------------
+//
+// One sentence per verdict was wrong for three of the four nodes the witness
+// grades: an edge name carries no CAA at all and read "only your piercloud's
+// account may issue here", the bare name read the same while nothing is served
+// there, and the unlock page's own node has TWO accounts where the wildcard has
+// one. The witness now names the node (kind) and the card says what is true of
+// that node, and whether anything needs doing.
+const CAA_KINDS = ["wildcard", "base", "unlock", "edge"];
 
-function when(value: any = undefined) {
+// caaKind is the node's own kind. A document written by a witness older than
+// this release carries none for the unlock node and the edge names, and then the
+// name is the only clue: the wildcard and the base are the witness's own two
+// words for them. Anything else returns "" and the card makes NO claim about
+// that node, which is the only honest answer when the card cannot tell which
+// node it is.
+export function caaKind(node: any = undefined) {
+  const kind = node !== null && typeof node === "object" ? node.kind : "";
+  if (CAA_KINDS.includes(kind)) return kind;
+  const name = node !== null && typeof node === "object" ? node.name : "";
+  if (name === "wildcard" || name === "base") return name;
+  return "";
+}
+
+// caaSentence is one true sentence for (node, verdict), and it says what to do
+// or that nothing is needed.
+export function caaSentence(node: any = undefined) {
+  const kind = caaKind(node);
+  const verdict = node !== null && typeof node === "object" ? node.verdict : "";
+  if (verdict === "drift") {
+    return "Another account can still get a certificate for this name, and your piercloud keeps reporting it until the record is tightened.";
+  }
+  if (verdict !== "ok" && verdict !== "unpinned") {
+    return "The last check could not read the record that decides this. Nothing needs doing: the next check reads it again.";
+  }
+  if (kind === "edge" || verdict === "unpinned") {
+    return "Any certificate authority may get a certificate for this name. The platform's own edge serves it and obtains the certificate, so nothing needs doing here.";
+  }
+  if (kind === "wildcard") {
+    return "Only your piercloud's own account may get a certificate for the names it serves.";
+  }
+  if (kind === "unlock") {
+    return "Only your piercloud's two accounts may get a certificate for this name: the one that serves your names and the one that unlocks the disk.";
+  }
+  if (kind === "base") {
+    return "No certificate authority may get a certificate for the bare name itself. That is on purpose: nothing is served there.";
+  }
+  return "";
+}
+
+// caaAllPinned is the claim's CAA half: every node the platform pins reads ok.
+// An edge name is not pinned by anyone and its "unpinned" is the truth, so it is
+// excluded rather than allowed to hold the strong claim down forever.
+export function caaAllPinned(caa: any[] = []) {
+  const rows = (Array.isArray(caa) ? caa : []).filter((node) => caaKind(node) !== "edge");
+  return rows.length > 0 && rows.every((node) => node !== null && typeof node === "object" && node.verdict === "ok");
+}
+
+// sourceReason is why a certificate log could not be read, in the witness's own
+// words: the class and the reason it wrote (rate-limited, timeout, no-coverage,
+// refused, unreachable, malformed), and the wait when the source named one.
+export function sourceReason(source: any = undefined) {
+  const detail = source !== null && typeof source === "object" ? source.detail : "";
+  const state = source !== null && typeof source === "object" ? source.state : "";
+  const retry = source !== null && typeof source === "object" ? when(source.retry_after) : "";
+  if (typeof detail === "string" && detail !== "") {
+    // The witness writes "<class>: <reason>" and the reason may or may not end a
+    // sentence; the wait is a sentence of its own after it.
+    const said = /[.!?]$/.test(detail) ? detail : detail + ".";
+    return said + (retry === "" ? "" : " It is read again after " + retry + ".");
+  }
+  return state === "blind" ? "no read has succeeded recently" : "the last read did not finish";
+}
+
+// sourcesLines replaces "Watching: certspotter delayed, crtsh delayed", which
+// told a tenant neither what was wrong nor whether anything was: no log could be
+// read means a new certificate would not show yet, and each source says why.
+export function sourcesLines(sources: any[] = []) {
+  const rows = (Array.isArray(sources) ? sources : [])
+    .filter((row) => row !== null && typeof row === "object" && row.id !== "");
+  if (rows.length === 0) return [];
+  const read = rows.filter((row) => row.state === "ok");
+  const lines: string[] = [];
+  if (read.length === 0) {
+    lines.push("No certificate log could be read this check, so a new certificate for these names would not show here yet.");
+  } else if (read.length === rows.length) {
+    lines.push("Every certificate log was read this check.");
+  } else {
+    lines.push("Certificate logs read this check: " + read.map((row) => row.id).join(", ") + ".");
+  }
+  for (const row of rows) {
+    if (row.state === "ok") continue;
+    lines.push(row.id + ": " + sourceReason(row));
+  }
+  return lines;
+}
+
+export function when(value: any = undefined) {
   if (typeof value !== "string" || value === "") return "";
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) return "";
@@ -602,7 +692,7 @@ function CertificatesSection() {
   const fresh = status !== null && status.fresh === true;
   const proven = status !== null && fresh && status.caa_complete === true && findings.length === 0 &&
     status.ledger.readable === true &&
-    caa.length > 0 && caa.every((node: any) => node.verdict === "ok") &&
+    caaAllPinned(caa) &&
     sources.length > 0 && sources.every((source: any) => source.state === "ok");
   const headline = proven && status.ntfy.topic_set === true
     ? "Only your piercloud can get a certificate for these names, and you are told about every certificate anyone obtains for them."
@@ -636,16 +726,18 @@ function CertificatesSection() {
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
-        caa.length > 0
+        caa.filter((node: any) => caaSentence(node) !== "").length > 0
           ? h("ul", { className: "flex flex-col gap-1" },
-            caa.map((node: any) => h("li", { key: "caa-" + node.name, className: "text-muted-foreground" },
-              "CAA at " + (node.name === "wildcard" ? "the wildcard node" : node.name === "base" ? "the name itself" : node.name) + ": " +
-              (CAA_SENTENCE[node.verdict] || CAA_SENTENCE.unread) +
-              (node.detail !== "" ? " (" + node.detail + ")" : ""))))
+            caa.filter((node: any) => caaSentence(node) !== "").map((node: any) => h("li", {
+              key: "caa-" + node.name, className: "text-muted-foreground",
+            },
+            "CAA at " + (node.name === "wildcard" ? "the wildcard node" : node.name === "base" ? "the name itself" : node.name) + ": " +
+            caaSentence(node) +
+            (node.verdict === "drift" && node.detail !== "" ? " (" + node.detail + ")" : ""))))
           : null,
-        sources.length > 0
-          ? h("p", { className: "text-muted-foreground" },
-            "Watching: " + sources.map((source: any) => source.id + " " + (SOURCE_SENTENCE[source.state] || SOURCE_SENTENCE.blind)).join(", ") + ".")
+        sourcesLines(sources).length > 0
+          ? h("div", { className: "flex flex-col gap-1" },
+            sourcesLines(sources).map((line: string) => h("p", { key: line, className: "text-muted-foreground" }, line)))
           : null,
         h("p", { className: "text-muted-foreground" },
           status.ledger.readable
@@ -784,6 +876,22 @@ export const UPDATE_COPY: Record<string, any> = {
   restartSettingFailed: "We could not save your restart setting. Try again.",
   lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
   lastFailed: (version: any, when: any) => "The update to version " + version + " did not install (" + when + ").",
+  // The root tool's "failed": an attempt ran and nothing was switched, and the
+  // release stays staged so the next press retries it (scripts/pc-release-update
+  // says both). It says what failed, when, and what happens next, because the
+  // tenant's only part in it is the next press.
+  //
+  // THE WORDS ARE THE PIERCLOUD'S OWN PAGE'S (2026-12-18). pc-tenant's
+  // /pc-update/ page draws a failed attempt as "did not finish, so nothing
+  // changed: your piercloud still runs <version>", and two surfaces describing
+  // one state in two vocabularies is how a tenant learns not to trust either.
+  // "did not finish" and "Nothing changed: your piercloud still runs" are that
+  // page's, line for line.
+  failed: (version: any, when: any, running: any) => "The update to "
+    + (version === "" ? "the new version" : "version " + version) + " did not finish"
+    + (when === "" ? "" : " (" + when + ")")
+    + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
+    + ". The update is still waiting: approve it again and your piercloud tries once more.",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -1042,6 +1150,12 @@ function UpdatesSection() {
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)
       : null,
     running === "" ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)),
+    view.state === "failed"
+      ? h("p", { className: "font-medium" }, UPDATE_COPY.failed(
+        last !== null && typeof last === "object" && typeof last.version === "string" ? last.version : (offers[0]?.version ?? ""),
+        last !== null && typeof last === "object" ? updateWhen(last.at) : "",
+        running))
+      : null,
     view.state === "up_to_date" && offers.length === 0 && running !== ""
       ? h("p", null, UPDATE_COPY.upToDate(running))
       : null,
@@ -1436,6 +1550,27 @@ export function updateAnswer(view: any = undefined) {
       action: null,
     };
   }
+  // THE ATTEMPT THAT RAN AND DID NOT SWITCH ANYTHING comes before the offer,
+  // because a failed apply leaves its release STAGED (that is what makes the
+  // next press retry it) and the offer arm below would then answer "Update
+  // available: A → B" about the very release that had just failed. That is the
+  // card pier measured on 2026-12-18: its converge failed at 23:31Z inside 16
+  // seconds and the home card never said so -- before the failure reached the
+  // document it drew "applying", and after it the card drew nothing at all,
+  // because "failed" was not a state this plugin would read. The headline is
+  // UPDATE_COPY.failed (what did not finish, when, that nothing changed and what
+  // still runs), the detail is the root tool's own one-line sentence, and the
+  // one action is the same approval every offer has.
+  if (view.state === "failed") {
+    const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+    const attempted = last !== null && typeof last.version === "string" && last.version !== ""
+      ? last.version : primary === null ? "" : primary.version;
+    return {
+      headline: UPDATE_COPY.failed(attempted, last === null ? "" : updateWhen(last.at), running),
+      detail: last !== null && typeof last.detail === "string" ? last.detail : "",
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+    };
+  }
   // An approved update the root tool holds until the piercloud's start-up work
   // ends: it is approved, so there is nothing to tap; and it is not installing,
   // so the card does not say so.
@@ -1631,6 +1766,27 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
     }, busy ? UPDATE_COPY.restarting : action.label));
 }
 
+// tapMessageStands: what a tap says about the piercloud is a promise about the
+// NEXT document, so it stops being drawn the moment one arrives. The document
+// is the authority on what the piercloud is doing, and a sentence it no longer
+// agrees with is a card that lies by holding on: pier's converge failed at
+// 23:31Z on 2026-12-18 and its card still read "Your piercloud is installing
+// the update" minutes later, over a run that had stopped (pier-0125). The two
+// taps that speak about the piercloud's state are the ones this governs; the
+// others (a saved window, a setting) are a fact about the tap itself and stay.
+const STATE_CLAIMING_TAPS = ["updates.apply", "updates.restart"];
+export function tapMessageStands(message: any = "", promise: any = null, view: any = undefined) {
+  if (typeof message !== "string" || message === "") return "";
+  if (promise === null || typeof promise !== "object") return message;
+  if (!STATE_CLAIMING_TAPS.includes(promise.method)) return message;
+  const stamp = view !== null && typeof view === "object" && typeof view.generated_at === "string" ? view.generated_at : "";
+  // No stamp to compare (an unreadable document, a root tool that wrote none) is
+  // not evidence that the tap's promise still holds: the promise is about a
+  // document, and a document that cannot answer it does not.
+  if (stamp === "" || stamp !== promise.stamp) return "";
+  return message;
+}
+
 // The home's one card: is anything waiting, its one action, and the link into
 // the section. Every other card this plugin used to draw on the home is a page
 // of "Your piercloud" now (owner steer 2026-12-13).
@@ -1639,6 +1795,9 @@ function PiercloudHome() {
   const [view, setView] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // The document the message was set against, so a promise about the piercloud
+  // can be dropped the moment a newer document arrives (tapMessageStands).
+  const [promise, setPromise] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -1665,6 +1824,7 @@ function PiercloudHome() {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
+      setPromise({ method, stamp: before });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved
@@ -1682,6 +1842,7 @@ function PiercloudHome() {
     }
   }, [busy, refresh, rpc]);
 
+  const said = tapMessageStands(message, promise, view);
   const answer = updateAnswer(view);
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
@@ -1697,7 +1858,7 @@ function PiercloudHome() {
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, PIERCLOUD_COPY.open)),
-    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message));
+    said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 
 // useWaitingBadge is the section's badge: a dot on "Your piercloud" in bb's
