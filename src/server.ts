@@ -658,7 +658,12 @@ const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const UPDATE_ACTIONS = ["apply", "restart", "set-release-restart", "set-window"];
+// restart-now and restart-later steer the countdown the slice's updater owns
+// after an approved update (apple-update, ADR 2026-12-17 amendment): the
+// approval already covers the restart, so these move its instant and nothing
+// else, and the root tool refuses one for a release that is not counting down.
+const UPDATE_ACTIONS = ["apply", "restart", "set-release-restart", "set-window", "restart-now", "restart-later"];
+const RESTART_LATER = ["hour", "window"];
 // WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
 // root tool would refuse is refused here first, so a tap that cannot land is a
 // sentence on the card instead of a refusal in the document.
@@ -848,12 +853,94 @@ function updateWaiting(waiting: any = undefined) {
   return { on: "boot-converge", since: updateStamp(waiting.since), version: updateVersion(waiting.version) };
 }
 
+const RESTART_UNLOCK = ["auto", "passkey", "unknown"];
+const RESTART_SET_BY = ["default", "now", "hour", "window"];
+const RESTART_OVERDUE_MS = 15 * 60 * 1000;
+const UPDATED_KEEP_MS = 72 * 3600 * 1000;
+function updateSummaryLine(value: any = undefined) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 240);
+}
+
+function updateRestart(restart: any = undefined, now: number = Date.now()) {
+  if (restart === null || typeof restart !== "object" || Array.isArray(restart)) return null;
+  const version = updateVersion(restart.version);
+  const dueAt = updateStamp(restart.due_at);
+  if (version === "" || dueAt === "" || !RESTART_UNLOCK.includes(restart.unlock) || !RESTART_SET_BY.includes(restart.set_by)) return null;
+  const due = Date.parse(dueAt);
+  const next = updateStamp(restart.window_next);
+  return {
+    version,
+    due_at: dueAt,
+    remaining_seconds: Math.max(0, Math.ceil((due - now) / 1000)),
+    set_by: restart.set_by,
+    unlock: restart.unlock,
+    summary: updateSummaryLine(restart.summary),
+    window_next: next !== "" && Date.parse(next) > now ? next : "",
+    overdue: now - due > RESTART_OVERDUE_MS,
+  };
+}
+
+function updateUpdated(updated: any = undefined, now: number = Date.now()) {
+  if (updated === null || typeof updated !== "object" || Array.isArray(updated)) return null;
+  const version = updateVersion(updated.version);
+  const at = updateStamp(updated.at);
+  if (version === "" || at === "") return null;
+  const age = now - Date.parse(at);
+  if (age < -60_000 || age > UPDATED_KEEP_MS) return null;
+  return { version, at, summary: updateSummaryLine(updated.summary) };
+}
+
+// The converge's own record that a run is under way ("release=<v>
+// started=<RFC3339>", scripts/002-converge) and the instant its progress line
+// was written: the two facts the estimate is measured from.
+const CONVERGE_RUNNING = "/run/pc-boot/converge-running";
+function convergeTimes() {
+  let started = NaN;
+  let stepAt = NaN;
+  try {
+    const match = /^release=\d{1,4}\.\d{1,4}\.\d{1,4} started=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\n?$/.exec(readFileSync(CONVERGE_RUNNING, "utf8").slice(0, 96));
+    if (match !== null) started = Date.parse(match[1]);
+  } catch { /* no run under way */ }
+  try {
+    stepAt = statSync(CONVERGE_PROGRESS).mtimeMs;
+  } catch { /* no position */ }
+  return { started, stepAt };
+}
+
+// updateFigures is the progress bar: the phase, the percent and the seconds
+// left, from the converge's own count and instants and nothing else. The
+// percent counts finished roles (step N of M is running) and never reads 0 or
+// 100 while a run is under way; the estimate is the measured time per finished
+// role times the roles left, and is absent until one role has finished.
+function updateFigures(view: any, progress: any, times: any, now: number = Date.now()) {
+  if (view.restart !== null && view.restart !== undefined) {
+    return { phase: view.restart.remaining_seconds === 0 ? "restarting" : "ready", percent: 100, eta_seconds: 0 };
+  }
+  if (view.state === "applying" && progress !== null && progress !== undefined) {
+    const percent = Math.min(99, Math.max(1, Math.floor((100 * (progress.step - 1)) / progress.of)));
+    let eta = 0;
+    if (progress.step > 1 && Number.isFinite(times?.started) && Number.isFinite(times?.stepAt) && times.stepAt > times.started) {
+      const per = (times.stepAt - times.started) / (progress.step - 1);
+      eta = Math.max(0, Math.round((per * (progress.of - progress.step + 1) - (now - times.stepAt)) / 1000));
+    }
+    return { phase: "installing", percent, eta_seconds: eta };
+  }
+  if (view.state === "applying" || view.waiting !== null && view.waiting !== undefined) {
+    return { phase: "preparing", percent: 0, eta_seconds: 0 };
+  }
+  if (view.updated !== null && view.updated !== undefined && view.updated.version === view.running) {
+    return { phase: "updated", percent: 100, eta_seconds: 0 };
+  }
+  return { phase: "", percent: 0, eta_seconds: 0 };
+}
+
 function updatesView(doc: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
     release_restart: false, release_restart_set: null,
     restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
-    waiting: null, attempt_started: "",
+    waiting: null, attempt_started: "", restart: null, updated: null,
   };
   if (doc === null) return { ...unreadable, state: "never_checked" };
   if (doc === undefined || typeof doc !== "object" || Array.isArray(doc) || doc.v !== 1) return unreadable;
@@ -901,6 +988,12 @@ function updatesView(doc: any = undefined) {
     // the card says it waits instead of claiming an install that is not
     // running. Only the one shape the root tool writes is read.
     waiting: updateWaiting(doc.waiting),
+    // The countdown to the restart that finishes an approved update, and the
+    // update that restart finished: the root tool's own records, with the
+    // seconds left counted here on the slice's clock (every surface reads the
+    // same instant, so every surface shows the same seconds).
+    restart: updateRestart(doc.restart, Date.now()),
+    updated: updateUpdated(doc.updated, Date.now()),
     // When the running attempt began: the attempt record's own started_at,
     // never the document's generated_at (a run that only re-wrote the document
     // is not an install that started then).
@@ -984,6 +1077,17 @@ async function tapRequest(action: any = undefined, version: any = undefined, win
   }
   if (action === "restart" && view.restart_owed !== true) throw new Error("your piercloud does not owe a restart");
   const request: any = { v: 1, action, version };
+  if (action === "restart-now" || action === "restart-later") {
+    const restart: any = (view as any).restart;
+    if (restart === null || restart === undefined || restart.version !== version) {
+      throw new Error("your piercloud is not counting down to a restart for " + (version || "this update"));
+    }
+    if (action === "restart-later") {
+      if (!RESTART_LATER.includes(releaseRestart)) throw new Error("later must be in an hour or in your window");
+      if (releaseRestart === "window" && restart.window_next === "") throw new Error("no maintenance window is set");
+      request.later = releaseRestart;
+    }
+  }
   if (action === "set-release-restart") {
     // A setting, not a tap: the root tool writes it and the next publication
     // carries it. The version is the one the page showed, as set-window's is.
@@ -1205,6 +1309,18 @@ const windowInput = objectSchema((value: any) => {
   return problem === "" ? null : problem;
 });
 
+// "Not now": the version the page showed and when (in an hour, or in the
+// window). Nothing else.
+const restartLaterInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "version" && key !== "later") return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.version !== "string" || !UPDATE_SEMVER.test(value.version)) return "version must be X.Y.Z";
+  if (!RESTART_LATER.includes(value.later)) return "later must be hour or window";
+  return null;
+});
+
 // The restart toggle's input: one boolean. No version from the browser (the
 // handler re-reads it), no window, nothing else.
 const releaseRestartInput = objectSchema((value: any) => {
@@ -1307,6 +1423,8 @@ const contract = {
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
   "updates.setReleaseRestart": { input: releaseRestartInput, output: tapOutput },
+  "updates.restartNow": { input: tapInput, output: tapOutput },
+  "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
   // host artifact only, after bb's fork icon or its Edit message forked.
   "fork.choice": { input: choiceInput, output: choiceOutput },
@@ -1419,12 +1537,15 @@ function handlers(bb: any = undefined) {
     "updates.status": async () => {
       const view = updatesView(await updatesSnapshot());
       if (view.state === "applying") (view as any).progress = convergeProgress();
+      Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
     "updates.setReleaseRestart": async (input: any) => tapRequest("set-release-restart", "", null, input.enabled),
+    "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
+    "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No
     // summary, so the fork the person already has stands.
     "fork.choice": async (input: any) => {

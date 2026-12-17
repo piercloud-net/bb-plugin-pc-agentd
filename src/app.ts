@@ -734,6 +734,28 @@ export const UPDATE_COPY: Record<string, any> = {
   restarting: "Restarting…",
   restarted: "Your piercloud is restarting. This page comes back when it does.",
   restartFailed: "We could not restart your piercloud. Try again.",
+  // The progress bar and the restart countdown (apple-update, ADR 2026-12-17
+  // amendment): one approval, then the install while the piercloud keeps
+  // working, then a countdown the piercloud owns, then "Updated to".
+  phase: { preparing: "Preparing", installing: "Installing", ready: "Ready to restart", restarting: "Restarting" },
+  eta: (seconds: any) => (seconds < 60 ? "Less than a minute left." : Math.round(seconds / 60) === 1 ? "About 1 minute left." : "About " + String(Math.round(seconds / 60)) + " minutes left."),
+  keepsWorking: "Your piercloud keeps working while it installs.",
+  restartIn: (seconds: any) => "Restart in " + String(seconds) + " s",
+  restartingNow: "Restarting your piercloud now.",
+  restartAt: (when: any) => "Your piercloud restarts " + when + ".",
+  restartOverdue: "The restart has not started yet. Your piercloud keeps working; it restarts as soon as its host picks it up.",
+  unlock: {
+    auto: "Your piercloud restarts and opens by itself. If it cannot reach its unlock service, it asks for your passkey.",
+    passkey: "Your piercloud restarts and asks for your passkey.",
+    unknown: "Your piercloud restarts. It may ask for your passkey.",
+  },
+  restartNow: "Restart now",
+  notNow: "Not now",
+  remindHour: "Remind me in 1 hour",
+  restartNowSaid: "Restarting now.",
+  restartHourSaid: "Your piercloud restarts in an hour.",
+  restartWindowSaid: "Your piercloud restarts in your window.",
+  updatedTo: (version: any) => "Updated to " + version + ".",
   windowTitle: "When updates install by themselves",
   windowNone: "No window is set, so an update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
@@ -928,12 +950,12 @@ function UpdatesSection() {
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const applyingNow = view !== null && view !== undefined && (view.state === "applying" || updateWaitingNow(view));
+  const moving = updateMoving(view);
   useEffect(() => {
-    if (!applyingNow) return undefined;
-    const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);
+    if (moving === 0) return undefined;
+    const id = setInterval(() => { void refresh(); }, moving);
     return () => clearInterval(id);
-  }, [applyingNow, refresh]);
+  }, [moving, refresh]);
 
   // The document's own zone wins over the browser's guess (the window line and
   // the field must not disagree), and a tenant's edit wins over both.
@@ -1002,16 +1024,23 @@ function UpdatesSection() {
     view.state === "up_to_date" && offers.length === 0 && running !== ""
       ? h("p", null, UPDATE_COPY.upToDate(running))
       : null,
-    (view as any).state === "applying" || updateWaitingNow(view)
+    h(UpdateProgress, { view }),
+    (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
+    (view as any).phase === "updated" && (view as any).updated
+      ? h("div", { className: "flex flex-col gap-1" },
+        h("p", { className: "font-medium" }, UPDATE_COPY.updatedTo((view as any).updated.version)),
+        (view as any).updated.summary ? h("p", { className: "text-muted-foreground" }, (view as any).updated.summary) : null)
+      : null,
+    (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
-    primary === null || (view as any).state === "applying" || updateWaitingNow(view) ? null : h(UpdateOffer, {
+    primary === null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
       running,
       windowSet: window !== null && typeof window === "object",
     }),
-    view.restart_owed === true
+    view.restart_owed === true && !(view as any).restart
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
         h("div", null,
@@ -1333,6 +1362,12 @@ export function updateAnswer(view: any = undefined) {
   if (view.state === "unreadable" || view.state === "never_checked") return null;
   const running = typeof view.running === "string" ? view.running : "";
   const primary = primaryOffer(view);
+  // The restart countdown comes first: the update is installed and the
+  // piercloud restarts by itself when the instant passes. Its one action is the
+  // countdown's own pair, Restart now and Not now.
+  if (view.restart !== null && view.restart !== undefined && typeof view.restart === "object") {
+    return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
+  }
   // An apply is running (the root tool wrote "applying" and an attempt whose
   // outcome is still "running"): say so, with the converge's own position and
   // the time since THAT attempt began (never the document's generated_at, which
@@ -1364,6 +1399,10 @@ export function updateAnswer(view: any = undefined) {
       action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
     };
   }
+  // After the restart: the version it brought and its release-notes line.
+  if (view.phase === "updated" && view.updated !== null && typeof view.updated === "object") {
+    return { headline: UPDATE_COPY.updatedTo(view.updated.version), detail: view.updated.summary || "", action: null };
+  }
   if (view.restart_owed === true) {
     return {
       headline: UPDATE_COPY.restartHeadline,
@@ -1371,6 +1410,102 @@ export function updateAnswer(view: any = undefined) {
     };
   }
   return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
+}
+
+// restartWhen names an instant the way a person says it: "tonight at 21:00",
+// "tomorrow at 03:00", "Monday at 03:00".
+export function restartWhen(iso: any = undefined) {
+  const at = new Date(typeof iso === "string" ? iso : "");
+  if (Number.isNaN(at.getTime())) return "";
+  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (at.toDateString() === today.toDateString()) return (at.getHours() >= 17 ? "tonight at " : "today at ") + clock;
+  if (at.toDateString() === tomorrow.toDateString()) return (at.getHours() < 6 ? "tonight at " : "tomorrow at ") + clock;
+  return at.toLocaleDateString([], { weekday: "long" }) + " at " + clock;
+}
+
+function capital(text: string) {
+  return text === "" ? text : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// restartLine is the countdown's heading for <left> seconds: the seconds while
+// the default minute runs, the instant when the tenant moved it further out,
+// "now" at zero, and the plain truth when the instant passed long ago.
+export function restartLine(restart: any, left: any) {
+  if (restart.overdue === true) return UPDATE_COPY.restartOverdue;
+  if (left <= 0) return UPDATE_COPY.restartingNow;
+  if ((restart.set_by === "hour" || restart.set_by === "window") && left > 120) return UPDATE_COPY.restartAt(restartWhen(restart.due_at));
+  return UPDATE_COPY.restartIn(left);
+}
+
+// UpdateProgress is the progress bar: the phase, the bar and the time left,
+// every figure from the server's view of the converge's own count.
+function UpdateProgress({ view }: any = undefined) {
+  const phase = view === null || view === undefined ? "" : view.phase;
+  if (!(phase in UPDATE_COPY.phase)) return null;
+  const version = view.restart?.version || view.applying || primaryOffer(view)?.version || "";
+  const percent = Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
+  return h("div", { className: "flex flex-col gap-1" },
+    h("p", { className: "font-medium" }, UPDATE_COPY.phase[phase] + (version === "" ? "" : " " + version)),
+    phase === "preparing"
+      ? h("progress", { className: "w-full", max: 100 })
+      : h("progress", { className: "w-full", max: 100, value: percent }),
+    phase === "installing" || phase === "preparing"
+      ? h("p", { className: "text-xs text-muted-foreground" },
+        (phase === "installing" && view.eta_seconds > 0 ? UPDATE_COPY.eta(view.eta_seconds) + " " : "") + UPDATE_COPY.keepsWorking)
+      : null);
+}
+
+// RestartCountdown counts down from the seconds the server read, and asks the
+// server again through its parent's poll: the instant is the piercloud's, so
+// a closed tab stops nothing and every surface shows the same seconds.
+function RestartCountdown({ restart, busy, onTap }: any = undefined) {
+  const [base, setBase] = useState(() => Date.now());
+  const [later, setLater] = useState(false);
+  const [, setTick] = useState(0);
+  useEffect(() => { setBase(Date.now()); }, [restart]);
+  useEffect(() => {
+    const id = setInterval(() => setTick((tick: number) => tick + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const left = Math.max(0, restart.remaining_seconds - Math.floor((Date.now() - base) / 1000));
+  const moved = (restart.set_by === "hour" || restart.set_by === "window") && left > 120;
+  return h("div", { className: "flex flex-col gap-2" },
+    h("p", { className: "font-medium", "aria-live": "polite" }, restartLine(restart, left)),
+    h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unlock[restart.unlock] || UPDATE_COPY.unlock.unknown),
+    left === 0 || restart.overdue === true ? null : h("div", { className: "flex flex-wrap gap-2" },
+      h("button", {
+        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => { void onTap("updates.restartNow", { version: restart.version }, UPDATE_COPY.restartNowSaid); },
+      }, UPDATE_COPY.restartNow),
+      moved || later ? null : h("button", {
+        type: "button", disabled: busy, className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => setLater(true),
+      }, UPDATE_COPY.notNow),
+      later && restart.window_next ? h("button", {
+        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => { setLater(false); void onTap("updates.restartLater", { version: restart.version, later: "window" }, UPDATE_COPY.restartWindowSaid); },
+      }, capital(restartWhen(restart.window_next))) : null,
+      later ? h("button", {
+        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => { setLater(false); void onTap("updates.restartLater", { version: restart.version, later: "hour" }, UPDATE_COPY.restartHourSaid); },
+      }, UPDATE_COPY.remindHour) : null));
+}
+
+// updateBarOnHome: the home card draws the bar for an install that runs, and
+// keeps its one sentence for an update that waits on start-up work.
+function updateBarOnHome(view: any = undefined) {
+  if (view === null || view === undefined) return false;
+  return view.phase === "installing" || (view.phase === "preparing" && view.state === "applying");
+}
+
+// updateMoving: a surface polls while the update moves (installing, waiting,
+// counting down), faster while the countdown runs.
+function updateMoving(view: any = undefined) {
+  if (view === null || view === undefined) return 0;
+  if (view.restart !== null && view.restart !== undefined) return 2000;
+  return view.state === "applying" || updateWaitingNow(view) ? APPLY_POLL_MS : 0;
 }
 
 // updateWaitingNow: the root tool says an approved update waits for the
@@ -1435,12 +1570,12 @@ function PiercloudHome() {
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const applyingNow = view !== null && view !== undefined && (view.state === "applying" || updateWaitingNow(view));
+  const moving = updateMoving(view);
   useEffect(() => {
-    if (!applyingNow) return undefined;
-    const id = setInterval(() => { void refresh(); }, APPLY_POLL_MS);
+    if (moving === 0) return undefined;
+    const id = setInterval(() => { void refresh(); }, moving);
     return () => clearInterval(id);
-  }, [applyingNow, refresh]);
+  }, [moving, refresh]);
 
   const tap = useCallback(async (method: any, input: any, done: any) => {
     if (busy) return;
@@ -1472,8 +1607,14 @@ function PiercloudHome() {
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
   return h("div", { className: "flex flex-col gap-2 text-sm" },
-    answer === null ? null : h("p", { className: "font-medium" }, answer.headline),
-    answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
+    answer === null || answer.action?.kind === "countdown" || updateBarOnHome(view)
+      ? null : h("p", { className: "font-medium" }, answer.headline),
+    answer !== null && typeof answer.detail === "string" && answer.detail !== ""
+      ? h("p", { className: "text-muted-foreground" }, answer.detail) : null,
+    updateBarOnHome(view) ? h(UpdateProgress, { view }) : null,
+    answer !== null && answer.action?.kind === "countdown"
+      ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
+      : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, PIERCLOUD_COPY.open)),
     message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message));

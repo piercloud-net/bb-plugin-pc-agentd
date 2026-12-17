@@ -841,7 +841,7 @@ cases.server = async () => {
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.set", "model.status", "plugin.approval",
       "provider.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.restart", "updates.setReleaseRestart", "updates.setWindow",
+      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
       "updates.status"]);
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
@@ -1294,6 +1294,23 @@ cases.app = async () => {
     check("a held update does not claim to install", !/Installing/.test(String(waitingLine?.headline)));
     eq("a held update offers no second tap", waitingLine?.action, null);
     eq("an unknown waiting shape is not a wait", loaded.updateWaitingNow({ waiting: { on: "something-else" } }), false);
+    // The countdown (apple-update): the answer's one action is the countdown's
+    // own pair, its heading is the seconds, the instant the tenant moved it to,
+    // "now" at zero, or the truth when nothing restarted it.
+    const restart = { version: "0.3.107", due_at: new Date(Date.now() + 42_000).toISOString(), remaining_seconds: 42,
+      set_by: "default", unlock: "passkey", summary: "", window_next: "", overdue: false };
+    const counting = loaded.updateAnswer({ state: "up_to_date", running: "0.3.107", offers: [], restart_owed: true, restart, phase: "ready" });
+    eq("a countdown's action is the countdown", counting?.action?.kind, "countdown");
+    eq("a countdown's heading is the seconds", counting?.headline, "Restart in 42 s");
+    eq("at zero it says now", loaded.restartLine(restart, 0), "Restarting your piercloud now.");
+    check("an hour out it names the instant", /^Your piercloud restarts /.test(loaded.restartLine({ ...restart, set_by: "hour", due_at: new Date(Date.now() + 3600_000).toISOString() }, 3600)));
+    check("an overdue restart says it has not started", /has not started yet/.test(loaded.restartLine({ ...restart, overdue: true }, 0)));
+    eq("the unlock sentences are the three the root tool can name", Object.keys(loaded.UPDATE_COPY.unlock).sort(), ["auto", "passkey", "unknown"]);
+    eq("a passkey slice says so", loaded.UPDATE_COPY.unlock.passkey, "Your piercloud restarts and asks for your passkey.");
+    const done = loaded.updateAnswer({ state: "up_to_date", running: "0.3.107", offers: [], restart_owed: false, phase: "updated",
+      updated: { version: "0.3.107", at: new Date().toISOString(), summary: "Updates finish in one approval." } });
+    eq("after the restart: Updated to, with the release-notes line", [done?.headline, done?.detail, done?.action],
+      ["Updated to 0.3.107.", "Updates finish in one approval.", null]);
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -3277,6 +3294,77 @@ function fakeChoiceCli(dir: any = undefined) {
     },
   };
 }
+
+// The restart countdown after an approved update (apple-update): the server
+// reads the root tool's instant and counts the seconds on the slice's clock,
+// draws the progress bar's phase from it, and "Restart now" / "Not now" write
+// the root tool's own spool shape for the release that is counting down only.
+cases.updatesRestart = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-restart-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const doc = (restart: any, updated: any = null) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.107" }, restart, updated,
+    }));
+    const counting = { version: "0.3.107", due_at: stamp(Date.now() + 42_000), set_by: "default", unlock: "passkey",
+      summary: "Updates finish in one approval.", window_next: stamp(Date.now() + 5 * 3600_000), overdue: false };
+    doc(counting);
+    let view = await registered.handlers["updates.status"]({});
+    eq("a countdown is the ready phase", view.phase, "ready");
+    check("the seconds left are counted on the slice's clock",
+      view.restart?.remaining_seconds >= 40 && view.restart?.remaining_seconds <= 42, JSON.stringify(view.restart));
+    eq("the unlock word is the root tool's", view.restart?.unlock, "passkey");
+    eq("the release-notes line rides the countdown", view.restart?.summary, "Updates finish in one approval.");
+    check("the next window is offered", view.restart?.window_next !== "");
+    await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" });
+    await registered.handlers["updates.restartNow"]({ version: "0.3.107" });
+    const written = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
+      .sort((a: any, b: any) => a.action.localeCompare(b.action));
+    eq("the two choices are the root tool's spool shape", written, [
+      { v: 1, action: "restart-later", version: "0.3.107", later: "window" },
+      { v: 1, action: "restart-now", version: "0.3.107" },
+    ]);
+    let refused = "";
+    try { await registered.handlers["updates.restartNow"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
+    check("a choice for a release that is not counting down is refused", /not counting down/.test(refused), refused);
+    eq("Not now takes only an hour or the window",
+      (registered.contract["updates.restartLater"].input["~standard"].validate({ version: "0.3.107", later: "tomorrow" }).issues ?? []).length, 1);
+    doc({ ...counting, window_next: null });
+    refused = "";
+    try { await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" }); } catch (error: any) { refused = String(error?.message); }
+    check("the window choice needs a window", /no maintenance window/.test(refused), refused);
+    doc({ ...counting, due_at: stamp(Date.now() - 5_000) });
+    view = await registered.handlers["updates.status"]({});
+    eq("a due countdown is the restarting phase, at zero", [view.phase, view.restart?.remaining_seconds], ["restarting", 0]);
+    doc({ ...counting, unlock: "maybe" });
+    view = await registered.handlers["updates.status"]({});
+    eq("an unlock word outside the set is no countdown", view.restart, null);
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "Updates finish in one approval." });
+    view = await registered.handlers["updates.status"]({});
+    eq("after the restart the phase is updated", [view.phase, view.updated?.version, view.updated?.summary],
+      ["updated", "0.3.107", "Updates finish in one approval."]);
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 4 * 86400_000), summary: "" });
+    view = await registered.handlers["updates.status"]({});
+    eq("an update four days old is no longer news", view.updated, null);
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 
 cases.forkChoice = async () => {
   const dir = mkdtempSync(join(tmpdir(), "j4c-choice-"));
