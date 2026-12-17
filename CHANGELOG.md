@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.11] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your piercloud's home card now tells you when an update did not finish. If you approve an update and it stops part-way, the card says so in the same words your piercloud's own update page uses, names the version your piercloud still runs, gives the reason in one line, and offers the same approval again to retry it; before this, the card kept saying the update was installing and then showed nothing at all. An approval you tap a few minutes late still works, because the card waits as long as it says it will. And the certificates card says one sentence per name, in your own terms.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The home card says what did not finish, and a tap's promise stops with the document (closes #56)
+- The Certificates card says one true sentence per node, the logs say why they could not be read, and a failed update is not unreadable (closes #52)
+- The approval card outlives the CLI: 11 minutes, and a sentence instead of a headers timeout (closes #54)
+
+
 ## [0.2.10] - 2026-12-17
 
 <!-- USER-EDITABLE SECTION START -->
