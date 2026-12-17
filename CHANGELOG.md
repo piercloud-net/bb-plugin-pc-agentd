@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.8] - 2026-12-17
+
+<!-- USER-EDITABLE SECTION START -->
+After the one approval, home and the Updates page show what the update is doing: a progress bar (Preparing, Installing with a percent and the time left, Ready to restart), then a 60-second restart countdown with Restart now and Not now (tonight in your window, or in an hour), a line saying whether your piercloud opens by itself after the restart or asks for your passkey, and "Updated to <version>" with what changed once it is back.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A progress bar, the restart countdown with Restart now and Not now, and Updated to (closes #41)
+
+
 ## [0.2.7] - 2026-12-17
 
 <!-- USER-EDITABLE SECTION START -->
