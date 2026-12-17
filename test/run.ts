@@ -2305,6 +2305,36 @@ function fakeBbApi(logPath: any = undefined) {
   // could wait on an event). The sockets are destroyed first, as the fake
   // daemon already does.
   const sockets = new Set();
+  // answerApprovalCard is the card's own answer: the decision the scenario set,
+  // or — while a hold is on — nothing until the case releases it. The give-up
+  // marker is written where the fake CLI wrote it, so the case's waitCard reads
+  // one word for both transports, and a card nobody answers ends as the
+  // instrument rather than as a hang.
+  const answerApprovalCard = (input: any = undefined) => new Promise<any>((resolve) => {
+    const hold = process.env.FAKE_BB_HOLD;
+    if (!hold) {
+      try { resolve(JSON.parse(String(process.env.FAKE_BB_DECISION ?? "{}"))); } catch { resolve({ outcome: "submitted", decision: "decline" }); }
+      return;
+    }
+    const requestId = String(input !== null && typeof input === "object" ? input.requestId : "");
+    const answer = join(hold, requestId + ".answer");
+    try { writeFileSync(join(hold, requestId + ".asked"), ""); } catch { /* the hold is gone: nothing is waiting */ }
+    const giveUpMs = Number(process.env.FAKE_BB_HOLD_GIVEUP_MS || 120000);
+    const started = Date.now();
+    const poll = () => {
+      if (existsSync(answer)) {
+        try { resolve(JSON.parse(readFileSync(answer, "utf8"))); } catch { resolve({ outcome: "submitted", decision: "decline" }); }
+        return;
+      }
+      if (Date.now() - started > giveUpMs) {
+        try { writeFileSync(join(hold, requestId + ".gaveup"), String(Date.now() - started) + "\n"); } catch { /* same */ }
+        resolve({ outcome: "cancelled", reason: INSTRUMENT_WORD });
+        return;
+      }
+      setTimeout(poll, 10);
+    };
+    poll();
+  });
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -2312,6 +2342,25 @@ function fakeBbApi(logPath: any = undefined) {
       let body = null;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
       const record: any = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
+      // THE APPROVAL CARD'S OWN ROUTE (#55). The card is raised over bb's
+      // loopback API now, not through the CLI's HTTP client, so this fake has to
+      // answer where the card actually asks: the decision the scenarios set in
+      // FAKE_BB_DECISION, and the same hold the fake CLI used to keep (with
+      // FAKE_BB_HOLD set, <hold>/<id>.asked appears and nothing answers until the
+      // case writes <hold>/<id>.answer). Without this route every card read "an
+      // approved install answers installed: got declined", because the generic
+      // {ok:true} below carries no decision.
+      const rpcRoute = req.method === "POST" && typeof req.url === "string"
+        ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
+        : null;
+      if (rpcRoute !== null) {
+        appendFileSync(logPath, JSON.stringify(record) + "\n");
+        void answerApprovalCard(body).then((result) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result }));
+        });
+        return;
+      }
       if (req.method === "GET" && req.url === "/api/v1/plugins") {
         appendFileSync(logPath, JSON.stringify(record) + "\n");
         res.writeHead(200, { "content-type": "application/json" });
@@ -2400,6 +2449,13 @@ cases.pluginRequest = async () => {
   await api.listen();
   // The verbs' records live in the same log as the CLI's, tagged api:*.
   const apiCalls = () => cli.calls().filter((call) => call.api !== undefined);
+  // THE CARD'S OWN RECORD (#55): a plugin request is raised over bb's loopback
+  // rpc route now, not through `bb plugin rpc call`, so every "was a card shown
+  // for this request" question in this case asks the route the card actually
+  // asks. Counting the CLI's rpc invocations made those teeth vacuous — zero is
+  // zero — the moment the transport moved.
+  const cardCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/plugin\.approval$/.test(String(call.api?.path ?? "")));
   const staged = join(dir, "staged");
   process.env.PC_BB_CLI = cli.path;
   process.env.PC_BB_SERVER_URL = api.url;
@@ -2476,13 +2532,16 @@ cases.pluginRequest = async () => {
     eq("the respond frame matches the schema", problems, []);
 
     const calls = cli.calls();
-    eq("the approval is asked first", [calls[0]?.args[0], calls[0]?.args[1], calls[0]?.args[2]], ["plugin", "rpc", "call"]);
-    eq("the approval method is the plugin's own rpc method", calls[0]?.args[4], "plugin.approval");
-    eq("the approval input names the thread", calls[0]?.input?.threadId, "thr_p1");
-    eq("the approval input carries the fingerprint", calls[0]?.input?.hash, hash);
-    eq("the approval input counts the tree's files", calls[0]?.input?.files, 2);
-    eq("the CLI runs as the bb user's home", calls[0]?.home, join(dir, "data"));
-    check("the CLI is pointed at bb's loopback API", /^http:\/\/127\.0\.0\.1:/.test(calls[0]?.url ?? ""), calls[0]?.url);
+    // THE CARD IS RAISED OVER BB'S OWN LOOPBACK ROUTE (#55, 2026-12-18): the CLI's
+    // HTTP client died at undici's 300 s headers timeout, so a tap that came five
+    // to ten minutes late failed the whole install. The first thing bb sees is
+    // therefore the plugin's own rpc route, asked once, with the card's input —
+    // not "bb plugin rpc call", which is what this assertion used to require.
+    eq("the approval is asked first", [calls[0]?.api?.method, calls[0]?.api?.path],
+      ["POST", "/api/v1/plugins/provider-pi-durable/rpc/plugin.approval"]);
+    eq("the approval input names the thread", calls[0]?.api?.body?.threadId, "thr_p1");
+    eq("the approval input carries the fingerprint", calls[0]?.api?.body?.hash, hash);
+    eq("the approval input counts the tree's files", calls[0]?.api?.body?.files, 2);
     // The verbs reach bb over its own HTTP API (#450): bb 0.49.0's CLI no-ops
     // for them in pc-bb's environment, so a verb that shelled out leaves nothing
     // here — these records are the tooth against the silent no-op.
@@ -2534,12 +2593,12 @@ cases.pluginRequest = async () => {
     approve();
 
     // --- refused without a card -------------------------------------------
-    const rpcBefore = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBefore = cardCalls().length;
     agent.state.pluginRequest = { requestId: "pr_managed", action: "disable", name: "provider-pi-durable", path: "" };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p5", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(5);
     eq("a converge-managed plugin is refused", agent.state.responses[4].status, "refused");
-    eq("a refused request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBefore);
+    eq("a refused request shows no card", cardCalls().length, rpcBefore);
     agent.state.pluginRequest = { requestId: "pr_env", action: "uninstall", name: "environment-personal-workspace", path: "" };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p6", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(6);
@@ -2582,12 +2641,12 @@ cases.pluginRequest = async () => {
     mkdirSync(planted, { recursive: true });
     writeFileSync(join(planted, "package.json"), '{"name":"bb-plugin-provider-pi-durable","version":"1.0.0"}\n');
     writeFileSync(join(planted, "index.js"), "export default function plugin() {}\n");
-    const rpcBeforePlanted = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforePlanted = cardCalls().length;
     agent.state.pluginRequest = { requestId: "pr_planted", action: "install", name: "planted", path: planted };
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "turn/start", params: { threadId: "thr_p1", clientRequestId: "turn-p10", input: [{ type: "text", text: "again" }], options: {} } }));
     await agent.respondsAtLeast(10);
     eq("a tree declaring a protected id under another name is refused", agent.state.responses[9].status, "refused");
-    eq("a refused declared id shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforePlanted);
+    eq("a refused declared id shows no card", cardCalls().length, rpcBeforePlanted);
     // A declared id that is merely not the directory's name is refused too.
     const other = join(projects, "other");
     mkdirSync(other, { recursive: true });
@@ -2684,8 +2743,8 @@ cases.pluginRequest = async () => {
     await agent.respondsAtLeast(16);
     eq("an approved disable answers disabled", agent.state.responses[15].status, "disabled");
     eq("a disable carries no fingerprint", agent.state.responses[15].hash, "");
-    const disableRpc = cli.calls().filter((call) => call.args[1] === "rpc").at(-1);
-    eq("the card names the disable action", disableRpc?.input?.action, "disable");
+    const disableRpc = cardCalls().at(-1);
+    eq("the card names the disable action", disableRpc?.api?.body?.action, "disable");
     eq("the API disables the named plugin",
       apiCalls().filter((call) => call.api.path === "/api/v1/plugins/dino/disable").at(-1)?.api.method, "POST");
     agent.state.pluginRequest = { requestId: "pr_uninstall", action: "uninstall", name: "dino", path: "" };
@@ -2782,10 +2841,10 @@ cases.pluginRequest = async () => {
     mkdirSync(wide, { recursive: true });
     writeFileSync(join(wide, "package.json"), '{"name":"wide"}\n');
     for (let i = 0; i < CAP_FILES; i += 1) mkdirSync(join(wide, "w" + String(i).padStart(4, "0")));
-    const rpcBeforeWide = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeWide = cardCalls().length;
     const wideAnswer = await ask("thr_p1", { requestId: "pr_wide", action: "install", name: "wide", path: wide }, "p21");
     eq("a tree of 2049 entries is refused", wideAnswer.status, "refused");
-    eq("an over-cap tree shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeWide);
+    eq("an over-cap tree shows no card", cardCalls().length, rpcBeforeWide);
     // The boundary below it still installs: CAP_FILES - 2 directories plus
     // package.json is one entry under the cap.
     const dirs = join(projects, "dirs");
@@ -2899,13 +2958,13 @@ cases.pluginRequest = async () => {
     utimesSync(staleCard, anHourAgo, anHourAgo);
     check("the planted card is older than the turn that must not read it",
       statSync(staleCard).mtimeMs < Date.now() - 60000);
-    const rpcBeforeFive = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeFive = cardCalls().length;
     // Tolerant of the shape a broken cap has (the request is carded and held):
     // the claim is the refusal, and a card is reported as the failure it is.
     const fiveAnswer = await answerOrCard("thr_p1", { requestId: "pr_five", action: "install", name: "five", path: five }, "p23");
     eq("the refused request's card is not the stale one a reused id would find", fiveAnswer.carded, false);
     eq("a request that would cross the entries cap is refused", fiveAnswer.carded ? "carded and held" : fiveAnswer.status, "refused");
-    eq("the over-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFive);
+    eq("the over-cap request shows no card", cardCalls().length, rpcBeforeFive);
     check("the pending root never holds more than the entry cap",
       pendingEntries(staged) <= CAP_ROOT_FILES, String(pendingEntries(staged)));
     if (fiveAnswer.carded) await releaseCard("pr_five", fiveAnswer.before);
@@ -2990,10 +3049,10 @@ cases.pluginRequest = async () => {
     const pendingBeforeFat = pendingBytes(staged);
     check("four held trees fill the pending root to just under the byte cap",
       pendingBeforeFat <= CAP_ROOT_BYTES && pendingBeforeFat + 32 * 1024 > CAP_ROOT_BYTES, String(pendingBeforeFat));
-    const rpcBeforeFat = cli.calls().filter((call) => call.args[1] === "rpc").length;
+    const rpcBeforeFat = cardCalls().length;
     const fatAnswer = await answerOrCard("thr_p1", { requestId: "pr_fat", action: "install", name: "fat", path: fat }, "p25");
     eq("a request that would cross the byte cap is refused", fatAnswer.carded ? "carded and held" : fatAnswer.status, "refused");
-    eq("the over-byte-cap request shows no card", cli.calls().filter((call) => call.args[1] === "rpc").length, rpcBeforeFat);
+    eq("the over-byte-cap request shows no card", cardCalls().length, rpcBeforeFat);
     // The claim in the mutant's own terms: the pending root never holds more
     // bytes than the cap. A staged copy is renamed into .pending before its
     // card, so a cap that is dropped shows up here as an observable over-cap
@@ -3060,7 +3119,7 @@ cases.pluginRequest = async () => {
       const before = {
         responses: agent.state.responses.length,
         installs: apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length,
-        rpcs: cli.calls().filter((call) => call.args[1] === "rpc").length,
+        rpcs: cardCalls().length,
         boundaries: boundaries(),
       };
       agent.state.pluginRequest = { requestId: "pr_install", action: "install", name: "dino", path: tree };
@@ -3097,7 +3156,7 @@ cases.pluginRequest = async () => {
       eq("a replayed request installs nothing after a restart",
         apiCalls().filter((call) => call.api.path === "/api/v1/plugins/install").length, afterRestart.installs);
       eq("a replayed request raises no card after a restart",
-        cli.calls().filter((call) => call.args[1] === "rpc").length, afterRestart.rpcs);
+        cardCalls().length, afterRestart.rpcs);
     } finally {
       restartedOut.restore();
     }
@@ -3141,7 +3200,7 @@ cases.pluginRequest = async () => {
     // already done and then sat there for its whole bound. A request for an id
     // bb's table does not hold answers the verb's own status, and no card is
     // drawn at all — the owner is not asked to click "done".
-    const rpcCalls = () => cli.calls().filter((call: any) => call.args[1] === "rpc").length;
+    const rpcCalls = () => cardCalls().length;
     approve();
     api.state.plugins = [{ id: "dino", enabled: true }];
     const rpcBeforeGone = rpcCalls();
