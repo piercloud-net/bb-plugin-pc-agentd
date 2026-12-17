@@ -1313,7 +1313,7 @@ function handlers(bb: any = undefined) {
       // disappears is withdrawn (bb cancels the interaction when this signal
       // aborts) and answers "already done" instead of sitting there.
       const withdrawn = new AbortController();
-      let settledWhileWaiting = null;
+      let settledWhileWaiting: string | null = null;
       const poll = setInterval(() => {
         if (!canBeSettled) return;
         void pluginRows(bb).then((rows) => {
