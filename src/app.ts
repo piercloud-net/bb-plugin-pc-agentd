@@ -880,10 +880,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // release stays staged so the next press retries it (scripts/pc-release-update
   // says both). It says what failed, when, and what happens next, because the
   // tenant's only part in it is the next press.
+  //
+  // THE WORDS ARE THE PIERCLOUD'S OWN PAGE'S (2026-12-18). pc-tenant's
+  // /pc-update/ page draws a failed attempt as "did not finish, so nothing
+  // changed: your piercloud still runs <version>", and two surfaces describing
+  // one state in two vocabularies is how a tenant learns not to trust either.
+  // "did not finish" and "Nothing changed: your piercloud still runs" are that
+  // page's, line for line.
   failed: (version: any, when: any, running: any) => "The update to "
-    + (version === "" ? "the new version" : "version " + version) + " did not install"
+    + (version === "" ? "the new version" : "version " + version) + " did not finish"
     + (when === "" ? "" : " (" + when + ")")
-    + ". Nothing on your piercloud was changed" + (running === "" ? "" : ", and it still runs version " + running)
+    + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + ". The update is still waiting: approve it again and your piercloud tries once more.",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
@@ -1543,6 +1550,27 @@ export function updateAnswer(view: any = undefined) {
       action: null,
     };
   }
+  // THE ATTEMPT THAT RAN AND DID NOT SWITCH ANYTHING comes before the offer,
+  // because a failed apply leaves its release STAGED (that is what makes the
+  // next press retry it) and the offer arm below would then answer "Update
+  // available: A → B" about the very release that had just failed. That is the
+  // card pier measured on 2026-12-18: its converge failed at 23:31Z inside 16
+  // seconds and the home card never said so -- before the failure reached the
+  // document it drew "applying", and after it the card drew nothing at all,
+  // because "failed" was not a state this plugin would read. The headline is
+  // UPDATE_COPY.failed (what did not finish, when, that nothing changed and what
+  // still runs), the detail is the root tool's own one-line sentence, and the
+  // one action is the same approval every offer has.
+  if (view.state === "failed") {
+    const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+    const attempted = last !== null && typeof last.version === "string" && last.version !== ""
+      ? last.version : primary === null ? "" : primary.version;
+    return {
+      headline: UPDATE_COPY.failed(attempted, last === null ? "" : updateWhen(last.at), running),
+      detail: last !== null && typeof last.detail === "string" ? last.detail : "",
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+    };
+  }
   // An approved update the root tool holds until the piercloud's start-up work
   // ends: it is approved, so there is nothing to tap; and it is not installing,
   // so the card does not say so.
@@ -1738,6 +1766,27 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
     }, busy ? UPDATE_COPY.restarting : action.label));
 }
 
+// tapMessageStands: what a tap says about the piercloud is a promise about the
+// NEXT document, so it stops being drawn the moment one arrives. The document
+// is the authority on what the piercloud is doing, and a sentence it no longer
+// agrees with is a card that lies by holding on: pier's converge failed at
+// 23:31Z on 2026-12-18 and its card still read "Your piercloud is installing
+// the update" minutes later, over a run that had stopped (pier-0125). The two
+// taps that speak about the piercloud's state are the ones this governs; the
+// others (a saved window, a setting) are a fact about the tap itself and stay.
+const STATE_CLAIMING_TAPS = ["updates.apply", "updates.restart"];
+export function tapMessageStands(message: any = "", promise: any = null, view: any = undefined) {
+  if (typeof message !== "string" || message === "") return "";
+  if (promise === null || typeof promise !== "object") return message;
+  if (!STATE_CLAIMING_TAPS.includes(promise.method)) return message;
+  const stamp = view !== null && typeof view === "object" && typeof view.generated_at === "string" ? view.generated_at : "";
+  // No stamp to compare (an unreadable document, a root tool that wrote none) is
+  // not evidence that the tap's promise still holds: the promise is about a
+  // document, and a document that cannot answer it does not.
+  if (stamp === "" || stamp !== promise.stamp) return "";
+  return message;
+}
+
 // The home's one card: is anything waiting, its one action, and the link into
 // the section. Every other card this plugin used to draw on the home is a page
 // of "Your piercloud" now (owner steer 2026-12-13).
@@ -1746,6 +1795,9 @@ function PiercloudHome() {
   const [view, setView] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // The document the message was set against, so a promise about the piercloud
+  // can be dropped the moment a newer document arrives (tapMessageStands).
+  const [promise, setPromise] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -1772,6 +1824,7 @@ function PiercloudHome() {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
+      setPromise({ method, stamp: before });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved
@@ -1789,6 +1842,7 @@ function PiercloudHome() {
     }
   }, [busy, refresh, rpc]);
 
+  const said = tapMessageStands(message, promise, view);
   const answer = updateAnswer(view);
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
@@ -1804,7 +1858,7 @@ function PiercloudHome() {
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, PIERCLOUD_COPY.open)),
-    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message));
+    said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 
 // useWaitingBadge is the section's badge: a dot on "Your piercloud" in bb's

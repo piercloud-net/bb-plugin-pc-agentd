@@ -523,6 +523,22 @@ const mutants = [
     case: "updatesRestart",
   },
   {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a failed update falls through to the offer it keeps staged",
+    file: "src/app.ts",
+    from: '  if (view.state === "failed") {',
+    to: '  if (view.state === "failed" && view.running === "") {',
+    case: "app",
+  },
+  {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a tap's promise about the piercloud outlives the document it was made against",
+    file: "src/app.ts",
+    from: '  if (stamp === "" || stamp !== promise.stamp) return "";',
+    to: '  if (stamp === "") return "";',
+    case: "app",
+  },
+  {
     claim: COPY_CLAIM,
     name: "an em dash returns to the card copy",
     file: "src/app.ts",
