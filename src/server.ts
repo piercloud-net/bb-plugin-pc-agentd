@@ -72,6 +72,45 @@ function approvalPayload(input: any = undefined) {
   };
 }
 
+// The card's own premise, read from bb's plugin table (#1888). A card asks a
+// question; when the question stops being true while the card is up — the id
+// was removed or turned off by another route, the tenant's own API included —
+// the card resolves itself as "already done" instead of waiting out its bound,
+// and the host answers the agent the verb's own status.
+//
+// The read is bb's own HTTP API on loopback (the surface the host artifact
+// already drives as pc-bb). null means the read did not answer: a card is never
+// withheld, and never withdrawn, on a read that failed.
+const PREMISE_POLL_MS = 2000;
+async function pluginRows(bb: any = undefined) {
+  const base = bb !== null && typeof bb === "object" ? bb.loopbackBaseUrl : null;
+  if (typeof base !== "string" || base === "") return null;
+  let listed: any;
+  try {
+    const response = await fetch(base + "/api/v1/plugins", { headers: { accept: "application/json" } });
+    if (!response.ok) return null;
+    listed = await response.json();
+  } catch {
+    return null;
+  }
+  if (listed === null || typeof listed !== "object" || !Array.isArray(listed.plugins)) return null;
+  return listed.plugins
+    .filter((row: any) => row !== null && typeof row === "object")
+    .map((row: any) => ({ id: String(row.id ?? ""), enabled: row.enabled === true }));
+}
+
+/** The status the card's action would answer if it were already done, or null
+ * when it still has work in it. The host artifact carries the same rule for its
+ * own pre-flight read; the two cannot import each other (each is bb's own
+ * bundle of one file), so the rule is written twice and stated once. */
+function alreadySettled(input: any = undefined, rows: any = undefined) {
+  if (!Array.isArray(rows)) return null;
+  const row = rows.find((entry: any) => entry.id === input.name);
+  if (input.action === "uninstall") return row === undefined ? "uninstalled" : null;
+  if (input.action === "disable") return row === undefined || row.enabled === false ? "disabled" : null;
+  return null;
+}
+
 // --- pi's three choices for the branch a fork leaves (#17) ----------------
 //
 // pi /tree offers three choices when you go back: no summary, the default
@@ -1060,6 +1099,12 @@ const approvalOutput = objectSchema((value: any) => {
   if (value.outcome === "submitted" && value.decision !== "install" && value.decision !== "decline") {
     return "decision must be install or decline";
   }
+  // A card that resolved itself names the verb's own status (#1888): the agent's
+  // answer is "already done", never "declined", because nobody was asked.
+  if (value.outcome === "cancelled" && value.status !== undefined
+    && value.status !== "uninstalled" && value.status !== "disabled") {
+    return "status must be uninstalled or disabled";
+  }
   return null;
 });
 
@@ -1256,6 +1301,30 @@ function handlers(bb: any = undefined) {
     // and tool calls cannot answer it; a cancelled card (the owner dismissed it,
     // or the ten-minute bound ran out) is a decline, never an approval.
     "plugin.approval": async (input: any) => {
+      // The premise first: an action bb's table already shows as done raises no
+      // card at all — nobody is asked to decide finished work (#1888).
+      // Only the two verbs that can be already done are read at all: an install
+      // or an update of the same bytes is still a question, and paying a table
+      // read under every card would buy nothing.
+      const canBeSettled = input.action === "uninstall" || input.action === "disable";
+      const settledBefore = canBeSettled ? alreadySettled(input, await pluginRows(bb)) : null;
+      if (settledBefore !== null) return { outcome: "cancelled", reason: "already-done", status: settledBefore };
+      // And while the card is up, one read on a bound: a card whose target
+      // disappears is withdrawn (bb cancels the interaction when this signal
+      // aborts) and answers "already done" instead of sitting there.
+      const withdrawn = new AbortController();
+      let settledWhileWaiting = null;
+      const poll = setInterval(() => {
+        if (!canBeSettled) return;
+        void pluginRows(bb).then((rows) => {
+          const now = alreadySettled(input, rows);
+          if (now !== null && settledWhileWaiting === null) {
+            settledWhileWaiting = now;
+            withdrawn.abort();
+          }
+        }).catch(() => undefined);
+      }, PREMISE_POLL_MS);
+      if (typeof (poll as any).unref === "function") (poll as any).unref();
       const answer = await bb.ui.requestInput({
         threadId: input.threadId,
         rendererId: APPROVAL_RENDERER,
@@ -1270,7 +1339,8 @@ function handlers(bb: any = undefined) {
           title: (value && value.decision === "install" ? "Approved " : "Declined ") + '"' + input.name + '"',
           detail: approvalHeadline(input),
         }),
-      });
+      }, { signal: withdrawn.signal }).finally(() => { clearInterval(poll); });
+      if (settledWhileWaiting !== null) return { outcome: "cancelled", reason: "already-done", status: settledWhileWaiting };
       if (answer === null || typeof answer !== "object" || answer.outcome !== "submitted") {
         return { outcome: "cancelled", reason: String(answer?.reason ?? "cancelled") };
       }

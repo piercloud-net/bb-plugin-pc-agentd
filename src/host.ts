@@ -484,6 +484,12 @@ const state: any = {
   // pluginRequests, which keeps every answered id forever for the dedup and so
   // cannot say whether a pending copy still has a reader .
   pluginInFlight: new Set(),
+  // The approval cards this process has UP, by the question they ask (#1888):
+  // a thread, a verb and the id, plus the fingerprint for a staged tree. Two
+  // identical requests — the owner typing the same sentence twice, which is
+  // exactly what a person does when a card does not appear — are one question,
+  // so the second waits on the first card instead of stacking another.
+  cards: new Map(),
   tempDir: null, // this process's own temp dir, from start()
   dataDir: null, // this plugin's persistent data dir, from start()
   // The skills last announced by skills/configure, in the daemon's `skills`
@@ -1517,6 +1523,38 @@ function bbCli(args: any = undefined, timeoutMs: any = undefined, cwd: any = und
   });
 }
 
+/** bb's own plugin table — the ids bb has and whether each is on — read the
+ * way the verbs are written, over its own HTTP API. null means the read did not
+ * answer, which is never the same claim as "the plugin is gone": a request is
+ * never answered or refused because a read failed. */
+async function pluginRows(): Promise<any[] | null> {
+  let listed: any;
+  try {
+    listed = await bbApi("GET", "/api/v1/plugins");
+  } catch {
+    return null;
+  }
+  if (listed === null || typeof listed !== "object" || !Array.isArray(listed.plugins)) return null;
+  return listed.plugins
+    .filter((row: any) => row !== null && typeof row === "object")
+    .map((row: any) => ({ id: String(row.id ?? ""), enabled: row.enabled === true }));
+}
+
+/** The status a request would answer if its action were ALREADY DONE in bb's
+ * table, or null when the action still has work in it. Removing an id bb does
+ * not have, and turning off an id that is absent or already off, change
+ * nothing: a card for those asks the owner to decide work that is finished,
+ * and it used to sit there for its whole ten-minute bound (#1888 — the tenant
+ * removed the plugin over the API while the card was up). The read is bb's own
+ * table, so every route to it counts, the plugin panel and bb's API included. */
+function alreadySettled(action: string, name: string, rows: any[] | null): string | null {
+  if (rows === null) return null;
+  const row = rows.find((entry: any) => entry.id === name);
+  if (action === "uninstall") return row === undefined ? "uninstalled" : null;
+  if (action === "disable") return row === undefined || row.enabled === false ? "disabled" : null;
+  return null;
+}
+
 /** Ask the owner, through the plugin's own server artifact. The card is raised
  * by bb.ui.requestInput there (the host context has no ui), reached over bb's
  * loopback API by the plugin's own rpc method: one hop, as pc-bb, and the answer
@@ -1549,7 +1587,13 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
     // future CLI that prints {ok,result} does not silently read as no answer.
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("the approval call answered nothing");
-    if (answer.outcome === "cancelled") return { approved: false, reason: String(answer.reason ?? "cancelled") };
+    if (answer.outcome === "cancelled") {
+      // A card the artifact withdrew because its target was already gone is not
+      // a decline: nobody was asked, and the status it names is the verb's own
+      // answer (#1888).
+      const settled = answer.status === "uninstalled" || answer.status === "disabled" ? answer.status : null;
+      return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled };
+    }
     return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined") };
   } finally {
     rmSync(inputPath, { force: true });
@@ -1660,13 +1704,49 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
         return;
       }
     }
-    const decision = await askOwner(threadId, request, tree);
+    // A question whose answer is already in bb's table is not asked (#1888):
+    // the id was removed (or turned off) by another route — bb's own plugin
+    // panel, or the tenant's API — while this request was on its way, and a
+    // card for it asks the owner to decide work that is finished. It sat there
+    // for its whole bound instead, because nothing withdrew it and nothing
+    // could: the answer the agent needed was "already done".
+    // Only the two verbs that can be already done are read first: an install or
+    // an update of the same bytes is still a question, so its card is raised
+    // without a read that could only agree.
+    const canBeSettled = request.action === "uninstall" || request.action === "disable";
+    const settled = canBeSettled ? alreadySettled(request.action, request.name, await pluginRows()) : null;
+    if (settled !== null) {
+      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });
+      await answer(settled, "", "the plugin " + request.name + " was already "
+        + (settled === "uninstalled" ? "gone from" : "off in")
+        + " bb's plugin table, so there was nothing left to do and no card was shown");
+      return;
+    }
+    // One question, one card (#1888): a second request naming the same thread,
+    // verb, id and fingerprint waits on the card already up instead of raising
+    // its own. The owner answered a question, not a request, so both requests
+    // read that one answer.
+    const cardKey = [threadId, request.action, request.name, tree === null ? "" : tree.hash].join("\u0000");
+    let card = state.cards.get(cardKey);
+    if (card === undefined) {
+      card = askOwner(threadId, request, tree).finally(() => {
+        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
+      });
+      state.cards.set(cardKey, card);
+    }
+    const decision = await card;
     if (!decision.approved) {
       // Nothing was installed, so THIS REQUEST'S pending copy has no reader and
       // is removed. An approved tree for the same bytes is never touched: it is
       // the installed plugin's home, and a declined or unanswered card must not
       // uninstall a plugin the owner already approved (r2 F2).
       if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });
+      if (decision.status !== null && decision.status !== undefined) {
+        await answer(decision.status, "", "the plugin " + request.name + " was already "
+          + (decision.status === "uninstalled" ? "gone from" : "off in")
+          + " bb's plugin table, so the card resolved itself and nothing was asked");
+        return;
+      }
       await answer("declined", "", decision.reason === "cancelled"
         ? "the card was cancelled or ran out unanswered"
         : "they chose Decline on the card");
@@ -2873,6 +2953,7 @@ function shutdown() {
   for (const threadId of [...state.watches.keys()]) stopWatch(threadId);
   state.pluginRequests.clear();
   state.pluginInFlight.clear();
+  state.cards.clear();
   state.client.close();
 }
 
