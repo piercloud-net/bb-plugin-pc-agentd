@@ -1311,6 +1311,44 @@ cases.app = async () => {
       updated: { version: "0.3.107", at: new Date().toISOString(), summary: "Updates finish in one approval." } });
     eq("after the restart: Updated to, with the release-notes line", [done?.headline, done?.detail, done?.action],
       ["Updated to 0.3.107.", "Updates finish in one approval.", null]);
+    // The 0.3.115001 card, 2026-12-17 14:11-14:16Z on the owner's own machine: a
+    // failure of an earlier attempt drawn above a run of that same version, a
+    // restart claimed while the converge was still running, and no way to restart
+    // once the update was installed. Every tooth below is a sentence the card must
+    // or must not carry, in the state that measured it.
+    const failedHop = { outcome: "failed", version: "0.3.115001", at: "2026-12-17T15:11:47Z", detail: "the converge failed" };
+    const inFlight = { state: "applying", running: "0.3.115001", offers: [releaseOffer], restart_owed: false, last_result: failedHop };
+    // (6) THE FAILED HOP IS NOT THE CARD'S SUBJECT WHILE A LATER ATTEMPT RUNS.
+    eq("a failure of a superseded attempt is not the card's line",
+      loaded.supersededFailure(failedHop, loaded.updateInFlight(inFlight)), true);
+    eq("the same failure IS the card's line when nothing runs",
+      loaded.supersededFailure(failedHop, loaded.updateInFlight({ ...inFlight, state: "staged" })), false);
+    eq("a successful last attempt is never hidden", loaded.supersededFailure({ ...failedHop, outcome: "applied" }, true), false);
+    eq("a record that names no release is not a failure of one", loaded.supersededFailure({ ...failedHop, version: "" }, true), false);
+    eq("an install in flight is the root tool's word, not a phase",
+      [loaded.updateInFlight(inFlight), loaded.updateInFlight({ phase: "installing" })], [true, false]);
+    // (7) THE RESTART CLAIM WAITS FOR THE INSTALL TO FINISH.
+    const patchOwed = { reboot_required: true, reboot_kernel_only: false };
+    const everyDay = { timezone: "Europe/Rome", slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "03:00", minutes: 60 }] };
+    check("while an install runs the restart is not claimed as owed",
+      !/needs a restart\. It happens in your window/.test(loaded.patchRebootClaim(patchOwed, true, everyDay)),
+      loaded.patchRebootClaim(patchOwed, true, everyDay));
+    check("... and it says the restart comes after the install finishes",
+      /comes after it finishes/.test(loaded.patchRebootClaim(patchOwed, true, everyDay)));
+    check("the finished install names the window it happens in",
+      /It happens in your window \(every day at 03:00 for 1 h \(Europe\/Rome\)\)\./.test(loaded.patchRebootClaim(patchOwed, false, everyDay)),
+      loaded.patchRebootClaim(patchOwed, false, everyDay));
+    eq("with no window it says nothing will restart it, rather than promising",
+      loaded.patchRebootClaim(patchOwed, false, null), loaded.UPDATE_COPY.patchRebootWindowNoWindow);
+    eq("a kernel-only reboot is the release's, never a restart to wait for",
+      loaded.patchRebootClaim({ reboot_required: true, reboot_kernel_only: true }, false, everyDay), loaded.UPDATE_COPY.patchRebootKernel);
+    eq("no reboot owed claims nothing", loaded.patchRebootClaim({ reboot_required: false }, false, everyDay), "");
+    // (8) THE RESTART THE CARD OWES HAS ONE CONTROL, AND IT SAYS "RESTART NOW".
+    const owedRestart = loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: true });
+    eq("the owed restart's action is the slice's own restart", owedRestart?.action?.kind, "restart");
+    eq("... and its label says when", owedRestart?.action?.label, "Restart now");
+    eq("a slice that owes nothing is offered no restart",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: false })?.action, null);
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -3297,8 +3335,6 @@ function fakeChoiceCli(dir: any = undefined) {
 
 // The restart countdown after an approved update (apple-update): the server
 // reads the root tool's instant and counts the seconds on the slice's clock,
-// draws the progress bar's phase from it, and "Restart now" / "Not now" write
-// the root tool's own spool shape for the release that is counting down only.
 cases.updatesRestart = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-restart-"));
   const statusPath = join(dir, "update-status.json");
