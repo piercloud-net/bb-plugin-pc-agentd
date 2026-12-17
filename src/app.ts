@@ -1763,12 +1763,13 @@ export const ACCESS_COPY: Record<string, any> = {
   // passkey on this account needs (a second device for the same admin account).
   // It is the first enrolment's road - a POST to the slice door and then the
   // page it answers - not the account page: that page wants a re-auth with an
-  // existing passkey, and the person asking does not hold it. The sentence
-  // before the tap says what happens to the ones already there, and the answer
-  // says which of the two outcomes it got.
-  addBody: "This opens the page to make another passkey. The ones that already sign in keep working.",
-  addKept: (count: any) => (count === 1 ? "The passkey that already signed in is still there."
-    : "The " + String(count) + " passkeys that already signed in are still there."),
+  // existing passkey, and the person asking does not hold it. The tap takes the
+  // person to that page: the tab is opened by the tap itself, so there is no
+  // sentence here about the passkeys already on the account (owner report
+  // 2026-12-17 - the one that stood under the tap, "The passkey that already
+  // signed in is still there.", said nothing a person could act on). What stays
+  // is the door's own failure, the one its answer calls the one it must not
+  // hide: a mint whose devices did not come back.
   addLost: "Your other passkeys could not be put back. Make this one now, then add the others again from your admin page.",
   replace: "Lost your passkey? Replace it",
   replaceWarn: "This removes every passkey that signs in to your admin access and opens the page to make a new one.",
@@ -1829,20 +1830,65 @@ function CopyLine({ text }: any = undefined) {
 const ACCESS_BUTTON = "self-start rounded-md border border-border px-3 py-2 text-sm no-underline";
 const ACCESS_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground no-underline";
 
+// passkeyTab is the tab a tap opens for the slice's Teleport passkey page.
+// The door mints the invitation inside the tap's own call - the URL does not
+// exist until the POST comes back - and a tab opened after an await is a tab
+// the browser blocks, so the tab is opened here, in the click, and this handle
+// sends it to the invitation once the answer names it. A browser that refuses
+// the tab says so, and the caller falls back to a link the person taps: no tap
+// ever ends with a page this code only claims to have opened.
+function passkeyTab(starting: string) {
+  let tab: any = null;
+  try {
+    tab = window.open("about:blank", "_blank");
+  } catch {
+    tab = null;
+  }
+  if (tab === null || tab === undefined) {
+    return { opened: false, go: (_url: string) => {}, close: () => {} };
+  }
+  // The wait is the couple of seconds tctl takes; an empty tab holding the
+  // same words as the button is the honest thing to leave in it. A document
+  // that will not accept the words still navigates, so nothing here is refused.
+  try {
+    tab.document.title = starting;
+    tab.document.body.textContent = starting;
+  } catch { /* the tab navigates anyway */ }
+  try {
+    tab.opener = null;
+  } catch { /* already severed by the browser */ }
+  return {
+    opened: true,
+    // replace(), so the blank page is not a step back from the passkey page.
+    go: (url: string) => {
+      try {
+        tab.location.replace(url);
+      } catch {
+        tab.location.href = url;
+      }
+    },
+    close: () => {
+      try {
+        tab.close();
+      } catch { /* the tab is the person's now */ }
+    },
+  };
+}
+
 // One hook for both surfaces (the Access panel and the home's needs-action
 // line), so the state, the poll and the tap are one implementation.
 function useAdminAccess() {
   const [view, setView] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  // The invitation the slice just minted, held only so the panel can render it
-  // as a real link: the person taps it, so no popup blocker is asked to allow
-  // a tab this page opened on their behalf .
+  // The invitation the slice just minted, and whether the tab could not be
+  // opened. The tap sends a tab to the invitation itself (passkeyTab), so the
+  // link is drawn in the one case that leaves a person without that tab: then
+  // it is a real link they tap, and nothing here claims a page this code did
+  // not open. The pending state draws it either way - there it is the way BACK
+  // to a page whose tab the person already closed.
   const [invite, setInvite] = useState("");
-  // The tap that ADDS keeps the passkeys that are already there, and the door
-  // answers kept/restored/restore_failed beside the invitation: held so the
-  // panel can say which of the two happened instead of promising one.
-  const [added, setAdded] = useState(null);
+  const [blocked, setBlocked] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -1865,31 +1911,43 @@ function useAdminAccess() {
     return () => { clearInterval(id); window.removeEventListener("focus", onFocus); };
   }, [state, refresh]);
 
-  // The tap mints the invitation; nothing navigates here. The answer is the
-  // panel's state, and the person opens it with a tap of their own, which is
-  // the one thing a browser will not block .
+  // The tap mints the invitation and is the tap that opens the page it names:
+  // the tab is opened before the first await (passkeyTab says why), and the
+  // door's answer - the slice Teleport's own passkey registration page - is what
+  // it is sent to. Nothing is left for the person to read about the passkeys the
+  // mint kept; the one thing said is the door's own restore failure.
   const start = useCallback(async (mode: any) => {
+    const tab = passkeyTab(ACCESS_COPY.starting);
     setBusy(true);
     setMessage("");
     setInvite("");
-    setAdded(null);
+    setBlocked(false);
     try {
       const answer = await accessEnroll(mode);
       if (typeof answer.invite === "string" && answer.invite.startsWith("https://")) {
+        // The tab went to the page, or the person gets a link to it instead.
         setInvite(answer.invite);
-        if (mode === "add") {
-          setAdded({
-            kept: Number(answer.kept) || 0,
-            failed: answer.restore_failed === true,
-          });
+        if (tab.opened) tab.go(answer.invite);
+        else setBlocked(true);
+        // "add" puts back the passkeys its mint took away, and the door answers
+        // restore_failed when that did not land: those devices are gone until
+        // they are enrolled again, which is the one outcome this tap must not
+        // swallow. It is said under the buttons, in the panel still open here.
+        if (mode === "add" && answer.restore_failed === true) setMessage(ACCESS_COPY.addLost);
+      } else {
+        // No invitation: the door answered a state ("enrolled", usually) or
+        // something this panel does not know. There is no page to open, so the
+        // tab it opened goes away rather than sitting blank.
+        tab.close();
+        if (typeof answer.state !== "string") {
+          // No invitation and no state to draw: the answer is not one this panel
+          // knows, and the refresh below cannot tell the person anything better.
+          setMessage(ACCESS_COPY.failed);
         }
-      } else if (typeof answer.state !== "string") {
-        // No invitation and no state to draw: the answer is not one this panel
-        // knows, and the refresh below cannot tell the person anything better.
-        setMessage(ACCESS_COPY.failed);
       }
       await refresh();
     } catch (err: any) {
+      tab.close();
       setMessage(err !== null && typeof err === "object" && err.status === 429
         ? ACCESS_COPY.slowDown : ACCESS_COPY.failed);
     } finally {
@@ -1897,7 +1955,7 @@ function useAdminAccess() {
     }
   }, [refresh]);
 
-  return { view, state, busy, message, invite, added, start };
+  return { view, state, busy, message, invite, blocked, start };
 }
 
 // The one control of the pending state, on both surfaces: the invitation, once
@@ -1931,7 +1989,7 @@ export function AdminAccessHomeLine() {
 }
 
 export function AdminAccessPanel() {
-  const { view, state, busy, message, invite, added, start } = useAdminAccess();
+  const { view, state, busy, message, invite, blocked, start } = useAdminAccess();
   const [confirmReset, setConfirmReset] = useState(false);
   useEffect(() => { if (state !== "enrolled") setConfirmReset(false); }, [state]);
 
@@ -1980,13 +2038,12 @@ export function AdminAccessPanel() {
         onClick: () => { setConfirmReset(true); },
       }, ACCESS_COPY.replace),
     ));
-    if (invite === "" || added === null) {
-      body.push(muted(ACCESS_COPY.addBody, "addb"));
-    } else {
-      body.push(h("div", { key: "add", className: "flex flex-col gap-2" },
-        muted(added.failed === true ? ACCESS_COPY.addLost : ACCESS_COPY.addKept(added.kept), "addm"),
-        h("a", { href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY },
-          ACCESS_COPY.openAgain)));
+    // The tap opens the page in its own tab, so this draws nothing in the case
+    // it is about. It draws the invitation only when the browser refused that
+    // tab: then the page is real and the person still needs a way to it.
+    if (invite !== "" && blocked) {
+      body.push(h("a", { key: "add", href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY },
+        ACCESS_COPY.openAgain));
     }
     if (confirmReset) {
       body.push(h("div", { key: "confirm", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
