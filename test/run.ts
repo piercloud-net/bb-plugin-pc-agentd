@@ -894,7 +894,10 @@ cases.approval = async () => {
   const asked: any = [];
   let answer: any = { outcome: "submitted", value: { decision: "install" } };
   let registered: any;
-  server.default({
+  // The plugin context is a variable, not a literal: the card's own premise
+  // (#1888) is read from bb's loopback API, and the case points it at a table
+  // of its own after the copy assertions below.
+  const bb: any = {
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
     rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
@@ -905,7 +908,8 @@ cases.approval = async () => {
         return answer;
       },
     },
-  });
+  };
+  server.default(bb);
   const input = {
     threadId: "thr_1",
     requestId: "pr_1",
@@ -948,6 +952,40 @@ cases.approval = async () => {
   let failed = "";
   try { await registered.handlers["plugin.approval"](input); } catch (error: any) { failed = String(error.message); }
   check("a card that cannot be shown is an error", /no such thread/.test(failed));
+
+  // --- #1888: the card resolves itself when its target disappears ----------
+  // A card asks a question, and bb's plugin table is the question's premise. An
+  // action the table already shows as done raises no card at all, and a card
+  // whose target disappears while it is up is withdrawn — the artifact aborts
+  // the requestInput signal, which is what cancels bb's interaction — and
+  // answers the verb's own status, never a decline nobody chose.
+  const table: any = { plugins: [{ id: "live", enabled: true }] };
+  const tableServer = createHttpServer((req: any, res: any) => {
+    if (req.method === "GET" && req.url === "/api/v1/plugins") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ plugins: table.plugins }));
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("no such read");
+  });
+  await new Promise<void>((resolve: any) => tableServer.listen(0, "127.0.0.1", () => resolve()));
+  bb.loopbackBaseUrl = "http://127.0.0.1:" + String((tableServer.address() as any).port);
+  const shown: any = [];
+  bb.ui.requestInput = (request: any, options: any) => new Promise((resolve: any) => {
+    shown.push(request);
+    options?.signal?.addEventListener("abort", () => resolve({ outcome: "cancelled", reason: "request-aborted" }));
+  });
+  const goneInput = { ...input, action: "uninstall", name: "ghost", files: 0, bytes: 0, hash: "" };
+  eq("an uninstall of an id bb does not have shows no card at all",
+    await registered.handlers["plugin.approval"](goneInput), { outcome: "cancelled", reason: "already-done", status: "uninstalled" });
+  eq("and nothing was drawn", shown.length, 0);
+  const pendingCard = registered.handlers["plugin.approval"]({ ...goneInput, name: "live" });
+  await waitFor("the card for a plugin bb does have", () => shown.length === 1);
+  table.plugins = [];
+  eq("a card whose target disappears while it is up resolves itself",
+    await pendingCard, { outcome: "cancelled", reason: "already-done", status: "uninstalled" });
+  await new Promise<void>((resolve: any) => tableServer.close(() => resolve()));
   await relay.close();
 };
 
@@ -2927,14 +2965,21 @@ cases.pluginRequest = async () => {
     api.state.plugins = [{ id: "dino", enabled: true }];
     const rpcBeforeDupe = rpcCalls();
     const firstOfPair = agent.state.responses.length;
-    agent.state.pluginRequest = { requestId: "pr_dupe_a", action: "install", name: "dino", path: tree };
-    startTurn("thr_p1", "dupe-a");
-    await waitFor("the first card of the pair", () => rpcCalls() >= rpcBeforeDupe + 1);
-    agent.state.pluginRequest = { requestId: "pr_dupe_b", action: "install", name: "dino", path: tree };
-    startTurn("thr_p1", "dupe-b");
-    await waitFor("the duplicate's own pending copy", () => existsSync(join(staged, ".pending", "pr_dupe_b")));
-    eq("a repeated identical request raises no second card", rpcCalls(), rpcBeforeDupe + 1);
-    answerCard(staleHold, "pr_dupe_a");
+    try {
+      agent.state.pluginRequest = { requestId: "pr_dupe_a", action: "install", name: "dino", path: tree };
+      startTurn("thr_p1", "dupe-a");
+      await waitFor("the first card of the pair", () => rpcCalls() >= rpcBeforeDupe + 1);
+      agent.state.pluginRequest = { requestId: "pr_dupe_b", action: "install", name: "dino", path: tree };
+      startTurn("thr_p1", "dupe-b");
+      await waitFor("the duplicate's own pending copy", () => existsSync(join(staged, ".pending", "pr_dupe_b")));
+      eq("a repeated identical request raises no second card", rpcCalls(), rpcBeforeDupe + 1);
+    } finally {
+      // Both ids are answered whatever happened: a bridge that stacked a card of
+      // its own must not leave the fake CLI waiting on an answer nobody sends
+      // (a give-up is the INSTRUMENT, not this claim's red).
+      answerCard(staleHold, "pr_dupe_a");
+      answerCard(staleHold, "pr_dupe_b");
+    }
     await agent.respondsAtLeast(firstOfPair + 2);
     eq("both requests of the pair read the one card's answer",
       agent.state.responses.slice(firstOfPair, firstOfPair + 2).map((entry: any) => entry.status), ["declined", "declined"]);

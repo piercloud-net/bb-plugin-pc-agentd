@@ -57,6 +57,8 @@ const REASONING_CLAIM = "the declared reasoning level is bb's default, so a fres
 // W3 : the plugin request path.
 const STAGED_CLAIM = "the installed plugin is always the staged copy, never the agent's tree";
 const APPROVAL_FIRST_CLAIM = "nothing is installed before the owner answers";
+const PREMISE_CLAIM = "a card whose premise bb's own plugin table already answers is not drawn, and the request answers its verb's status";
+const ONE_CARD_CLAIM = "one question is one card (a repeated identical request joins the card already up, never a second)";
 const FORK_CHOICE_CLAIM = "pi's choice for the branch a fork leaves is asked after bb's own fork, in the thread, before the next turn runs";
 const FINGERPRINT_CLAIM = "the fingerprint is the sorted tree's sha256, and the owner approves that fingerprint";
 const MANAGED_CLAIM = "a converge-managed or release-disabled plugin is refused without a card";
@@ -246,9 +248,33 @@ const mutants = [
     claim: APPROVAL_FIRST_CLAIM,
     name: "the action runs before the owner answers",
     file: "src/host.ts",
-    from: "    const decision = await askOwner(threadId, request, tree);",
-    to: "    await execute(request, tree);\n    const decision = await askOwner(threadId, request, tree);",
+    from: "    const decision = await card;",
+    to: "    await execute(request, tree);\n    const decision = await card;",
     case: "pluginRequest",
+  },
+  {
+    claim: PREMISE_CLAIM,
+    name: "a card is drawn for an action bb's table already shows as done",
+    file: "src/host.ts",
+    from: "    const settled = canBeSettled ? alreadySettled(request.action, request.name, await pluginRows()) : null;",
+    to: "    const settled = null;",
+    case: "pluginRequest",
+  },
+  {
+    claim: ONE_CARD_CLAIM,
+    name: "every request raises its own card, so the same question stacks",
+    file: "src/host.ts",
+    from: "    let card = state.cards.get(cardKey);",
+    to: "    let card: any = undefined;",
+    case: "pluginRequest",
+  },
+  {
+    claim: PREMISE_CLAIM,
+    name: "a card whose target disappears while it is up is left waiting",
+    file: "src/server.ts",
+    from: '      if (settledWhileWaiting !== null) return { outcome: "cancelled", reason: "already-done", status: settledWhileWaiting };',
+    to: "      if (settledWhileWaiting === null && false) return null as any;",
+    case: "approval",
   },
   {
     claim: FINGERPRINT_CLAIM,
@@ -318,8 +344,8 @@ const mutants = [
     claim: PENDING_CLAIM,
     name: "a declined request leaves its pending copy behind",
     file: "src/host.ts",
-    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      await answer(\"declined\", \"\",",
-    to: "      await answer(\"declined\", \"\",",
+    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      if (decision.status !== null && decision.status !== undefined) {",
+    to: "      if (false) rmSync(tree.pending, { recursive: true, force: true });\n      if (decision.status !== null && decision.status !== undefined) {",
     case: "pluginRequest",
   },
   {
@@ -334,8 +360,8 @@ const mutants = [
     claim: PENDING_CLAIM,
     name: "the decline cleanup deletes the approved tree instead of the pending copy",
     file: "src/host.ts",
-    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      await answer(\"declined\", \"\",",
-    to: "      if (tree !== null) rmSync(tree.approved, { recursive: true, force: true });\n      await answer(\"declined\", \"\",",
+    from: "      if (tree !== null) rmSync(tree.pending, { recursive: true, force: true });\n      if (decision.status !== null && decision.status !== undefined) {",
+    to: "      if (tree !== null) rmSync(tree.approved, { recursive: true, force: true });\n      if (decision.status !== null && decision.status !== undefined) {",
     case: "pluginRequest",
   },
   {
