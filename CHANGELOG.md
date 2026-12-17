@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.7] - 2026-12-17
 
 <!-- USER-EDITABLE SECTION START -->
 - **A card whose target is already gone resolves itself.** An agent asked its thread to remove a test provider plugin, the plugin was removed over the tenant's own API while that request was on its way, and the approval card asking the owner to decide it stayed up for its whole ten-minute bound, with the agent's tool call waiting behind it (closes #35). For the two verbs that can already be done, `uninstall` and `disable`, bb's own plugin table is read before anything is drawn: an action the table shows as done answers `uninstalled` / `disabled` with a sentence saying the plugin was already gone, and no card is raised at all. A read that fails is never the same claim: a table it could not read raises the card as before.
