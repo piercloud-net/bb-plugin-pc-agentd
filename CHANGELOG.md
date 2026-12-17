@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.9] - 2026-12-17
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card says one thing at a time while an update runs. A failed attempt that a later attempt has already replaced is no longer drawn beside the install that replaced it; what the card says about a restart waits until the install finishes instead of promising one mid-flight; and a restart the slice still owes now has a **Restart now** button, with a line under it saying what waits if you do not press it.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Updates card: a superseded failure and a premature restart claim leave the running install's side, and the owed restart says Restart now (closes #44)
+
+
 ## [0.2.8] - 2026-12-17
 
 <!-- USER-EDITABLE SECTION START -->
