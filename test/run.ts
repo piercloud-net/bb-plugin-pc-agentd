@@ -894,7 +894,10 @@ cases.approval = async () => {
   const asked: any = [];
   let answer: any = { outcome: "submitted", value: { decision: "install" } };
   let registered: any;
-  server.default({
+  // The plugin context is a variable, not a literal: the card's own premise
+  // (#1888) is read from bb's loopback API, and the case points it at a table
+  // of its own after the copy assertions below.
+  const bb: any = {
     providers: { register: () => ({ dispose: () => {} }) },
     onDispose: () => {},
     rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
@@ -905,7 +908,8 @@ cases.approval = async () => {
         return answer;
       },
     },
-  });
+  };
+  server.default(bb);
   const input = {
     threadId: "thr_1",
     requestId: "pr_1",
@@ -948,6 +952,40 @@ cases.approval = async () => {
   let failed = "";
   try { await registered.handlers["plugin.approval"](input); } catch (error: any) { failed = String(error.message); }
   check("a card that cannot be shown is an error", /no such thread/.test(failed));
+
+  // --- #1888: the card resolves itself when its target disappears ----------
+  // A card asks a question, and bb's plugin table is the question's premise. An
+  // action the table already shows as done raises no card at all, and a card
+  // whose target disappears while it is up is withdrawn — the artifact aborts
+  // the requestInput signal, which is what cancels bb's interaction — and
+  // answers the verb's own status, never a decline nobody chose.
+  const table: any = { plugins: [{ id: "live", enabled: true }] };
+  const tableServer = createHttpServer((req: any, res: any) => {
+    if (req.method === "GET" && req.url === "/api/v1/plugins") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ plugins: table.plugins }));
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("no such read");
+  });
+  await new Promise<void>((resolve: any) => tableServer.listen(0, "127.0.0.1", () => resolve()));
+  bb.loopbackBaseUrl = "http://127.0.0.1:" + String((tableServer.address() as any).port);
+  const shown: any = [];
+  bb.ui.requestInput = (request: any, options: any) => new Promise((resolve: any) => {
+    shown.push(request);
+    options?.signal?.addEventListener("abort", () => resolve({ outcome: "cancelled", reason: "request-aborted" }));
+  });
+  const goneInput = { ...input, action: "uninstall", name: "ghost", files: 0, bytes: 0, hash: "" };
+  eq("an uninstall of an id bb does not have shows no card at all",
+    await registered.handlers["plugin.approval"](goneInput), { outcome: "cancelled", reason: "already-done", status: "uninstalled" });
+  eq("and nothing was drawn", shown.length, 0);
+  const pendingCard = registered.handlers["plugin.approval"]({ ...goneInput, name: "live" });
+  await waitFor("the card for a plugin bb does have", () => shown.length === 1);
+  table.plugins = [];
+  eq("a card whose target disappears while it is up resolves itself",
+    await pendingCard, { outcome: "cancelled", reason: "already-done", status: "uninstalled" });
+  await new Promise<void>((resolve: any) => tableServer.close(() => resolve()));
   await relay.close();
 };
 
@@ -2047,7 +2085,15 @@ function manifestOf(root: any = undefined) {
 // makes the next call answer 500 once: a non-2xx is the only honest failure
 // shape the verbs have left, and the case asserts it is never a silent success.
 function fakeBbApi(logPath: any = undefined) {
-  const state: any = { failNext: false };
+  // The plugin table bb answers on GET /api/v1/plugins (#1888): the approval
+  // card's own premise is read from it, so a scenario sets the ids bb has. The
+  // ids the case installs are on from the start, a DELETE drops its own id, and
+  // enable/disable flip the flag — the three routes to the same table a real bb
+  // has (its plugin panel, its API, a plugin's own row).
+  const state: any = {
+    failNext: false,
+    plugins: [{ id: "dino", enabled: true }, { id: "scoped", enabled: true }],
+  };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
   // exit path of a red case into a wait on the plugin's own keep-alive socket
@@ -2062,6 +2108,23 @@ function fakeBbApi(logPath: any = undefined) {
       let body = null;
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { body = null; }
       const record: any = { api: { method: req.method, path: req.url, body }, args: ["api", req.method, req.url] };
+      if (req.method === "GET" && req.url === "/api/v1/plugins") {
+        appendFileSync(logPath, JSON.stringify(record) + "\n");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ plugins: state.plugins }));
+        return;
+      }
+      if (req.method === "DELETE" && typeof req.url === "string" && req.url.startsWith("/api/v1/plugins/")) {
+        const id = decodeURIComponent(req.url.slice("/api/v1/plugins/".length));
+        state.plugins = state.plugins.filter((row: any) => row.id !== id);
+      }
+      const flip = req.method === "POST" && typeof req.url === "string"
+        ? /^\/api\/v1\/plugins\/([^/]+)\/(enable|disable)$/.exec(req.url)
+        : null;
+      if (flip !== null) {
+        const row = state.plugins.find((entry: any) => entry.id === decodeURIComponent(flip[1]));
+        if (row !== undefined) row.enabled = flip[2] === "enable";
+      }
       if (req.method === "POST" && req.url === "/api/v1/plugins/install" && body !== null && typeof body.source === "string" && body.source.startsWith("path:")) {
         const root = body.source.slice("path:".length);
         record.api.preInstall = manifestOf(root);
@@ -2069,7 +2132,9 @@ function fakeBbApi(logPath: any = undefined) {
         writeFileSync(join(root, "dist", "app.js"), "built\n");
       }
       appendFileSync(logPath, JSON.stringify(record) + "\n");
-      if (state.failNext) {
+      // failNext stays the VERBS' failure: the table read is not one, and a read
+      // that ate the flag would turn "the verb was refused" into "the verb ran".
+      if (state.failNext && req.method !== "GET") {
         state.failNext = false;
         res.writeHead(500, { "content-type": "text/plain" });
         res.end("plugin backend refused\n");
@@ -2851,6 +2916,10 @@ cases.pluginRequest = async () => {
     // left its card hold armed; this card answers at once.
     delete process.env.FAKE_BB_HOLD;
     approve();
+    // The uninstall above dropped "dino" from the fake table, so it is put back:
+    // this scenario is about a verb bb refuses, not about a card that does not
+    // exist any more (#1888).
+    api.state.plugins = [{ id: "dino", enabled: true }];
     api.state.failNext = true;
     agent.state.pluginRequest = { requestId: "pr_api_down", action: "disable", name: "dino", path: "" };
     startTurn("thr_p1", "p-api-down");
@@ -2861,6 +2930,61 @@ cases.pluginRequest = async () => {
     eq("a non-2xx from bb's API answers failed", failedAnswer.status, "failed");
     const lastVerb = apiCalls().at(-1);
     eq("the refused verb reached the API", [lastVerb?.api.method, lastVerb?.api.path], ["POST", "/api/v1/plugins/dino/disable"]);
+
+    // --- #1888: a card whose target is already gone -------------------------
+    // The tenant removed the plugin over its own API while the agent's request
+    // was on its way, so the card asked the owner to decide work that was
+    // already done and then sat there for its whole bound. A request for an id
+    // bb's table does not hold answers the verb's own status, and no card is
+    // drawn at all — the owner is not asked to click "done".
+    const rpcCalls = () => cli.calls().filter((call: any) => call.args[1] === "rpc").length;
+    approve();
+    api.state.plugins = [{ id: "dino", enabled: true }];
+    const rpcBeforeGone = rpcCalls();
+    const gone = await ask("thr_p1", { requestId: "pr_gone", action: "uninstall", name: "ghost", path: "" }, "p-gone");
+    eq("an uninstall of an id bb does not have answers uninstalled", gone.status, "uninstalled");
+    eq("and it shows no card", rpcCalls(), rpcBeforeGone);
+    check("and the answer says the plugin was already gone", /already/.test(String(gone.reason ?? "")), gone.reason);
+    api.state.plugins = [{ id: "dino", enabled: false }];
+    const rpcBeforeOff = rpcCalls();
+    const off = await ask("thr_p1", { requestId: "pr_off", action: "disable", name: "dino", path: "" }, "p-off");
+    eq("a disable of an id bb already has off answers disabled", off.status, "disabled");
+    eq("and it shows no card either", rpcCalls(), rpcBeforeOff);
+
+    // --- #1888: one question, one card --------------------------------------
+    // The owner typed the same request twice, which is what a person does when
+    // the card does not appear. The second request joins the card the first
+    // raised instead of stacking its own: the pending copy is the observable,
+    // because staging happens BEFORE the card and the copy is renamed into
+    // place whole — so the duplicate is provably at the card point before the
+    // CLI's calls are counted, and both requests read the one answer.
+    const staleHold = join(dir, "hold-stale");
+    mkdirSync(staleHold, { recursive: true });
+    holdDirs.add(staleHold);
+    process.env.FAKE_BB_HOLD = staleHold;
+    api.state.plugins = [{ id: "dino", enabled: true }];
+    const rpcBeforeDupe = rpcCalls();
+    const firstOfPair = agent.state.responses.length;
+    try {
+      agent.state.pluginRequest = { requestId: "pr_dupe_a", action: "install", name: "dino", path: tree };
+      startTurn("thr_p1", "dupe-a");
+      await waitFor("the first card of the pair", () => rpcCalls() >= rpcBeforeDupe + 1);
+      agent.state.pluginRequest = { requestId: "pr_dupe_b", action: "install", name: "dino", path: tree };
+      startTurn("thr_p1", "dupe-b");
+      await waitFor("the duplicate's own pending copy", () => existsSync(join(staged, ".pending", "pr_dupe_b")));
+      eq("a repeated identical request raises no second card", rpcCalls(), rpcBeforeDupe + 1);
+    } finally {
+      // Both ids are answered whatever happened: a bridge that stacked a card of
+      // its own must not leave the fake CLI waiting on an answer nobody sends
+      // (a give-up is the INSTRUMENT, not this claim's red).
+      answerCard(staleHold, "pr_dupe_a");
+      answerCard(staleHold, "pr_dupe_b");
+    }
+    await agent.respondsAtLeast(firstOfPair + 2);
+    eq("both requests of the pair read the one card's answer",
+      agent.state.responses.slice(firstOfPair, firstOfPair + 2).map((entry: any) => entry.status), ["declined", "declined"]);
+    eq("and the pair raised exactly one card", rpcCalls(), rpcBeforeDupe + 1);
+    delete process.env.FAKE_BB_HOLD;
   } finally {
     delete process.env.FAKE_BB_HOLD; // no case after this one inherits a hold
     // Every card this case left held is answered before the scratch goes: the
