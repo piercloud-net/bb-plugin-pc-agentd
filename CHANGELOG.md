@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.10] - 2026-12-17
+
+<!-- USER-EDITABLE SECTION START -->
+**Add a passkey** in the Terminal and admin access panel now takes you to the page where you make it: one tap opens your piercloud's Teleport passkey page in a new tab, the same way the first passkey was made. The sentence that used to appear under the buttons, saying the passkey that already signed in was still there, is gone; so is the extra link you had to press. What stays is the one message that matters: if the other passkeys on your admin account could not be put back, the panel says so and tells you to add them again.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Add a passkey opens the slice's Teleport passkey page in a tab of its own (closes #48)
+
+
 ## [0.2.9] - 2026-12-17
 
 <!-- USER-EDITABLE SECTION START -->
