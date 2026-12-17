@@ -79,6 +79,12 @@ const WITNESS_CARD_CLAIM = "the Certificates card is a bounded, narrowed, read-o
 // P2 round 3: the freshness bound is the witness's document on the slice's
 // clock, the graded CAA set must be complete, and V10 keeps dashes out of copy.
 const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on the slice's clock";
+// The page Pier read on 2026-12-17 said one sentence per verdict for four
+// different nodes; these are the two claims that keep it saying one true
+// sentence per (node, verdict), and the one that keeps a failed update from
+// reading as an unreadable document.
+const NODE_SENTENCE_CLAIM = "the CAA sentence is the node's own (the unlock page takes two accounts, an edge name is unpinned and nothing is wrong)";
+const FAILED_UPDATE_CLAIM = "a failed update is the root tool's own state, and the card says what failed and what follows";
 const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
 const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
@@ -491,6 +497,30 @@ const mutants = [
     from: "      caa_complete: Array.isArray(status.caa) && status.caa.length <= WITNESS_CAA,",
     to: "      caa_complete: true,",
     case: "certificates",
+  },
+  {
+    claim: NODE_SENTENCE_CLAIM,
+    name: "the unlock page's sentence names one account, as if it were the wildcard",
+    file: "src/app.ts",
+    from: '    return "Only your piercloud\'s two accounts may get a certificate for this name: the one that serves your names and the one that unlocks the disk.";',
+    to: '    return "Only your piercloud\'s own account may get a certificate for the names it serves.";',
+    case: "app",
+  },
+  {
+    claim: NODE_SENTENCE_CLAIM,
+    name: "an edge name's unpinned reads as a pin",
+    file: "src/app.ts",
+    from: '  if (verdict !== "ok" && verdict !== "unpinned") {',
+    to: '  if (verdict !== "ok") {',
+    case: "app",
+  },
+  {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a failed update is not a state this reader knows, so the document reads unreadable",
+    file: "src/server.ts",
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying"];',
+    case: "updatesRestart",
   },
   {
     claim: COPY_CLAIM,
