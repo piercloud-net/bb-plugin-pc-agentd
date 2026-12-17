@@ -183,6 +183,61 @@ async function loadServer(adminSocket: any = undefined) {
   return import(pathToFileURL(join(pluginDir, "src", "server.ts")).href + "?case=" + Math.random());
 }
 
+// loadAppInTemp loads the plugin's app SOURCE the way bb's bundle runs it: its
+// two imports (react and the app SDK) are stubbed on disk in a temp dir and the
+// module is imported for real. Two cases read the app's own exported answers —
+// cases.app for the copy and the home card's one line, cases.updatesRestart for
+// the same line read off a document the server artifact really parsed — so the
+// harness lives here once instead of being copied beside each reader.
+async function loadAppInTemp(prefix: any) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const modules = join(dir, "node_modules");
+  const stub = (name: any, body: any) => {
+    const packageDir = join(modules, ...name.split("/"));
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
+    writeFileSync(join(packageDir, "index.js"), body);
+  };
+  stub("react", [
+    "export const createElement = () => null;",
+    "export const useCallback = (fn) => fn;",
+    "export const useEffect = () => {};",
+    "export const useState = (value) => [value, () => {}];",
+    "",
+  ].join("\n"));
+  // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
+  // package root plus an exports map, the way the real SDK resolves.
+  const sdk = join(modules, "@get-bb", "plugin-sdk");
+  mkdirSync(join(sdk, "app"), { recursive: true });
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({
+    name: "@get-bb/plugin-sdk",
+    type: "module",
+    exports: { "./app": "./app/index.js" },
+  }) + "\n");
+  writeFileSync(join(sdk, "app", "index.js"), [
+    "export const definePluginApp = (factory) => {",
+    "  const slots = [];",
+    "  factory({ slots: {",
+    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
+    "    settingsSection: (spec) => { slots.push(spec); return spec; },",
+    "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
+    "    navPanel: (spec) => { slots.push(spec); return spec; },",
+    "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
+    "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
+    "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
+    "  } });",
+    "  return { slots };",
+    "};",
+    "export const useRpc = () => ({ call: async () => ({}) });",
+    "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
+    "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
+    "",
+  ].join("\n"));
+  cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
+  const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
+  return { dir, loaded };
+}
+
 // deltasFor collects the deltas the bridge sent for one thread, in order.
 function deltasFor(messages: any = undefined, threadId: any = undefined) {
   return messages
@@ -1127,52 +1182,8 @@ cases.providerInput = async () => {
 // and the app SDK) are stubbed on disk, the module is imported for real, and
 // its factory must register exactly one settings section.
 cases.app = async () => {
-  const dir = mkdtempSync(join(tmpdir(), "j4c-app-"));
-  const modules = join(dir, "node_modules");
-  const stub = (name: any, body: any) => {
-    const packageDir = join(modules, ...name.split("/"));
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name, type: "module", main: "index.js", exports: "./index.js" }) + "\n");
-    writeFileSync(join(packageDir, "index.js"), body);
-  };
-  stub("react", [
-    "export const createElement = () => null;",
-    "export const useCallback = (fn) => fn;",
-    "export const useEffect = () => {};",
-    "export const useState = (value) => [value, () => {}];",
-    "",
-  ].join("\n"));
-  // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
-  // package root plus an exports map, the way the real SDK resolves.
-  const sdk = join(modules, "@get-bb", "plugin-sdk");
-  mkdirSync(join(sdk, "app"), { recursive: true });
-  writeFileSync(join(sdk, "package.json"), JSON.stringify({
-    name: "@get-bb/plugin-sdk",
-    type: "module",
-    exports: { "./app": "./app/index.js" },
-  }) + "\n");
-  writeFileSync(join(sdk, "app", "index.js"), [
-    "export const definePluginApp = (factory) => {",
-    "  const slots = [];",
-    "  factory({ slots: {",
-    "    homepageSection: (spec) => { slots.push(spec); return spec; },",
-    "    settingsSection: (spec) => { slots.push(spec); return spec; },",
-    "    pendingInteraction: (spec) => { slots.push(spec); return spec; },",
-    "    navPanel: (spec) => { slots.push(spec); return spec; },",
-    "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
-    "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
-    "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
-    "  } });",
-    "  return { slots };",
-    "};",
-    "export const useRpc = () => ({ call: async () => ({}) });",
-    "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
-    "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
-    "",
-  ].join("\n"));
-  cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
+  const { dir, loaded } = await loadAppInTemp("j4c-app-");
   try {
-    const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
     const app = loaded.default;
     check("the app module exports a plugin app", typeof app === "object" && app !== null && Array.isArray(app.slots));
     // Four slots since day/bb-section (owner steer 2026-12-13: the home was
@@ -1349,6 +1360,43 @@ cases.app = async () => {
     eq("... and its label says when", owedRestart?.action?.label, "Restart now");
     eq("a slice that owes nothing is offered no restart",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: false })?.action, null);
+    // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
+    // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
+    // document went "applying" -> "failed" and the home card drew the install
+    // first and then NOTHING. A failed release stays STAGED (that is what makes
+    // the next press retry it), so without this arm the offer below answers
+    // "Update available: 0.3.95 → 0.3.126001" about the very release that had
+    // just failed, and the person who pressed is told nothing.
+    const failedRecord = { outcome: "failed", version: "0.3.126001", at: "2026-12-17T23:31:52Z",
+      detail: "The new version could not be set up on your piercloud, so it was not switched to it." };
+    const failedAnswer = loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [releaseOffer], restart_owed: false, last_result: failedRecord });
+    eq("a failed update is the card's headline, not an offer", failedAnswer?.headline,
+      loaded.UPDATE_COPY.failed("0.3.126001", new Date(Date.parse(failedRecord.at)).toLocaleString(), "0.3.95"));
+    check("... it says the update did not finish", /did not finish/.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... it says nothing changed and what still runs",
+      /Nothing changed: your piercloud still runs version 0\.3\.95\./.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
+    eq("the reason is the root tool's own sentence", failedAnswer?.detail, failedRecord.detail);
+    eq("its one action is the approval every offer has", [failedAnswer?.action?.kind, failedAnswer?.action?.label],
+      ["approve", loaded.UPDATE_COPY.bootApprove]);
+    eq("a failure the document cannot name still says it did not finish",
+      loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
+      loaded.UPDATE_COPY.failed("", "", "0.3.95"));
+    // (10) A TAP'S PROMISE ABOUT THE PIERCLOUD STOPS WITH THE DOCUMENT IT WAS
+    // MADE AGAINST: pier's card still read "Your piercloud is installing the
+    // update" minutes after the run it named had stopped (pier-0125).
+    const tapSaid = { method: "updates.apply", stamp: "2026-12-17T23:31:00Z" };
+    eq("a tap's promise stands on the document it was made against",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: tapSaid.stamp }),
+      "Your piercloud is installing the update.");
+    eq("... and is gone the moment a newer one arrives",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: "2026-12-17T23:32:04Z" }), "");
+    eq("... and is gone when the document cannot answer at all",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
+    eq("a saved window is a fact about the tap itself and stays",
+      loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
+        { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -1453,10 +1501,13 @@ cases.app = async () => {
     stringLiterals(readFileSync(join(pluginDir, "src", "app.ts"), "utf8"))
       .every((literal: string) => !literal.startsWith("Watching: ")));
   // The update that failed (tutto, 2026-12-17 15:21:47Z): what failed, when,
-  // what happens next.
+  // what happens next. The words are pc-tenant's own /pc-update/ page's —
+  // "did not finish", "Nothing changed: your piercloud still runs <v>." — so the
+  // two surfaces a tenant reads describe one state in one vocabulary
+  // (2026-12-18).
   check("a failed update says nothing was changed and the next press retries it",
     loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116")
-      === "The update to version 0.3.117 did not install (12/17/2026, 3:21:47 PM). Nothing on your piercloud was changed, and it still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
+      === "The update to version 0.3.117 did not finish (12/17/2026, 3:21:47 PM). Nothing changed: your piercloud still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
     loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -3481,6 +3532,22 @@ cases.updatesRestart = async () => {
     eq("the release that failed is still offered", view.offers.map((offer: any) => offer.version), ["0.3.117"]);
     eq("the attempt's own record is read", [view.last_result?.outcome, view.last_result?.version], ["failed", "0.3.117"]);
     eq("the running version is the one it still runs", view.running, "0.3.116");
+    // AND THE HOME CARD ANSWERS FROM THIS SAME VIEW (2026-12-18): the app source
+    // is loaded here and fed the document this server artifact just built, so a
+    // card that drifts from the record the slice wrote goes red here, not on a
+    // tenant's screen. pier's card drew "installing" and then nothing at all for
+    // a converge that had failed at 23:31Z (pier-0125).
+    const app = await loadAppInTemp("pc-updates-failed-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      check("a failed converge is the home card's line, not an install",
+        /did not finish/.test(answer?.headline) && !/[Ii]nstalling/.test(answer?.headline), answer?.headline);
+      check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
+      eq("... with the attempt's own reason", answer?.detail, "the converge did not finish");
+      eq("... and the same one act as any offer", answer?.action?.kind, "approve");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
