@@ -1569,23 +1569,11 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
     bytes: tree === null ? 0 : tree.bytes,
     hash: tree === null ? "" : tree.hash,
   };
-  const dir = state.tempDir || tmpdir();
-  const inputPath = join(dir, "bb-plugin-approval-" + request.requestId + ".json");
-  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  // The wait is the card's own: pluginRpc holds the socket for CLI_TIMEOUT_MS, which is longer than
+  // the card's ten minutes. The CLI used to carry this call and died at undici's 300 s default, so a
+  // tap that came five minutes late failed the install (#54).
   try {
-    const stdout = await bbCli(
-      ["plugin", "rpc", "call", PLUGIN_ID, "plugin.approval", "--input-file", inputPath, "--json"],
-      CLI_TIMEOUT_MS,
-    );
-    let answer: any;
-    try {
-      answer = JSON.parse(String(stdout));
-    } catch {
-      throw new Error("the approval call did not answer JSON");
-    }
-    // The CLI prints the method's result; an envelope is accepted too, so a
-    // future CLI that prints {ok,result} does not silently read as no answer.
-    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    let answer: any = await pluginRpc(PLUGIN_ID, "plugin.approval", input, CLI_TIMEOUT_MS);
     if (answer === null || typeof answer !== "object") throw new Error("the approval call answered nothing");
     if (answer.outcome === "cancelled") {
       // A card the artifact withdrew because its target was already gone is not
@@ -1595,8 +1583,10 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
       return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled };
     }
     return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined") };
-  } finally {
-    rmSync(inputPath, { force: true });
+  } catch (error: any) {
+    // Whatever went wrong, the agent's whole view of it is this message: no transport detail is
+    // dressed up as an answer about the plugin.
+    throw new Error(String(error && error.message ? error.message : error));
   }
 }
 
@@ -1637,6 +1627,64 @@ async function execute(request: any = undefined, tree: any = undefined) {
     return;
   }
   throw new Error("no such action " + request.action);
+}
+
+/** One plugin RPC call as pc-bb against loopback, with a bound of its own.
+ *
+ * "bb plugin rpc call" cannot carry the approval card's wait: the CLI's HTTP client is undici, whose
+ * DEFAULT headers timeout is 300 s, while the card's own window is ten minutes
+ * (APPROVAL_TIMEOUT_MS) and this file's CLI bound is eleven (CLI_TIMEOUT_MS). An owner who taps
+ * between five and ten minutes after the card appears therefore failed the whole install with
+ * "Error: fetch failed: Headers Timeout Error" and NOTHING installed — measured on tutto 2026-12-18,
+ * twice, 5 m 35 s and 6 m 16 s after the card was raised. The wait belongs to the card, not to a
+ * client, so the call is made here over the same loopback surface bbApi already uses for the verbs,
+ * with the socket held open for as long as the card itself may last. */
+function pluginRpc(pluginId: string, method: string, input: any, timeoutMs: number = CLI_TIMEOUT_MS): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const url = BB_SERVER_URL + "/api/v1/plugins/" + encodeURIComponent(pluginId) + "/rpc/" + encodeURIComponent(method);
+    const body = JSON.stringify(input === undefined ? null : input);
+    const req = httpRequest(
+      url,
+      {
+        method: "POST",
+        timeout: timeoutMs,
+        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      },
+      (res: any = undefined) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          const status = Number(res.statusCode || 0);
+          if (status < 200 || status >= 300) {
+            reject(new Error("bb answered " + method + " with " + status + ": " + text.slice(0, 200)));
+            return;
+          }
+          let parsed: any;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            reject(new Error("the " + method + " call did not answer JSON"));
+            return;
+          }
+          if (parsed && parsed.ok === false) {
+            reject(new Error("bb refused " + method + ": " + JSON.stringify(parsed.error === undefined ? parsed : parsed.error).slice(0, 200)));
+            return;
+          }
+          resolve(parsed && parsed.ok === true && parsed.result !== undefined ? parsed.result : parsed);
+        });
+      },
+    );
+    // A socket that goes quiet for the whole bound is the card nobody answered: say that, in words
+    // the owner can act on, instead of passing a transport error up as the tool's answer.
+    req.on("timeout", () => {
+      req.destroy(new Error("the install card was not answered within " + Math.round(timeoutMs / 60000) + " minutes, so nothing was installed: ask again and tap the card while it is fresh"));
+    });
+    req.on("error", (error: any) => reject(error));
+    req.end(body);
+  });
 }
 
 /** The status a successful action answers: its own verb, never "installed"
