@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - **One question is one card.** The same sentence typed twice used to raise two cards, because each request raised its own. A second request naming the same thread, verb, id and fingerprint now waits on the card already up and reads that one answer.
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- Every offer is the one approval on the piercloud's update page (closes #39)
+
 
 ## [0.2.6] - 2026-12-16
 
