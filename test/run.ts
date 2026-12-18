@@ -863,6 +863,136 @@ cases.refuseOversize = async () => {
   }
 };
 
+const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
+
+/** A bb whose API root is the one bb 0.51.1 really hands a plugin's factory:
+ * pluginId, log, storage, http, rpc, providers, ui, hosts (the CONTROL PLANE:
+ * declareSharedPorts, no list), and sdk — NO `projects`, NO `threads`, and no
+ * `hosts.list` at the root. The side chat used to read those absent fields and
+ * every open answered HTTP 500 "Cannot read properties of undefined (reading
+ * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
+ * root a `projects` can never catch that. */
+function bbLikeBundledSdk(params: any = {}) {
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0 };
+  const sdk: any = {
+    projects: {
+      list: async (args: any) => { registered.projectLists += 1; registered.projectListArgs = args; return params.projects ?? []; },
+      create: async (args: any) => { registered.creates.push(args); return { id: "proj_new", ...args }; },
+    },
+    hosts: { list: async () => { registered.hostLists += 1; return params.hosts ?? [{ id: "host_1" }]; } },
+    threads: {
+      list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
+      spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
+    },
+  };
+  const bb: any = {
+    providers: { register: (declaration: any) => { registered.provider = declaration; return { dispose: () => {} }; } },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
+    // The control plane, exactly as bb 0.51.1 declares it: no list.
+    hosts: { declareSharedPorts: () => {}, ensureSharedPortTunnel: async () => ({ label: "x", baseDomain: "x" }), experimental_client: () => ({}) },
+    sdk: params.noSdk === true ? undefined : sdk,
+  };
+  if (params.sdkOverrides) Object.assign(sdk, params.sdkOverrides);
+  return { bb, registered };
+}
+
+// The side chat (dev-zone-home ADR, Decision 2): the op bb's plugin SDK is what
+// opens a thread in another folder, and bb 0.51.1's API root has no projects or
+// threads on it. Measured live on 0.51.1-nightly.48446888482.1 (lane sidechat-500,
+// 2026-12-18): the pre-fix handler answered "handler_error: HTTP 500: Cannot read
+// properties of undefined (reading 'list')" for EVERY folder, empty or not.
+cases.sidechat = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const folder = "/home/pc/projects/corner-dino";
+
+  // 1. A folder an existing project already sources opens in THAT project, and
+  // the thread carries the source thread's title as its link back.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      projects: [{ id: "proj_dino", sources: [{ hostId: "host_9", path: folder, type: "local_path" }] }],
+      threads: [{ id: "thr_src", title: "Porco dio?" }],
+    });
+    server.default(bb);
+    const answer = await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "corner-dino revert", brief: "Take the swearing out." });
+    eq("the open answers the new thread's id", answer, { thread: "thr_side" });
+    eq("the folder already has a project, so none is created", registered.creates.length, 0);
+    eq("one project read", registered.projectLists, 1);
+    eq("the spawn lands in that project", registered.spawns[0].projectId, "proj_dino");
+    eq("the spawn runs on this plugin's provider", registered.spawns[0].providerId, "pi-durable");
+    eq("the spawn reuses the project's own environment", registered.spawns[0].environment, { type: "project-default" });
+    eq("the spawn carries the title", registered.spawns[0].title, "corner-dino revert");
+    eq("the first message is the fixed prefix, the source title and the brief",
+      registered.spawns[0].input[0].text, SIDE_CHAT_PREFIX_FIXTURE + "Porco dio?:\n\nTake the swearing out.");
+    eq("the mention is the link back to the source thread",
+      registered.spawns[0].input[0].mentions,
+      [{ start: SIDE_CHAT_PREFIX_FIXTURE.length, end: SIDE_CHAT_PREFIX_FIXTURE.length + "Porco dio?".length, resource: { kind: "thread", threadId: "thr_src", label: "Porco dio?" } }]);
+    // bb 0.51.1 answers any spawn that sets this 400 "startedOnBehalfOf requires
+    // a sourceThreadId or parentThreadId", and when it does not, 400 "must match
+    // sourceThreadId": a side chat's source thread is in ANOTHER project.
+    check("the spawn claims no startedOnBehalfOf bb would refuse", registered.spawns[0].startedOnBehalfOf === undefined);
+    check("the message is a text part", registered.spawns[0].input.length === 1 && registered.spawns[0].input[0].type === "text");
+  }
+
+  // 2. A folder no project sources gets one, named for the folder, on the host
+  // the existing projects already use (a slice's bb has one host).
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      projects: [{ id: "proj_other", sources: [{ hostId: "host_7", path: "/home/pc/personal/github/x", type: "local_path" }] }],
+    });
+    server.default(bb);
+    await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder: "/home/pc/open-source/github/bb-plugin-pc-agentd", title: "t", brief: "b" });
+    eq("the folder's project is created on the projects' own host",
+      registered.creates, [{ name: "bb-plugin-pc-agentd", source: { hostId: "host_7", type: "local_path", path: "/home/pc/open-source/github/bb-plugin-pc-agentd" } }]);
+    eq("the spawn lands in the created project", registered.spawns[0].projectId, "proj_new");
+    eq("no host list is read when a project already names one", registered.hostLists, 0);
+    check("a source thread with no readable title falls back to a plain label",
+      registered.spawns[0].input[0].text.startsWith(SIDE_CHAT_PREFIX_FIXTURE + "your other conversation:"),
+      JSON.stringify(registered.spawns[0].input[0].text));
+  }
+
+  // 3. No project names a host: the first host bb lists places the folder.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ projects: [], hosts: [{ id: "host_1" }] });
+    server.default(bb);
+    await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder: "/home/pc/.bb", title: "t", brief: "b" });
+    eq("the folder is created on the first host bb lists", registered.creates[0].source.hostId, "host_1");
+    eq("the project is named for the folder's last segment", registered.creates[0].name, ".bb");
+  }
+
+  // 4. A bb that binds no SDK is a sentence a person can read, never a
+  // TypeError wearing a 500.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ noSdk: true });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "t", brief: "b" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no plugin SDK is refused", refused !== null);
+    check("the refusal is a sentence about bb.sdk", /does not bind its plugin SDK/.test(String(refused && refused.message)));
+    check("no TypeError escapes", !/Cannot read properties/.test(String(refused && refused.message)));
+  }
+
+  // 5. A host list that has no host at all is a sentence too.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ projects: [], hosts: [] });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "t", brief: "b" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no host refuses", refused !== null);
+    check("and says which fact is missing", /no host to place the folder on/.test(String(refused && refused.message)));
+  }
+};
+
 cases.server = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
