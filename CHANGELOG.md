@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.13] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+If your piercloud runs on your own machine and you hand it a release you built yourself, the update card now offers the button that can actually install it. Before this, the card offered one action for every update — a link to your piercloud's own update page — and that page has nothing to approve for a release the platform never offers you, so the tap ended on a sentence. Now your own build is installed from the card itself: press **Update now**, your piercloud applies the release it already verified, and it restarts to finish. Updates the platform sends you are unchanged and still go through your passkey on your piercloud's own page.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Updates: the owner's own build is tapped here, because the console never offers it (closes #70)
+
+
 ## [0.2.12] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
