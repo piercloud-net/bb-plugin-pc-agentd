@@ -784,9 +784,26 @@ function CertificatesSection() {
 export const UPDATE_COPY: Record<string, any> = {
   sectionDescription: "Approve an update, or set the window in which it installs by itself.",
   loading: "Checking for updates…",
+  // A READ THAT FAILED IS NOT AN ANSWER ABOUT THE PIERCLOUD (defect A,
+  // 2026-12-18): the last view that was read stands, and this says, in the same
+  // muted register as loading, that the card is reading again rather than that
+  // the piercloud has nothing to show.
+  stillReading: "Still reading your piercloud's updates…",
+  // AND WHEN THE READ FAILED BECAUSE THE AGENT IS NOT THERE (2026-12-18, the same
+  // walk: with pc-agentd down the card still drew "We cannot show your piercloud's
+  // updates right now", which is a claim about the piercloud's updates and not
+  // about the thing that was missing). The one class this build can name is
+  // readFailure's, and this is what it says: the agent is not running, and what
+  // the person can do about it.
+  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
-  upToDate: (version: any) => "Your piercloud runs version " + version + ". It is up to date.",
+  // THE RELEASE IS WHAT IS CURRENT (owner report 2026-12-18: "It is up to date."
+  // sat beside "39 other updates are waiting.", and on another piercloud beside
+  // "121 security updates are waiting."). Two different things were drawn in one
+  // breath: this sentence is about the piercloud RELEASE, and the operating
+  // system's own packages are a separate fact, drawn below it.
+  upToDate: (version: any) => "Your piercloud runs version " + version + ", the current release. Operating system packages are a separate thing.",
   restartHeadline: "An update is installed. A restart finishes it.",
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
@@ -892,6 +909,23 @@ export const UPDATE_COPY: Record<string, any> = {
     + (when === "" ? "" : " (" + when + ")")
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + ". The update is still waiting: approve it again and your piercloud tries once more.",
+  // THE OTHER WAY AN ATTEMPT ENDS WITHOUT SWITCHING ANYTHING (pc-release-update's
+  // settle_applying): the run that was applying was killed between "applying" and
+  // its verdict, so nothing refused anything. The document says "interrupted",
+  // and the card says that word rather than "did not finish" -- with the same
+  // pledge in the same words: nothing changed, what still runs, the next press.
+  interrupted: (version: any, when: any, running: any) => "The update to "
+    + (version === "" ? "the new version" : "version " + version) + " was interrupted before it finished"
+    + (when === "" ? "" : " (" + when + ")")
+    + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
+    + ". The update is still waiting: approve it again and your piercloud tries once more.",
+  // THE STEP IT STOPPED AT, quoted from the converge's own record and never
+  // invented (server.ts's convergeStep reads /var/lib/pc-slice/converge.reason
+  // and converge.failed): the class word the stopped pass wrote, and the role it
+  // named when it named one. The words are pc-tenant's own update page's, so the
+  // two surfaces a tenant reads describe one failure in one vocabulary.
+  stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task
+    + (role === "" ? "" : " (" + role + ")") + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -903,9 +937,26 @@ export const UPDATE_COPY: Record<string, any> = {
   // pending update (owner report 2026-12-13).
   patchUpToDate: "Security updates are up to date. They install by themselves.",
   patchSecondary: (when: any) => "Security updates install by themselves." + (when === "" ? "" : " Last run " + when + "."),
-  patchPending: (count: any) => (count === 1 ? "1 security update is" : String(count) + " security updates are")
-    + " waiting. Your piercloud installs them by itself, usually within a day.",
-  patchOther: (count: any) => (count === 1 ? "1 other update is" : String(count) + " other updates are") + " waiting.",
+  // ONE SENTENCE FOR A WAITING COUNT (owner report 2026-12-18: "39 other updates
+  // are waiting." on one piercloud and "121 security updates are waiting." on
+  // another read as two vocabularies for one fact). They are two different
+  // numbers from two different fields of the document -- apt's security archive,
+  // and every upgradable package -- so the sentence NAMES which count it is and
+  // then says what that means. The security ones install by themselves
+  // (unattended-upgrades, which pc-tenant's baseline enables); the others are not
+  // security fixes, and nothing installs them by itself. With automatic updates
+  // off, the pledge is not made here: DETAILS draws patchUnattendedOff.
+  patchWaiting: (count: any, security: any, unattended: any) => {
+    const one = count === 1;
+    const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
+    if (!security) {
+      return head + (one
+        ? " It is an operating system package that is not a security fix."
+        : " They are operating system packages that are not security fixes.");
+    }
+    if (unattended === false) return head;
+    return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
+  },
   // The severity of the pending security updates (an earlier fix, owner answer
   // F2/B1 2026-12-09): Canonical's own words, and the sentence that says which
   // updates carry the safe default instead of one.
@@ -1043,7 +1094,12 @@ async function settledStamp(rpc: any = undefined, show: any = undefined) {
 const APPLY_POLL_MS = 5000;
 function UpdatesSection() {
   const rpc = useRpc();
-  const [view, setView] = useState(null);
+  // One read state, decided by updatesAfterRead: the view being drawn, the last
+  // one this build could vouch for, and whether the last read failed.
+  const [read, setRead] = useState({ view: null, known: null, reading: false });
+  const view = read.view;
+  const reading = read.reading;
+  const failure = read.failure;
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   // The form starts at the piercloud's REAL window (owner report 2026-12-13: the
@@ -1068,17 +1124,31 @@ function UpdatesSection() {
   });
   const [zonePicked, setZonePicked] = useState(false);
 
+  // apply is the one place a read's answer reaches the card, so the two paths
+  // that read (the tick and a tap's own settle) cannot disagree about it.
+  const apply = useCallback((doc: any) => {
+    setRead((before: any) => updatesAfterRead(before, doc));
+  }, []);
+
+  // A REJECTION IS NOT AN ANSWER (defect A, 2026-12-18): the install runs this
+  // piercloud's own converge, that restarts bb, and this plugin's server half is
+  // gone for a moment. updatesAfterRead keeps the last view standing and says the
+  // card is still reading; the tick below keeps going, so the card comes back by
+  // itself instead of waiting for a reload only a person can do.
   const refresh = useCallback(async () => {
+    let doc: any = null;
+    let error: any = undefined;
     try {
-      setView(await rpc.call("updates.status"));
-    } catch (error: any) {
-      setView({ state: "unreadable", offers: [], restart_owed: false });
-      setMessage(error instanceof Error ? error.message : String(error));
+      doc = await rpc.call("updates.status");
+    } catch (rejection: any) {
+      doc = null;
+      error = rejection;
     }
+    setRead((before: any) => updatesAfterRead(before, doc, error));
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const moving = updateMoving(view);
+  const moving = updateMoving(read);
   useEffect(() => {
     if (moving === 0) return undefined;
     const id = setInterval(() => { void refresh(); }, moving);
@@ -1120,7 +1190,7 @@ function UpdatesSection() {
       // the document is a newer run's, bounded.
       for (let attempt = 0; attempt < TAP_SETTLE_TRIES; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, TAP_SETTLE_MS));
-        const next = await settledStamp(rpc, setView);
+        const next = await settledStamp(rpc, apply);
         if (next !== before) break;
       }
     } catch (error: any) {
@@ -1128,9 +1198,9 @@ function UpdatesSection() {
     } finally {
       setBusy(false);
     }
-  }, [busy, refresh, rpc]);
+  }, [apply, busy, refresh, rpc]);
 
-  if (view === null) return h("p", { className: "text-sm text-muted-foreground" }, UPDATE_COPY.loading);
+  if (view === null) return h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read));
   const offers = Array.isArray(view.offers) ? view.offers : [];
   const primary = primaryOffer(view);
   const last = view.last_result;
@@ -1141,6 +1211,7 @@ function UpdatesSection() {
   const restarts = view.release_restart === true;
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
+  const step = updateStep(view);
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
@@ -1149,12 +1220,24 @@ function UpdatesSection() {
     view.state === "unreadable"
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)
       : null,
+    // The one line a read that FAILED leaves: the view above is the last one the
+    // piercloud gave, and this says either the class the read named (the agent is
+    // not running) or, for a gap this build cannot name, that the card is reading
+    // again (defect A: the sentence used to replace the view, and the card then
+    // stopped reading).
+    reading
+      ? h("p", { className: "text-muted-foreground" }, failure === "agent" ? UPDATE_COPY.agentNotRunning : UPDATE_COPY.stillReading)
+      : null,
     running === "" ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)),
+    // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
+    // (updateFailure), and the step the converge's own record names when the
+    // slice has one the server artifact could vouch for (updateStep). Absent,
+    // unreadable or another release's record draws NO step: the card then says
+    // only what the document says.
     view.state === "failed"
-      ? h("p", { className: "font-medium" }, UPDATE_COPY.failed(
-        last !== null && typeof last === "object" && typeof last.version === "string" ? last.version : (offers[0]?.version ?? ""),
-        last !== null && typeof last === "object" ? updateWhen(last.at) : "",
-        running))
+      ? h("div", { className: "flex flex-col gap-1" },
+        h("p", { className: "font-medium" }, updateFailure(view)),
+        step === "" ? null : h("p", { className: "text-muted-foreground" }, step))
       : null,
     view.state === "up_to_date" && offers.length === 0 && running !== ""
       ? h("p", null, UPDATE_COPY.upToDate(running))
@@ -1330,9 +1413,9 @@ function PatchLines({ patch, inFlight = false, window = undefined }: any = undef
     // This is the one surface that says whether the security patches install by
     // themselves: the home draws a single line now (day/bb-section), so the sentence
     // that used to sit under the home card lives here, above the facts.
-    if (security > 0) lines.push(UPDATE_COPY.patchPending(security));
+    if (security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended));
     else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(updateWhen(patch.last_success)));
-    if (Number.isInteger(patch.pending) && patch.pending > security) lines.push(UPDATE_COPY.patchOther(patch.pending - security));
+    if (Number.isInteger(patch.pending) && patch.pending > security) lines.push(UPDATE_COPY.patchWaiting(patch.pending - security, false, patch.unattended));
     const parts = severityParts(patch.severity_counts);
     if (security > 0 && parts !== "") lines.push(UPDATE_COPY.patchSeverity(parts));
     if (security > 0) {
@@ -1512,6 +1595,37 @@ function PiercloudSidebar({ subPath }: any = undefined) {
     }, panel.title)));
 }
 
+// updateFailure: the card's own sentence for an attempt that ended without
+// switching anything, in the document's own distinction. "interrupted" is a run
+// that was killed between "applying" and its verdict (pc-release-update's
+// settle_applying), "failed" is a run that ended and reported. Two words, one
+// pledge: nothing changed, what still runs, and the next press retries it.
+export function updateFailure(view: any = undefined) {
+  const last = view !== null && view !== undefined && view.last_result !== null
+    && typeof view.last_result === "object" ? view.last_result : null;
+  const offers = view !== null && view !== undefined && Array.isArray(view.offers) ? view.offers : [];
+  const attempted = last !== null && typeof last.version === "string" && last.version !== ""
+    ? last.version : offers.length > 0 ? String(offers[0]?.version ?? "") : "";
+  const running = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
+  const when = last !== null && typeof last.at === "string" ? updateWhen(last.at) : "";
+  return last !== null && last.outcome === "interrupted"
+    ? UPDATE_COPY.interrupted(attempted, when, running)
+    : UPDATE_COPY.failed(attempted, when, running);
+}
+
+// updateStep: the one step the converge's own record says the attempt stopped
+// at, or "" where the slice has no record this build can vouch for. The server
+// artifact reads and normalizes the two files (convergeStep) and this only puts
+// the answer in the card's words: an absent, oversized or unreadable record, one
+// about another release, or one whose shape this build does not know is NOT a
+// step, and the card then says only what the document says.
+export function updateStep(view: any = undefined) {
+  const converge = view !== null && view !== undefined && typeof view === "object"
+    && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
+  if (converge === null || typeof converge.task !== "string" || converge.task === "") return "";
+  return UPDATE_COPY.stoppedAt(converge.task, typeof converge.role === "string" ? converge.role : "");
+}
+
 // updateAnswer is the ONE answer to "is anything waiting for this piercloud",
 // in the owner's priority order (owner report 2026-12-13: two surfaces answered
 // that question at once, and one of them said "nothing to tap" about the update
@@ -1528,6 +1642,7 @@ function PiercloudSidebar({ subPath }: any = undefined) {
 // primaryOffer() names, and this answers for that same one. An unreadable or
 // never-checked document answers null: no surface invents "up to date" from a
 // document it could not read.
+
 export function updateAnswer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   if (view.state === "unreadable" || view.state === "never_checked") return null;
@@ -1565,9 +1680,15 @@ export function updateAnswer(view: any = undefined) {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
       ? last.version : primary === null ? "" : primary.version;
+    // THE STEP THE CONVERGE NAMED comes first when the slice has one (it is the
+    // more specific fact, and it is what the tenant can act on); the root tool's
+    // own one-line sentence is the fallback, and it is the document's, never this
+    // card's.
+    const step = updateStep(view);
+    const detail = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
     return {
-      headline: UPDATE_COPY.failed(attempted, last === null ? "" : updateWhen(last.at), running),
-      detail: last !== null && typeof last.detail === "string" ? last.detail : "",
+      headline: updateFailure(view),
+      detail,
       action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
     };
   }
@@ -1715,13 +1836,81 @@ export function updateInFlight(view: any = undefined) {
   return view !== null && view !== undefined && typeof view === "object" && view.state === "applying";
 }
 
-// updateMoving: a surface polls while the update moves (installing, waiting,
-// counting down), faster while the countdown runs.
-function updateMoving(view: any = undefined) {
-  if (view === null || view === undefined) return 0;
-  if (view.restart !== null && view.restart !== undefined) return 2000;
-  return view.state === "applying" || updateWaitingNow(view) ? APPLY_POLL_MS : 0;
+// readFailure is the ONLY cause this build names when a read rejects, and it
+// names it by CLASS, never by text: the plugin's own client to the agent marks
+// every request that could not reach it with "agent-unreachable" (host.ts's
+// agentUnreachable, beside AgentTimeout's "agent-timeout"). That class is a fact
+// about the piercloud's agent, so the card can say the plain thing; anything else
+// is a gap this build cannot name, and naming it would be a guess. The RPC's own
+// words are never drawn: an internal sentence on a tenant's card is how
+// "pc-agentd connection failed" got there in the first place.
+export function readFailure(error: any = undefined) {
+  const code = error !== null && typeof error === "object" ? error.code : undefined;
+  const name = error !== null && typeof error === "object" ? error.name : undefined;
+  return code === "agent-unreachable" || name === "AgentUnreachable" ? "agent" : "reading";
 }
+
+// updatesAfterRead IS THE RULE FOR A READ, AND IT IS THE WHOLE OF DEFECT A
+// (2026-12-18, measured on home.pier.piercloud.net: the card drew "We cannot show
+// your piercloud's updates right now. Reload this page in a minute." while a
+// normal install ran, and again after that install failed).
+//
+// Two things can go wrong on a read and they are NEVER the same sentence:
+//   - THE CALL REJECTED (doc is null): this plugin's own server half did not
+//     answer. An install runs this piercloud's own converge, and that restarts
+//     bb, so the artifact is briefly gone -- a gap in the plumbing that says
+//     NOTHING about the piercloud. The last view that was read stands, the card
+//     says it is still reading (stillReading), and the tick keeps going.
+//   - THE DOCUMENT ANSWERED AND THIS BUILD CANNOT VOUCH FOR IT
+//     (state "unreadable"): a document the slice wrote in a shape this build does
+//     not know. That IS an answer about the piercloud, so it is drawn as such;
+//     `known` keeps the last view this build could read, and the tick keeps going
+//     while that one said a run was in flight (updateMoving), because a person
+//     must be able to see the run end.
+//
+// It returns the whole read state, so one function decides what the card draws
+// and the components only carry it.
+export function updatesAfterRead(before: any = undefined, doc: any = undefined, error: any = undefined) {
+  const had = before !== null && before !== undefined && typeof before === "object"
+    ? before : { view: null, known: null, reading: false, failure: "" };
+  if (doc === null || doc === undefined || typeof doc !== "object") {
+    return { ...had, reading: true, failure: readFailure(error) };
+  }
+  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "" };
+}
+
+// updateMoving: how long until the next read, 0 for none. A surface polls while
+// the update moves (installing, waiting, counting down), faster while the
+// countdown runs -- and it is decided on the view being DRAWN and on the last
+// view this build could vouch for (`known`), because neither a rejection nor a
+// document this build cannot read ends a run the card last saw in flight. The
+// only thing that can say how that run ended is the next read, so the tick keeps
+// its interval (APPLY_POLL_MS, never a spin) until an answer arrives that this
+// build can vouch for.
+export function updateMoving(state: any = undefined) {
+  const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
+  const tick = (drawn: any) => {
+    if (drawn === null || drawn === undefined || typeof drawn !== "object") return 0;
+    if (drawn.restart !== null && drawn.restart !== undefined) return 2000;
+    return drawn.state === "applying" || updateWaitingNow(drawn) ? APPLY_POLL_MS : 0;
+  };
+  // A read that FAILED is retried at that same interval even when nothing has
+  // been read yet: "Checking for updates…" with no tick behind it is a card
+  // waiting for a reload only a person can do, which is the other half of defect A.
+  const retrying = read.reading === true ? APPLY_POLL_MS : 0;
+  return Math.max(tick(read.view), tick(read.known), retrying);
+}
+
+// updatesLead is the one line the card draws when it has NO view to draw: the
+// agent's own absence when that is the class the last read named, and the
+// loading line otherwise. Without it a card whose first read rejected while the
+// agent was down sat on "Checking for updates…" for ever.
+export function updatesLead(state: any = undefined) {
+  const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
+  if (read.reading === true && read.failure === "agent") return UPDATE_COPY.agentNotRunning;
+  return UPDATE_COPY.loading;
+}
+
 
 // updateWaitingNow: the root tool says an approved update waits for the
 // piercloud's start-up work (its "waiting" field, the one shape it writes).
@@ -1792,24 +1981,35 @@ export function tapMessageStands(message: any = "", promise: any = null, view: a
 // of "Your piercloud" now (owner steer 2026-12-13).
 function PiercloudHome() {
   const rpc = useRpc();
-  const [view, setView] = useState(null);
+  // The same read state as the section's card, and the same rule
+  // (updatesAfterRead): a rejected read keeps the line the piercloud last gave
+  // standing instead of drawing nothing over an install that is running.
+  const [read, setRead] = useState({ view: null, known: null, reading: false });
+  const view = read.view;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   // The document the message was set against, so a promise about the piercloud
   // can be dropped the moment a newer document arrives (tapMessageStands).
   const [promise, setPromise] = useState(null);
 
+  const apply = useCallback((doc: any) => {
+    setRead((before: any) => updatesAfterRead(before, doc));
+  }, []);
+
   const refresh = useCallback(async () => {
+    let doc: any = null;
+    let error: any = undefined;
     try {
-      setView(await rpc.call("updates.status"));
-    } catch (error: any) {
-      setView({ state: "unreadable", offers: [], restart_owed: false });
-      setMessage(error instanceof Error ? error.message : String(error));
+      doc = await rpc.call("updates.status");
+    } catch (rejection: any) {
+      doc = null;
+      error = rejection;
     }
+    setRead((before: any) => updatesAfterRead(before, doc, error));
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  const moving = updateMoving(view);
+  const moving = updateMoving(read);
   useEffect(() => {
     if (moving === 0) return undefined;
     const id = setInterval(() => { void refresh(); }, moving);
@@ -1832,7 +2032,7 @@ function PiercloudHome() {
       // the document is a newer run's, bounded.
       for (let attempt = 0; attempt < TAP_SETTLE_TRIES; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, TAP_SETTLE_MS));
-        const next = await settledStamp(rpc, setView);
+        const next = await settledStamp(rpc, apply);
         if (next !== before) break;
       }
     } catch (error: any) {
