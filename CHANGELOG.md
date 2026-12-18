@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The door only when an update is there, no restart switch, and a read that says why (closes #87)
+
+
 ## [0.2.14] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
