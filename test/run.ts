@@ -268,7 +268,10 @@ cases.protocol = async () => {
     // the bridge sends it instead of holding the text for the turn's boundary.
     // bb-cli-result is the bridge's answer to a bb command the agent asked for
     // through pc-agentd's bb_command tool (pc-tenant #1787).
-    ["abort", "bb-cli-result", "create", "fork", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // browser is the bb Browser panel's one op (pc-tenant #1788), and
+    // pi-package-result is t875's answer to the pi_package tool; both came with
+    // the copy vendored from pc-tenant protocol/pc-agent-1.json at 2b55ca929.
+    ["abort", "bb-cli-result", "browser", "create", "fork", "hello", "list", "pi-package-result", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1024,7 +1027,7 @@ cases.server = async () => {
   // updates.* when those landed, and the pin was red on dev before this branch.
   eq("rpc methods", Object.keys(registered.contract).sort(),
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
-      "model.delete", "model.set", "model.status", "plugin.approval",
+      "model.delete", "model.set", "model.status", "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setWindow",
       "updates.status"]);
@@ -1336,7 +1339,9 @@ cases.app = async () => {
     // back.
     // Six since #1778: the setup guide's "Which AI do you already use?"
     // section, the same component as the Model settings section.
-    eq("the app registers six slots", app.slots.length, 6);
+    // Seven since t875: the pi package card, its own renderer id beside the
+    // plugin approval card's.
+    eq("the app registers seven slots", app.slots.length, 7);
     const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
     eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
     check("the guide section has a component", typeof guide?.component === "function");
@@ -1492,6 +1497,10 @@ cases.app = async () => {
     // equals the backend request's rendererId, so the two sources must agree.
     const card = app.slots.find((slot: any) => slot.id === "plugin-approval");
     check("the other slot is the plugin approval card", card !== undefined);
+    // The pi package card (t875): same rule, its own slot and renderer id.
+    const packageCard = app.slots.find((slot: any) => slot.id === "pi-package-approval");
+    check("the pi package card has a slot", packageCard !== undefined);
+    check("the pi package card has a component", typeof packageCard?.component === "function");
     check("the card has a component", typeof card?.component === "function");
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const renderer = /const APPROVAL_RENDERER = "([^"]+)"/.exec(serverSource);
@@ -2794,6 +2803,67 @@ function manifestOf(root: any = undefined) {
   return lines.map((line: any) => line + "\n").join("");
 }
 
+/** The pi package card's one answer shape, as the server artifact answers it:
+ * a pending card carries its expiry, a closed one carries the reason. */
+function packageCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = { requestId, state: card.state, expiresAt: Number.isInteger(card.expiresAt) ? card.expiresAt : 0 };
+  if (card.state === "submitted") answer.decision = card.decision === "install" ? "install" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") answer.reason = String(card.reason ?? "interrupted");
+  return answer;
+}
+
+// A fake npm registry (t875): the document endpoint for one exact version and
+// the tarball itself. publish() computes the tarball's real sha512 and advertises
+// it; the options exist for the refusals that matter — a document whose integrity
+// is not the bytes it serves, and a document that points its tarball at another
+// origin (pc-bb can reach this slice's loopback, so the resolve must refuse one).
+// hits counts every request, so a case can prove that a source refused before the
+// resolve never reached the network at all.
+function fakeRegistry() {
+  const state: any = { documents: new Map(), tarballs: new Map(), hits: [], url: null };
+  const server = createHttpServer((req: any, res: any) => {
+    const key = String(req.url ?? "");
+    state.hits.push(key);
+    if (state.tarballs.has(key)) {
+      const body = state.tarballs.get(key);
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(body.length) });
+      res.end(body);
+      return;
+    }
+    if (state.documents.has(key)) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(state.documents.get(key)));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  });
+  const api: any = {
+    state,
+    url: null,
+    // publish writes one version of one package: the bytes, the digest the
+    // document advertises, and the tarball's URL.
+    publish: (name: any, version: any, body: any, options: any = {}) => {
+      const digest = "sha512-" + createHash("sha512").update(body).digest("base64");
+      const file = "/-/tarballs/" + String(name).split("/").join("-") + "-" + String(version) + ".tgz";
+      state.tarballs.set(file, body);
+      const key = "/" + String(name).replace("/", "%2F") + "/" + encodeURIComponent(String(version));
+      state.documents.set(key, {
+        name,
+        version,
+        dist: { integrity: options.integrity ?? digest, tarball: options.tarball ?? api.url + file },
+      });
+      return { key, file, digest, bytes: body.length };
+    },
+    listen: () => new Promise<any>((resolve) => server.listen(0, "127.0.0.1", () => {
+      api.url = "http://127.0.0.1:" + String((server.address() as any).port);
+      resolve(null);
+    })),
+    close: () => new Promise<any>((resolve) => server.close(() => resolve(null))),
+  };
+  return api;
+}
+
 // A fake bb HTTP API: the surface execute() drives after the owner answers —
 // POST /api/v1/plugins/install {source:"path:<dir>"}, POST <id>/enable,
 // POST <id>/disable, DELETE <id> — the verbs the CLI silently no-ops for in
@@ -2815,6 +2885,10 @@ function fakeBbApi(logPath: any = undefined) {
   const state: any = {
     failNext: false,
     plugins: [{ id: "dino", enabled: true }, { id: "scoped", enabled: true }],
+    // The pi package cards this fake bb has raised, by requestId (t875): the
+    // raise returns the card's state at once (raise-and-return) and every poll
+    // reads this record, exactly as the real server artifact answers.
+    packageCards: new Map(),
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -2872,7 +2946,60 @@ function fakeBbApi(logPath: any = undefined) {
         ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
         : null;
       if (rpcRoute !== null) {
+        const method = decodeURIComponent(rpcRoute[2]);
+        // What the agent showed the owner, recorded BEFORE the call is logged:
+        // the staged tarball the card names, and the bytes it holds right now. A
+        // case reads this to prove the digest on the card is the bytes on the
+        // disk (logging first wrote a record without it).
+        if (method === "pi.package.approval") {
+          const tarballPath = String(body?.tarball ?? "");
+          record.api.stagedTarball = tarballPath === "" || !existsSync(tarballPath) ? null : {
+            path: tarballPath,
+            sha256: createHash("sha256").update(readFileSync(tarballPath)).digest("hex"),
+            bytes: statSync(tarballPath).size,
+          };
+        }
         appendFileSync(logPath, JSON.stringify(record) + "\n");
+        // THE PI PACKAGE CARD (t875). Two methods, never one held request:
+        // "pi.package.approval" raises and returns the card's state, and
+        // "pi.package.approvalState" reads it. This fake models the real server
+        // artifact, so a bridge that waited on one call would hang here.
+        if (method === "pi.package.approval") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.packageCards.get(requestId);
+          if (known !== undefined) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: packageCardAnswer(requestId, known) }));
+            return;
+          }
+          const card: any = { state: "pending", decision: "", reason: "", expiresAt: Date.now() + 600000 };
+          state.packageCards.set(requestId, card);
+          void answerApprovalCard(body).then((result) => {
+            if (result !== null && typeof result === "object" && result.outcome === "submitted") {
+              card.state = "submitted";
+              card.decision = result.decision === "install" ? "install" : "decline";
+            } else {
+              // The server artifact's own normalization (bb says "timeout" for an
+              // expired card; the host reads "expired"), modelled here so the
+              // case's words are the words the real card answers.
+              const raw = String(result?.reason ?? "cancelled");
+              card.state = "cancelled";
+              card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+            }
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: packageCardAnswer(requestId, card) }));
+          return;
+        }
+        if (method === "pi.package.approvalState") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.packageCards.get(requestId);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: known === undefined
+            ? { requestId, state: "unknown-request", expiresAt: 0 }
+            : packageCardAnswer(requestId, known) }));
+          return;
+        }
         void answerApprovalCard(body).then((result) => {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ok: true, result }));
@@ -2934,10 +3061,342 @@ function fakeBbApi(logPath: any = undefined) {
   return api;
 }
 
+// cases.piPackageCard: the pi package card is raised by the SERVER artifact and
+// answered only by bb's UI, in the two calls an owner's answer can survive —
+// "pi.package.approval" raises and returns, "pi.package.approvalState" answers
+// what it did. Nothing holds one request open for a card's ten minutes (#54,
+// the plugin card's own failure), and a card raised by a server generation that
+// is gone is answered as interrupted instead of being asked a second time.
+cases.piPackageCard = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  // The plugin's own store (bb.storage.kv): shared by both loads below, because
+  // a restart is the same plugin reading its own record back.
+  const store = new Map();
+  const kv: any = { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } };
+  const asked: any = [];
+  let answer: any = { outcome: "submitted", value: { decision: "install" } };
+  // register loads the server artifact the way bb does, against one plugin
+  // context: one load is one server generation (its own card epoch).
+  const register = async () => {
+    const server = await loadServer(relay.socketPath);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+      storage: { kv },
+      ui: {
+        requestInput: (request: any) => {
+          asked.push(request);
+          if (typeof answer === "function") return (answer as any)(request);
+          return Promise.resolve(answer);
+        },
+      },
+    });
+    return registered;
+  };
+  const registered = await register();
+  const integrity = "sha512-" + createHash("sha512").update("the tarball's bytes").digest("base64");
+  const input = {
+    threadId: "thr_1",
+    requestId: "pp_1",
+    name: "@scope/thing",
+    version: "1.2.3",
+    integrity,
+    tarball_sha256: "b".repeat(64),
+    bytes: 4096,
+    tarball: "/var/lib/pc-bb/staged-packages/pp_1/@scope-thing-1.2.3.tgz",
+  };
+  const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+  // The digest IS the approval: a card without one is a card about a name.
+  eq("the card's input refuses an integrity that is not sha512", validate("pi.package.approval", { ...input, integrity: "md5-abc" }), 1);
+  eq("the card's input refuses a tarball digest that is not 64 hex digits", validate("pi.package.approval", { ...input, tarball_sha256: "abc" }), 1);
+  eq("the card's input refuses a byte count of zero", validate("pi.package.approval", { ...input, bytes: 0 }), 1);
+  eq("the card's input refuses an unknown field", validate("pi.package.approval", { ...input, extra: 1 }), 1);
+  eq("the card's input takes the resolved package", validate("pi.package.approval", input), 0);
+  eq("the poll's input is the requestId alone", validate("pi.package.approvalState", { requestId: "pp_1" }), 0);
+  eq("the poll's input refuses a second field", validate("pi.package.approvalState", { requestId: "pp_1", name: "x" }), 1);
+
+  // --- the raise returns, and the card is drawn from the resolved bytes -----
+  // The card is HELD here (a UI that has not answered yet): the raise has to
+  // return its state anyway, which is the whole point of raise-and-return.
+  answer = () => new Promise(() => undefined);
+  const raised = await registered.handlers["pi.package.approval"](input);
+  eq("the raise answers the card's state at once", raised.state, "pending");
+  check("the pending card states its own expiry", Number.isInteger(raised.expiresAt) && raised.expiresAt > Date.now());
+  eq("one raise is one card", asked.length, 1);
+  eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_1");
+  eq("the card names a renderer the app registers", asked[0]?.rendererId, "pi-package-approval");
+  eq("the headline names the package and the exact version",
+    asked[0]?.payload?.headline, 'Your agent wants to install the pi package "@scope/thing" 1.2.3 into your own pi.');
+  eq("the card carries the whole digest the receipt will pin", asked[0]?.payload?.integrity, integrity);
+  check("the body repeats the digest whole, so a receipt can be compared with it",
+    String(asked[0]?.payload?.body ?? "").includes(integrity));
+  check("the body names the size the card is about", String(asked[0]?.payload?.body ?? "").includes("4096 bytes"));
+  eq("the card's buttons are the owner's words", [asked[0]?.payload?.install, asked[0]?.payload?.decline], ["Install", "Decline"]);
+  check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
+  eq("the description names the approval", asked[0].describeSubmission({ decision: "install" }).title, 'Approved "@scope/thing" 1.2.3');
+
+  // A second raise for the same request is the SAME question: the host retries
+  // after a transport failure, and two cards for one request is a second tap
+  // for bytes the owner already decided about.
+  eq("a repeated raise answers the card already up", (await registered.handlers["pi.package.approval"](input)).state, "pending");
+  eq("and raises no second card", asked.length, 1);
+  eq("a request this artifact never raised is its own answer",
+    await registered.handlers["pi.package.approvalState"]({ requestId: "pp_never" }),
+    { requestId: "pp_never", state: "unknown-request", expiresAt: 0 });
+
+  // --- the owner's answer, read through the poll ---------------------------
+  answer = { outcome: "submitted", value: { decision: "install" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_approve" });
+  await waitFor("the approved card's state", () => store.get("pi-package-card/pp_approve")?.state === "submitted");
+  const approvedState = await registered.handlers["pi.package.approvalState"]({ requestId: "pp_approve" });
+  eq("an Install tap is an approval", [approvedState.state, approvedState.decision], ["submitted", "install"]);
+  check("a settled card still states its own expiry", Number.isInteger(approvedState.expiresAt));
+  answer = { outcome: "submitted", value: { decision: "decline" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_decline" });
+  await waitFor("the declined card's state", () => store.get("pi-package-card/pp_decline")?.state === "submitted");
+  eq("a Decline tap is a decline", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_decline" })).decision, "decline");
+  // A value that is not one of the two buttons is a decline, never an approval.
+  answer = { outcome: "submitted", value: { decision: "approve" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_odd" });
+  await waitFor("the odd card's state", () => store.get("pi-package-card/pp_odd")?.state === "submitted");
+  eq("an unknown value is a decline", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_odd" })).decision, "decline");
+  // bb's own word for an expired card is "timeout"; the answer says "expired".
+  answer = { outcome: "cancelled", reason: "timeout" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_expired" });
+  await waitFor("the expired card's state", () => store.get("pi-package-card/pp_expired")?.state === "cancelled");
+  eq("an expired card names its reason", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_expired" })).reason, "expired");
+  answer = { outcome: "cancelled", reason: "dismiss" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_dismissed" });
+  await waitFor("the dismissed card's state", () => store.get("pi-package-card/pp_dismissed")?.state === "cancelled");
+  eq("a dismissed card names its reason", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_dismissed" })).reason, "dismissed");
+  answer = { outcome: "cancelled", reason: "request-aborted" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_interrupted" });
+  await waitFor("the interrupted card's state", () => store.get("pi-package-card/pp_interrupted")?.state === "cancelled");
+  eq("a closed card with no known reason is an interruption", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_interrupted" })).reason, "interrupted");
+
+  // --- no card is the ONE refusal the host may report as such --------------
+  answer = () => { throw new Error("no such thread"); };
+  eq("a card that cannot be raised answers refused, as a state",
+    await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_refused" }),
+    { requestId: "pp_refused", state: "refused", expiresAt: 0, reason: "refused" });
+
+  // --- a card raised by a generation that is gone ------------------------
+  // The held card is still pending when a new server generation loads: the
+  // record says it was up, so it is answered as interrupted — never raised a
+  // second time for the owner to tap twice.
+  answer = () => new Promise(() => undefined);
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_restart" });
+  asked.length = 0;
+  const restarted = await register();
+  eq("a restart answers the card it did not raise as interrupted",
+    (await restarted.handlers["pi.package.approvalState"]({ requestId: "pp_restart" })).reason, "interrupted");
+  eq("and the restart raises nothing", asked.length, 0);
+  await relay.close();
+};
+
 // cases.pluginRequest: the whole W3 path on the host side — stage, ask, execute,
 // respond — with a fake bb CLI (the card's rpc), a fake bb HTTP API (the verbs,
 // #450) and a fake pc-agentd. Every claim the design makes about this half is
 // asserted here, and mutants.ts breaks one at a time.
+// cases.piPackage: the whole t875 path on the host side — validate again,
+// resolve the exact version, stage the tarball, ask on the card (raise and
+// return, then poll), and answer with the pi-package-result op. Nothing installs:
+// the install is the root helper's, and a piercloud without it says so.
+cases.piPackage = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-pipkg-"));
+  const registry = fakeRegistry();
+  await registry.listen();
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  const stagedRoot = join(dir, "staged-packages");
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_BB_STAGED_PACKAGES = stagedRoot;
+  process.env.PC_PI_REGISTRY = registry.url;
+  // The helper is NOT on this test's piercloud: the approved card answers with
+  // the sentence that says so, which is piece 2's whole answer to a click.
+  process.env.PC_PI_PACKAGE_HELPER = join(dir, "no-such-helper");
+  process.env.FAKE_BB_LOG = cli.log;
+  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
+  const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
+  approve();
+  const raiseCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approval$/.test(String(call.api?.path ?? "")));
+  const pollCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approvalState$/.test(String(call.api?.path ?? "")));
+  const stagedEntries = () => (existsSync(stagedRoot) ? readdirSync(stagedRoot) : []);
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    let nextTurn = 6000;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_pkg", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    // ask drives one pi.package-request to its pi-package-result answer.
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.packages.length;
+      agent.state.piPackageRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.packagesAtLeast(before + 1);
+      return agent.state.packages[before];
+    };
+    const bytes = Buffer.from("a pi package's tarball bytes\n");
+    const published = registry.publish("dino-pkg", "1.2.3", bytes);
+
+    // --- approved, and the helper is not there ------------------------------
+    const installed = await ask({ requestId: "pp_install", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p1");
+    eq("the answer is the pi-package-result op's outcome", installed.outcome, "refused");
+    eq("the answer names the package", installed.name, "dino-pkg");
+    eq("the answer names the exact version", installed.version, "1.2.3");
+    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
+    check("an approved card with no helper says so, in the helper's own words",
+      /the install helper .* is not on this piercloud yet, so nothing was installed/.test(String(installed.reason)));
+    eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
+    // The card was raised over bb's own loopback route, with the resolved
+    // digest, the tarball's own sha256 and its size — never a name alone.
+    const raised = raiseCalls()[0]?.api?.body;
+    eq("the card names the package", [raised?.name, raised?.version], ["dino-pkg", "1.2.3"]);
+    eq("the card names the registry's integrity", raised?.integrity, published.digest);
+    eq("the card names the tarball's own sha256", raised?.tarball_sha256, createHash("sha256").update(bytes).digest("hex"));
+    eq("the card names the bytes it is about", raised?.bytes, bytes.length);
+    // The staged tarball existed WHEN THE CARD WAS RAISED and held those bytes:
+    // the digest the owner saw is the bytes on the disk, not a string from a
+    // document.
+    const stagedAtRaise = raiseCalls()[0]?.api?.stagedTarball;
+    check("a tarball was staged before the card", stagedAtRaise !== null && stagedAtRaise !== undefined);
+    eq("the staged tarball is the resolved bytes", stagedAtRaise?.sha256, createHash("sha256").update(bytes).digest("hex"));
+    eq("the staged tarball's size is the card's size", stagedAtRaise?.bytes, bytes.length);
+    // Nothing installs, so no verb was driven at all.
+    eq("an approved card installed nothing", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
+    // Nothing after the answer can read the bytes, so the copy is dropped once
+    // the result is committed (the answer reaches the fake before this process
+    // has finished its own cleanup, so the wait is on the directory).
+    await waitFor("the answered request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    eq("an answered request leaves no staged tarball behind", stagedEntries().length, 0);
+
+    // --- the source rules, refused before anything is fetched --------------
+    const hitsBefore = registry.state.hits.length;
+    const raisesBefore = raiseCalls().length;
+    const ranged = await ask({ requestId: "pp_range", source: "dino-pkg@^1.2.3", name: "dino-pkg", version: "^1.2.3" }, "p2");
+    eq("a range is refused", ranged.outcome, "refused");
+    check("the refusal says the version has to be exact", /never a range, a tag or 'latest'/.test(String(ranged.reason)));
+    eq("a refused source is never fetched", registry.state.hits.length, hitsBefore);
+    eq("a refused source shows no card", raiseCalls().length, raisesBefore);
+    const platform = await ask({ requestId: "pp_platform", source: "@cad0p/pi-napkin@1.2.3", name: "@cad0p/pi-napkin", version: "1.2.3" }, "p3");
+    eq("a package the release installs is refused", platform.outcome, "refused");
+    check("and the refusal says where it comes from instead",
+      /piercloud itself installs from its signed release/.test(String(platform.reason)));
+    eq("the release's own package is never fetched either", registry.state.hits.length, hitsBefore);
+    const upper = await ask({ requestId: "pp_upper", source: "Dino-Pkg@1.2.3", name: "Dino-Pkg", version: "1.2.3" }, "p4");
+    eq("an upper-case name is refused", upper.outcome, "refused");
+    check("and the refusal names npm's grammar", /is not an npm package name/.test(String(upper.reason)));
+
+    // --- the resolve's own refusals ----------------------------------------
+    // A document whose advertised integrity is not the bytes it serves: the
+    // registry and its tarball disagree, so nothing is staged and no card is shown.
+    const wrong = registry.publish("liar-pkg", "2.0.0", Buffer.from("real bytes\n"), { integrity: "sha512-" + Buffer.alloc(64, 7).toString("base64") });
+    const raisesBeforeLiar = raiseCalls().length;
+    const liar = await ask({ requestId: "pp_liar", source: "liar-pkg@2.0.0", name: "liar-pkg", version: "2.0.0" }, "p5");
+    eq("a document that does not match its bytes is refused", liar.outcome, "refused");
+    check("the refusal says the bytes are not the declared ones",
+      /is not the bytes the registry's document declares/.test(String(liar.reason)));
+    eq("nothing was staged for a digest that did not match", stagedEntries().length, 0);
+    eq("and no card was shown", raiseCalls().length, raisesBeforeLiar);
+    const missing = await ask({ requestId: "pp_missing", source: "ghost-pkg@9.9.9", name: "ghost-pkg", version: "9.9.9" }, "p6");
+    eq("a version the registry does not have is refused", missing.outcome, "refused");
+    check("the refusal names the registry's own answer", /answered 404/.test(String(missing.reason)));
+    // pc-bb can reach this slice's loopback: a document that points the tarball
+    // anywhere but the registry's own origin is refused, never fetched.
+    registry.publish("elsewhere-pkg", "1.0.0", Buffer.from("bytes\n"), { tarball: "http://127.0.0.1:38886/api/v1/plugins" });
+    const elsewhere = await ask({ requestId: "pp_elsewhere", source: "elsewhere-pkg@1.0.0", name: "elsewhere-pkg", version: "1.0.0" }, "p7");
+    eq("a tarball on another origin is refused", elsewhere.outcome, "refused");
+    check("the refusal names the origin rule", /names a tarball this piercloud will not fetch/.test(String(elsewhere.reason)));
+    eq("and it was never fetched", registry.state.hits.filter((hit: any) => /plugins/.test(hit)).length, 0);
+
+    // --- declined ---------------------------------------------------------
+    decline();
+    const declined = await ask({ requestId: "pp_declined", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p8");
+    eq("a declined card declines", declined.outcome, "declined");
+    eq("a decline still names the bytes that were resolved", declined.integrity, published.digest);
+    check("the decline is the owner's answer, in words", /they chose Decline on the card/.test(String(declined.reason)));
+    await waitFor("the declined request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    approve();
+
+    // --- a cancelled card stands for no answer -----------------------------
+    process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled", reason: "timeout" });
+    const expired = await ask({ requestId: "pp_expired", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p9");
+    eq("an expired card installs nothing", expired.outcome, "declined");
+    check("and the answer says the card closed unanswered", /the card was closed unanswered: expired/.test(String(expired.reason)));
+    approve();
+
+    // --- one request is one answer, however many times it is replayed ------
+    const replaysBefore = agent.state.packages.length;
+    const raisesBeforeReplay = raiseCalls().length;
+    agent.state.piPackageRequest = { requestId: "pp_replay", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p10", input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.packagesAtLeast(replaysBefore + 1);
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p11", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("the replay's turn to end", () => out.messages.filter((message: any) => message.method === "thread/delta").length > 0);
+    await new Promise((resolve: any) => setTimeout(resolve, 300));
+    eq("a replayed request raises no second card", raiseCalls().length, raisesBeforeReplay + 1);
+    eq("and answers once", agent.state.packages.filter((frame: any) => frame.requestId === "pp_replay").length, 1);
+
+    // --- the card is RAISED AND RETURNED, then polled ----------------------
+    // A held card proves the shape the plugin card had to be rebuilt for
+    // (#54): the raise answers at once, and the wait is a series of short polls,
+    // never one request held open for ten minutes.
+    const hold = join(dir, "hold");
+    mkdirSync(hold, { recursive: true });
+    process.env.FAKE_BB_HOLD = hold;
+    const pollsBefore = pollCalls().length;
+    const requestId = "pp_held";
+    const heldRaise = raiseCalls().length;
+    const heldTurn = agent.state.packages.length;
+    agent.state.piPackageRequest = { requestId, source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p12", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the held card's ask file", () => existsSync(join(hold, requestId + ".asked")));
+    eq("the raise did not wait for the owner: the answer is not in yet", agent.state.packages.length, heldTurn);
+    await waitFor("the first poll of the held card", () => pollCalls().length > pollsBefore, 8000);
+    eq("the raise happened once, before the polls", raiseCalls().length, heldRaise + 1);
+    // Answer it: the poll that finds the tap is what settles the request.
+    const answerPath = join(hold, requestId + ".answer");
+    const written = answerPath + ".being-written";
+    writeFileSync(written, JSON.stringify({ outcome: "submitted", decision: "install" }) + "\n");
+    renameSync(written, answerPath);
+    await agent.packagesAtLeast(heldTurn + 1);
+    eq("the held card's answer arrives through the poll", agent.state.packages[heldTurn].integrity, published.digest);
+    delete process.env.FAKE_BB_HOLD;
+    await waitFor("the held request's staged tarball to be dropped", () => stagedEntries().length === 0);
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_BB_STAGED_PACKAGES;
+    delete process.env.PC_PI_REGISTRY;
+    delete process.env.PC_PI_PACKAGE_HELPER;
+    delete process.env.FAKE_BB_HOLD;
+    delete process.env.FAKE_BB_DECISION;
+    delete process.env.PC_BB_MAX_PACKAGE_BYTES;
+    await agent.close();
+    await api.close();
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.pluginRequest = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   const { validate } = await import("./schema.ts");

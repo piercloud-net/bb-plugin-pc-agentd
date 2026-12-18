@@ -445,6 +445,55 @@ function ApprovalCard({ interaction, submit, cancel }: any = undefined) {
 }
 
 
+// The pi package card (t875, owner ruling 2026-12-18). One question, two
+// buttons, and the digest: the owner approves BYTES, so the card shows the
+// sha512 the receipt will pin, short on the line and whole in the body the
+// server artifact already composed. Nothing here decides anything — a submit is
+// the owner's click and the backend reads it.
+function PiPackageCard({ interaction, submit, cancel }: any = undefined) {
+  const payload = (interaction && interaction.payload) || {};
+  const [busy, setBusy] = useState(false);
+  const answer = (decision: any) => {
+    if (busy) return;
+    setBusy(true);
+    submit({ decision });
+  };
+  const headline = typeof payload.headline === "string" && payload.headline !== ""
+    ? payload.headline
+    : "Your agent asks to install a pi package.";
+  const body = typeof payload.body === "string" ? payload.body : "";
+  const yes = typeof payload.install === "string" && payload.install !== "" ? payload.install : "Install";
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
+  const digest = typeof payload.integrity_short === "string" && payload.integrity_short !== ""
+    ? "sha512-" + payload.integrity_short + "…"
+    : "";
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "font-medium" }, headline),
+    body === "" ? null : h("p", { className: "text-muted-foreground" }, body),
+    digest === "" ? null : h("p", { className: "font-mono text-xs text-muted-foreground" }, digest),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("install"),
+      }, yes),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("decline"),
+      }, no),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => { if (!busy) cancel(); },
+      }, "Not now"),
+    ),
+  );
+}
+
 // The V14 rate-limit card : the tenant's own blocked requests,
 // read from the snapshot pc-seen.service writes. Read-only: no control here
 // changes anything, and every string is the owner-approved set of 2026-11-06
@@ -2934,4 +2983,7 @@ export default definePluginApp((app: any) => {
   // uses bb's own icons.
   app.slots.pendingInteraction({ id: "plugin-approval", component: ApprovalCard });
   app.slots.pendingInteraction({ id: "branch-choice", component: BranchChoiceCard });
+  // The pi package card (t875): its id is the server artifact's
+  // PI_PACKAGE_RENDERER, and bb draws it only where the two agree.
+  app.slots.pendingInteraction({ id: "pi-package-approval", component: PiPackageCard });
 });

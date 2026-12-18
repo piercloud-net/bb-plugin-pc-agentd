@@ -39,7 +39,9 @@
             "site-result",
             "side-chat-result",
             "bb-cli-result",
-            "skills"
+            "pi-package-result",
+            "skills",
+            "browser"
           ]
         }
       },
@@ -479,7 +481,67 @@
           "additionalProperties": false
         },
         {
-          "description": "The provider bridge's answer to one bb.cli-request (pc-tenant #1787): what the tenant's own bb plugins' CLI printed for the command the agent asked for. outcome done means the command ran and output is what it printed; refused means the bridge or the plugin would not run it and code names which rule; failed means it ran and did not finish. It is the only route by which a bb command settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "description": "The provider bridge's answer to one pi.package-request (t875, owner ruling 2026-12-18): what became of one pi package the agent asked to install into the person's own ~/.pi/agent. installed means it is installed and a root-owned receipt pins the digest the card showed; declined is the owner's answer, including a card that expired unanswered; refused is a rule that stopped it and reason names which; failed was approved and did not finish. integrity is the registry integrity string the receipt pins, and it is empty only when nothing was resolved. It is the only route by which a pi package request settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "pi-package-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "installed",
+                "declined",
+                "refused",
+                "failed"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "version": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "integrity": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "name",
+            "version",
+            "integrity",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The provider bridge's answer to one bb.cli-request (pc-tenant #1787): what the tenant's own bb plugins's CLI printed for the command the agent asked for. outcome done means the command ran and output is what it printed; refused means the bridge or the plugin would not run it and code names which rule; failed means it ran and did not finish. It is the only route by which a bb command settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
           "properties": {
             "v": {
               "const": "pc-agent/1"
@@ -509,12 +571,12 @@
               ]
             },
             "code": {
-              "description": "The bridge's own stable code for a refused or failed command (unknown-plugin, unknown-verb, bad-args, script-refused, not-installed, cli-failed); the empty string for a done.",
+              "description": "The bridge's own stable code for a refused or failed command (unknown-plugin, unknown-verb, not-installed, cli-failed, ...); the empty string for a done.",
               "type": "string",
               "maxLength": 128
             },
             "output": {
-              "description": "What the command printed, capped at 60000 characters: the agent reads this as the tool's result. The empty string when it printed nothing.",
+              "description": "What the command printed, capped: the agent reads this as the tool's result. The empty string when it printed nothing.",
               "type": "string",
               "maxLength": 60000
             }
@@ -578,6 +640,77 @@
           "required": [
             "op",
             "skills"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "pc-tenant#1788: the agent's browser, for bb's Browser panel (the pc-browser plugin's server half, as pc-bb). status/frame read the live view (frame long-polls for a screencast frame newer than args.after); control hands the browser to the person (args.to=person) or back (args.to=agent); navigate, mouse, key, insert, scroll and back are the person's input and are refused unless the person holds control; stop ends the browser, forget stops it and deletes its profile. The agent's own tools never use this op: they run inside pc-agentd. A slice with no browser config answers available:false.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "browser"
+            },
+            "action": {
+              "enum": [
+                "status",
+                "frame",
+                "open",
+                "control",
+                "navigate",
+                "mouse",
+                "key",
+                "insert",
+                "scroll",
+                "back",
+                "stop",
+                "forget"
+              ]
+            },
+            "args": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "after",
+                  "waitMs",
+                  "wake",
+                  "to",
+                  "url",
+                  "type",
+                  "x",
+                  "y",
+                  "button",
+                  "clickCount",
+                  "key",
+                  "text",
+                  "dx",
+                  "dy"
+                ]
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "op",
+            "action"
           ],
           "additionalProperties": false
         }
@@ -915,6 +1048,7 @@
                 "sites.request",
                 "side-chat.request",
                 "bb.cli-request",
+                "pi.package-request",
                 "turn.completed"
               ]
             }
@@ -1234,7 +1368,7 @@
               "additionalProperties": false
             },
             {
-              "description": "One bb command the agent asked for through the bb_command tool, derived from the conversation's own bb.cli-request journal entry, append-only and seq-stable like every other event. plugin and verb are the tool's whitelist; args is that verb's fields as a JSON object string. The bridge validates it again, runs the bb CLI in the thread's workspace as pc-bb, and answers with the bb-cli-result op, never through this event.",
+              "description": "One bb command the agent asked for through the bb_command tool, derived from the conversation's own bb.cli-request journal entry, append-only and seq-stable like every other event. plugin and verb are the tool's whitelist; args is that verb's fields as a JSON object string. The provider's host artifact inside bb validates it again, runs the bb CLI in the thread's workspace as pc-bb, and answers with the bb-cli-result op, never through this event.",
               "properties": {
                 "type": {
                   "const": "bb.cli-request"
@@ -1262,6 +1396,38 @@
                 "plugin",
                 "verb",
                 "args"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One pi package the agent asked for through the pi_package tool, derived from the conversation's own pi.package-request journal entry, append-only and seq-stable like every other event. source is the exact <name>@<version> the request was refused or accepted on, so the card and the receipt name the same bytes. The provider's host artifact inside bb resolves it, stages the tarball, asks the owner and answers with the pi-package-result op, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "pi.package-request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "source",
+                "name",
+                "version"
               ],
               "additionalProperties": false
             },

@@ -140,6 +140,12 @@ const UPDATE_DOOR_CLAIM = "the sidebar's download icon is drawn only while the p
 const UPDATE_READ_CLAIM = "a record the card could not read says which failure it was";
 const WINDOW_IS_THE_RESTART_CLAIM = "the window is when, the restart inside it follows, and the page offers no restart switch of its own";
 
+// t875 (owner ruling 2026-12-18): the pi install approval card. Four claims,
+// one for each way this half can lie to the person who clicked.
+const PI_RESOLVE_CLAIM = "the card shows the bytes this process read: the digest is computed from the tarball and must equal the registry's document";
+const PI_SOURCE_CLAIM = "a pi package source is one registry package at one exact version, refused before anything is fetched";
+const PI_HELPER_CLAIM = "an approved pi package installs through the root helper or installs nothing, and the answer says which";
+const PI_CARD_CLAIM = "the pi package card is raised and returned, then polled in short calls, and one request is one card";
 const mutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -1409,6 +1415,119 @@ const mutants = [
     from: "      state.threads.set(threadId, record);\n      sendThreadIdentity(threadId, record.providerThreadId);\n    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
     to: "    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
     case: "forkChoice",
+  },
+  // --- t875: the pi install approval card ---------------------------------
+  {
+    // The document's advertised digest is trusted instead of checked against the
+    // bytes: the owner would approve a string, not a tarball.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the tarball is not checked against the digest the document declares",
+    file: "src/host.ts",
+    from: "  if (digest !== integrity) {",
+    to: "  if (false) {",
+    case: "piPackage",
+  },
+  {
+    // An exact version is what the whole flow pins; without the rule a range
+    // reaches the registry, which resolves to other bytes tomorrow.
+    claim: PI_SOURCE_CLAIM,
+    name: "the version rule is weakened to a length check",
+    file: "src/host.ts",
+    from: "  if (version.length > 64 || !PI_VERSION.test(version)) {",
+    to: "  if (version.length > 64) {",
+    case: "piPackage",
+  },
+  {
+    // The three packages the release installs are refused so a second, unpinned
+    // copy cannot exist; dropping the rule lets the card offer one.
+    claim: PI_SOURCE_CLAIM,
+    name: "the release's own packages are not refused",
+    file: "src/host.ts",
+    from: "  if (PI_PLATFORM_PACKAGES.includes(name)) {",
+    to: "  if (false) {",
+    case: "piPackage",
+  },
+  {
+    // A missing helper is the sentence the agent acts on. Without it an approved
+    // card answers a sentence about this build, which is not the same fact.
+    claim: PI_HELPER_CLAIM,
+    name: "a missing install helper is not named",
+    file: "src/host.ts",
+    from: "function piHelperProblem() {",
+    to: "function piHelperProblem() {\n  return null;",
+    case: "piPackage",
+  },
+  {
+    // The staged tarball IS the record of what the owner saw: staged empty, the
+    // bytes on the card and the bytes on the disk are different objects.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the staged tarball is not the resolved bytes",
+    file: "src/host.ts",
+    from: "    writeFileSync(file, resolved.body, { mode: 0o600 });",
+    to: "    writeFileSync(file, Buffer.alloc(0), { mode: 0o600 });",
+    case: "piPackage",
+  },
+  {
+    // The poll is what makes a card's ten minutes survivable: re-raising instead
+    // is the shape whose answer dies with the client.
+    claim: PI_CARD_CLAIM,
+    name: "the poll re-raises the card instead of reading it",
+    file: "src/host.ts",
+    from: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId: request.requestId }, PI_CARD_POLL_TIMEOUT_MS)',
+    to: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approval", input, PI_CARD_POLL_TIMEOUT_MS)',
+    case: "piPackage",
+  },
+  {
+    // One request is one card: without the record, the host's retry after a lost
+    // answer would raise a second question about bytes the owner already saw.
+    claim: PI_CARD_CLAIM,
+    name: "a repeated raise draws a second card",
+    file: "src/server.ts",
+    from: "      const known = await piPackageCardFor(bb, input.requestId);\n      if (known !== null) return piPackageCardAnswer(input.requestId, known);",
+    to: "      const known: any = null;\n      if (known !== null) return piPackageCardAnswer(input.requestId, known);",
+    case: "piPackageCard",
+  },
+  {
+    // "No card was shown" is the one thing the host may report as such, and it
+    // is answered BEFORE a transport can fail. Without it a refusal reads as a
+    // pending card and the host waits out the window.
+    claim: PI_CARD_CLAIM,
+    name: "a card that cannot be raised answers pending",
+    file: "src/server.ts",
+    from: "      if (pending === null) {",
+    to: "      if (pending === null) {\n        return piPackageCardAnswer(input.requestId, card);",
+    case: "piPackageCard",
+  },
+  {
+    // A card raised by a server generation that is gone is answered as
+    // interrupted, never re-raised: the owner would be asked the same question
+    // twice and could tap both.
+    claim: PI_CARD_CLAIM,
+    name: "a card from a gone generation is read as this one's",
+    file: "src/server.ts",
+    from: '  if (card.state === "pending" && card.epoch !== PI_PACKAGE_EPOCH) {',
+    to: "  if (false) {",
+    case: "piPackageCard",
+  },
+  {
+    // bb says "timeout" for an expired card; the host and the daemon read
+    // "expired". A card that closed with no answer must never read as an answer.
+    claim: PI_CARD_CLAIM,
+    name: "an expired card is not normalized to expired",
+    file: "src/server.ts",
+    from: 'card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
+    to: 'card.reason = raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
+    case: "piPackageCard",
+  },
+  {
+    // The digest IS the approval: a card about a name is the thing this flow
+    // exists not to be.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the card takes any integrity string",
+    file: "src/server.ts",
+    from: '  if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {',
+    to: '  if (typeof value.integrity !== "string") {',
+    case: "piPackageCard",
   },
 ];
 
