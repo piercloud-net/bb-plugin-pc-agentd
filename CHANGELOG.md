@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.12] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card no longer says it cannot show your updates while an update is installing: a read it could not make is not a claim about your piercloud, and the card comes back by itself instead of waiting for a reload. When an update does not finish, the card now names the step it stopped at, in the words that step itself wrote. It no longer calls your piercloud up to date beside a count of your operating system's packages — the release and your packages are two separate things, and each count now says which one it is. If your piercloud's agent is not running, the card says so in plain words, and a message that cannot reach it answers with a sentence instead of an error string.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Updates: a read that failed is not a claim about the piercloud, a failed update names the step its converge stopped at, and a missing agent is said in plain words (closes #66)
+
+
 ## [0.2.11] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
