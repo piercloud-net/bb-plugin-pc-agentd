@@ -1245,6 +1245,33 @@ cases.app = async () => {
     const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
     eq("the section title", section?.title, "Model");
+    // U4 (owner report 2026-12-18): after a reinstall took the model key with
+    // it, the agent said so in a thread while the Sites page, whose advice is
+    // "ask your agent", said nothing. The page names the missing key, links the
+    // door that sets it, and states it only when the status really says so.
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the Sites page carries the missing-key sentence",
+      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site."'));
+    check("the Sites page's link is the one door",
+      appSource.includes('sitesNoKeyLink: "Open Providers"'));
+    check("the Sites page reads the key state from its own status",
+      appSource.includes('rpc.call("model.status")') && appSource.includes("key_set === true"));
+    check("the notice is drawn only when the key is really absent",
+      appSource.includes("keySet === false")
+      && appSource.includes("copy.sitesNoKey") && appSource.includes("copy.sitesNoKeyLink")
+      && appSource.includes("setKeySet(null)"));
+    check("the notice links this plugin's own settings page",
+      appSource.includes('return "/settings/plugins/provider-pi-durable";'));
+    // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+    // confirmation is a status under the buttons it answers, a failure is an
+    // alert, and the two no longer share the standing helper's muted style.
+    check("the key form confirms a save where the press was",
+      appSource.includes('setTone("ok")') && appSource.includes('setTone("error")'));
+    check("a confirmation is a status and a failure is an alert",
+      appSource.includes('role: "status"') && appSource.includes('role: "alert"')
+      && appSource.includes("text-sm text-destructive"));
+    check("the confirmation is no longer the helper line's muted style",
+      !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
