@@ -877,6 +877,15 @@ export const UPDATE_COPY: Record<string, any> = {
   restarting: "Restarting…",
   restarted: "Your piercloud is restarting. This page comes back when it does.",
   restartFailed: "We could not restart your piercloud. Try again.",
+  // THE TAP THAT DID NOT LAND (pier, 2026-12-18 17:02:59Z): the press wrote its
+  // request and the piercloud did not restart, because the run that answers the
+  // spool was already active and systemd does not queue a second start for it.
+  // The card used to drop its promise in silence at the next document and draw
+  // the same button again, so the owner could not tell a lost tap from a dead
+  // one. These two lines are that silence said out loud, with the one thing a
+  // person can do about it.
+  restartNotStarted: "Your piercloud has not restarted yet. Press Restart now again if nothing happens within a minute.",
+  applyNotStarted: "Your piercloud has not started the update yet. Press Update now again if nothing happens within a minute.",
   // The progress bar and the restart countdown (apple-update, ADR 2026-12-17
   // amendment): one approval, then the install while the piercloud keeps
   // working, then a countdown the piercloud owns, then "Updated to".
@@ -2127,8 +2136,43 @@ export function tapMessageStands(message: any = "", promise: any = null, view: a
   // No stamp to compare (an unreadable document, a root tool that wrote none) is
   // not evidence that the tap's promise still holds: the promise is about a
   // document, and a document that cannot answer it does not.
-  if (stamp === "" || stamp !== promise.stamp) return "";
-  return message;
+  if (stamp !== "" && stamp === promise.stamp) return message;
+  // THE PROMISE IS SPENT. Whether that leaves the card silent is now a QUESTION
+  // ABOUT THE TAP, not about the sentence: a tap the piercloud has carried out is
+  // drawn from the document (its own "restarting", its own "Updated to"), and a
+  // tap it has NOT carried out is the one case the owner must be told about,
+  // because the card draws that button again and nothing else would say so.
+  return tapFollowUp(promise, view);
+}
+
+// tapFollowUp: the line a state-claiming tap earns once its own promise is spent
+// and the document does not show the piercloud doing what the tap asked for. An
+// unanswered tap is pier's 2026-12-18 17:02:59Z: the request was written into the
+// spool while the run that answers it was already active, so nothing restarted,
+// and the card repeated the same "Restart now" a second later with no word about
+// the press. It is the tap's own door in the copy: press again.
+export function tapFollowUp(promise: any = null, view: any = undefined) {
+  if (promise === null || typeof promise !== "object") return "";
+  const doc = view !== null && typeof view === "object" ? view : null;
+  const last = doc !== null && doc.last_result !== null && typeof doc.last_result === "object" ? doc.last_result : null;
+  if (promise.method === "updates.restart") {
+    // Answered: the tool recorded the restart (do_restart writes last_result
+    // before systemctl reboot), or the piercloud no longer owes one at all.
+    if (last !== null && last.action === "restart") return "";
+    if (doc !== null && doc.restart_owed !== true) return "";
+    return UPDATE_COPY.restartNotStarted;
+  }
+  if (promise.method === "updates.apply") {
+    const version = promise.input !== null && typeof promise.input === "object" && typeof promise.input.version === "string"
+      ? promise.input.version : "";
+    // Answered: the document no longer offers that version (it is staged, it is
+    // applying, or the piercloud is on it), or it records the apply.
+    if (last !== null && last.action === "apply" && (version === "" || last.version === version)) return "";
+    const offers = doc !== null && Array.isArray(doc.offers) ? doc.offers : [];
+    if (version === "" || !offers.some((offer: any) => offer !== null && typeof offer === "object" && offer.version === version)) return "";
+    return UPDATE_COPY.applyNotStarted;
+  }
+  return "";
 }
 
 // The home's one card: is anything waiting, its one action, and the link into
@@ -2179,7 +2223,7 @@ function PiercloudHome() {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
-      setPromise({ method, stamp: before });
+      setPromise({ method, stamp: before, input });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved

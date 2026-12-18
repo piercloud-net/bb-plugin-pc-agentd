@@ -1584,10 +1584,34 @@ cases.app = async () => {
     eq("a tap's promise stands on the document it was made against",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: tapSaid.stamp }),
       "Your piercloud is installing the update.");
-    eq("... and is gone the moment a newer one arrives",
-      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: "2026-12-17T23:32:04Z" }), "");
+    // ... AND WHAT TAKES ITS PLACE IS THE TAP'S OWN VERDICT (pier, 2026-12-18
+    // 17:02:59Z): the press wrote its request and nothing restarted, and the card
+    // dropped its promise in silence and drew the same button again.
+    eq("... and a newer document that still offers the same release says the press did not land",
+      loaded.tapMessageStands("Your piercloud is installing the update.",
+        { method: "updates.apply", stamp: "2026-12-17T23:31:00Z", input: { version: "0.3.96" } },
+        { generated_at: "2026-12-17T23:32:04Z", offers: [{ version: "0.3.96", kind: "release" }] }),
+      loaded.UPDATE_COPY.applyNotStarted);
+    eq("... and a document that applied it says nothing",
+      loaded.tapMessageStands("Your piercloud is installing the update.",
+        { method: "updates.apply", stamp: "2026-12-17T23:31:00Z", input: { version: "0.3.96" } },
+        { generated_at: "2026-12-17T23:32:04Z", offers: [], last_result: { action: "apply", version: "0.3.96" } }), "");
+    eq("... and an update the document has moved on from says nothing",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid,
+        { generated_at: "2026-12-17T23:32:04Z", state: "applying", offers: [] }), "");
     eq("... and is gone when the document cannot answer at all",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
+    const restartSaid = { method: "updates.restart", stamp: "2026-12-18T17:02:50Z", input: { version: "0.3.144001" } };
+    eq("a restart the document does not show says the press did not land",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:03:20Z", restart_owed: true, last_result: { action: "apply", version: "0.3.144001" } }),
+      loaded.UPDATE_COPY.restartNotStarted);
+    eq("a restart the tool recorded is drawn from the document, not from the tap",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:10:20Z", restart_owed: true, last_result: { action: "restart", version: "0.3.144001" } }), "");
+    eq("a restart the piercloud no longer owes is silent too",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:10:20Z", restart_owed: false }), "");
     eq("a saved window is a fact about the tap itself and stays",
       loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
         { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
