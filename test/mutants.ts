@@ -93,6 +93,11 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
 const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is";
+// Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
+// after 0.3.145001 -> 0.3.147001 never said the update had happened.
+const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
+const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the news comes before it";
+const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a sentence about the piercloud";
 // The same walk's second half (2026-12-18): with pc-agentd down the card claimed
 // the piercloud's updates could not be shown, and the chat printed the
 // transport's own words. An agent that is not running is named, in plain words.
@@ -773,8 +778,8 @@ const mutants = [
     claim: FAILED_STEP_CLAIM,
     name: "the document's own word for a killed run is dropped, so the card cannot say it",
     file: "src/server.ts",
-    from: '      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
-    to: '      outcome: ["applied", "failed", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    from: '      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    to: '      outcome: ["applied", "failed", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
     case: "updatesRestart",
   },
   {
@@ -808,6 +813,118 @@ const mutants = [
     from: '    if (!security) {\n      return head + (one\n        ? " It is an operating system package that is not a security fix."\n        : " They are operating system packages that are not security fixes.");\n    }',
     to: '    if (!security) {\n      return head;\n    }',
     case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "only the restart's own record counts as an update that happened",
+    file: "src/app.ts",
+    from: '  } else if (last !== null && last.version === running && last.outcome === "applied") {\n    at = last.at;',
+    to: '  } else if (last !== null && last.version === running && last.outcome === "applied" && false) {\n    at = last.at;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the restart that finished the update is never said",
+    file: "src/app.ts",
+    from: '    && (last.outcome === "restarting" || last.outcome === "restarted") && view.restart_owed !== true) {',
+    to: '    && (last.outcome === "restarting" || last.outcome === "restarted") && false) {',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "a record about another release reads as news about the one that runs",
+    file: "src/app.ts",
+    from: '  } else if (last !== null && last.version === running && last.outcome === "applied") {',
+    to: '  } else if (last !== null && last.outcome === "applied") {',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "an install under way is news about the one before it",
+    file: "src/app.ts",
+    from: '  if (view.state !== "up_to_date") return null;',
+    to: '  if (view.state === "unreadable") return null;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "an update the updater no longer keeps is still news",
+    file: "src/app.ts",
+    from: 'const UPDATE_NEWS_KEEP_MS = 72 * 3600 * 1000;',
+    to: 'const UPDATE_NEWS_KEEP_MS = 72 * 86400 * 1000;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the instant loses the record's own zone and says the browser's",
+    file: "src/app.ts",
+    from: '  if (days === 0) return "today at " + clock;',
+    to: '  if (days === 0) return "today at " + when.toLocaleTimeString();',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "the release line and the up-to-date sentence are drawn together again",
+    file: "src/app.ts",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0\n    ? UPDATE_COPY.upToDate(running)\n    : UPDATE_COPY.running(running);\n  lines.push({ text, at: "", summary: "" });',
+    to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "an update that waits for the person is not the current release",
+    file: "src/app.ts",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0',
+    to: '  const text = view.state === "up_to_date"',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "the news goes under the release line instead of first",
+    file: "src/app.ts",
+    from: '  const news = updateNews(view, now);\n  if (news !== null) lines.push(news);',
+    to: '  const news = updateNews(view, now);',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "an outcome this build cannot name falls through to the updater's log line",
+    file: "src/app.ts",
+    from: '  if (last.outcome === "failed" || last.outcome === "interrupted") {\n    return typeof last.detail === "string" ? last.detail : "";\n  }\n  return "";',
+    to: '  return typeof last.detail === "string" ? last.detail : "";',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "a restart that is not owed still says when it was asked for",
+    file: "src/app.ts",
+    from: '    return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";',
+    to: '    return UPDATE_COPY.lastRestarted(when);',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "the update that just happened is also drawn as the last one",
+    file: "src/app.ts",
+    from: '    return updateNews(view) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";',
+    to: '    return UPDATE_COPY.lastApplied(last.version, when);',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "the document's own word for a restart under way is dropped again",
+    file: "src/server.ts",
+    from: '      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    to: '      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    case: "updatesRestart",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the release an update came from is passed through unread",
+    file: "src/server.ts",
+    from: '  const fromVersion = updateVersion(restart.from_version);',
+    to: '  const fromVersion = restart.from_version;',
+    case: "updatesRestart",
   },
   {
     claim: AGENT_ABSENT_CLAIM,
