@@ -24,13 +24,17 @@ const FIELD_CAPS: Record<string, any> = {
   watch: { conversation: 256 },
   abort: { conversation: 256 },
   respond: { conversation: 256, requestId: 256, name: 128, hash: 64, reason: 512 },
+  // The answer to a pi package request (t875): the caps are the schema's own
+  // maxLength on the pi-package-result branch, which the daemon enforces
+  // (src/protocol.ts) and which the bridge must therefore never exceed.
+  "pi-package-result": { conversation: 256, requestId: 256, name: 128, version: 64, integrity: 512, reason: 512 },
 };
 
 // respond is the one frame whose hash may be empty (disable, uninstall and a
 // declined request stage nothing), the same exception pc-agentd's decoder has,
 // and whose reason is optional: a host that predates the field sends none
 // (protocol/pc-agent-1.json, an earlier fix).
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "pi-package-result": ["version", "integrity"] };
 const OPTIONAL_FIELDS: Record<string, any> = { respond: ["reason"] };
 
 function brokenCap(frame: any = undefined) {
@@ -95,6 +99,11 @@ export function fakeAgentd(options: any = {}) {
     // answered: the daemon's own dedup, so a second answer is duplicate=true.
     responses: [],
     responded: new Set(),
+    // The pi-package-result frames the bridge wrote (t875), in order, and the
+    // requestIds already answered: the daemon's own dedup on that op.
+    packages: [],
+    packageAnswered: new Set(),
+    packageWaiters: [],
     // The steer frames the bridge wrote, in order, and their requestIds: a
     // steer is admitted ONCE per requestId, like a submit (the daemon's own
     // dedup), and the array is what a case reads to prove a steer never
@@ -106,6 +115,9 @@ export function fakeAgentd(options: any = {}) {
     respondWaiters: [],
     // The plugin.request the next turn emits; a test sets it per scenario.
     pluginRequest: options.pluginRequest ?? null,
+    // The pi.package-request the next turn emits (t875); the same per-scenario
+    // switch, on the op the pi package card answers.
+    piPackageRequest: options.piPackageRequest ?? null,
     dropped: false,
     nextId: 1,
     connections: 0,
@@ -181,6 +193,9 @@ export function fakeAgentd(options: any = {}) {
     // A plugin request the agent's bb_plugin call committed: the event the
     // bridge stages and asks the owner about (W3).
     if (state.pluginRequest) emit(conversation, { type: "plugin.request", turn: turnId, ...state.pluginRequest });
+    // The pi package the agent's pi_package call committed (t875): the event the
+    // bridge resolves, stages, cards and answers with pi-package-result.
+    if (state.piPackageRequest) emit(conversation, { type: "pi.package-request", turn: turnId, ...state.piPackageRequest });
     // The turn's display events (#349): the thinking part and the call are
     // parts of the same committed assistant entry, so they land together,
     // before the call's own result entry.
@@ -378,6 +393,23 @@ export function fakeAgentd(options: any = {}) {
         for (const event of record.events) if (event.seq > frame.fromSeq) send(socket, { ...event, watch: id });
         return;
       }
+      // The pi package answer (t875): the same dedup as respond, on its own op.
+      // A second answer for one requestId is duplicate=true and changes
+      // nothing, exactly as pc-agentd's server.ts answers it.
+      case "pi-package-result": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        state.packages = state.packages ?? [];
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        if (state.packageAnswered.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.packageAnswered.add(key);
+        state.packages.push(frame);
+        for (const waiter of state.packageWaiters.splice(0)) {
+          if (state.packages.length >= waiter.count) waiter.resolve();
+          else state.packageWaiters.push(waiter);
+        }
+        return reply(socket, id, { accepted: true, duplicate: false });
+      }
       case "respond": {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
@@ -419,6 +451,12 @@ export function fakeAgentd(options: any = {}) {
     respondsAtLeast: (count: any) => {
       if (state.responses.length >= count) return Promise.resolve();
       return new Promise((resolve) => state.respondWaiters.push({ count, resolve }));
+    },
+    // packagesAtLeast is the same event-not-clock wait for the pi package op:
+    // the answer, not a deadline, is what a case waits on.
+    packagesAtLeast: (count: any) => {
+      if (state.packages.length >= count) return Promise.resolve();
+      return new Promise((resolve) => state.packageWaiters.push({ count, resolve }));
     },
     // push writes one frame to every open socket, unrecorded: a frame the
     // client must refuse because the watch it names is closed.

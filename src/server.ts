@@ -1548,6 +1548,251 @@ async function sideChatMessage(bb: any = undefined, input: any = undefined) {
   };
 }
 
+// --- the pi package card (t875, owner ruling 2026-12-18) -------------------
+//
+// The agent asks its harness to install ONE pi package, by exact version, into
+// the person's own ~/.pi/agent. The host artifact resolves the registry
+// document and the tarball (that is the side that can fetch and hash), stages
+// the bytes, and asks here; this artifact is where bb's UI lives, so this is
+// where the question is raised.
+//
+// RAISE AND RETURN, then POLL (the sites card's shape, and the plugin card's
+// own fix, #54): bb's CLI transport is undici, whose DEFAULT headers timeout is
+// 300 s, while a card lives ten minutes. A handler that AWAITED its card could
+// only ever answer into a request that had already died, and the failure was
+// reported to the agent as if it were the owner's answer. So
+// "pi.package.approval" raises, records and returns; "pi.package.approvalState"
+// answers what the card did, and every call is short by construction.
+const PI_PACKAGE_RENDERER = "pi-package-approval";
+const PI_PACKAGE_TIMEOUT_MS = 600000;
+const PI_PACKAGE_CARD_KEY = "pi-package-card/";
+const PI_PACKAGE_CARD_STATES = ["pending", "submitted", "cancelled", "refused"];
+const PI_PACKAGE_CLOSED_REASONS = ["expired", "dismissed", "interrupted", "refused"];
+
+/** The owner's copy: one sentence naming what would be installed, and what a pi
+ * package IS — an extension the agent loads in every session, running as the
+ * person. The digest is shown short on the headline and whole in the body, so
+ * the card can be compared with a receipt without a second screen. */
+function piPackageHeadline(input: any = undefined) {
+  return 'Your agent wants to install the pi package "' + input.name + '" ' + input.version + ' into your own pi.';
+}
+
+function piPackageIntegrityShort(input: any = undefined) {
+  const integrity = typeof input.integrity === "string" ? input.integrity : "";
+  const body = integrity.startsWith("sha512-") ? integrity.slice("sha512-".length) : integrity;
+  return body.length <= 16 ? body : body.slice(0, 16);
+}
+
+function piPackagePayload(input: any = undefined) {
+  return {
+    requestId: input.requestId,
+    name: input.name,
+    version: input.version,
+    integrity: input.integrity,
+    integrity_short: piPackageIntegrityShort(input),
+    tarball_sha256: input.tarball_sha256,
+    bytes: input.bytes,
+    headline: piPackageHeadline(input),
+    body: "A pi package is an extension your agent loads in every session: it runs as you and can read your files. "
+      + "This one is " + String(input.bytes) + " bytes, and its sha512 is " + String(input.integrity) + ".",
+    install: "Install",
+    decline: "Decline",
+  };
+}
+
+// The epoch this process stamps on the cards it raises. A stored card still
+// pending under another epoch was up when that server generation went away: it
+// is answered as interrupted, never raised a second time. Nanoseconds inside
+// this process, so two generations can never agree on one (a millisecond is not
+// a unique key: two loads in the same millisecond stamped the same epoch on the
+// sites card and each read the other's card as its own).
+const PI_PACKAGE_EPOCH = String(process.pid) + "-" + String(process.hrtime.bigint());
+const piPackageCards = new Map();
+let piPackageStoreWarned = false;
+
+/** This plugin's own store, or null on a bb that gives a server artifact none
+ * (the read-only arms in the suite, and any older bb). A store-less server
+ * still raises cards; what it cannot do is remember one across a restart. */
+function piPackageCardStore(bb: any = undefined) {
+  const storage = bb === undefined || bb === null ? undefined : bb.storage;
+  const kv = storage === undefined || storage === null ? undefined : storage.kv;
+  if (kv === undefined || kv === null || typeof kv.get !== "function" || typeof kv.set !== "function") {
+    if (!piPackageStoreWarned) {
+      piPackageStoreWarned = true;
+      process.stderr.write("pi package card: this bb gives the plugin no store, so a card cannot be remembered across a restart\n");
+    }
+    return null;
+  }
+  return kv;
+}
+
+/** The card's one answer shape, from the record: a pending card says pending and
+ * carries its expiry, a closed one carries the reason it closed. */
+function piPackageCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = {
+    requestId,
+    state: card.state,
+    expiresAt: Number.isInteger(card.expiresAt) && card.expiresAt > 0 ? card.expiresAt : 0,
+  };
+  if (card.state === "submitted") answer.decision = card.decision === "install" ? "install" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") {
+    answer.reason = PI_PACKAGE_CLOSED_REASONS.includes(card.reason) ? card.reason : "interrupted";
+  }
+  return answer;
+}
+
+async function persistPiPackageCard(bb: any = undefined, requestId: any = undefined, card: any = undefined) {
+  const kv = piPackageCardStore(bb);
+  if (kv === null) return;
+  try {
+    await kv.set(PI_PACKAGE_CARD_KEY + requestId, {
+      state: card.state,
+      reason: card.reason,
+      decision: card.decision,
+      expiresAt: card.expiresAt,
+      epoch: card.epoch,
+    });
+  } catch (error: any) {
+    // A record that could not be written costs a second card after a restart,
+    // which is the re-ask this record exists to stop: never swallow it.
+    process.stderr.write("pi package card: the card for " + String(requestId) + " could not be recorded: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+/** The card this request already has, if it has one. A second
+ * pi.package.approval for the same requestId answers THIS card's state and
+ * raises nothing: the host retries the raise after a transport failure, and the
+ * card may well exist. */
+async function piPackageCardFor(bb: any = undefined, requestId: any = undefined) {
+  let card = piPackageCards.get(requestId) ?? null;
+  if (card === null) {
+    const kv = piPackageCardStore(bb);
+    if (kv !== null) {
+      let row;
+      try {
+        row = await kv.get(PI_PACKAGE_CARD_KEY + requestId);
+      } catch (error: any) {
+        process.stderr.write("pi package card: the record for " + String(requestId) + " could not be read: " + String(error?.message ?? error) + "\n");
+        row = undefined;
+      }
+      if (row !== undefined && row !== null && typeof row === "object" && typeof row.state === "string") {
+        card = {
+          state: PI_PACKAGE_CARD_STATES.includes(row.state) ? row.state : "cancelled",
+          reason: typeof row.reason === "string" ? row.reason : "",
+          decision: typeof row.decision === "string" ? row.decision : "",
+          expiresAt: Number.isInteger(row.expiresAt) ? row.expiresAt : 0,
+          epoch: typeof row.epoch === "string" ? row.epoch : "",
+        };
+      }
+    }
+  }
+  if (card === null) return null;
+  if (card.state === "pending" && card.epoch !== PI_PACKAGE_EPOCH) {
+    // Raised by a generation that is gone. The card existed and closed with no
+    // answer, so it is answered as exactly that — and never raised again.
+    card.state = "cancelled";
+    card.reason = "interrupted";
+    card.decision = "";
+    card.epoch = PI_PACKAGE_EPOCH;
+    await persistPiPackageCard(bb, requestId, card);
+  }
+  piPackageCards.set(requestId, card);
+  return card;
+}
+
+/** The card settled: recorded before anything can read it back, so a poll never
+ * sees a verdict that is not durable. */
+function settlePiPackageCard(bb: any = undefined, requestId: any = undefined, card: any = undefined, answer: any = undefined) {
+  if (answer !== null && typeof answer === "object" && answer.outcome === "submitted") {
+    card.state = "submitted";
+    card.reason = "";
+    card.decision = answer.value !== null && typeof answer.value === "object" && answer.value.decision === "install"
+      ? "install"
+      : "decline";
+  } else {
+    // bb's own word for an expired card is "timeout"; the host and pc-agentd
+    // read "expired", so the normalization happens here, once.
+    const raw = String(answer?.reason ?? "cancelled");
+    card.state = "cancelled";
+    card.decision = "";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+  }
+  void persistPiPackageCard(bb, requestId, card);
+}
+
+/** bb.ui.requestInput, RAISED and not awaited. Returns the card's own promise,
+ * or null when no card could be raised at all (a thread the UI cannot reach, a
+ * server that refuses the request) — the one refusal the host may report as "no
+ * card was shown", and it is answered as a state, never thrown through a
+ * transport the host cannot read. */
+function askPiPackageCard(bb: any = undefined, spec: any = undefined) {
+  try {
+    return Promise.resolve(bb.ui.requestInput(spec));
+  } catch (error: any) {
+    process.stderr.write("pi package card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
+    return null;
+  }
+}
+
+const piPackageApprovalInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["threadId", "requestId", "name", "version", "integrity", "tarball_sha256", "bytes", "tarball"].includes(key)) {
+      return "unknown field " + JSON.stringify(key);
+    }
+  }
+  if (typeof value.threadId !== "string" || value.threadId === "") return "threadId must be a non-empty string";
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (typeof value.name !== "string" || value.name === "") return "name must be a non-empty string";
+  if (typeof value.version !== "string" || value.version === "") return "version must be a non-empty string";
+  // The digest the card shows IS the approval: a card without one is a card
+  // about a name, which is the thing this flow exists not to be.
+  if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {
+    return "integrity must be the registry's sha512 integrity string";
+  }
+  if (typeof value.tarball_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.tarball_sha256)) {
+    return "tarball_sha256 must be 64 lowercase hex digits";
+  }
+  if (!Number.isInteger(value.bytes) || value.bytes <= 0) return "bytes must be a positive integer";
+  if (typeof value.tarball !== "string" || value.tarball === "") return "tarball must be the staged tarball's path";
+  return null;
+});
+
+const piPackageApprovalOutput = objectSchema((value: any) => piPackageCardProblem(value, false));
+const piPackageStateInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "requestId") return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  return null;
+});
+const piPackageStateOutput = objectSchema((value: any) => piPackageCardProblem(value, true));
+
+/** One checker for both methods, because two copies could disagree about one
+ * card. */
+function piPackageCardProblem(value: any = undefined, allowUnknown: any = false) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["requestId", "state", "expiresAt", "decision", "reason"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (!Number.isInteger(value.expiresAt) || value.expiresAt < 0) return "expiresAt must be a non-negative integer";
+  const states = allowUnknown ? PI_PACKAGE_CARD_STATES.concat(["unknown-request"]) : PI_PACKAGE_CARD_STATES;
+  if (!states.includes(value.state)) return "state must be one of " + states.join(", ");
+  if (value.state === "submitted") {
+    if (value.decision !== "install" && value.decision !== "decline") return "a submitted card carries its decision";
+  } else if (value.decision !== undefined) {
+    return "only a submitted card carries a decision";
+  }
+  if (value.state === "cancelled" || value.state === "refused") {
+    if (!PI_PACKAGE_CLOSED_REASONS.includes(value.reason)) return "a closed card carries its reason";
+  } else if (value.reason !== undefined) {
+    return "only a closed card carries a reason";
+  }
+  return null;
+}
+
 const contract = {
   "certificates.status": { input: emptyInput, output: certificatesOutput },
   "model.status": { input: emptyInput, output: statusOutput },
@@ -1562,6 +1807,11 @@ const contract = {
   "login.poll": { input: loginIdInput, output: loginOutput },
   "login.cancel": { input: loginIdInput, output: okOutput },
   "plugin.approval": { input: approvalInput, output: approvalOutput },
+  // The pi package card (t875): the raise that returns, and the read the host
+  // polls. Two calls where one held RPC would be the shape that cannot survive
+  // a card's life (see the note above PI_PACKAGE_RENDERER).
+  "pi.package.approval": { input: piPackageApprovalInput, output: piPackageApprovalOutput },
+  "pi.package.approvalState": { input: piPackageStateInput, output: piPackageStateOutput },
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
@@ -1634,6 +1884,65 @@ function handlers(bb: any = undefined) {
         ? "install"
         : "decline";
       return { outcome: "submitted", decision };
+    },
+    // The pi package card, raised and RETURNED: the answer comes from bb's UI
+    // only, the card lives on its own clock, and this handler has answered
+    // before the owner has read it. Idempotent per requestId, so the host's
+    // retry after a lost answer never becomes a second question.
+    "pi.package.approval": async (input: any) => {
+      const known = await piPackageCardFor(bb, input.requestId);
+      if (known !== null) return piPackageCardAnswer(input.requestId, known);
+      const headline = piPackageHeadline(input);
+      const card: any = {
+        state: "pending",
+        reason: "",
+        decision: "",
+        epoch: PI_PACKAGE_EPOCH,
+        expiresAt: Date.now() + PI_PACKAGE_TIMEOUT_MS,
+      };
+      const pending = askPiPackageCard(bb, {
+        threadId: input.threadId,
+        rendererId: PI_PACKAGE_RENDERER,
+        title: "Your agent asks to install a pi package",
+        payload: piPackagePayload(input),
+        timeoutMs: PI_PACKAGE_TIMEOUT_MS,
+        presentation: {
+          label: { pending: "Waiting for your answer", completed: "Answered" },
+          icon: { glyph: "Package" },
+        },
+        describeSubmission: (value: any) => ({
+          title: (value && value.decision === "install" ? "Approved " : "Declined ") + '"' + input.name + '" ' + input.version,
+          detail: headline,
+        }),
+      });
+      if (pending === null) {
+        // No card exists and none was raised. This answer — a state, not a
+        // throw — is the only thing the host may read as "nothing was shown".
+        const refused = { state: "refused", reason: "refused", decision: "", epoch: PI_PACKAGE_EPOCH, expiresAt: 0 };
+        piPackageCards.set(input.requestId, refused);
+        await persistPiPackageCard(bb, input.requestId, refused);
+        return piPackageCardAnswer(input.requestId, refused);
+      }
+      piPackageCards.set(input.requestId, card);
+      // Recorded before the host can read it back through a poll, so a poll
+      // never sees a state that would not survive a restart.
+      await persistPiPackageCard(bb, input.requestId, card);
+      pending.then(
+        (answer: any) => settlePiPackageCard(bb, input.requestId, card, answer),
+        (error: any) => {
+          process.stderr.write("pi package card: the card for " + input.requestId + " closed without an answer: " + String(error?.message ?? error) + "\n");
+          settlePiPackageCard(bb, input.requestId, card, { outcome: "cancelled", reason: "interrupted" });
+        },
+      );
+      return piPackageCardAnswer(input.requestId, card);
+    },
+    // The host's poll: one record read, no card, no thread, no clock. A
+    // requestId this plugin never raised is its own answer, so the host can tell
+    // "the raise never landed" from "the card is still pending".
+    "pi.package.approvalState": async (input: any) => {
+      const known = await piPackageCardFor(bb, input.requestId);
+      if (known === null) return { requestId: input.requestId, state: "unknown-request", expiresAt: 0 };
+      return piPackageCardAnswer(input.requestId, known);
     },
     // The side chat: one project lookup (or create), one spawn. The thread
     // runs on this plugin's own provider, so the side chat is a pc-agentd

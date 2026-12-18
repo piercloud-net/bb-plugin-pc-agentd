@@ -22,7 +22,7 @@ import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
 const PROTOCOL = "pc-agent/1";
@@ -113,12 +113,17 @@ const FIELD_CAPS: Record<string, any> = {
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
   "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
   "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
+  // The answer to a pi package request (t875). Every string here is a field of
+  // the schema's pi-package-result branch; version and integrity are empty on a
+  // request refused before anything was resolved, which is why they are listed
+  // as allowed to be empty below.
+  "pi-package-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, version: 64, integrity: 512 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -509,6 +514,11 @@ const state: any = {
   // pluginRequests, which keeps every answered id forever for the dedup and so
   // cannot say whether a pending copy still has a reader .
   pluginInFlight: new Set(),
+  // The pi package requests holding a staged tarball right now. The sweep in
+  // stagePackage() keeps these and drops every directory with no live request:
+  // a tarball whose request answered has no reader, and one a dead process left
+  // behind would hold the slice's disk for nobody.
+  packagesInFlight: new Set(),
   // The approval cards this process has UP, by the question they ask (#1888):
   // a thread, a verb and the id, plus the fingerprint for a staged tree. Two
   // identical requests — the owner typing the same sentence twice, which is
@@ -893,6 +903,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // wait on a human.
       void handlePluginRequest(threadId, event).catch((error) => {
         if (process.env.PC_AGENT_DEBUG) process.stderr.write("plugin request: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "pi.package-request": {
+      // The agent asked its harness for one pi package by exact version (t875).
+      // Off this event's stack, like a plugin request: the resolve, the card and
+      // the answer take minutes, and the delta stream never waits on a human.
+      void handlePiPackageRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package: " + String(error?.message ?? error) + "\n");
       });
       break;
     }
@@ -1852,6 +1871,384 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("plugin request failed: " + message + "\n");
   } finally {
     state.pluginInFlight.delete(request.requestId);
+  }
+}
+
+// --- pi packages (t875, owner ruling 2026-12-18) --------------------------
+//
+// The agent asked its harness to install ONE pi package into the person's own
+// ~/.pi/agent, by exact version. pc-agentd committed pi.package-request BEFORE
+// anything waited (its pipkg.ts), so the request exists whether or not this
+// process is up; this bridge is the party that resolves the bytes, stages them,
+// asks the owner and answers with the pi-package-result op.
+//
+// Two rules this side is authoritative for — the daemon holds a copy of both,
+// and both are checked AGAIN here because this is the side that fetches: the
+// source is one registry package at one exact version, and the digest the card
+// shows is computed from the tarball this process read, never copied out of the
+// registry's document.
+//
+// Nothing here installs. The install belongs to the root helper (pc-tenant
+// /usr/local/sbin/pc-pi-package-install, plan piece 3): it runs pi as the
+// TENANT, verifies the resolved tarball against the integrity the card showed
+// and writes the receipt the converge's gate re-verifies. A piercloud that does
+// not carry the helper installs nothing, and says exactly that.
+const PI_REGISTRY = process.env.PC_PI_REGISTRY === undefined || process.env.PC_PI_REGISTRY === ""
+  ? "https://registry.npmjs.org"
+  : String(process.env.PC_PI_REGISTRY);
+const PI_HELPER = process.env.PC_PI_PACKAGE_HELPER === undefined || process.env.PC_PI_PACKAGE_HELPER === ""
+  ? "/usr/local/sbin/pc-pi-package-install"
+  : String(process.env.PC_PI_PACKAGE_HELPER);
+// The resolved tarballs, under the plugin's data dir: one directory per LIVE
+// request, keyed by the request so two requests for the same bytes are two
+// copies, and dropped when the request is answered (nothing after the answer
+// can read them).
+const STAGED_PACKAGES = process.env.PC_BB_STAGED_PACKAGES || join(BB_DATA_DIR, "staged-packages");
+// npm's own name grammar (the daemon's pipkg.ts has the same expression), and
+// an EXACT semver: a range, a tag, "latest" and a wildcard all resolve to other
+// bytes tomorrow, which is the whole point of the owner's ruling.
+const PI_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+const PI_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
+// npm's subresource-integrity for a tarball: sha512 in base64. Anything else is
+// a document this side cannot bind bytes to.
+const PI_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
+// The packages piercloud itself installs from its signed release. A second copy
+// under ~/.pi/agent would be an unpinned one, and the converge's identity
+// resolver exists to prevent exactly that.
+const PI_PLATFORM_PACKAGES = ["@cad0p/pi-napkin", "@cad0p/napkin", "@earendil-works/pi-coding-agent"];
+const MAX_PI_SOURCE_CHARS = 320;
+// The one tarball this side will hold and hash. The same tightening rule as the
+// staging caps: an env value only ever lowers it.
+const MAX_PI_BYTES = tightenOnly("PC_BB_MAX_PACKAGE_BYTES", 32 * 1024 * 1024);
+// One registry document is a JSON object of a few kilobytes; a megabyte is a
+// bound, not a budget.
+const MAX_PI_DOCUMENT_BYTES = 1024 * 1024;
+const PI_RESOLVE_TIMEOUT_MS = 60000;
+// The card is asked and then POLLED (the sites card's shape, and the fix the
+// plugin card needed too, #54): no HTTP request may last as long as a card,
+// because bb's CLI transport dies at undici's 300 s headersTimeout while a card
+// lives ten minutes. These three bounds are all short — a raise, a poll, and
+// the gap between polls — and the card's own expiresAt is the wait.
+const PI_CARD_RAISE_TIMEOUT_MS = 20000;
+const PI_CARD_POLL_TIMEOUT_MS = 20000;
+const PI_CARD_POLL_INTERVAL_MS = 2000;
+
+/** The exact <name>@<version> this side will resolve, or the sentence that
+ * stops the request before anything is fetched. The daemon refuses the same
+ * shapes (pipkg.ts parseSource); this copy is the authority, because this is
+ * the side that would put bytes on the disk. */
+function piSourceProblem(request: any = undefined) {
+  const name = String(request.name ?? "");
+  const version = String(request.version ?? "");
+  const source = String(request.source ?? "");
+  if (source.length > MAX_PI_SOURCE_CHARS) return "the request's source is longer than " + String(MAX_PI_SOURCE_CHARS) + " characters";
+  // The wire cannot carry a longer name in the answer (the schema's maxLength),
+  // so a longer one is refused here rather than resolved and then unsayable.
+  if (name.length > MAX_NAME_CHARS) {
+    return "the package name is longer than the " + String(MAX_NAME_CHARS) + " characters an answer can carry, so nothing was resolved";
+  }
+  if (!PI_NAME.test(name)) {
+    return "'" + name + "' is not an npm package name: lower-case letters, digits, '.', '_', '~' and '-' (one optional @scope/ prefix)";
+  }
+  if (version.length > 64 || !PI_VERSION.test(version)) {
+    return "'" + version + "' is not an exact version: write 1.2.3 (or 1.2.3-rc.1), never a range, a tag or 'latest' — what is approved has to be the same bytes tomorrow";
+  }
+  if (PI_PLATFORM_PACKAGES.includes(name)) {
+    return name + " is one of the packages piercloud itself installs from its signed release: a second copy here would be an unpinned one, so the release is where it comes from";
+  }
+  return null;
+}
+
+/** One registry URL for one exact version. The scoped '/' is the registry's own
+ * separator and stays encoded, so a scope can never become a path segment. */
+function piDocumentUrl(name: string = "", version: string = "") {
+  const base = PI_REGISTRY.endsWith("/") ? PI_REGISTRY.slice(0, -1) : PI_REGISTRY;
+  return base + "/" + name.replace("/", "%2F") + "/" + encodeURIComponent(version);
+}
+
+/** The tarball's URL, or "" when this side will not fetch it. The integrity
+ * binds the bytes, but the URL decides where the request GOES: pc-bb can reach
+ * this slice's loopback (bb's own API, the daemon's socket), so a document that
+ * points the tarball anywhere but the registry's own origin is refused rather
+ * than used as a request forger. */
+function piTarballUrl(raw: any = undefined) {
+  const text = String(raw ?? "");
+  if (text === "" || text.length > 2048) return "";
+  let url;
+  let base;
+  try {
+    url = new URL(text);
+    base = new URL(PI_REGISTRY);
+  } catch {
+    return "";
+  }
+  if (url.username !== "" || url.password !== "") return "";
+  return url.origin === base.origin ? url.href : "";
+}
+
+/** One bounded GET with the body's own byte cap: a document, or the tarball.
+ * The cap is checked against both the declared length and the bytes as they
+ * arrive, because a server may declare nothing. */
+async function fetchBytes(url: string = "", limit: number = 0, what: string = "fetch") {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PI_RESOLVE_TIMEOUT_MS);
+  if (typeof (timer as any).unref === "function") (timer as any).unref();
+  try {
+    const response = await fetch(url, { signal: controller.signal, redirect: "follow" });
+    if (!response.ok) throw new Error("the " + what + " answered " + String(response.status));
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > limit) throw new Error("the " + what + " is larger than " + mib(limit) + " MB");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    if (response.body !== null) {
+      for await (const chunk of response.body as any) {
+        const piece = Buffer.from(chunk);
+        size += piece.length;
+        if (size > limit) throw new Error("the " + what + " is larger than " + mib(limit) + " MB");
+        chunks.push(piece);
+      }
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Resolve ONE package at ONE exact version: the registry document, then the
+ * tarball, then the digest of the bytes THIS process read. The document's
+ * dist.integrity must equal that digest — a mismatch means the registry's
+ * answer and the bytes it served disagree, and nothing is staged. */
+async function resolvePiPackage(request: any = undefined) {
+  const name = String(request.name ?? "");
+  const version = String(request.version ?? "");
+  const what = name + "@" + version;
+  const documentText = (await fetchBytes(piDocumentUrl(name, version), MAX_PI_DOCUMENT_BYTES, "registry (for " + what + ")")).toString("utf8");
+  let document;
+  try {
+    document = JSON.parse(documentText);
+  } catch {
+    throw new Error("the registry's answer about " + what + " is not a document");
+  }
+  if (document === null || typeof document !== "object" || Array.isArray(document)) {
+    throw new Error("the registry's answer about " + what + " is not a document");
+  }
+  // The document must be about the version that was ASKED for: a registry that
+  // answers another one would put bytes on the card that no approved version
+  // names.
+  if (document.name !== name || document.version !== version) {
+    throw new Error("the registry answered about " + String(document.name) + "@" + String(document.version) + " for " + what);
+  }
+  const dist = document.dist;
+  if (dist === null || typeof dist !== "object" || Array.isArray(dist)) {
+    throw new Error("the registry's document for " + what + " carries no dist object, so there are no bytes to approve");
+  }
+  const integrity = typeof dist.integrity === "string" ? dist.integrity : "";
+  if (!PI_INTEGRITY.test(integrity) || integrity.length > 512) {
+    throw new Error("the registry's document for " + what + " carries no sha512 integrity, so there are no bytes to approve");
+  }
+  const tarball = piTarballUrl(dist.tarball);
+  if (tarball === "") {
+    throw new Error("the registry's document for " + what + " names a tarball this piercloud will not fetch: only " + PI_REGISTRY + "'s own origin is resolved");
+  }
+  const body = await fetchBytes(tarball, MAX_PI_BYTES, "tarball of " + what);
+  if (body.length === 0) throw new Error("the tarball of " + what + " is empty, so there are no bytes to approve");
+  const digest = "sha512-" + createHash("sha512").update(body).digest("base64");
+  if (digest !== integrity) {
+    throw new Error("the tarball of " + what + " is not the bytes the registry's document declares (" + digest + " ≠ " + integrity + "), so nothing was staged");
+  }
+  return { integrity, tarballSha256: createHash("sha256").update(body).digest("hex"), bytes: body.length, body };
+}
+
+/** The file name a resolved tarball is staged under: npm's own convention
+ * ("<name>-<version>.tgz"), with a scope's '/' flattened so the name can never
+ * become a path. */
+function stagedPackageName(name: string = "", version: string = "") {
+  return name.split("/").join("-") + "-" + version + ".tgz";
+}
+
+/** Copy the resolved tarball into the data dir and return its path, pc-bb only.
+ * The copy is built under a private name and renamed once it is whole, so a
+ * staged tarball is always the bytes that were hashed (the same rule stage()
+ * follows for a plugin tree). */
+function stagePackage(requestId: string = "", request: any = undefined, resolved: any = undefined) {
+  mkdirSync(STAGED_PACKAGES, { recursive: true, mode: 0o700 });
+  chmodSync(STAGED_PACKAGES, 0o700);
+  // Residue, never a staged tarball: a half-written temp directory, and a
+  // request directory whose request is not in flight in this process (a dead
+  // worker's leftovers — a restarted bridge re-resolves any request it replays,
+  // so the sweep loses nothing).
+  for (const entry of readdirSync(STAGED_PACKAGES, { withFileTypes: true })) {
+    if (entry.name.startsWith(".staging-")) rmSync(join(STAGED_PACKAGES, entry.name), { force: true });
+    else if (!state.packagesInFlight.has(entry.name)) rmSync(join(STAGED_PACKAGES, entry.name), { recursive: true, force: true });
+  }
+  const dir = join(STAGED_PACKAGES, requestId);
+  rmSync(dir, { recursive: true, force: true });
+  const tmp = join(STAGED_PACKAGES, ".staging-" + requestId);
+  rmSync(tmp, { recursive: true, force: true });
+  mkdirSync(tmp, { mode: 0o700 });
+  try {
+    const file = join(tmp, stagedPackageName(request.name, request.version));
+    writeFileSync(file, resolved.body, { mode: 0o600 });
+    renameSync(tmp, dir);
+    return join(dir, stagedPackageName(request.name, request.version));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // a no-op once renamed away
+  }
+}
+
+/** A short sleep the ask loop owns. Unref'd: a pending poll must never be the
+ * reason this process stays alive. */
+function piSleep(ms: number = 0) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    if (typeof (timer as any).unref === "function") (timer as any).unref();
+  });
+}
+
+/** The owner's answer to one card: raise ONCE and return, then read the card's
+ * own record in short calls until it closes.
+ *
+ * A transport failure is a fact about the pipe, never an answer about the card:
+ * it does not end the ask, and the loop only gives up when the card's own expiry
+ * plus one poll bound has passed. The one answer that says no card was shown is
+ * the server's own "refused" state, which it returns BEFORE raising. */
+async function askPiPackageOwner(threadId: string = "", request: any = undefined, resolved: any = undefined, staged: string = "") {
+  const input = {
+    threadId,
+    requestId: request.requestId,
+    name: request.name,
+    version: request.version,
+    integrity: resolved.integrity,
+    tarball_sha256: resolved.tarballSha256,
+    bytes: resolved.bytes,
+    tarball: staged,
+  };
+  let raised = false;
+  // A window for the first answer, until the card states its own expiry.
+  let deadline = Date.now() + APPROVAL_TIMEOUT_MS + PI_CARD_POLL_TIMEOUT_MS;
+  while (true) {
+    let answer: any = null;
+    try {
+      answer = raised
+        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId: request.requestId }, PI_CARD_POLL_TIMEOUT_MS)
+        : await pluginRpc(PLUGIN_ID, "pi.package.approval", input, PI_CARD_RAISE_TIMEOUT_MS);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) {
+        process.stderr.write("pi package card " + request.requestId + ": " + String(error?.message ?? error) + "\n");
+      }
+    }
+    let wait = PI_CARD_POLL_INTERVAL_MS;
+    if (answer !== null && typeof answer === "object") {
+      const cardState = String(answer.state ?? "");
+      if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
+      if (cardState === "submitted") {
+        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline") };
+      }
+      if (cardState === "cancelled") return { approved: false, reason: "the card was closed unanswered: " + String(answer.reason ?? "interrupted") };
+      if (cardState === "unknown-request") {
+        // The raise never landed (or this artifact restarted under it): the
+        // raise is idempotent per requestId, so a card that DID land answers
+        // its own state and never becomes a second question.
+        raised = false;
+        wait = 0;
+      } else if (cardState === "pending") {
+        const expiresAt = Number(answer.expiresAt ?? 0);
+        if (Number.isFinite(expiresAt) && expiresAt > 0) deadline = expiresAt + PI_CARD_POLL_TIMEOUT_MS;
+        if (!raised) {
+          raised = true;
+          wait = 0; // the owner may already have tapped it
+        }
+      }
+    }
+    if (Date.now() >= deadline) {
+      return { approved: false, reason: "the card's window closed before anything could be read from it" };
+    }
+    if (wait > 0) await piSleep(Math.min(wait, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/** What is wrong with installing through the helper, or null when it is there.
+ * Read, never guessed: a missing helper is a sentence about this piercloud, and
+ * this release runs no install of its own. */
+function piHelperProblem() {
+  try {
+    if (!statSync(PI_HELPER).isFile()) return "the install helper " + PI_HELPER + " is not a file on this piercloud, so nothing was installed";
+  } catch {
+    return "the install helper " + PI_HELPER + " is not on this piercloud yet, so nothing was installed: it arrives with the release that ships it";
+  }
+  return null;
+}
+
+/** The whole request, from the committed event to the pi-package-result op.
+ * Every exit answers: a request that cannot be resolved, is refused, is
+ * declined, or cannot be installed is still one answer, so the agent is never
+ * left waiting on a card nobody will raise. */
+async function handlePiPackageRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    source: String(event.source ?? ""),
+    name: String(event.name ?? ""),
+    version: String(event.version ?? ""),
+  };
+  const answer = async (outcome: any, integrity: any, reason: any) => {
+    await state.client.request("pi-package-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      name: request.name === "" ? "unknown" : request.name,
+      version: request.version,
+      integrity: integrity ?? "",
+      reason: reasonText(reason),
+    });
+    // Only once the daemon has committed the result: a crash before this line
+    // leaves the request answerable, a crash after it leaves it answered.
+    markAnswered(request.requestId);
+  };
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  state.packagesInFlight.add(request.requestId);
+  let staged = null;
+  try {
+    const problem = piSourceProblem(request);
+    if (problem !== null) {
+      await answer("refused", "", problem);
+      return;
+    }
+    const resolved = await resolvePiPackage(request);
+    staged = stagePackage(request.requestId, request, resolved);
+    const decision = await askPiPackageOwner(threadId, request, resolved, staged);
+    if (!decision.approved) {
+      await answer("declined", resolved.integrity, decision.reason === "decline"
+        ? "they chose Decline on the card"
+        : decision.reason);
+      return;
+    }
+    // The owner approved these bytes. The install itself is the root helper's
+    // and never this side's: this release answers with the reason it does not
+    // install, which is also the sentence the agent needs to act on.
+    const helper = piHelperProblem();
+    if (helper !== null) {
+      await answer("refused", resolved.integrity, helper);
+      return;
+    }
+    // The helper is present and this release still runs no install: the execute
+    // leg is plan piece 4. Saying so is the honest answer while it is missing.
+    await answer("refused", resolved.integrity, "this build of the provider does not run the install yet, so nothing was installed");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    // Everything this side refuses before or after the card is a rule with a
+    // sentence: the resolve's refusals (a document that is not the version
+    // asked for, no integrity, a digest that differs) and the staging's.
+    await answer("refused", "", message).catch(() => undefined);
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package request failed: " + message + "\n");
+  } finally {
+    state.packagesInFlight.delete(request.requestId);
+    // Nothing after the answer can read the staged bytes: the helper (piece 4)
+    // takes the name, the version and the integrity, never this path. A request
+    // that was never staged has nothing to drop.
+    if (staged !== null) rmSync(dirname(staged), { recursive: true, force: true });
   }
 }
 
