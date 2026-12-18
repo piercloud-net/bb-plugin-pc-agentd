@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.15] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+The download icon below your thread list is drawn only while your piercloud really has an update to get; with nothing to get there is no icon. The Updates page no longer asks a separate question about restarting: your window is when, and the restart inside it follows, so the sentence about a restart that can leave your piercloud locked stays and the switch is gone. And when the page cannot read your piercloud's update record, it now says which of the four things went wrong instead of telling you to reload a page that will never be allowed to read it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the door is drawn only when an update is there, no restart switch, and a record the card could not read says why (closes #87)
+
 ## [0.2.14] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
