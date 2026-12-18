@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The page names a missing model key, and the key form answers Save where the press was (closes #78)
+
 
 ## [0.2.13] - 2026-12-18
 
