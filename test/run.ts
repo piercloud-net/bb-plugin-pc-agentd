@@ -1924,15 +1924,36 @@ cases.app = async () => {
   const atISO = at.toISOString().replace(/\.\d{3}Z$/, "Z");
   const justAfter = at.getTime() + 15 * 60_000;
   const newsView = (fields: any) => ({ state: "up_to_date", running: "0.3.147001", offers: [], restart_owed: false, ...fields });
-  const finished = { version: "0.3.147001", at: atISO, summary: "" };
+  const finished = { version: "0.3.147001", at: atISO, summary: "", chain: "confirmed" };
   eq("a finished update is the card's first sentence, with its own instant",
     loaded.updateNews(newsView({ updated: finished }), justAfter),
     { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // "UPDATED TO" IS A CLAIM ABOUT THE BOOT (ruling 2026-12-17), and pc-tenant's
+  // own page makes it for one word only: chain "confirmed" (the chain this
+  // piercloud came from carried a different carrier). A record that cannot prove
+  // it, and a record an older updater wrote with no word at all, say what RUNS.
+  eq("a chain the updater could not prove is not called an update",
+    loaded.updateNews(newsView({ updated: { ...finished, chain: "unknown" } }), justAfter), null);
+  eq("... nor is a record an older updater wrote with no word at all",
+    loaded.updateNews(newsView({ updated: { version: "0.3.147001", at: atISO, summary: "" } }), justAfter), null);
+  // THE RELEASE IT CAME FROM RIDES THE FINISHED UPDATE'S OWN RECORD once the
+  // restart is done (the countdown that carried it is deleted in the same step),
+  // so that record's name wins over a countdown that is still standing.
+  eq("the finished update names the release it came from",
+    loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  eq("... and its own name wins over the countdown's",
+    loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" },
+      restart: { version: "0.3.147001", from_version: "0.3.144001", due_at: atISO, set_by: "default",
+        unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
   // The attempt as a release the platform installed leaves it: an APPLY that
   // converged, before any restart, and no "updated" record (only the consent
   // path writes one).
   const applied = { action: "apply", version: "0.3.147001", at: atISO, outcome: "applied",
     detail: "updated to 0.3.147001; a restart finishes it" };
+  eq("a weaker record does not step in to claim an update the chain could not prove",
+    loaded.updateNews(newsView({ updated: { ...finished, chain: "unknown" }, last_result: applied }), justAfter), null);
   eq("an apply that converged is the same sentence, and its log line is not",
     loaded.updateNews(newsView({ last_result: applied }), justAfter),
     { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
@@ -4076,6 +4097,34 @@ cases.updatesRestart = async () => {
     view = await registered.handlers["updates.status"]({});
     eq("after the restart the phase is updated", [view.phase, view.updated?.version, view.updated?.summary],
       ["updated", "0.3.107", "Updates finish in one approval."]);
+    // THE CHAIN AND THE RELEASE IT CAME FROM RIDE THE SAME RECORD (2026-12-18).
+    // The chain is pc-tenant's own closed set, and "Updated to" is drawn for
+    // "confirmed" only; the from is the release the update came FROM, which the
+    // updater writes here because the countdown that carried it is deleted in the
+    // same step. A word outside either set is no claim and no release.
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "confirmed", from_version: "0.3.106" });
+    view = await registered.handlers["updates.status"]({});
+    eq("the finished update keeps the chain and the release it came from",
+      [view.updated?.chain, view.updated?.from_version], ["confirmed", "0.3.106"]);
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "maybe", from_version: "../../etc" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain or a from this build cannot read is neither claim",
+      [view.updated?.chain, view.updated?.from_version], ["", ""]);
+    const chainApp = await loadAppInTemp("pc-updates-chain-");
+    try {
+      doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "unknown", from_version: "0.3.106" });
+      const unproved = await registered.handlers["updates.status"]({});
+      eq("a chain the slice could not prove leaves the card saying what runs",
+        chainApp.loaded.updateVersionLines(unproved).map((line: any) => line.text),
+        ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
+      doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "confirmed", from_version: "0.3.106" });
+      const proved = await registered.handlers["updates.status"]({});
+      check("a proved chain says the update, with the release it came from",
+        /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved)[0]?.text ?? ""),
+        chainApp.loaded.updateVersionLines(proved)[0]?.text);
+    } finally {
+      rmSync(chainApp.dir, { recursive: true, force: true });
+    }
     doc(null, { version: "0.3.107", at: stamp(Date.now() - 4 * 86400_000), summary: "" });
     view = await registered.handlers["updates.status"]({});
     eq("an update four days old is no longer news", view.updated, null);
