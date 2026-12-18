@@ -865,6 +865,78 @@ function convergeProgress() {
   }
 }
 
+// --- the step a failed converge stopped at --------------------------------
+//
+// The updater's document says an attempt failed; it does not say where. The
+// converge does, in two records beside the release, and pc-tenant's own reader
+// (agent/cmd/pc-install/update_serve.go) is the shape copied here line for line:
+// the same whole-line literals, the same size caps (256 and 512 bytes), the same
+// O_NOFOLLOW + regular-file-only discipline, and the same open vocabulary on the
+// one word that can be new -- "a page that guesses a cause is worse than one
+// that quotes an unknown one".
+//
+//   /var/lib/pc-slice/converge.failed  "PCCONVERGE-FAIL phase=<identity|full>
+//                                       rc=<n> release=<x.y.z>", written by an
+//                                       EXIT trap as a run ends non-zero;
+//   /var/lib/pc-slice/converge.reason  "PCCONVERGE-FAIL reason=<class> [k=v...]",
+//                                       the pass's own one-line account of why,
+//                                       removed at the START of every run.
+//
+// Neither is a fact this build may invent: absent, oversized, another shape, or a
+// path this process cannot read (the state dir is root's, 0750 in the seed) are
+// all "no step", and the card then says only what the document says.
+const CONVERGE_FAILED_FILE = process.env.PC_CONVERGE_FAILED_FILE || "/var/lib/pc-slice/converge.failed";
+const CONVERGE_REASON_FILE = process.env.PC_CONVERGE_REASON_FILE || "/var/lib/pc-slice/converge.reason";
+const CONVERGE_FAILED_MAX = 256;
+const CONVERGE_REASON_MAX = 512;
+const CONVERGE_FAILED_RE = /^PCCONVERGE-FAIL phase=(?:identity|full) rc=([0-9]{1,3}) release=([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})\n?$/;
+const CONVERGE_REASON_RE = /^PCCONVERGE-FAIL reason=([a-z][a-z0-9-]{0,39})((?: [a-z][a-z0-9-]{0,20}=[^ \n]{1,40})*)\n?$/;
+const CONVERGE_PAIRS = 8;
+
+// convergeText reads one record under the same discipline as the status document
+// itself: O_NOFOLLOW, O_NONBLOCK (a FIFO parked there must never hold a renderer
+// thread), a regular file only, and a cap. Anything else is no record.
+async function convergeText(path: any = undefined, cap: any = undefined) {
+  let fh;
+  try {
+    fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return "";
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile() || info.size > cap) return "";
+    return await fh.readFile("utf8");
+  } catch {
+    return "";
+  } finally {
+    await fh.close();
+  }
+}
+
+// convergeStep is the one step the converge's own record names, or null.
+//   - converge.failed is the run's verdict and it names the release it was
+//     applying, so a record about ANOTHER release is history and draws nothing
+//     (pc-tenant's own rule: "the failure is history and the offer moved on"). A
+//     record this build cannot read says nothing about a release -- the root-room
+//     preflight writes "release=-" -- and then the reason below still stands.
+//   - converge.reason is the pass's own account of why it stopped. Its class is
+//     QUOTED, never interpreted (this build knows no class, and pc-tenant's page
+//     is where a class is taught a sentence), and the role it names, when it
+//     names one, is the parenthesis beside it.
+async function convergeStep(version: any = undefined) {
+  const failed = CONVERGE_FAILED_RE.exec(await convergeText(CONVERGE_FAILED_FILE, CONVERGE_FAILED_MAX));
+  if (failed !== null && version !== "" && [failed[2], failed[3], failed[4]].join(".") !== version) return null;
+  const reason = CONVERGE_REASON_RE.exec(await convergeText(CONVERGE_REASON_FILE, CONVERGE_REASON_MAX));
+  if (reason === null) return null;
+  let role = "";
+  for (const token of (reason[2].match(/ [a-z][a-z0-9-]{0,20}=[^ \n]{1,40}/g) ?? []).slice(0, CONVERGE_PAIRS)) {
+    const at = token.indexOf("=");
+    if (role === "" && token.slice(1, at) === "role") role = token.slice(at + 1);
+  }
+  return { task: reason[1], role };
+}
+
 function updateWaiting(waiting: any = undefined) {
   if (waiting === null || typeof waiting !== "object" || Array.isArray(waiting)) return null;
   if (waiting.on !== "boot-converge") return null;
@@ -958,7 +1030,7 @@ function updatesView(doc: any = undefined) {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
     release_restart: false, release_restart_set: null,
     restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
-    waiting: null, attempt_started: "", restart: null, updated: null,
+    waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
   };
   if (doc === null) return { ...unreadable, state: "never_checked" };
   if (doc === undefined || typeof doc !== "object" || Array.isArray(doc) || doc.v !== 1) return unreadable;
@@ -996,7 +1068,13 @@ function updatesView(doc: any = undefined) {
       action: UPDATE_ACTIONS.includes(lastRaw.action) ? lastRaw.action : "",
       version: updateVersion(lastRaw.version),
       at: updateStamp(lastRaw.at),
-      outcome: ["applied", "failed", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",
+      // "interrupted" is the root tool's own distinction for an attempt whose
+      // run was killed between "applying" and its verdict (pc-release-update's
+      // settle_applying: the run is gone, nothing was switched, the release stays
+      // staged). It is a failure the tenant must be able to read, and a card that
+      // dropped the word would draw a run that "did not finish" for one that was
+      // cut off.
+      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),
@@ -1017,6 +1095,10 @@ function updatesView(doc: any = undefined) {
     // is not an install that started then).
     attempt_started: doc.attempt !== null && typeof doc.attempt === "object" && !Array.isArray(doc.attempt)
       && doc.attempt.outcome === "running" ? updateStamp(doc.attempt.started_at) : "",
+    // The step a FAILED attempt stopped at, filled in by the handler below from
+    // the converge's own records and null everywhere else: a run under way, a
+    // settled slice and a document this build cannot vouch for claim no step.
+    converge: null,
   };
   // A staged state with no offer the card could show is not a state the root
   // tool writes; saying "up to date" about it would be the one lie this card
@@ -1556,6 +1638,16 @@ function handlers(bb: any = undefined) {
       const view = updatesView(await updatesSnapshot());
       if (view.state === "applying") (view as any).progress = convergeProgress();
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
+      // THE STEP A FAILED ATTEMPT STOPPED AT comes from the converge's own two
+      // records, never from this reader's reasoning, and it is read only for an
+      // attempt the document itself says ended: a run that is under way is not
+      // the run a failure record can be about.
+      if (view.state === "failed") {
+        const last = view.last_result;
+        const attempted = last !== null && typeof last.version === "string" && last.version !== ""
+          ? last.version : view.offers.length > 0 ? view.offers[0].version : "";
+        (view as any).converge = await convergeStep(attempted);
+      }
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),

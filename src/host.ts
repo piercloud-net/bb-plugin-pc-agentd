@@ -48,6 +48,27 @@ const DELTA = "thread/delta";
 // turn is NOT stopped, and bb is told that the bound ran out.
 const REQUEST_TIMEOUT_MS = 5000;
 
+// THE AGENT IS NOT THERE, IN WORDS A TENANT CAN ACT ON (2026-12-18, pier's
+// agentd: with the daemon down the chat read "Command thread.start failed /
+// pc-agentd connection failed" -- a transport word and the daemon's own name,
+// neither of which a person can do anything with). The MESSAGE is the sentence
+// the surfaces show; the transport's words stay on the error (as `raw`, and on
+// stderr under PC_AGENT_DEBUG) where a person debugging their piercloud looks,
+// and `code` is the class a reader can RECOGNISE rather than guess at
+// ("agent-unreachable", beside AgentTimeout's "agent-timeout").
+const AGENT_COPY: Record<string, any> = {
+  notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.",
+};
+
+function agentUnreachable(cause: any = undefined) {
+  const error: any = new Error(AGENT_COPY.notRunning);
+  error.name = "AgentUnreachable";
+  error.code = "agent-unreachable";
+  error.raw = String(cause?.message ?? cause ?? "the agent did not answer at its socket");
+  if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent unreachable: " + error.raw + "\n");
+  return error;
+}
+
 // The typed failure of a bound: it carries the op that was waited on and
 // nothing else, so an expiry can never echo a prompt, a conversation id or a
 // key into bb's error surface (the plugin's pc-agent/1 side never carries a
@@ -274,7 +295,11 @@ class AgentClient {
         socket.destroy();
         reject(error);
       };
-      socket.once("error", refuse);
+      // The SOCKET's own error is the agent's absence (a refused connect, a path
+      // with no daemon behind it), so it becomes the sentence a tenant reads.
+      // The caller's own abandon below (a bound that ran out) is passed through
+      // untouched: a timeout still says it timed out.
+      socket.once("error", (cause: any) => refuse(agentUnreachable(cause)));
       socket.once("connect", () => {
         socket.removeListener("error", refuse);
         this.adopt(socket);
@@ -302,8 +327,8 @@ class AgentClient {
     this.handshake = null;
     this.buffers.set(socket, Buffer.alloc(0));
     socket.on("data", (chunk: any) => this.onData(socket, chunk));
-    socket.on("error", () => this.failConnection(socket, new Error("pc-agentd connection failed")));
-    socket.on("close", () => this.failConnection(socket, new Error("pc-agentd connection closed")));
+    socket.on("error", (cause: any) => this.failConnection(socket, agentUnreachable(cause)));
+    socket.on("close", () => this.failConnection(socket, agentUnreachable("the agent's connection closed")));
   }
   // failConnection() is one socket reporting its own end, and it acts only while
   // that socket is still the connection: an orphan's death says nothing about
