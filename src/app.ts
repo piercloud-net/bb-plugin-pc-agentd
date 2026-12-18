@@ -822,6 +822,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // what this line replaces.
   bootAvailable: (from: any, to: any) => "An update is waiting for your approval: " + from + " → " + to + ".",
   bootApprove: "Approve the update",
+  // THE SECOND DOOR, for a release this piercloud can apply ITSELF (ownBuild). A
+  // self-built release arrives on a medium the owner attached, and the console
+  // never offers such a number to anyone: its update page asks pc-control for the
+  // offer and gets "unavailable", so the approval link promises a tap that page
+  // cannot take. The slice's own updater is the door that exists
+  // (scripts/pc-release-update reads the request tap; docs/byoh-own-machine.md
+  // section 10 tells the owner to press exactly this), and the copy promises only
+  // what that door does: install here, then restart.
+  install: "Update now",
+  startInstall: "Starting the update…",
+  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
   // piercloud's own update page stages, installs, restarts and checks it. This
@@ -1046,7 +1057,34 @@ function approvalPageURL() {
   return scheme + "//id." + host.slice(dot + 1) + "/pc-update/";
 }
 
-function UpdateOffer({ offer, running, windowSet }: any = undefined) {
+// ownBuild answers whether a version is the OWNER's own build: a patch of 1000
+// or more is image/lib.sh's pc_release_cmp order (base = patch/1000, local =
+// patch%1000), and the platform never publishes such a number. Such a release is
+// staged from a medium the owner attached, on a piercloud the console never
+// offers a release to, so nothing on the platform can move it and the approval
+// page's console round trip has no offer to take.
+export function ownBuild(version: any = undefined) {
+  // The document's own shape (server.ts UPDATE_SEMVER: three decimal parts, no
+  // leading zeros, no suffix), so nothing this function reads is a string the
+  // server would refuse.
+  const parts = String(typeof version === "string" ? version : "").split(".");
+  if (parts.length !== 3) return false;
+  const decimal = /^(0|[1-9][0-9]*)$/;
+  if (!parts.every((part) => decimal.test(part))) return false;
+  return Number(parts[2]) >= 1000;
+}
+
+// tapHere is the ONE offer whose action is this page's own tap: a `release` (no
+// boot files move) that is the owner's own build. A boot-image move is the boot
+// chain's and stays the passkey page's, and so does every platform release: on
+// that slice the executor's op is the other half of the update, so the page's tap
+// is the only action that finishes it (ADR 2026-12-17).
+export function tapHere(offer: any = undefined) {
+  return offer !== null && typeof offer === "object" && offer.kind !== "boot-image" && ownBuild(offer.version);
+}
+
+function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefined) {
+  const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
     : running === "" ? UPDATE_COPY.availableNoRunning(offer.version) : UPDATE_COPY.available(running, offer.version);
@@ -1057,22 +1095,33 @@ function UpdateOffer({ offer, running, windowSet }: any = undefined) {
       (offer.security ? " " + UPDATE_COPY.security : "")),
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
     h("p", { className: "text-xs text-muted-foreground" },
-      (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
+      here
+        ? UPDATE_COPY.installBody
+        : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
     // The offer's install-by date is not printed: with no window it read as a
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
     // unapproved update, so only then does the card say so.
     windowSet ? h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.approveWindow) : null,
-    // Every update is the tenant's own tap (owner ruling 2026-12-12, ADR
+    // A platform update is the tenant's own tap (owner ruling 2026-12-12, ADR
     // 2026-12-17): its passkey's relying party is the piercloud's own identity
     // name, which only the piercloud's own page serves, so the action is a link
-    // there and never a tap on this page.
+    // there. The owner's OWN build is the exception the ADR cannot cover, because
+    // the console never offers that release to anyone: its tap is the request
+    // door here (tapHere).
     h("div", null,
-      h("a", {
-        href: approvalPageURL(),
-        className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
-        rel: "noreferrer",
-      }, UPDATE_COPY.bootApprove)),
+      here
+        ? h("button", {
+          type: "button",
+          disabled: busy,
+          className: "rounded-md border border-border px-3 py-2 text-sm",
+          onClick: () => { void onApply(offer.version); },
+        }, busy ? UPDATE_COPY.startInstall : UPDATE_COPY.install)
+        : h("a", {
+          href: approvalPageURL(),
+          className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
+          rel: "noreferrer",
+        }, UPDATE_COPY.bootApprove)),
   );
 }
 
@@ -1257,6 +1306,10 @@ function UpdatesSection() {
       offer: primary,
       running,
       windowSet: window !== null && typeof window === "object",
+      busy,
+      // The owner's own build: the slice's own updater is the door (tapHere), and
+      // this is the same request tap the home card's answer makes.
+      onApply: (version: any) => { void tap("updates.apply", { version }, UPDATE_COPY.startInstall); },
     }),
     // THE RESTART, AND THE ONE THING THAT TAKES IT NOW (owner report 2026-12-17
     // 14:16Z: an update was installed, a restart was owed, and the card's only
@@ -1705,11 +1758,15 @@ export function updateAnswer(view: any = undefined) {
   // installed only the in-place half and left the restart for a second tap on
   // another surface.
   if (primary !== null) {
+    // The owner's own build takes its tap here (tapHere): the approval link
+    // leads to a page whose console round trip has no offer for it.
     return {
       headline: primary.kind === "boot-image"
         ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
         : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
-      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
+      action: tapHere(primary)
+        ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
     };
   }
   // After the restart: the version it brought and its release-notes line.
@@ -1932,10 +1989,20 @@ export function primaryOffer(view: any = undefined) {
     || null;
 }
 
-// UpdateAction is the answer's one action. A boot-image move stays the tenant's
-// passkey tap on the piercloud's own page (owner ruling 2026-12-12), so it
-// is a link and never a button on this page.
+// UpdateAction is the answer's one action. A boot-image move, and every platform
+// release, stays the tenant's passkey tap on the piercloud's own page (owner
+// ruling 2026-12-12), so those are a link and never a button on this page. The
+// owner's own build is the one offer whose door is here (tapHere).
 function UpdateAction({ action, busy, onTap }: any = undefined) {
+  if (action.kind === "apply") {
+    return h("p", null,
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => { void onTap("updates.apply", { version: action.version }, UPDATE_COPY.startInstall); },
+      }, busy ? UPDATE_COPY.startInstall : action.label));
+  }
   if (action.kind === "approve") {
     return h("p", null,
       h("a", {
