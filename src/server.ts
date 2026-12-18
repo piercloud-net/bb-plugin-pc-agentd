@@ -1469,20 +1469,37 @@ const sideChatOutput = objectSchema((value: any) => {
   return null;
 });
 
+/** bb's plugin SDK, which is where the projects, hosts and threads the side
+ * chat needs live: the API root a plugin's factory is handed (`BbPluginApi` on
+ * bb 0.51.1) carries no `projects`, no `threads` and no `hosts.list` — its
+ * `hosts` is the host CONTROL PLANE (`declareSharedPorts` and friends), not the
+ * host list. Reading the old shape is a TypeError ("Cannot read properties of
+ * undefined (reading 'list')") that bb answers as HTTP 500, which is what a
+ * side chat in any folder did on 0.51.1 until this was measured; a bb that binds
+ * no SDK at all (an isolated harness) gets the sentence instead. */
+function pluginSdk(bb: any = undefined) {
+  const sdk = bb?.sdk;
+  if (sdk === undefined || sdk === null) {
+    throw new Error("this bb does not bind its plugin SDK (bb.sdk), so a side chat cannot open here");
+  }
+  return sdk;
+}
+
 /** The bb project whose source is exactly this folder, created when there is
  * none: bb places a thread in a project, and a new project for a routed folder
  * is how the side chat shows up under that folder's name in the sidebar. The
  * host is the one the existing projects use (a slice's bb has one host, the
  * local daemon), else the first host bb lists. */
 async function projectFor(bb: any = undefined, folder: any = undefined) {
-  const projects = await bb.projects.list({});
+  const sdk = pluginSdk(bb);
+  const projects = await sdk.projects.list({});
   const found = projects.find((project: any) => (project.sources ?? []).some((source: any) => source.path === folder));
   if (found) return found;
   let hostId = projects.flatMap((project: any) => project.sources ?? []).find((source: any) => typeof source.hostId === "string")?.hostId;
-  if (hostId === undefined) hostId = (await bb.hosts.list())[0]?.id;
+  if (hostId === undefined) hostId = (await sdk.hosts.list())[0]?.id;
   if (typeof hostId !== "string" || hostId === "") throw new Error("bb has no host to place the folder on");
   const name = folder.split("/").filter((part: any) => part !== "").pop() ?? "home";
-  return bb.projects.create({ name, source: { hostId, type: "local_path", path: folder } });
+  return sdk.projects.create({ name, source: { hostId, type: "local_path", path: folder } });
 }
 
 /** The first message: the fixed prefix, a mention of the source thread (the
@@ -1490,7 +1507,7 @@ async function projectFor(bb: any = undefined, folder: any = undefined) {
 async function sideChatMessage(bb: any = undefined, input: any = undefined) {
   let label = SIDE_CHAT_FALLBACK_LABEL;
   try {
-    const listed = await bb.threads.list({ threadIds: [input.sourceThreadId], limit: 1 });
+    const listed = await pluginSdk(bb).threads.list({ threadIds: [input.sourceThreadId], limit: 1 });
     const title = Array.isArray(listed) ? listed[0]?.title : undefined;
     if (typeof title === "string" && title.trim() !== "") label = title.trim().slice(0, 80);
   } catch {
@@ -1596,14 +1613,19 @@ function handlers(bb: any = undefined) {
     // runs on this plugin's own provider, so the side chat is a pc-agentd
     // conversation in the routed folder, started on the source thread's behalf.
     "sidechat.open": async (input: any) => {
+      const sdk = pluginSdk(bb);
       const project = await projectFor(bb, input.folder);
-      const thread = await bb.threads.spawn({
+      // No startedOnBehalfOf: bb 0.51.1 refuses it unless the sender thread is
+      // in the SAME project as the new one and an originKind rides along, and a
+      // side chat's whole point is a different folder (a different project, or a
+      // new one). The link back is the thread mention in the first message, which
+      // bb renders as the source thread's chip (dev-zone-home ADR, Decision 2).
+      const thread = await sdk.threads.spawn({
         projectId: project.id,
         providerId: "pi-durable",
         environment: { type: "project-default" },
         title: input.title,
         input: [await sideChatMessage(bb, input)],
-        startedOnBehalfOf: { initiator: "agent", senderThreadId: input.sourceThreadId },
       });
       if (thread === null || typeof thread !== "object" || typeof thread.id !== "string") throw new Error("bb answered no thread");
       return { thread: thread.id };
