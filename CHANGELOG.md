@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.17] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates page tells you the update happened only when your piercloud can prove it: if two releases carry the same boot code, nothing inside the machine can tell which one started, and the page now says which version you run instead of claiming an update it cannot see. When your piercloud records the version an update came from, the page also says it: "Updated to 0.3.147001 today at 21:02, from 0.3.145001", including after the restart that finished it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: Updated to is claimed only for the chain the updater could prove, and the release it came from rides the record the restart leaves (closes #93)
+
 ## [0.2.16] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
