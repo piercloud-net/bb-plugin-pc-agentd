@@ -73,6 +73,12 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   const [picked, setPicked] = useState(initialProvider);
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
+  // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+  // confirmation existed and was a muted `text-xs` line under the standing
+  // helper sentence, indistinguishable from it; a failure and a success were
+  // the same grey paragraph. The tone is what tells them apart, and the
+  // sentence now sits directly under the buttons it answers.
+  const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -103,10 +109,12 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
       const answer = await rpc.call("model.set", { provider, key });
       setKey("");
       setMessage("Key saved.");
+      setTone("ok");
       await refresh();
       if (typeof onSaved === "function") onSaved(provider);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -116,12 +124,15 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    setTone("");
     try {
       await rpc.call("model.delete");
       setMessage("Key deleted.");
+      setTone("ok");
       await refresh();
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -152,8 +163,15 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
         h("button", { type: "button", disabled: busy, onClick: remove, className: "rounded-md border border-border px-3 py-2 text-sm" }, "Delete key"),
       ),
+      // The answer to the press, where the press was: one line under the
+      // buttons it belongs to. A confirmation is a status, a failure is an
+      // alert, and the two do not share a style any more (U6).
+      message === ""
+        ? null
+        : tone === "error"
+          ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+          : h("p", { className: "text-sm", role: "status" }, message),
     ),
-    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message),
     h("p", { className: "text-xs text-muted-foreground" },
       "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
   );
@@ -1556,6 +1574,13 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   sitesTitle: "Sites",
   sitesDescription: "Your websites, and what the last check saw of each one.",
   sitesOpen: "Open your sites",
+  // U4 (owner report 2026-12-18): after a reinstall took the model key with it,
+  // the agent said so in a thread while this page (the one whose advice is "ask
+  // your agent") said nothing. The Sites page is where a person goes when their
+  // websites look wrong, and it is the page whose only door is the agent, so it
+  // is the page that has to name the dead door.
+  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site.",
+  sitesNoKeyLink: "Open Providers",
   badgeLabel: "An update waits for your piercloud",
 };
 
@@ -1574,6 +1599,13 @@ function sitesPanelHref() {
   // sites.rollback), and bb renders a plugin panel from the plugin that
   // registered it, so the Sites panel keeps its own page.
   return "/plugins/sites/sites";
+}
+
+/** This plugin's own settings page, where the key is entered: the Sites page
+ * names the missing key and links the door that sets it (U4). The id is this
+ * artifact's own, so the link cannot point at another plugin's page. */
+function providersHref() {
+  return "/settings/plugins/provider-pi-durable";
 }
 
 // PIERCLOUD_EXTRA_PANELS is the seam a panel registered by ANOTHER plugin joins
@@ -1630,9 +1662,34 @@ function piercloudPanels() {
 // The Sites row hands off instead of drawing a second copy of the sites panel:
 // one reader for that snapshot, in the plugin that owns it (V9: a card that
 // renders what a file says must be the file's own reader).
+//
+// U4 (owner report 2026-12-18): it also names the fact that makes its own
+// advice unusable. The panel it opens tells the person to ask their agent, and
+// the agent answers nothing without a model key (a reinstall took the key with
+// it, and the thread said so while this page did not). The read is this
+// plugin's own rpc, model.status, so the page states only what the piercloud
+// already knows; a status that cannot be read renders no notice rather than a
+// guess (V9: nothing is rounded up).
 function SitesRow() {
-  return h("p", { className: "text-sm" },
-    h("a", { href: sitesPanelHref(), className: "underline" }, PIERCLOUD_COPY.sitesOpen));
+  const rpc = useRpc();
+  const copy = PIERCLOUD_COPY;
+  const [keySet, setKeySet] = useState(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("model.status").then((next: any) => {
+      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+    }).catch(() => {
+      if (live) setKeySet(null);
+    });
+    return () => { live = false; };
+  }, [rpc]);
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    keySet === false
+      ? h("div", { className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, copy.sitesNoKey),
+        h("p", null, h("a", { href: providersHref(), className: "underline" }, copy.sitesNoKeyLink)))
+      : null,
+    h("p", null, h("a", { href: sitesPanelHref(), className: "underline" }, copy.sitesOpen)));
 }
 
 // The section's page body. bb gives a navPanel the full-bleed body below its own

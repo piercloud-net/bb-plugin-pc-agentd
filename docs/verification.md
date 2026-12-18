@@ -74,6 +74,13 @@ until the new public half is published and its pin is bumped.
 refuse an asset added afterwards. Enabling immutable releases is a separate step, and only after a run
 has shown the assets attached inside the same job that published.
 
+### Rows added after the live run of 2026-12-18
+
+`suite` and `mutants` hold two claims the owner's own run put on this plugin (the Sites page and the key form), each with a mutant of its own in `test/mutants.ts`:
+
+- **U4, the Sites page names a missing model key.** After a reinstall took the model key with it, the agent told him so in a thread while the Sites page (the page whose only door is "ask your agent") said nothing. `SitesRow` now reads this plugin's own `model.status` and, only when it answers `key_set: false`, draws `PIERCLOUD_COPY.sitesNoKey` with a link to this plugin's own settings page; a status that cannot be read draws no notice rather than a guess. Mutant: the notice drawn with a key set too. Owed live: one Sites page on a piercloud with no key, and one with a key, which needs the release that carries it.
+- **U6, the key form answers Save where the press was.** The confirmation existed as a muted `text-xs` line under the standing helper sentence, so a save and a failure read as the same grey paragraph. The answer now sits under the buttons as `role="status"` (a save) or `role="alert"` with the failure style (a refusal), and `setTone` keeps the two apart. Mutant: the confirmation drawn as a plain line, not a status. Owed live: one save and one refused save on the release that carries this.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
