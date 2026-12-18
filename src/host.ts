@@ -20,7 +20,7 @@
 import { connect } from "node:net";
 import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1888,17 +1888,33 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
 // shows is computed from the tarball this process read, never copied out of the
 // registry's document.
 //
-// Nothing here installs. The install belongs to the root helper (pc-tenant
-// /usr/local/sbin/pc-pi-package-install, plan piece 3): it runs pi as the
-// TENANT, verifies the resolved tarball against the integrity the card showed
-// and writes the receipt the converge's gate re-verifies. A piercloud that does
-// not carry the helper installs nothing, and says exactly that.
+// Nothing here installs BY ITSELF. The install belongs to the root helper
+// (pc-tenant /usr/local/sbin/pc-pi-package-install, plan piece 3): it runs pi as
+// the TENANT, resolves and hashes the tarball itself and installs from those
+// bytes, writes the receipt the converge's gate re-verifies. This side hands it
+// the five fields the card approved, on stdin, and carries its sentence back. A
+// piercloud that does not carry the helper installs nothing, and says exactly
+// that.
 const PI_REGISTRY = process.env.PC_PI_REGISTRY === undefined || process.env.PC_PI_REGISTRY === ""
   ? "https://registry.npmjs.org"
   : String(process.env.PC_PI_REGISTRY);
 const PI_HELPER = process.env.PC_PI_PACKAGE_HELPER === undefined || process.env.PC_PI_PACKAGE_HELPER === ""
   ? "/usr/local/sbin/pc-pi-package-install"
   : String(process.env.PC_PI_PACKAGE_HELPER);
+// How the helper is reached: sudo, with NO arguments of its own beyond -n. The
+// slice's one grant is `pc-bb ALL=(root) NOPASSWD: /usr/local/sbin/pc-pi-package-install ""`
+// — the empty argument list is the grant — so an argv would be refused by sudo
+// before this side ever spoke to the helper. -n never prompts: a piercloud
+// without the grant refuses here instead of waiting on a password nobody can
+// type. The seam exists for the fixture, which cannot be root; the slice sets
+// nothing and gets sudo.
+const PI_SUDO = process.env.PC_PI_PACKAGE_SUDO === undefined || process.env.PC_PI_PACKAGE_SUDO === ""
+  ? "/usr/bin/sudo"
+  : String(process.env.PC_PI_PACKAGE_SUDO);
+// One install is bounded by the helper's own 600 s and a margin for the manager
+// on either side of it: a helper that never answers is a refusal, not a thread
+// waiting all afternoon.
+const PI_HELPER_TIMEOUT_MS = 660000;
 // The resolved tarballs, under the plugin's data dir: one directory per LIVE
 // request, keyed by the request so two requests for the same bytes are two
 // copies, and dropped when the request is answered (nothing after the answer
@@ -2179,6 +2195,87 @@ function piHelperProblem() {
   return null;
 }
 
+/** Run the install helper for ONE approved request, and answer with the
+ * sentence the person (through the agent) gets.
+ *
+ * The contract is the slice's, not this file's: one JSON document on stdin
+ * (`{v, name, version, integrity, requestId}`), no argv, and the helper resolves
+ * and hashes the bytes itself before it installs. So this side hands over the
+ * five fields the card was about and NOTHING else — no path, no URL, no digest
+ * of its own computing, no environment — because every one of those is an
+ * opinion the helper is written not to trust.
+ *
+ * Three refusals, each with its own sentence: the helper cannot be started (a
+ * piercloud without sudo), sudo will not run it (the grant is not there or the
+ * account is not the one it names), and the helper itself refuses (exit 2, with
+ * its reason on stderr behind "refused: ") — that last sentence is the helper's
+ * and is passed through rather than paraphrased, because it names the rule that
+ * fired. */
+function runPiHelper(request: any = undefined, integrity: any = undefined): Promise<any> {
+  const document = JSON.stringify({
+    v: "1",
+    name: request.name,
+    version: request.version,
+    integrity,
+    requestId: request.requestId,
+  });
+  return new Promise((resolve) => {
+    let child: any;
+    try {
+      child = spawn(PI_SUDO, ["-n", PI_HELPER], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+    } catch (error: any) {
+      resolve({ ok: false, reason: "the install helper could not be started: " + String(error?.message ?? error) });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (result: any) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+      finish({ ok: false, reason: "the install helper did not answer within " + String(Math.round(PI_HELPER_TIMEOUT_MS / 1000)) + " s, so nothing was recorded" });
+    }, PI_HELPER_TIMEOUT_MS);
+    const lines = () => String(stderr || stdout).trim().split("\n").map((line: any) => line.trim()).filter((line: any) => line !== "");
+    child.stdout.on("data", (chunk: any) => { stdout += String(chunk); });
+    child.stderr.on("data", (chunk: any) => { stderr += String(chunk); });
+    child.on("error", (error: any) => {
+      const detail = String(error?.message ?? error);
+      finish({ ok: false, reason: error?.code === "ENOENT"
+        ? "the install helper cannot be run on this piercloud (" + PI_SUDO + " is not there), so nothing was installed: " + detail
+        : "the install helper could not be started: " + detail });
+    });
+    child.on("close", (code: any) => {
+      const all = lines();
+      const last = all.length > 0 ? all[all.length - 1] : "";
+      if (code === 0) {
+        finish({ ok: true, reason: last !== "" ? last : "installed " + request.name + "@" + request.version + " as the tenant" });
+        return;
+      }
+      // The helper's own refusal is a sentence beginning "refused: " on stderr:
+      // it is passed through as it stands, never re-worded.
+      const refusal = all.find((line: any) => line.startsWith("refused: "));
+      if (refusal !== undefined) {
+        finish({ ok: false, reason: refusal.slice("refused: ".length) });
+        return;
+      }
+      // sudo's own words, when they are sudo's: the grant is missing, or the
+      // account asking is not the one it names.
+      if (/^sudo:/m.test(String(stderr)) || /a (?:terminal )?password is required|is not allowed to execute|no tty present/i.test(String(stderr))) {
+        finish({ ok: false, reason: "the install helper was not run as root: " + (last !== "" ? last : "sudo refused it") });
+        return;
+      }
+      finish({ ok: false, reason: "the install helper failed (exit " + String(code) + ")" + (last !== "" ? ": " + last : "") });
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(document, "utf8");
+  });
+}
+
 /** The whole request, from the committed event to the pi-package-result op.
  * Every exit answers: a request that cannot be resolved, is refused, is
  * declined, or cannot be installed is still one answer, so the agent is never
@@ -2233,9 +2330,15 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
       await answer("refused", resolved.integrity, helper);
       return;
     }
-    // The helper is present and this release still runs no install: the execute
-    // leg is plan piece 4. Saying so is the honest answer while it is missing.
-    await answer("refused", resolved.integrity, "this build of the provider does not run the install yet, so nothing was installed");
+    // The owner approved these bytes and the helper is here: the install is the
+    // helper's, and this side only carries the answer back. The document is the
+    // card's five fields and nothing else.
+    const installed = await runPiHelper(request, resolved.integrity);
+    if (!installed.ok) {
+      await answer("refused", resolved.integrity, installed.reason);
+      return;
+    }
+    await answer("installed", resolved.integrity, installed.reason);
   } catch (error: any) {
     const message = String((error && error.message) || error);
     // Everything this side refuses before or after the card is a rule with a
@@ -2245,9 +2348,10 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package request failed: " + message + "\n");
   } finally {
     state.packagesInFlight.delete(request.requestId);
-    // Nothing after the answer can read the staged bytes: the helper (piece 4)
-    // takes the name, the version and the integrity, never this path. A request
-    // that was never staged has nothing to drop.
+    // Nothing after the answer can read the staged bytes: the helper takes the
+    // name, the version and the integrity, never this path, and resolves the
+    // bytes again on its own side. A request that was never staged has nothing
+    // to drop.
     if (staged !== null) rmSync(dirname(staged), { recursive: true, force: true });
   }
 }
