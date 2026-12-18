@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.19] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+When you tap Install on a pi package card, the package is now actually installed for you. The install runs as your own user, from the exact bytes the card showed you: the plugin hands the request to your piercloud's helper, which fetches the package once, checks the checksum you approved, installs that copy and leaves a receipt your piercloud re-checks on every update. If the helper is not on this piercloud yet, or its permission is missing, the card tells you which of the two it is instead of failing silently.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Pi packages: an approved card installs through the root helper, over stdin, with no arguments — and the three refusals (no helper, sudo refusing, the helper's own reason) each answer with their own sentence (closes #99)
+
 ## [0.2.18] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
