@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.18] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your agent can now ask you to install a pi package, one exact version at a time. Before anything happens you see what it would install: the package, its version, its checksum and its size, on a card with Install and Decline, and the agent cannot install anything by itself. This release is the asking half only: no package is installed yet, and an approved card tells you so.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Pi packages: the install card resolves the exact version, shows its checksum and stages the bytes; nothing installs yet (closes #96)
+
 ## [0.2.17] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
