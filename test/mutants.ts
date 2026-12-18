@@ -605,8 +605,8 @@ const mutants = [
     claim: FAILED_UPDATE_CLAIM,
     name: "a tap's promise about the piercloud outlives the document it was made against",
     file: "src/app.ts",
-    from: '  if (stamp === "" || stamp !== promise.stamp) return "";',
-    to: '  if (stamp === "") return "";',
+    from: '  if (stamp !== "" && stamp === promise.stamp) return message;',
+    to: '  if (stamp !== "") return message;',
     case: "app",
   },
   {
