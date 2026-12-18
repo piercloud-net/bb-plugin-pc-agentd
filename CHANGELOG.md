@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.16] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates page now opens with the update that happened. After your piercloud moves to a new version the page says so in one line, in your own words and your own time: today at 21:02, or the day it happened, followed by the version it came from when your piercloud recorded one. Under that line is a single sentence about the release you run, where the same version used to be printed twice. And the bottom of the page no longer quotes an internal note from your piercloud's updater, so a restart it recorded once is not drawn as if one were waiting now.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the update that happened is said first, the release is named once, and the updater's log line leaves the card (closes #90)
+
 ## [0.2.15] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
