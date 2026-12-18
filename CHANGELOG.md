@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Updated to is claimed only for the chain the updater could prove, and the release it came from rides the record the restart leaves (closes #93)
+
+
 ## [0.2.16] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
