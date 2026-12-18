@@ -98,6 +98,9 @@ const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a wait
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
 const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the news comes before it";
 const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a sentence about the piercloud";
+// Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
+// needs the chain the update came up on, and the updater's own word for it.
+const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
 // The same walk's second half (2026-12-18): with pc-agentd down the card claimed
 // the piercloud's updates could not be shown, and the chat printed the
 // transport's own words. An agent that is not running is named, in plain words.
@@ -909,6 +912,46 @@ const mutants = [
     from: '    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";',
     to: '    return UPDATE_COPY.lastApplied(last.version, when);',
     case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "a chain the updater could not prove reads as an update",
+    file: "src/app.ts",
+    from: '    if (updated.chain !== "confirmed") return null;',
+    to: '    if (false) return null;',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "a weaker record claims the update the proven chain refused",
+    file: "src/app.ts",
+    from: '    if (updated.chain !== "confirmed") return null;',
+    to: '    if (updated.chain !== "confirmed") { at = updated.at; } else {',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the finished update's own from is ignored in favour of nothing",
+    file: "src/app.ts",
+    from: '  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""\n    ? updated.from_version\n    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
+    to: '  const namedFrom = restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the chain is passed through unread, so a word nobody knows reads as proof",
+    file: "src/server.ts",
+    from: '    chain: UPDATED_CHAINS.includes(updated.chain) ? updated.chain : "",',
+    to: '    chain: updated.chain,',
+    case: "updatesRestart",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the release an update came from is passed through unread",
+    file: "src/server.ts",
+    from: '    from_version: updateVersion(updated.from_version),',
+    to: '    from_version: updated.from_version,',
+    case: "updatesRestart",
   },
   {
     claim: UPDATE_LOG_LINE_CLAIM,

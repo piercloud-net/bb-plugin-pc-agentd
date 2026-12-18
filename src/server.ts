@@ -1013,6 +1013,13 @@ function updateRestart(restart: any = undefined, now: number = Date.now()) {
   };
 }
 
+// UPDATED_CHAINS is the updater's own set of words for how well it could prove
+// the chain that booted is this release's (pc-tenant's UPDATED_CHAINS): "confirmed"
+// only when the chain this piercloud came from carried a different carrier, so an
+// equal digest is the proof. A record that carries no word reads as "cannot say",
+// which is why the card draws "Updated to" for "confirmed" and nothing else.
+const UPDATED_CHAINS = ["confirmed", "unknown"];
+
 function updateUpdated(updated: any = undefined, now: number = Date.now()) {
   if (updated === null || typeof updated !== "object" || Array.isArray(updated)) return null;
   const version = updateVersion(updated.version);
@@ -1020,7 +1027,17 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
   if (version === "" || at === "") return null;
   const age = now - Date.parse(at);
   if (age < -60_000 || age > UPDATED_KEEP_MS) return null;
-  return { version, at, summary: updateSummaryLine(updated.summary) };
+  return {
+    version,
+    at,
+    summary: updateSummaryLine(updated.summary),
+    // The chain, in the updater's own two words or none at all.
+    chain: UPDATED_CHAINS.includes(updated.chain) ? updated.chain : "",
+    // The release this update came FROM (2026-12-18): the updater writes it here
+    // because the countdown record that carried it is deleted in the same step,
+    // so this is the only place a surface can still read it after the restart.
+    from_version: updateVersion(updated.from_version),
+  };
 }
 
 // The converge's own record that a run is under way ("release=<v>
