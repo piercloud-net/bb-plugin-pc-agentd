@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A read that failed is not a claim about the piercloud, a failed update names the step its converge stopped at, and a missing agent is said in plain words (closes #66)
+
+### 📚 Documentation
+
+- The release key's public half is published and every release is verified against it (closes #64)
+
+
 ## [0.2.11] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
