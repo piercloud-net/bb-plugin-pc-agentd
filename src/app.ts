@@ -1183,6 +1183,13 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   let at = "";
   let summary = "";
   if (updated !== null && updated.version === running) {
+    // "UPDATED TO" IS A CLAIM ABOUT THE BOOT, and pc-tenant's own page makes it
+    // for one word only: chain "confirmed" (the chain this piercloud came from
+    // carried a different carrier, so the equal digest is the proof). A record
+    // that cannot prove it, and a record an older updater wrote with no word at
+    // all, say what RUNS instead -- and no weaker record steps in to claim the
+    // update those two records are about.
+    if (updated.chain !== "confirmed") return null;
     at = updated.at;
     summary = typeof updated.summary === "string" ? updated.summary : "";
   } else if (last !== null && last.version === running && last.outcome === "applied") {
@@ -1197,7 +1204,12 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   if (age < -60_000 || age > UPDATE_NEWS_KEEP_MS) return null;
   const restart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
     ? view.restart : null;
-  const from = restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";
+  // The release it came from: the finished update's own record first (it is the
+  // one a restart leaves behind), the countdown's while that still stands.
+  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""
+    ? updated.from_version
+    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";
+  const from = namedFrom;
   return { text: UPDATE_COPY.updatedNews(running, updateNewsWhen(then, now), from), at, summary };
 }
 
