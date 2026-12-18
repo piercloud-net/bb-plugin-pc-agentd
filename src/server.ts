@@ -687,7 +687,13 @@ const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // after an approved update (apple-update, ADR 2026-12-17 amendment): the
 // approval already covers the restart, so these move its instant and nothing
 // else, and the root tool refuses one for a release that is not counting down.
-const UPDATE_ACTIONS = ["apply", "restart", "set-release-restart", "set-window", "restart-now", "restart-later"];
+// NO "set-release-restart" (owner, 2026-12-18: the Updates page has no "Restart
+// for updates by itself" switch, so nothing writes the setting any more). The
+// slice still publishes patch.release_restart, and its answer is now the window:
+// a piercloud with a window restarts inside it (pc-tenant's pc-release-update).
+// This list stays an allowlist of the taps a person can make, and a setting
+// nobody can choose is not one of them.
+const UPDATE_ACTIONS = ["apply", "restart", "set-window", "restart-now", "restart-later"];
 const RESTART_LATER = ["hour", "window"];
 // WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
 // root tool would refuse is refused here first, so a tap that cannot land is a
@@ -714,20 +720,41 @@ function updateStamp(value: any = undefined) {
 // updatesSnapshot reads the document the root tool wrote: O_NOFOLLOW,
 // O_NONBLOCK (a FIFO parked there must never hold a renderer thread), regular
 // file only, capped. null is "the tool has not run", undefined is unreadable.
+// THE READ ANSWERS WHY IT FAILED, ONE CLOSED WORD (2026-12-18, the console's own
+// card on tutto saying "We cannot show your piercloud's updates right now. Reload
+// this page in a minute." every time). Four different things make that one
+// sentence, and the sentence's advice is only true for one of them: a record this
+// page is not allowed to open, a record too big to read, a record being rewritten,
+// and a document whose shape this build does not know. A person reloading a page
+// that will never be allowed to read the file is being told to do something that
+// cannot work, and a lane reading a screenshot cannot tell which of the four it
+// was. So the reason travels with the answer as its own word.
+const UPDATE_READ_REASONS = ["denied", "not-a-file", "too-big", "not-json", "unreadable"];
+
 async function updatesSnapshot() {
   let fh;
   try {
     fh = await open(UPDATE_STATUS, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error: any) {
-    if (error && error.code === "ENOENT") return null;
-    return undefined;
+    // A record that is not there is not a failure: it is a piercloud that has not
+    // checked yet, and the card says so.
+    if (error && error.code === "ENOENT") return { doc: null, problem: "" };
+    const code = error && typeof error.code === "string" ? error.code : "";
+    const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";
+    return { doc: undefined, problem: denied ? "denied" : "unreadable" };
   }
   try {
     const info = await fh.stat();
-    if (!info.isFile() || info.size > UPDATE_STATUS_MAX) return undefined;
-    return JSON.parse(await fh.readFile("utf8"));
+    if (!info.isFile()) return { doc: undefined, problem: "not-a-file" };
+    if (info.size > UPDATE_STATUS_MAX) return { doc: undefined, problem: "too-big" };
+    const text = await fh.readFile("utf8");
+    try {
+      return { doc: JSON.parse(text), problem: "" };
+    } catch {
+      return { doc: undefined, problem: "not-json" };
+    }
   } catch {
-    return undefined;
+    return { doc: undefined, problem: "unreadable" };
   } finally {
     await fh.close();
   }
@@ -1033,13 +1060,17 @@ function updateFigures(view: any, progress: any, times: any, now: number = Date.
   return { phase: "", percent: 0, eta_seconds: 0 };
 }
 
-function updatesView(doc: any = undefined) {
+function updatesView(doc: any = undefined, problem: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
     release_restart: false, release_restart_set: null,
     restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
+    // One closed word, or "": why this page could not read the record, so the card
+    // can say which of the four it is instead of one sentence with the wrong advice.
+    unreadable_reason: UPDATE_READ_REASONS.includes(problem) ? problem : "",
   };
+  if (problem !== undefined && problem !== "") return unreadable;
   if (doc === null) return { ...unreadable, state: "never_checked" };
   if (doc === undefined || typeof doc !== "object" || Array.isArray(doc) || doc.v !== 1) return unreadable;
   if (!UPDATE_STATES.includes(doc.state)) return unreadable;
@@ -1174,7 +1205,8 @@ function writeRequest(request: any = undefined) {
 // the version this slice verified, at the moment of the tap.
 async function tapRequest(action: any = undefined, version: any = undefined, window: any = undefined, releaseRestart: any = undefined) {
   if (!UPDATE_ACTIONS.includes(action)) throw new Error("the tap named an action this piercloud does not have");
-  const view = updatesView(await updatesSnapshot());
+  const read = await updatesSnapshot();
+  const view = updatesView(read.doc, read.problem);
   if (action === "apply") {
     if (version === "") throw new Error("the tap named no update");
     // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
@@ -1195,14 +1227,6 @@ async function tapRequest(action: any = undefined, version: any = undefined, win
       if (releaseRestart === "window" && restart.window_next === "") throw new Error("no maintenance window is set");
       request.later = releaseRestart;
     }
-  }
-  if (action === "set-release-restart") {
-    // A setting, not a tap: the root tool writes it and the next publication
-    // carries it. The version is the one the page showed, as set-window's is.
-    if (view.running === "") throw new Error("your piercloud has not reported a version yet");
-    if (typeof releaseRestart !== "boolean") throw new Error("the restart setting must be on or off");
-    request.version = view.running;
-    request.release_restart = releaseRestart;
   }
   if (action === "set-window") {
     if (view.running === "") throw new Error("your piercloud has not reported a version yet");
@@ -1431,15 +1455,6 @@ const restartLaterInput = objectSchema((value: any) => {
 
 // The restart toggle's input: one boolean. No version from the browser (the
 // handler re-reads it), no window, nothing else.
-const releaseRestartInput = objectSchema((value: any) => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  for (const key of Object.keys(value)) {
-    if (key !== "enabled") return "unknown field " + JSON.stringify(key);
-  }
-  if (typeof value.enabled !== "boolean") return "enabled must be true or false";
-  return null;
-});
-
 // The side chat (dev-zone-home ADR, 2026-12-10): the host artifact has
 // already judged the folder on its side (inside the home, outside the private
 // settings, a real directory) and calls this method as pc-bb over bb's loopback
@@ -1547,7 +1562,6 @@ const contract = {
   "updates.apply": { input: tapInput, output: tapOutput },
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
-  "updates.setReleaseRestart": { input: releaseRestartInput, output: tapOutput },
   "updates.restartNow": { input: tapInput, output: tapOutput },
   "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
@@ -1665,7 +1679,8 @@ function handlers(bb: any = undefined) {
     // (tapRequest) so a version the document no longer offers cannot be
     // applied by a stale page.
     "updates.status": async () => {
-      const view = updatesView(await updatesSnapshot());
+      const read = await updatesSnapshot();
+      const view = updatesView(read.doc, read.problem);
       if (view.state === "applying") (view as any).progress = convergeProgress();
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       // THE STEP A FAILED ATTEMPT STOPPED AT comes from the converge's own two
@@ -1683,7 +1698,6 @@ function handlers(bb: any = undefined) {
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
-    "updates.setReleaseRestart": async (input: any) => tapRequest("set-release-restart", "", null, input.enabled),
     "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
     "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No

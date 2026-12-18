@@ -816,6 +816,17 @@ export const UPDATE_COPY: Record<string, any> = {
   agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
+  // ... AND WHY, IN ITS OWN WORDS (2026-12-18: the console's own card on tutto said
+  // the sentence above every time, and its advice -- reload -- is only true of one
+  // of the five reasons. A record this page is not allowed to open will never be
+  // readable by reloading it, and a lane reading a screenshot had no way to tell
+  // "denied" from "being rewritten"). One sentence per reason the server names.
+  unreadableReasons: {
+    denied: "Your piercloud's update record is not readable by this page. It is a file only your piercloud's own tools may open.",
+    "not-a-file": "Your piercloud's update record is not a file this page can read.",
+    "too-big": "Your piercloud's update record is bigger than this page can read.",
+    "not-json": "Your piercloud is rewriting its update record. This page reads it again in a minute.",
+  },
   // THE RELEASE IS WHAT IS CURRENT (owner report 2026-12-18: "It is up to date."
   // sat beside "39 other updates are waiting.", and on another piercloud beside
   // "121 security updates are waiting."). Two different things were drawn in one
@@ -921,19 +932,22 @@ export const UPDATE_COPY: Record<string, any> = {
   windowSaved: "Your window is saved. An update installs inside it.",
   windowFailed: "We could not save your window. Try again.",
   minutesOption: (minutes: any) => (minutes % 60 === 0 ? String(minutes / 60) + " h" : String(minutes) + " min"),
-  // The owner's own switch : the
-  // window says WHEN, this says WHETHER. It is the slice's own answer and the
-  // only surface that sets it: the console can read it and cannot sign it.
-  restartTitle: "Restart for piercloud updates in my window",
-  restartOn: "Updates restart your piercloud automatically, inside your window.",
-  restartOff: "Updates wait for your approval before restarting your piercloud.",
+  // NO SEPARATE RESTART SWITCH (owner, 2026-12-18, twice: "I don't think that
+  // Apple has this checkbox to restart for updates by itself ... the user gets a
+  // notification to restart, a warning before the restart, and if the user
+  // doesn't cancel it, it restarts automatically"). The window is the whole
+  // answer: it says when, and inside it the piercloud installs and then restarts
+  // by itself, exactly as it already installs. There was a toggle here ("Restart
+  // for updates by itself") and it is gone: a piercloud with a window restarts
+  // inside it, and the countdown's own Not now is what postpones one (the slice
+  // starts it after an approved install, and the card's owed sentence names the
+  // window while a restart waits).
+  restartOn: "Your piercloud then restarts by itself to finish it.",
   // The sentence the owner asked for, in the tenant's own words: a restart the
   // platform runs can leave the disk locked, and only the owner can unlock it.
+  // It stays, and it stays next to the window, because that is the promise the
+  // window makes.
   restartDesc: "A restart can leave your piercloud locked until you unlock it.",
-  restartToggle: "Restart for updates by itself",
-  restartSettingSaving: "Saving your restart setting…",
-  restartSettingSaved: "Your restart setting is saved.",
-  restartSettingFailed: "We could not save your restart setting. Try again.",
   lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
   lastFailed: (version: any, when: any) => "The update to version " + version + " did not install (" + when + ").",
   // The root tool's "failed": an attempt ran and nothing was switched, and the
@@ -1319,7 +1333,7 @@ function UpdatesSection() {
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)
       : null,
     view.state === "unreadable"
-      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)
+      ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))
       : null,
     // The one line a read that FAILED leaves: the view above is the last one the
     // piercloud gave, and this says either the class the read named (the agent is
@@ -1393,6 +1407,11 @@ function UpdatesSection() {
       window === null
         ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone)
         : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(window))),
+      // The restart the window carries, in one sentence, and only when there is a
+      // window to carry it: with no window the line above already says an update
+      // waits for the owner's approval, and nothing restarts by itself.
+      window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
+      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
       h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
         h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
           h("select", {
@@ -1437,23 +1456,11 @@ function UpdatesSection() {
           }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave)),
       ),
     ),
-    // The restart setting: one toggle, one sentence about what it does, and the
-    // warning the owner asked for. It sits after the window because the window
-    // is when, and this is whether.
-    h("div", { className: "flex flex-col gap-2" },
-      h("p", { className: "font-medium" }, UPDATE_COPY.restartTitle),
-      h("p", { className: "text-muted-foreground" }, restarts ? UPDATE_COPY.restartOn : UPDATE_COPY.restartOff),
-      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
-      h("label", { className: "flex items-center gap-2 text-sm" },
-        h("input", {
-          type: "checkbox",
-          checked: restarts,
-          disabled: busy,
-          onChange: (event: any) => {
-            void tap("updates.setReleaseRestart", { enabled: event.target.checked }, UPDATE_COPY.restartSettingSaved);
-          },
-        }),
-        h("span", null, UPDATE_COPY.restartToggle))),
+    // NO SWITCH UNDER THE WINDOW (owner, 2026-12-18). The window is when, and
+    // what happens inside it is not a second question: the piercloud installs
+    // the update there and restarts itself to finish it. The two sentences that
+    // follow the window say exactly that and the one cost a person has to know
+    // about it, and neither of them is a checkbox.
     last === null || typeof last !== "object" ? null : supersededFailure(last, inFlight)
       // A FAILED HOP A LATER ATTEMPT SUPERSEDED IS NOT THE CARD'S SUBJECT (owner
       // report 2026-12-17 14:11:47Z: "The update to version 0.3.115001 did not
@@ -2260,22 +2267,84 @@ function PiercloudHome() {
     said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 
+// THE DOOR IN BB'S SIDEBAR FOOTER (owner, 2026-12-18, twice: "only show when
+// the update is there"). bb draws a download icon below the thread list; a slice
+// points that one icon at this piercloud's Updates page (pc-tenant's slice_bb
+// "sidebar" table replaces bb's own update badge, which a slice also switched
+// off, cad0p/pc-tenant #2215). The chunk can see bb's updates and cannot see
+// THIS piercloud's, and the first cut of that patch therefore drew the icon
+// always: the owner saw an update door on a piercloud with nothing to get, and
+// tapping it opened a page that said "Everything is up to date".
+//
+// This plugin is the only thing that knows, and the badge hook below is where it
+// knows it: bb calls it in the sidebar, for the registered panel, next to the
+// icon. So the fact is published on the page as one flag and one event, and the
+// patched icon is drawn from it. The directions are the part that matters:
+// absent or false means no icon, a document that could not be read publishes
+// false, and only an update that is really OFFERED (primaryOffer) publishes
+// true. A restart that is owed, an install that is running, a failure and an
+// "Updated to" are all not an offer: there is nothing there for a person to get.
+export const UPDATE_DOOR_FLAG = "__pcPiercloudUpdateOffered";
+export const UPDATE_DOOR_EVENT = "pc-piercloud-update-offered";
+
+/** updateDoorOffered is the one question the sidebar icon stands for: does this
+ * piercloud have an update the person can get? */
+export function updateDoorOffered(view: any = undefined) {
+  return primaryOffer(view) !== null;
+}
+
+/** publishUpdateDoor writes the answer where the patched sidebar chunk reads it
+ * and wakes it. Outside a browser (the server artifact's own tests) it does
+ * nothing, so nothing here depends on a page existing. */
+export function publishUpdateDoor(offered: any = undefined) {
+  if (typeof window !== "object" || window === null || typeof window.dispatchEvent !== "function") return;
+  (window as any)[UPDATE_DOOR_FLAG] = offered === true;
+  window.dispatchEvent(new Event(UPDATE_DOOR_EVENT));
+}
+
+// The badge hook's clock. An update can be offered while the page is open (the
+// slice stages one) and can be taken while it is open (the countdown ends), so a
+// door that only tells the truth at load time is the lie this whole change is
+// about. A minute is the card's own pace on the Updates page.
+const UPDATE_DOOR_POLL_MS = 60000;
+
+/** unreadableSays is the card's sentence for a record this page could not read: the
+ * reason's own words where the server named one, and the standing sentence where
+ * it did not (an older server artifact, or a shape this build does not know). */
+export function unreadableSays(view: any = undefined) {
+  const reason = view !== null && view !== undefined && typeof view.unreadable_reason === "string"
+    ? view.unreadable_reason : "";
+  const said = Object.prototype.hasOwnProperty.call(UPDATE_COPY.unreadableReasons, reason)
+    ? UPDATE_COPY.unreadableReasons[reason] : "";
+  return said === "" ? UPDATE_COPY.unreadable : said;
+}
+
 // useWaitingBadge is the section's badge: a dot on "Your piercloud" in bb's
 // navigation while an update waits for the tenant. bb calls it once in this
 // plugin's scope for the registered panel, and a hook that throws draws no
-// badge, so an unreadable document never becomes a claim.
+// badge, so an unreadable document never becomes a claim. It is also the reader
+// behind the sidebar door (UPDATE_DOOR_FLAG above): one read, two surfaces, and
+// they cannot disagree about whether an update is there.
 function useWaitingBadge() {
   const rpc = useRpc();
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
     let live = true;
-    rpc.call("updates.status").then((view: any) => {
-      const answer = updateAnswer(view);
-      if (live) setWaiting(answer !== null && answer.action !== null);
-    }).catch(() => {
-      if (live) setWaiting(false);
-    });
-    return () => { live = false; };
+    const read = () => {
+      rpc.call("updates.status").then((view: any) => {
+        if (!live) return;
+        const answer = updateAnswer(view);
+        setWaiting(answer !== null && answer.action !== null);
+        publishUpdateDoor(updateDoorOffered(view));
+      }).catch(() => {
+        if (!live) return;
+        setWaiting(false);
+        publishUpdateDoor(false);
+      });
+    };
+    read();
+    const clock = setInterval(read, UPDATE_DOOR_POLL_MS);
+    return () => { live = false; clearInterval(clock); publishUpdateDoor(false); };
   }, [rpc]);
   return waiting ? { count: 1, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
 }
