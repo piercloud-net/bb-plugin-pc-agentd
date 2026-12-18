@@ -20,7 +20,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { request } from "node:http";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
@@ -461,9 +461,35 @@ function upstreamHost(upstream: any = undefined) {
   }
 }
 
+/** The tenant's own row in the relay's own field names, for the editor: the form
+ * writes it back whole, so an edit of the label keeps the extra headers and the
+ * compatibility flags nobody touched. An absent field stays absent (the relay
+ * fills its own defaults), and auth is not carried: a custom row never has one
+ * (the relay refuses it) and the form has no control for it. */
+function editorRow(row: any = undefined) {
+  const out: any = {};
+  for (const field of ["id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name", "thinking_level", "role"]) {
+    if (typeof row?.[field] === "string") out[field] = row[field];
+  }
+  if (row?.models !== undefined) out.models = row.models;
+  if (row?.headers !== undefined) out.headers = row.headers;
+  if (row?.compat !== undefined) out.compat = row.compat;
+  for (const field of ["context_window", "max_tokens"]) {
+    if (Number.isInteger(row?.[field])) out[field] = row[field];
+  }
+  if (row?.local === true) out.local = true;
+  return out;
+}
+
 // providersView is the form's provider table: the fields the select and its
 // description line render, allowlisted — a row's auth_header and auth_prefix
-// shape the key transport and are never the tenant's to see here.
+// shape the key transport and are never the tenant's to see HERE, on a select
+// description line. Two additions since the Models form learned to edit rows
+// (lane classifier-models, #2815 item 7): account_required, because keying such
+// a row takes the provider's account id as well, and — on the tenant's OWN rows
+// only, never a shipped preset — the row whole, in the relay's own field names,
+// so the editor edits what is servable and an edit that touches one field cannot
+// silently drop the others.
 function providersView(answer: any = undefined) {
   const rows = (list: any, custom: any) => (Array.isArray(list) ? list : [])
     .filter((row) => row !== null && typeof row === "object" && !Array.isArray(row))
@@ -478,6 +504,11 @@ function providersView(answer: any = undefined) {
       thinking_level: typeof row.thinking_level === "string" ? row.thinking_level : "",
       auth: row.auth === "subscription" ? "subscription" : "",
       host: upstreamHost(row.upstream),
+      // The relay's own fact (rowJSON marks every row whose upstream carries the
+      // account placeholder), never a rule this side re-derives.
+      account_required: row.account_required === true,
+      role: row.role === "classifier" ? "classifier" : "",
+      ...(custom ? { row: editorRow(row) } : {}),
     }))
     .filter((row) => PROVIDER_PATTERN.test(row.id) && row.host !== "");
   return {
@@ -1296,13 +1327,21 @@ const emptyInput = objectSchema((value: any) => {
 const setInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (key !== "provider" && key !== "key") return "unknown field " + JSON.stringify(key);
+    if (key !== "provider" && key !== "key" && key !== "account_id") return "unknown field " + JSON.stringify(key);
   }
   if (typeof value.provider !== "string") return "provider must be a string";
   if (!PROVIDER_PATTERN.test(value.provider)) return "provider must be a relay provider name";
   if (typeof value.key !== "string") return "key must be a string";
   if (value.key.length < MIN_KEY || value.key.length > MAX_KEY) return "key must be " + MIN_KEY + ".." + MAX_KEY + " characters";
   if (/[\u0000-\u001f\u007f]/.test(value.key)) return "key must not carry control characters";
+  // The provider's own account id, for a row whose upstream carries the account
+  // placeholder (Cloudflare's Workers AI origin): 32 lower-case hex digits, or
+  // empty for every row that has no place for one. The relay refuses both
+  // mistakes with its own sentence; this refuses them before the key is sent.
+  if (value.account_id !== undefined) {
+    if (typeof value.account_id !== "string") return "account_id must be a string";
+    if (value.account_id !== "" && !/^[0-9a-f]{32}$/.test(value.account_id)) return "account_id must be the account's 32 lower-case hex digits, or empty";
+  }
   return null;
 });
 
@@ -1810,6 +1849,557 @@ function piPackageCardProblem(value: any = undefined, allowUnknown: any = false)
   return null;
 }
 
+// --- the model route card (lane classifier-models, 2026-12-18) -------------
+//
+// The agent asked its harness to add or edit ONE of the owner's own model
+// provider rows. host.ts is the side that dry-runs the row against the relay,
+// reads the table and writes nothing until the owner taps; this artifact is where
+// bb's UI lives, so this is where the question is raised. It is the pi package
+// card's shape (raise and RETURN, then poll: bb's transport cannot hold a request
+// open for a card's ten minutes, #54) and its record, so a raise the host retries
+// after a lost answer is the SAME question, and a card raised by a server
+// generation that is gone is answered as interrupted instead of being asked a
+// second time.
+//
+// What the card is allowed to know: the row the relay accepted, the two facts the
+// dry run answered (whether a key is held, whether approving would clear it) and
+// where the key goes. NEVER a key. A row has no key field, this card's answer is
+// one word, and the key a person types afterwards is typed in the Models form,
+// straight to the relay (model.set).
+const MODEL_ROUTE_RENDERER = "model-route";
+const MODEL_ROUTE_TIMEOUT_MS = 600000;
+const MODEL_ROUTE_CARD_KEY = "model-route-card/";
+const MODEL_ROUTE_CARD_STATES = ["pending", "submitted", "cancelled", "refused"];
+const MODEL_ROUTE_CLOSED_REASONS = ["expired", "dismissed", "interrupted", "refused"];
+/** The schema's own cap on a row (protocol/pc-agent-1.json), the relay's
+ * tenant-row id shape (config.go's customRE), and the one placeholder the relay
+ * substitutes a person's account id into. */
+const MODEL_ROUTE_ROW_MAX = 16384;
+const MODEL_ROUTE_ID = /^custom-[a-z0-9][a-z0-9._-]{0,56}$/;
+const ACCOUNT_PLACEHOLDER = "{account_id}";
+
+/** The one canonical form of a row (host.ts's canonicalRowJson, and
+ * pc-agentd's): JSON with every object's keys sorted and no spaces. This artifact
+ * re-hashes what it was handed before it raises a card about it, so the bytes on
+ * the card are the bytes that were committed. */
+function canonicalRowJson(value: any = undefined): string {
+  if (value === null || typeof value !== "object") {
+    const text = JSON.stringify(value);
+    return text === undefined ? "null" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map((item: any) => canonicalRowJson(item)).join(",") + "]";
+  const object: any = value;
+  return "{" + Object.keys(object).sort().map((key) => JSON.stringify(key) + ":" + canonicalRowJson(object[key])).join(",") + "}";
+}
+
+function modelRouteFingerprint(action: any = undefined, rowText: any = undefined) {
+  return createHash("sha256").update(String(action) + "\n" + String(rowText), "utf8").digest("hex");
+}
+
+/** The three parts of an upstream a person reads apart: the scheme (is this
+ * TLS), the host (where the key goes) and the path (which of the provider's
+ * doors). A string that does not parse keeps its own text and fills nothing
+ * else, so the card says less rather than something wrong. */
+function upstreamParts(upstream: any = undefined) {
+  const text = typeof upstream === "string" ? upstream : "";
+  try {
+    const url = new URL(text);
+    return { upstream: text, scheme: url.protocol.replace(/:$/, ""), host: url.host, path: url.pathname };
+  } catch {
+    return { upstream: text, scheme: "", host: upstreamHost(text), path: "" };
+  }
+}
+
+/** The model ids a row offers, its default first: what a person needs to see
+ * before a chat model or a classifier is added. */
+function modelIdsOf(row: any = undefined) {
+  const ids: string[] = [];
+  const add = (id: any) => {
+    if (typeof id === "string" && id !== "" && !ids.includes(id)) ids.push(id);
+  };
+  add(row?.default_model);
+  for (const model of Array.isArray(row?.models) ? row.models : []) {
+    if (model !== null && typeof model === "object") add(model.id);
+  }
+  return ids;
+}
+
+/** Whether a row's upstream carries the account placeholder, which is what makes
+ * the account id part of keying it (the relay's HasAccountPlaceholder: exactly
+ * one placeholder segment, and the key form asks for the id with the key). */
+function rowNeedsAccount(row: any = undefined) {
+  return typeof row?.upstream === "string" && row.upstream.includes(ACCOUNT_PLACEHOLDER);
+}
+
+/** The facts one row means for a person, in ONE shape: the agent's card and the
+ * Models form's editor both hand this to app.ts's providerSummaryLines, which is
+ * the one place the sentences are spelled, so the tenant reads exactly the same
+ * words whether an agent asked or they did. Nothing here is a credential: a row
+ * is public by construction, which is what the relay's ValidateRow enforces. */
+function providerRowView(row: any = undefined, facts: any = undefined) {
+  const source = row !== null && typeof row === "object" ? row : {};
+  const parts = upstreamParts(source.upstream);
+  const headers: any[] = [];
+  if (source.headers !== null && typeof source.headers === "object" && !Array.isArray(source.headers)) {
+    for (const [name, value] of Object.entries(source.headers as any)) headers.push({ name, value: String(value) });
+  }
+  const factsRow = facts !== null && typeof facts === "object" ? facts : {};
+  const host = typeof factsRow.host === "string" && factsRow.host !== "" ? factsRow.host : parts.host;
+  const previousHost = typeof factsRow.previous_host === "string" ? factsRow.previous_host : "";
+  const action = factsRow.action === "edit" ? "edit" : "add";
+  return {
+    action,
+    id: typeof source.id === "string" ? source.id : "",
+    label: boundedLabel(source.label, 64),
+    upstream: parts.upstream,
+    scheme: parts.scheme,
+    host,
+    path: parts.path,
+    api: typeof source.api === "string" ? source.api : "",
+    role: source.role === "classifier" ? "classifier" : "chat",
+    auth_header: typeof source.auth_header === "string" ? source.auth_header : "",
+    auth_prefix: typeof source.auth_prefix === "string" ? source.auth_prefix : "",
+    models: modelIdsOf(source),
+    headers,
+    // The key's name IS the row's id: the relay's store is keyed by provider, so
+    // there is one key per row and no second name for it.
+    key_name: typeof source.id === "string" ? source.id : "",
+    holds_key: factsRow.holds_key === true,
+    clears_key: factsRow.clears_key === true,
+    account_required: rowNeedsAccount(source),
+    exists: factsRow.exists === true,
+    // The egress sentence's tense: an add, or an edit that moves the destination,
+    // starts sending requests somewhere; an edit that keeps it does not.
+    starts_sending: action === "add" || previousHost !== host,
+    previous_host: previousHost,
+  };
+}
+
+// The epoch this process stamps on the cards it raises: a record still pending
+// under another epoch was raised by a generation that is gone, so it is answered
+// as interrupted and never asked a second time (the pi package card's rule, and
+// the reason it exists: two loads agreed once on a millisecond, and each read the
+// other's card as its own).
+const MODEL_ROUTE_EPOCH = String(process.pid) + "-" + String(process.hrtime.bigint());
+const modelRouteCards = new Map();
+let modelRouteStoreWarned = false;
+
+/** This plugin's own store, or null on a bb that gives a server artifact none (a
+ * store-less server still raises cards; it just cannot remember one across a
+ * restart). */
+function modelRouteCardStore(bb: any = undefined) {
+  const storage = bb === undefined || bb === null ? undefined : bb.storage;
+  const kv = storage === undefined || storage === null ? undefined : storage.kv;
+  if (kv === undefined || kv === null || typeof kv.get !== "function" || typeof kv.set !== "function") {
+    if (!modelRouteStoreWarned) {
+      modelRouteStoreWarned = true;
+      process.stderr.write("model route card: this bb gives the plugin no store, so a card cannot be remembered across a restart\n");
+    }
+    return null;
+  }
+  return kv;
+}
+
+/** The card's own answer shape, from the record: a pending card says pending and
+ * carries its expiry, a closed one carries the reason it closed, and a submitted
+ * one carries the button the owner pressed. */
+function modelRouteCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = {
+    requestId,
+    state: card.state,
+    expiresAt: Number.isInteger(card.expiresAt) && card.expiresAt > 0 ? card.expiresAt : 0,
+  };
+  if (card.state === "submitted") answer.decision = card.decision === "approve" ? "approve" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") {
+    answer.reason = MODEL_ROUTE_CLOSED_REASONS.includes(card.reason) ? card.reason : "interrupted";
+  }
+  return answer;
+}
+
+async function persistModelRouteCard(bb: any = undefined, requestId: any = undefined, card: any = undefined) {
+  const kv = modelRouteCardStore(bb);
+  if (kv === null) return;
+  try {
+    await kv.set(MODEL_ROUTE_CARD_KEY + requestId, {
+      state: card.state,
+      reason: card.reason,
+      decision: card.decision,
+      expiresAt: card.expiresAt,
+      epoch: card.epoch,
+    });
+  } catch (error: any) {
+    // A record that could not be written costs a second card after a restart,
+    // which is the re-ask this record exists to stop: never swallow it.
+    process.stderr.write("model route card: the card for " + String(requestId) + " could not be recorded: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+/** The card this request already has, if it has one. A second raise for the same
+ * requestId answers THIS card's state and raises nothing: the host retries the
+ * raise after a transport failure, and the card may well exist. */
+async function modelRouteCardFor(bb: any = undefined, requestId: any = undefined) {
+  let card = modelRouteCards.get(requestId) ?? null;
+  if (card === null) {
+    const kv = modelRouteCardStore(bb);
+    if (kv !== null) {
+      let row;
+      try {
+        row = await kv.get(MODEL_ROUTE_CARD_KEY + requestId);
+      } catch (error: any) {
+        process.stderr.write("model route card: the record for " + String(requestId) + " could not be read: " + String(error?.message ?? error) + "\n");
+        row = undefined;
+      }
+      if (row !== undefined && row !== null && typeof row === "object" && typeof row.state === "string") {
+        card = {
+          state: MODEL_ROUTE_CARD_STATES.includes(row.state) ? row.state : "cancelled",
+          reason: typeof row.reason === "string" ? row.reason : "",
+          decision: typeof row.decision === "string" ? row.decision : "",
+          expiresAt: Number.isInteger(row.expiresAt) ? row.expiresAt : 0,
+          epoch: typeof row.epoch === "string" ? row.epoch : "",
+        };
+      }
+    }
+  }
+  if (card === null) return null;
+  if (card.state === "pending" && card.epoch !== MODEL_ROUTE_EPOCH) {
+    // Raised by a generation that is gone: the card existed and closed with no
+    // answer, so it is answered as exactly that and never raised again.
+    card.state = "cancelled";
+    card.reason = "interrupted";
+    card.decision = "";
+    card.epoch = MODEL_ROUTE_EPOCH;
+    await persistModelRouteCard(bb, requestId, card);
+  }
+  modelRouteCards.set(requestId, card);
+  return card;
+}
+
+/** The card settled: recorded before anything can read it back, so a poll never
+ * sees a verdict that is not durable. */
+function settleModelRouteCard(bb: any = undefined, requestId: any = undefined, card: any = undefined, answer: any = undefined) {
+  if (answer !== null && typeof answer === "object" && answer.outcome === "submitted") {
+    card.state = "submitted";
+    card.reason = "";
+    // The owner's click is one word: Approve or Decline, and a value that is
+    // neither is a decline, never an approval.
+    card.decision = answer.value !== null && typeof answer.value === "object" && answer.value.decision === "approve" ? "approve" : "decline";
+  } else {
+    // bb's own word for an expired card is "timeout"; the host and pc-agentd read
+    // "expired", so the normalization happens here, once.
+    const raw = String(answer?.reason ?? "cancelled");
+    card.state = "cancelled";
+    card.decision = "";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+  }
+  void persistModelRouteCard(bb, requestId, card);
+}
+
+/** bb.ui.requestInput, RAISED and not awaited. Returns the card's own promise, or
+ * null when no card could be raised at all — the one refusal the host may report
+ * as "no card was shown", and it is answered as a state, never thrown through a
+ * transport the host cannot read. */
+function askModelRouteCard(bb: any = undefined, spec: any = undefined) {
+  try {
+    return Promise.resolve(bb.ui.requestInput(spec));
+  } catch (error: any) {
+    process.stderr.write("model route card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
+    return null;
+  }
+}
+
+/** The fields a row of the tenant's own carries: the relay's own Provider struct
+ * (config.go) without auth (a custom row takes a key, never a sign-in, and the
+ * relay refuses one), and with local carried through, because an edit of a row
+ * the tenant already had must not silently make it public. An unknown field is
+ * refused HERE, in the form's own words, rather than by the relay's
+ * DisallowUnknownFields. */
+const PROVIDER_ROW_FIELDS = [
+  "id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name",
+  "thinking_level", "context_window", "max_tokens", "models", "headers", "compat", "local", "role",
+];
+const PROVIDER_ROW_MAX_CHARS = 16384;
+
+/** What the form must have filled in before anything is sent: the relay decides
+ * whether the row can be SERVED (ValidateRow, behind the dry run), and this is
+ * only the shape of a row at all. */
+function providerRowProblem(row: any = undefined) {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) return "a provider row is one object";
+  for (const field of Object.keys(row)) {
+    if (!PROVIDER_ROW_FIELDS.includes(field)) return JSON.stringify(field) + " is not a field of a provider row: the fields are " + PROVIDER_ROW_FIELDS.join(", ");
+  }
+  if (typeof row.id !== "string" || !MODEL_ROUTE_ID.test(row.id)) {
+    return "the id must be custom- followed by lower-case letters, digits, dots, dashes or underscores: the shipped provider rows are the release's";
+  }
+  for (const field of ["label", "upstream", "api", "default_model", "thinking_level"]) {
+    if (typeof row[field] !== "string" || row[field] === "") return field + " must be a non-empty string";
+  }
+  for (const field of ["auth_header", "auth_prefix", "default_model_name", "role"]) {
+    if (row[field] !== undefined && typeof row[field] !== "string") return field + " must be a string";
+  }
+  for (const field of ["context_window", "max_tokens"]) {
+    if (row[field] !== undefined && (!Number.isInteger(row[field]) || row[field] < 0)) return field + " must be a whole number";
+  }
+  if (row.local !== undefined && typeof row.local !== "boolean") return "local must be true or false";
+  if (row.models !== undefined) {
+    if (!Array.isArray(row.models)) return "models must be a list, one entry per model id";
+    for (const entry of row.models) {
+      if (entry === null || typeof entry !== "object" || typeof entry.id !== "string" || entry.id === "") return "each model must carry its id";
+    }
+  }
+  if (row.headers !== undefined) {
+    if (row.headers === null || typeof row.headers !== "object" || Array.isArray(row.headers)) return "headers must be an object of header name to header value";
+    for (const [name, value] of Object.entries(row.headers as any)) {
+      if (typeof value !== "string") return "headers." + name + " must be a string";
+    }
+  }
+  if (row.compat !== undefined && (row.compat === null || typeof row.compat !== "object" || Array.isArray(row.compat))) {
+    return "compat must be an object of pi compatibility flags";
+  }
+  const text = canonicalRowJson(row);
+  if (text.length > PROVIDER_ROW_MAX_CHARS) {
+    return "that row is " + String(text.length) + " bytes of JSON, over the " + String(PROVIDER_ROW_MAX_CHARS) + " one row may be";
+  }
+  return null;
+}
+
+/** One admin request against the relay for a ROW, answered with its status and
+ * its sentence. adminRequest above is the KEY path and forwards no text at all,
+ * because a relay could echo the key it was sent; a row request carries the
+ * tenant's own row and no key, and the relay's ValidateRow sentence ("provider
+ * "x" upstream "y" is not https") is what tells them which field to fix. One
+ * line, bounded, no control characters. */
+function adminRowRequest(method: any = undefined, path: any = undefined, body: any = undefined): Promise<any> {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? null : Buffer.from(body, "utf8");
+    const req = request({
+      socketPath: ADMIN_SOCKET,
+      path,
+      method,
+      headers: payload === null ? {} : { "Content-Type": "application/json", "Content-Length": String(payload.length) },
+      timeout: 30000,
+    }, (res: any) => {
+      const chunks: any = [];
+      let size = 0;
+      res.on("data", (chunk: any) => {
+        size += chunk.length;
+        if (size > MAX_ANSWER) { req.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let doc: any = null;
+        try { doc = raw === "" ? null : JSON.parse(raw); } catch { doc = null; }
+        const message = doc !== null && typeof doc === "object" && doc.error !== null && typeof doc.error === "object" ? doc.error.message : undefined;
+        resolve({
+          status: Number(res.statusCode ?? 0),
+          doc: doc !== null && typeof doc === "object" ? doc : null,
+          message: typeof message === "string"
+            ? message.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 400)
+            : "",
+        });
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", (error: any) => resolve({ status: 0, doc: null, message: "cannot reach the relay's admin socket: " + String(error?.message ?? error) }));
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+/** The refusal one row verb shows: the relay's own sentence when it has one,
+ * else what it answered. Never the request body (a row is public, but a sentence
+ * is not a place to paste a document). */
+function relayRowRefusal(answer: any = undefined, after: any = undefined) {
+  const sentence = answer !== null && typeof answer === "object" && typeof answer.message === "string" ? answer.message : "";
+  if (sentence !== "") return sentence;
+  const status = answer !== null && typeof answer === "object" ? Number(answer.status) : 0;
+  return "the relay answered " + String(status) + (after === undefined || after === "" ? "" : " " + after);
+}
+
+/** The tenant's own row with that id, or undefined: the relay answers its custom
+ * rows whole (relay.go's rowJSON), which is what an editor needs and what a
+ * PRESET must never be edited as. */
+function customRowOf(doc: any = undefined, id: any = undefined) {
+  const rows = doc !== null && typeof doc === "object" && Array.isArray(doc.custom) ? doc.custom : [];
+  return rows.find((row: any) => row !== null && typeof row === "object" && row.id === id);
+}
+
+function rowsVersionOf(doc: any = undefined) {
+  const version = doc !== null && typeof doc === "object" ? Number(doc.rows_version) : 0;
+  return Number.isInteger(version) && version > 0 ? version : 0;
+}
+
+/** The plan for one row: PUT ?dry_run=1 runs the relay's own rules and writes
+ * nothing, and the answer is the view the editor shows before anybody taps Save.
+ * The rows version it carries is the version the SAVE is a compare-and-set on, so
+ * a table that moved between the review and the save refuses the write instead of
+ * applying it over a table nobody read. */
+async function providerDryrun(row: any = undefined) {
+  const problem = providerRowProblem(row);
+  if (problem !== null) throw new Error(problem);
+  const dry = await adminRowRequest("PUT", "/v1/providers?dry_run=1", JSON.stringify(row));
+  if (dry.status !== 200) throw new Error(relayRowRefusal(dry, "and nothing was written"));
+  const list = await adminRowRequest("GET", "/v1/providers", undefined);
+  if (list.status !== 200) throw new Error(relayRowRefusal(list, "so the rows could not be read"));
+  const existing = customRowOf(list.doc, row.id);
+  return {
+    rows_version: rowsVersionOf(list.doc),
+    view: providerRowView(row, {
+      action: existing === undefined ? "add" : "edit",
+      exists: existing !== undefined,
+      holds_key: dry.doc.holds_key === true,
+      clears_key: dry.doc.clears_key === true,
+      host: typeof dry.doc.host === "string" ? dry.doc.host : "",
+      previous_host: existing === undefined ? "" : upstreamHost(existing.upstream),
+    }),
+  };
+}
+
+/** One row written, against the version the editor showed. A 409 here is the
+ * relay's compare-and-set doing its job: the rows moved, so the form's plan is a
+ * plan for a table that is gone. */
+async function providerPut(row: any = undefined, rowsVersion: any = undefined) {
+  const problem = providerRowProblem(row);
+  if (problem !== null) throw new Error(problem);
+  if (!Number.isInteger(rowsVersion) || rowsVersion < 0) throw new Error("the save must name the rows version the form showed");
+  const answer = await adminRowRequest("PUT", "/v1/providers?rows_version=" + String(rowsVersion), JSON.stringify(row));
+  if (answer.status !== 200) throw new Error(relayRowRefusal(answer, "and the row was not written"));
+  return {
+    ok: true,
+    provider: String(row.id),
+    host: typeof answer.doc.host === "string" ? answer.doc.host : "",
+    rows_version: Number.isInteger(answer.doc.rows_version) ? Number(answer.doc.rows_version) : 0,
+  };
+}
+
+/** A row of the tenant's own, removed. The TENANT may do this and the agent may
+ * not (modelroute.ts has no delete): a form is a person's own hand, and the
+ * relay refuses a row that is the default or still holds a key with a sentence
+ * that says which. */
+async function providerDelete(id: any = undefined) {
+  if (typeof id !== "string" || !MODEL_ROUTE_ID.test(id)) {
+    throw new Error("only a row of your own can be removed here: the shipped provider rows are the release's");
+  }
+  const answer = await adminRowRequest("DELETE", "/v1/providers?id=" + encodeURIComponent(id), undefined);
+  if (answer.status !== 200) throw new Error(relayRowRefusal(answer, "and the row was not removed"));
+  return {
+    ok: true,
+    provider: id,
+    rows_version: Number.isInteger(answer.doc.rows_version) ? Number(answer.doc.rows_version) : 0,
+  };
+}
+
+/** The raise's input: the committed request's own facts, and nothing a card
+ * could not have been asked about. The row travels as the canonical JSON the
+ * fingerprint covers, so the server re-hashes exactly what the host hashed. */
+const modelRouteApprovalInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["threadId", "requestId", "action", "row", "fingerprint", "host", "previous_host", "exists", "holds_key", "clears_key"].includes(key)) {
+      return "unknown field " + JSON.stringify(key);
+    }
+  }
+  if (typeof value.threadId !== "string" || value.threadId === "") return "threadId must be a non-empty string";
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (value.action !== "add" && value.action !== "edit") return "action must be add or edit";
+  if (typeof value.row !== "string" || value.row === "" || value.row.length > MODEL_ROUTE_ROW_MAX) return "row must be the row's canonical JSON";
+  if (typeof value.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(value.fingerprint)) return "fingerprint must be 64 lower-case hex digits";
+  if (typeof value.host !== "string" || value.host === "" || value.host.length > 256) return "host must be the host the row's requests go to";
+  if (typeof value.previous_host !== "string" || value.previous_host.length > 256) return "previous_host must be the host the row sends to today, or empty";
+  for (const key of ["exists", "holds_key", "clears_key"]) {
+    if (typeof value[key] !== "boolean") return key + " must be true or false";
+  }
+  return null;
+});
+
+/** One checker for both of the card's verbs, because two copies could disagree
+ * about one card. */
+function modelRouteCardProblem(value: any = undefined, allowUnknown: any = false) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["requestId", "state", "expiresAt", "decision", "reason"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (!Number.isInteger(value.expiresAt) || value.expiresAt < 0) return "expiresAt must be a non-negative integer";
+  const states = allowUnknown ? MODEL_ROUTE_CARD_STATES.concat(["unknown-request"]) : MODEL_ROUTE_CARD_STATES;
+  if (!states.includes(value.state)) return "state must be one of " + states.join(", ");
+  if (value.state === "submitted") {
+    if (value.decision !== "approve" && value.decision !== "decline") return "a submitted card carries its decision";
+  } else if (value.decision !== undefined) {
+    return "only a submitted card carries a decision";
+  }
+  if (value.state === "cancelled" || value.state === "refused") {
+    if (!MODEL_ROUTE_CLOSED_REASONS.includes(value.reason)) return "a closed card carries its reason";
+  } else if (value.reason !== undefined) {
+    return "only a closed card carries its reason";
+  }
+  return null;
+}
+
+const modelRouteApprovalOutput = objectSchema((value: any) => modelRouteCardProblem(value, false));
+const modelRouteStateInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "requestId") return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  return null;
+});
+const modelRouteStateOutput = objectSchema((value: any) => modelRouteCardProblem(value, true));
+
+/** The row the Models form writes, checked by the same rules the agent's card
+ * path applies to a row it is handed (the relay's field list, the tenant's own
+ * id shape, one row's size). */
+const providerRowInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "row") return "unknown field " + JSON.stringify(key);
+  }
+  return providerRowProblem(value.row);
+});
+
+const providerPutInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "row" && key !== "rows_version") return "unknown field " + JSON.stringify(key);
+  }
+  if (!Number.isInteger(value.rows_version) || value.rows_version < 0) return "rows_version must be the whole number the form showed";
+  return providerRowProblem(value.row);
+});
+
+const providerDryrunOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null) return "expected an object";
+  if (!Number.isInteger(value.rows_version) || typeof value.view !== "object" || value.view === null) return "expected {rows_version, view}";
+  return null;
+});
+
+const providerWriteOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || value.ok !== true) return "expected {ok:true}";
+  if (typeof value.provider !== "string" || !Number.isInteger(value.rows_version)) return "expected {ok, provider, rows_version}";
+  return null;
+});
+
+/** The delete's input: the row's own id, and nothing else. */
+const providerDeleteInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "id") return "unknown field " + JSON.stringify(key);
+  }
+  if (typeof value.id !== "string" || !MODEL_ROUTE_ID.test(value.id)) {
+    return "only a row of your own can be removed here: an id is custom- followed by lower-case letters, digits, dots, dashes or underscores";
+  }
+  return null;
+});
+
+/** The card's headline: what the agent asks for, named the way the Models form
+ * names a row. The rest of the sentences are app.ts's providerSummaryLines, so
+ * the card and the form cannot drift apart. */
+function modelRouteHeadline(view: any = undefined) {
+  const action = view !== null && typeof view === "object" && view.action === "edit" ? "change" : "add";
+  const label = typeof view?.label === "string" && view.label !== "" ? view.label : String(view?.id ?? "");
+  return "Your agent asks to " + action + " the model provider " + label + " (" + String(view?.id ?? "") + ").";
+}
+
 const contract = {
   "certificates.status": { input: emptyInput, output: certificatesOutput },
   "model.status": { input: emptyInput, output: statusOutput },
@@ -1829,6 +2419,15 @@ const contract = {
   // a card's life (see the note above PI_PACKAGE_RENDERER).
   "pi.package.approval": { input: piPackageApprovalInput, output: piPackageApprovalOutput },
   "pi.package.approvalState": { input: piPackageStateInput, output: piPackageStateOutput },
+  // The model route card (lane classifier-models): the raise that returns and the
+  // read the host polls, beside the three row verbs the Models form writes
+  // through. The agent reaches none of them: its row arrives as a committed
+  // request, and the owner's tap is what turns one into a write.
+  "model.route.approval": { input: modelRouteApprovalInput, output: modelRouteApprovalOutput },
+  "model.route.approvalState": { input: modelRouteStateInput, output: modelRouteStateOutput },
+  "provider.dryrun": { input: providerRowInput, output: providerDryrunOutput },
+  "provider.put": { input: providerPutInput, output: providerWriteOutput },
+  "provider.delete": { input: providerDeleteInput, output: providerWriteOutput },
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
@@ -1989,8 +2588,16 @@ function handlers(bb: any = undefined) {
       // The key is used once, here, and dropped with this stack frame. The
       // provider and the key always change together: the relay binds the
       // stored key to that row's upstream, so it is never sent to another
-      // row's origin.
-      const answer: any = await adminRequest("PUT", "/v1/model", JSON.stringify({ provider: input.provider, key: input.key }));
+      // row's origin. The account id rides WITH the key (lane classifier-models)
+      // because the relay requires one exactly for a row whose upstream carries
+      // the account placeholder and refuses one everywhere else: it is sent
+      // empty for every other row, and it is sent only when there IS one: a
+      // relay that predates the field refuses an unknown one (its decoder
+      // disallows them), and keying a row with no placeholder must not start
+      // failing on such a piercloud.
+      const body: any = { provider: input.provider, key: input.key };
+      if (typeof input.account_id === "string" && input.account_id !== "") body.account_id = input.account_id;
+      const answer: any = await adminRequest("PUT", "/v1/model", JSON.stringify(body));
       if (!Number.isInteger(answer.kv_version)) throw new Error("the relay stored the key without a version");
       return { kv_version: answer.kv_version };
     },
@@ -1999,6 +2606,82 @@ function handlers(bb: any = undefined) {
       return { ok: true };
     },
     "provider.list": async () => providersView(await adminRequest("GET", "/v1/providers")),
+    // The Models form's three row verbs (lane classifier-models, #2815 item 7).
+    // The agent has no route to any of them: an agent's row reaches this socket
+    // through the owner's card and nothing else, and a delete is not something an
+    // agent can ask for at all.
+    "provider.dryrun": async (input: any) => providerDryrun(input.row),
+    "provider.put": async (input: any) => providerPut(input.row, input.rows_version),
+    "provider.delete": async (input: any) => providerDelete(input.id),
+    // The model route card: the raise that returns, and the read the host polls.
+    // Two calls where one held RPC would be the shape that cannot survive a
+    // card's life (the pi package card's note, #54).
+    "model.route.approval": async (input: any) => {
+      const known = await modelRouteCardFor(bb, input.requestId);
+      if (known !== null) return modelRouteCardAnswer(input.requestId, known);
+      // The row must still be the bytes it says it is. host.ts refused a
+      // mismatch before asking; this side re-hashes what it was handed, because
+      // this is the side that turns the bytes into the sentences the owner acts
+      // on.
+      let row: any = null;
+      try { row = JSON.parse(input.row); } catch { row = null; }
+      const refusedCard = { state: "refused", reason: "refused", decision: "", epoch: MODEL_ROUTE_EPOCH, expiresAt: 0 };
+      if (row === null || typeof row !== "object" || Array.isArray(row)
+        || canonicalRowJson(row).length > MODEL_ROUTE_ROW_MAX
+        || modelRouteFingerprint(input.action, canonicalRowJson(row)) !== input.fingerprint) {
+        process.stderr.write("model route card: the row for " + String(input.requestId) + " is not the bytes its fingerprint names, so no card was raised\n");
+        modelRouteCards.set(input.requestId, refusedCard);
+        await persistModelRouteCard(bb, input.requestId, refusedCard);
+        return modelRouteCardAnswer(input.requestId, refusedCard);
+      }
+      const view = providerRowView(row, input);
+      const card: any = { state: "pending", reason: "", decision: "", epoch: MODEL_ROUTE_EPOCH, expiresAt: Date.now() + MODEL_ROUTE_TIMEOUT_MS };
+      const pending = askModelRouteCard(bb, {
+        threadId: input.threadId,
+        rendererId: MODEL_ROUTE_RENDERER,
+        title: "Your agent asks to change a model provider",
+        payload: {
+          ...view,
+          requestId: input.requestId,
+          headline: modelRouteHeadline(view),
+          approve: "Approve",
+          decline: "Decline",
+        },
+        timeoutMs: MODEL_ROUTE_TIMEOUT_MS,
+        presentation: {
+          label: { pending: "Waiting for your answer", completed: "Answered" },
+          icon: { glyph: "Plug" },
+        },
+        describeSubmission: (value: any) => ({
+          title: (value && value.decision === "approve" ? "Approved " : "Declined ") + view.label + " (" + view.id + ")",
+          detail: modelRouteHeadline(view),
+        }),
+      });
+      if (pending === null) {
+        // No card exists and none was raised: the only answer the host may read
+        // as "nothing was shown".
+        modelRouteCards.set(input.requestId, refusedCard);
+        await persistModelRouteCard(bb, input.requestId, refusedCard);
+        return modelRouteCardAnswer(input.requestId, refusedCard);
+      }
+      modelRouteCards.set(input.requestId, card);
+      // Recorded before the host can read it back through a poll, so a poll never
+      // sees a state that would not survive a restart.
+      await persistModelRouteCard(bb, input.requestId, card);
+      pending.then(
+        (answer: any) => settleModelRouteCard(bb, input.requestId, card, answer),
+        (error: any) => {
+          process.stderr.write("model route card: the card for " + input.requestId + " closed without an answer: " + String(error?.message ?? error) + "\n");
+          settleModelRouteCard(bb, input.requestId, card, { outcome: "cancelled", reason: "interrupted" });
+        },
+      );
+      return modelRouteCardAnswer(input.requestId, card);
+    },
+    "model.route.approvalState": async (input: any) => {
+      const known = await modelRouteCardFor(bb, input.requestId);
+      if (known === null) return { requestId: input.requestId, state: "unknown-request", expiresAt: 0 };
+      return modelRouteCardAnswer(input.requestId, known);
+    },
     "login.start": async (input: any) =>
       loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider }))),
     // The pasted code is used once, here, and dropped with this stack frame.

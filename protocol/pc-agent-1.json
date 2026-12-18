@@ -40,6 +40,7 @@
             "side-chat-result",
             "bb-cli-result",
             "pi-package-result",
+            "model-route-result",
             "skills",
             "browser"
           ]
@@ -536,6 +537,70 @@
             "name",
             "version",
             "integrity",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The provider bridge's answer to one model.route-request (lane classifier-models, 2026-12-18): what became of one model provider row the agent asked the owner to add or edit. added and updated mean the row is in the relay's table, provider is the row id, host the upstream's host and rows_version the table's version after the write; declined is the owner's answer, including a card that expired unanswered; refused is a rule that stopped it and reason names which; failed was approved and did not finish. It is the only route by which a model route request settles: the daemon commits model.route-result and signals the sleeping tool call, so neither the question nor the answer is lost across a restart. A requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "model-route-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "added",
+                "updated",
+                "declined",
+                "refused",
+                "failed"
+              ]
+            },
+            "provider": {
+              "description": "The relay row's id the answer is about, or the empty string when nothing named one.",
+              "type": "string",
+              "maxLength": 64
+            },
+            "host": {
+              "description": "The upstream's host, so the model reads back where the row sends. Empty when nothing was read.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "rows_version": {
+              "description": "The model table's version after the write, and 0 when the answer wrote nothing.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "provider",
+            "host",
+            "rows_version",
             "reason"
           ],
           "additionalProperties": false
@@ -1049,6 +1114,7 @@
                 "side-chat.request",
                 "bb.cli-request",
                 "pi.package-request",
+                "model.route-request",
                 "turn.completed"
               ]
             }
@@ -1431,6 +1497,44 @@
               ],
               "additionalProperties": false
             },
+            {
+              "description": "One model provider row the agent asked the owner to add or edit, derived from the conversation's own model.route-request journal entry, append-only and seq-stable like every other event. row is the CANONICAL row JSON - every object's keys sorted, no spaces - which is exactly the bytes fingerprint covers: sha256(action + newline + row). The bridge dry-runs that row against the relay, shows the owner what it changes and answers with the model-route-result op, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "model.route-request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "add",
+                    "edit"
+                  ]
+                },
+                "row": {
+                  "type": "string",
+                  "maxLength": 16384
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "action",
+                "row",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+
             {
               "properties": {
                 "type": {

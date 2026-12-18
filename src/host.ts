@@ -118,12 +118,18 @@ const FIELD_CAPS: Record<string, any> = {
   // request refused before anything was resolved, which is why they are listed
   // as allowed to be empty below.
   "pi-package-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, version: 64, integrity: 512 },
+  // The answer to a model route request (lane classifier-models). Every string
+  // here is a field of the schema's model-route-result branch: provider is the
+  // row id, host the upstream's host, and all three of provider, host and reason
+  // are empty on an answer that named nothing (a request refused before the row
+  // was read), which is why they are listed as allowed to be empty below.
+  "model-route-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, provider: 64, host: 256, reason: 512 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -912,6 +918,16 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // the answer take minutes, and the delta stream never waits on a human.
       void handlePiPackageRequest(threadId, event).catch((error) => {
         if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "model.route-request": {
+      // The agent asked the owner to add or edit one of their own model provider
+      // rows (lane classifier-models). Off this event's stack, like a plugin
+      // request: the dry run, the card and the write take minutes, and the delta
+      // stream never waits on a human.
+      void handleModelRouteRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("model route: " + String(error?.message ?? error) + "\n");
       });
       break;
     }
@@ -2353,6 +2369,399 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // bytes again on its own side. A request that was never staged has nothing
     // to drop.
     if (staged !== null) rmSync(dirname(staged), { recursive: true, force: true });
+  }
+}
+
+// --- the model route card (lane classifier-models, 2026-12-18) -------------
+//
+// The agent asked its harness to add or edit ONE of the owner's own model
+// provider rows (pc-tenant #2986: the model_route tool commits a
+// model.route-request entry and parks on a pi-durable signal). pc-agentd commits
+// the request BEFORE anything waits, so the question exists whether or not this
+// process is up; this bridge — inside bb, as pc-bb, the pc-model-admin member
+// the relay's admin socket admits — is the party that dry-runs the row, reads
+// the table, raises the owner's card, and writes the row when they approve.
+// pc-agent itself stays refused on admin.sock by name and by group, so this is
+// the only route by which an agent's request can become a row.
+//
+// The three rules this side is authoritative for:
+//
+//   1. THE CARD APPROVES BYTES. The fingerprint is sha256 over the action and
+//      the row's canonical JSON, recomputed here from the row as it arrived
+//      (modelroute.ts's fingerprintOf). A request whose row does not hash to its
+//      own fingerprint is refused and raises no card, so what the owner reads is
+//      what gets written.
+//   2. THE RELAY DECIDES WHAT A VALID ROW IS. Nothing is written before the owner
+//      taps, and nothing the relay's own ValidateRow refuses reaches a card: the
+//      dry run (PUT /v1/providers?dry_run=1) runs those rules and writes
+//      nothing, and its sentence is the answer. The write is a compare-and-set
+//      on the rows version the card was raised against, so a table that moved
+//      while the owner was reading is refused rather than overwritten.
+//   3. A KEY IS NEVER HERE. The request has no key field (modelroute.ts refuses
+//      one by name), the relay refuses a credential-shaped header value, the
+//      card's answer carries a decision and nothing else, and the key a person
+//      types is typed into the Models form, app -> pc-bb -> admin.sock
+//      (server.ts's model.set). Nothing in this section holds, logs or forwards
+//      one.
+const MODEL_ROUTE_RAISE_TIMEOUT_MS = 20000;
+const MODEL_ROUTE_POLL_TIMEOUT_MS = 20000;
+const MODEL_ROUTE_POLL_INTERVAL_MS = 2000;
+/** The schema's own cap on model.route-request.row (protocol/pc-agent-1.json) and
+ * the relay's tenant-row id shape (config.go's customRE). */
+const MODEL_ROUTE_ROW_MAX = 16384;
+const MODEL_ROUTE_ID = /^custom-[a-z0-9][a-z0-9._-]{0,56}$/;
+/** A field NAMED like a credential is refused before anything is dry-run:
+ * modelroute.ts refuses one too, and this is the side that would WRITE it. */
+const MODEL_ROUTE_CREDENTIAL = /(key|token|secret|password|passphrase|credential)/i;
+/** The relay's admin answers are small documents (a table of at most 32 rows): a
+ * bigger answer is not one this side reads. */
+const MODEL_ADMIN_MAX = 256 * 1024;
+
+/** The one canonical form of a row: JSON with every object's keys sorted and no
+ * spaces — the same bytes pc-agentd fingerprinted (its canonicalJson, and the
+ * schema's description of the event's row). */
+function canonicalRowJson(value: any = undefined): string {
+  if (value === null || typeof value !== "object") {
+    const text = JSON.stringify(value);
+    return text === undefined ? "null" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map((item: any) => canonicalRowJson(item)).join(",") + "]";
+  const object: any = value;
+  return "{" + Object.keys(object).sort().map((key) => JSON.stringify(key) + ":" + canonicalRowJson(object[key])).join(",") + "}";
+}
+
+/** sha256 over the action and the canonical row: the bytes the card approves. */
+function modelRouteFingerprint(action: any = undefined, rowText: any = undefined) {
+  return createHash("sha256").update(String(action) + "\n" + String(rowText), "utf8").digest("hex");
+}
+
+/** The relay's sentence, made safe for a card: one line, bounded, no control
+ * characters. */
+function relaySentence(doc: any = undefined) {
+  const message = doc !== null && typeof doc === "object" && doc.error !== null && typeof doc.error === "object"
+    ? (doc.error as any).message
+    : undefined;
+  if (typeof message !== "string") return "";
+  const text = message.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return text.length > MAX_REASON_CHARS ? text.slice(0, MAX_REASON_CHARS) : text;
+}
+
+/** One admin request against the relay, with the relay's own sentence when it
+ * refuses. Unlike a KEY request (server.ts's adminRequest forwards no text at
+ * all, because a relay could echo the key it was sent), every body this section
+ * sends is a provider ROW, which carries no key by construction, and the relay's
+ * ValidateRow sentence is the sentence that tells the owner which field to fix.
+ * The answer never rejects: a status of 0 is the socket being unreachable, and
+ * every caller has its own sentence for that. */
+function relayRowAnswer(method: any, path: any, body: any): Promise<any> {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? null : Buffer.from(String(body), "utf8");
+    const req = httpRequest({
+      socketPath: MODEL_ADMIN_SOCKET,
+      path,
+      method,
+      headers: payload === null ? {} : { "Content-Type": "application/json", "Content-Length": String(payload.length) },
+      timeout: 10000,
+    }, (res: any) => {
+      const chunks: any = [];
+      let size = 0;
+      res.on("data", (chunk: any) => {
+        size += chunk.length;
+        if (size > MODEL_ADMIN_MAX) { req.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let doc: any = null;
+        try { doc = raw === "" ? null : JSON.parse(raw); } catch { doc = null; }
+        resolve({
+          status: Number(res.statusCode ?? 0),
+          doc: doc !== null && typeof doc === "object" ? doc : null,
+          message: relaySentence(doc),
+        });
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", (error: any) => resolve({ status: 0, doc: null, message: "cannot reach the relay's admin socket: " + String(error?.message ?? error) }));
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+/** The host of an upstream, or "" when it does not parse: the same fact the
+ * relay's own dry run reports as its host. */
+function upstreamHostOf(upstream: any = undefined) {
+  if (typeof upstream !== "string") return "";
+  try {
+    return new URL(upstream).host;
+  } catch {
+    return "";
+  }
+}
+
+/** The first field name in the value that is named like a credential, or null.
+ * Depth-bounded: a row is three levels deep, and a value deeper than this is not
+ * one. */
+function credentialFieldName(value: any, depth: number): string | null {
+  if (depth > 6 || value === null || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = credentialFieldName(item, depth + 1);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  for (const [key, item] of Object.entries(value as any)) {
+    if (MODEL_ROUTE_CREDENTIAL.test(key)) return key;
+    const found = credentialFieldName(item, depth + 1);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** The two row fields an AGENT may never name, exactly as pc-agentd's tool
+ * refuses them (modelroute.ts's NOT_YOURS): a local row is one that does not
+ * leave the piercloud (this machine's loopback or the tenant's own network) and
+ * a custom row never signs in, it takes a key. Both are the owner's to set in the
+ * Models form, and this is the side that would WRITE them. */
+const MODEL_ROUTE_NOT_YOURS: Record<string, string> = {
+  local: "a 'local' row is one that does not leave your piercloud: they can add one in the Models form themselves, and an agent cannot ask for one",
+  auth: "'auth' is how the relay authenticates to a row (a pasted key, or a sign-in the relay runs itself): it is not part of a row an agent asks for",
+};
+
+/** What makes a committed row something this side will not even dry-run. The
+ * relay decides what a VALID row is; these are the facts the CARD must not get
+ * wrong: an id that is not the tenant's own, a field named like a credential, the
+ * two fields an agent may not name, and the schema's own cap on one row. */
+function modelRouteRowProblem(row: any = undefined) {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    return "the request's row is not one JSON object, so there is nothing to show and nothing to write";
+  }
+  const text = canonicalRowJson(row);
+  if (text.length > MODEL_ROUTE_ROW_MAX) {
+    return "that row is " + String(text.length) + " bytes of JSON, over the " + String(MODEL_ROUTE_ROW_MAX) + " one row may be: a row names a provider and its models, it is not a document";
+  }
+  const credential = credentialFieldName(row, 0);
+  if (credential !== null) {
+    return "'" + credential + "' looks like a credential: a model row carries no key, token, secret or password, and the owner types the key into the Models form themselves";
+  }
+  for (const [field, sentence] of Object.entries(MODEL_ROUTE_NOT_YOURS)) {
+    if ((row as any)[field] !== undefined) return sentence;
+  }
+  const id = (row as any).id;
+  if (typeof id !== "string" || !MODEL_ROUTE_ID.test(id)) {
+    return "a row an agent may ask for is the owner's own: an id is custom- followed by up to 57 lower-case letters, digits, dots, dashes or underscores, and a shipped preset is the release's";
+  }
+  return null;
+}
+
+/** The owner's answer to one model route card: raise ONCE and return, then read
+ * the card's own record in short calls until it closes (the pi package card's
+ * shape, and #54's lesson: one request held open for ten minutes cannot outlive
+ * bb's own transport). A transport failure is a fact about the pipe, never an
+ * answer about the card: it does not end the ask, and the loop only gives up
+ * when the card's own expiry plus one poll bound has passed. */
+async function askModelRouteOwner(threadId: any = undefined, request: any = undefined, facts: any = undefined) {
+  const input = {
+    threadId,
+    requestId: request.requestId,
+    action: request.action,
+    row: facts.rowText,
+    fingerprint: request.fingerprint,
+    host: facts.host,
+    previous_host: facts.previousHost,
+    exists: facts.exists,
+    holds_key: facts.holds,
+    clears_key: facts.clears,
+  };
+  let raised = false;
+  let deadline = Date.now() + APPROVAL_TIMEOUT_MS + MODEL_ROUTE_POLL_TIMEOUT_MS;
+  while (true) {
+    let answer: any = null;
+    try {
+      answer = raised
+        ? await pluginRpc(PLUGIN_ID, "model.route.approvalState", { requestId: request.requestId }, MODEL_ROUTE_POLL_TIMEOUT_MS)
+        : await pluginRpc(PLUGIN_ID, "model.route.approval", input, MODEL_ROUTE_RAISE_TIMEOUT_MS);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) {
+        process.stderr.write("model route card " + request.requestId + ": " + String(error?.message ?? error) + "\n");
+      }
+    }
+    let wait = MODEL_ROUTE_POLL_INTERVAL_MS;
+    if (answer !== null && typeof answer === "object") {
+      const cardState = String(answer.state ?? "");
+      if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
+      if (cardState === "submitted") {
+        return answer.decision === "approve"
+          ? { approved: true, reason: "they approved the card" }
+          : { approved: false, reason: "they chose Decline on the card" };
+      }
+      if (cardState === "cancelled") {
+        // bb's own word for the ten minutes running out is "timeout" or
+        // "expired": one sentence either way, and it is the same one pc-agentd
+        // commits when its own park expires unanswered.
+        const reason = String(answer.reason ?? "interrupted");
+        return {
+          approved: false,
+          reason: reason === "expired" || reason === "timeout" ? "the card expired unanswered" : "the card was closed unanswered: " + reason,
+        };
+      }
+      if (cardState === "unknown-request") {
+        // The raise never landed (or this artifact restarted under it): the
+        // raise is idempotent per requestId, so a card that DID land answers its
+        // own state and never becomes a second question.
+        raised = false;
+        wait = 0;
+      } else if (cardState === "pending") {
+        const expiresAt = Number(answer.expiresAt ?? 0);
+        if (Number.isFinite(expiresAt) && expiresAt > 0) deadline = expiresAt + MODEL_ROUTE_POLL_TIMEOUT_MS;
+        if (!raised) {
+          raised = true;
+          wait = 0; // the owner may already have tapped it
+        }
+      }
+    }
+    if (Date.now() >= deadline) {
+      return { approved: false, reason: "the card's window closed before anything could be read from it" };
+    }
+    if (wait > 0) await piSleep(Math.min(wait, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/** The whole request, from the committed event to the model-route-result op.
+ * Every exit answers: a row that is not the bytes its fingerprint names, a row
+ * the relay refuses, a card nobody clicks, and a write that loses the
+ * compare-and-set are all one answer, so the agent is never left waiting on a
+ * card nobody will raise. */
+async function handleModelRouteRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    action: String(event.action ?? ""),
+    row: String(event.row ?? ""),
+    fingerprint: String(event.fingerprint ?? ""),
+  };
+  // The answer's own facts, filled in as the request is read: an exit before the
+  // row is parsed names nothing, which is what the schema allows.
+  let provider = "";
+  let host = "";
+  let rowsVersion = 0;
+  const answer = async (outcome: any, reason: any) => {
+    await state.client.request("model-route-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      provider: provider.slice(0, 64),
+      host: host.slice(0, 256),
+      rows_version: Number.isInteger(rowsVersion) && rowsVersion > 0 ? rowsVersion : 0,
+      reason: reasonText(reason),
+    });
+    // Only once the daemon has committed the result: a crash before this line
+    // leaves the request answerable, a crash after it leaves it answered.
+    markAnswered(request.requestId);
+  };
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    if (request.action !== "add" && request.action !== "edit") {
+      await answer("refused", "the request is neither add nor edit, so there is nothing for the owner to decide");
+      return;
+    }
+    let row: any = null;
+    try { row = JSON.parse(request.row); } catch { row = null; }
+    const problem = modelRouteRowProblem(row);
+    if (problem !== null) {
+      await answer("refused", problem);
+      return;
+    }
+    provider = String(row.id);
+    // THE BYTES THE CARD SHOWS ARE THE BYTES THAT WERE COMMITTED. Re-canonicalise
+    // the row and re-hash it: a request whose row does not hash to its own
+    // fingerprint is refused here, before any dry run, so a card can never show
+    // one row and write another.
+    const rowText = canonicalRowJson(row);
+    if (modelRouteFingerprint(request.action, rowText) !== request.fingerprint) {
+      await answer("refused", "the row does not hash to the fingerprint this request carries, so a card could not show the bytes that were committed: nothing was asked and nothing was written");
+      return;
+    }
+    // The dry run: the relay's own rules (ValidateRow, the id namespace, the
+    // https-and-public-host rule) and nothing written. A refusal is its own
+    // sentence and raises no card.
+    const dry = await relayRowAnswer("PUT", "/v1/providers?dry_run=1", rowText);
+    if (dry.status !== 200) {
+      await answer("refused", dry.message !== "" ? dry.message : "the relay answered " + String(dry.status) + " and wrote nothing");
+      return;
+    }
+    host = typeof dry.doc.host === "string" && dry.doc.host !== "" ? dry.doc.host : upstreamHostOf(row.upstream);
+    // The table read: the version the write is a compare-and-set on, whether the
+    // row is there at all, and where its key goes today.
+    const list = await relayRowAnswer("GET", "/v1/providers", undefined);
+    if (list.status !== 200) {
+      await answer("refused", "the relay could not list its model provider rows" + (list.message !== "" ? ": " + list.message : "") + ", so nothing was asked");
+      return;
+    }
+    const custom = Array.isArray(list.doc.custom) ? list.doc.custom : [];
+    const existing = custom.find((entry: any) => entry !== null && typeof entry === "object" && entry.id === provider);
+    const exists = existing !== undefined;
+    const version = Number(list.doc.rows_version);
+    if (!Number.isInteger(version) || version < 0) {
+      await answer("refused", "the relay answered no rows version, so nothing can be approved against a table nobody read");
+      return;
+    }
+    if (request.action === "add" && exists) {
+      await answer("refused", "the row " + provider + " is already in your model table, so there is nothing to add: ask to edit it instead");
+      return;
+    }
+    if (request.action === "edit" && !exists) {
+      await answer("refused", "the row " + provider + " is not in your model table yet, so there is nothing to edit: ask to add it instead");
+      return;
+    }
+    const previousHost = exists ? upstreamHostOf(String(existing.upstream ?? "")) : "";
+    // One question, one card: a second request for the same thread and the same
+    // bytes reads the card already up instead of stacking another (the plugin
+    // card's rule, #1888). The owner answered a question, not a request.
+    const cardKey = [threadId, request.action, request.fingerprint].join("\u0000");
+    let card = state.cards.get(cardKey);
+    if (card === undefined) {
+      card = askModelRouteOwner(threadId, request, {
+        rowText,
+        host,
+        previousHost,
+        exists,
+        holds: dry.doc.holds_key === true,
+        clears: dry.doc.clears_key === true,
+      }).finally(() => {
+        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
+      });
+      state.cards.set(cardKey, card);
+    }
+    const decision = await card;
+    if (!decision.approved) {
+      // A decline, an expiry and a refusal write nothing, and each says so in
+      // its own words.
+      await answer("declined", decision.reason);
+      return;
+    }
+    // Approved: exactly the bytes that were fingerprinted, against the version
+    // the owner's card was raised at.
+    const write = await relayRowAnswer("PUT", "/v1/providers?rows_version=" + String(version), rowText);
+    if (write.status === 409) {
+      await answer("refused", "the provider rows changed while you were asked; ask again");
+      return;
+    }
+    if (write.status !== 200) {
+      await answer("failed", write.message !== "" ? write.message : "the relay answered " + String(write.status) + ", so the row was not written");
+      return;
+    }
+    const written = Number(write.doc.rows_version);
+    rowsVersion = Number.isInteger(written) && written > 0 ? written : 0;
+    if (typeof write.doc.host === "string" && write.doc.host !== "") host = write.doc.host;
+    await answer(exists ? "updated" : "added", "they approved the card");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", message).catch(() => undefined);
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("model route request failed: " + message + "\n");
   }
 }
 
