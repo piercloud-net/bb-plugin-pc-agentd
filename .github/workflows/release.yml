@@ -1,10 +1,20 @@
 name: Auto Release
 
-# A release is a tag vX.Y.Z plus THREE artifacts the consumer pins: the tarball,
-# its sha256 and a detached Ed25519 signature over it. The artifacts are built
-# and attached in THIS run, right after the release exists, because immutable
-# releases refuse an asset added afterwards. Immutable releases stay OFF until a
-# run has shown the assets attached inside the same workflow.
+# A release is a tag vX.Y.Z plus FOUR artifacts the consumer pins: the tarball,
+# its sha256, a detached Ed25519 signature over it, and the PUBLIC HALF of the
+# key that signature was made with (release-key.pub.pem, the same bytes as
+# docs/release-key.pub.pem in the tree). The artifacts are built and attached in
+# THIS run, right after the release exists, because immutable releases refuse an
+# asset added afterwards. Immutable releases stay OFF until a run has shown the
+# assets attached inside the same workflow.
+#
+# The signature is checked against THE COMMITTED PUBLIC HALF, not merely against
+# a key derived inside this job (2026-12-18): until then the job proved only that
+# the secret could verify its own signature, while the file a consumer pins was
+# published nowhere -- piercloud's pc-tenant carried a hand-copied public key and
+# a consumer following docs/verification.md was pointed at another project's
+# release key entirely. A secret that is not the committed key now fails the
+# release by name, and the fingerprint is printed.
 on:
   push:
     branches: [main, 'release/*']
@@ -73,12 +83,28 @@ jobs:
           openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -out "$RUNNER_TEMP/release.pub.pem"
           openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/release.pub.pem" -rawin -in "$out" -sigfile "$out.sig" \
             || { echo "::error::the signature does not verify against its own key"; exit 1; }
-          rm -f "$RUNNER_TEMP/release-key.pem"
-      - name: Attach the three artifacts
+          # ... and the key it was made with must be the key THIS REPOSITORY
+          # PUBLISHES, or the shipped .sig is unverifiable for every consumer that
+          # pins the public half. Fingerprint = sha256 of the DER SubjectPublicKeyInfo,
+          # the form docs/release-key.pub.pem's name is recorded in.
+          openssl pkey -pubin -in docs/release-key.pub.pem -outform DER | sha256sum | awk '{print $1}' >"$RUNNER_TEMP/pinned.fp" \
+            || { echo "::error::docs/release-key.pub.pem is not readable as a public key"; exit 1; }
+          openssl pkey -pubin -in "$RUNNER_TEMP/release.pub.pem" -outform DER | sha256sum | awk '{print $1}' >"$RUNNER_TEMP/secret.fp"
+          pinned="$(cat "$RUNNER_TEMP/pinned.fp")"; secret="$(cat "$RUNNER_TEMP/secret.fp")"
+          [ "$pinned" = "$secret" ] \
+            || { echo "::error::PLUGIN_RELEASE_KEY is not the key docs/release-key.pub.pem publishes ($secret vs $pinned): a release signed with any other key is refused"; exit 1; }
+          openssl pkeyutl -verify -pubin -inkey docs/release-key.pub.pem -rawin -in "$out" -sigfile "$out.sig" \
+            || { echo "::error::the signature does not verify against docs/release-key.pub.pem"; exit 1; }
+          echo "release key: $pinned (docs/release-key.pub.pem)"
+          rm -f "$RUNNER_TEMP/release-key.pem" "$RUNNER_TEMP/release.pub.pem" "$RUNNER_TEMP/pinned.fp" "$RUNNER_TEMP/secret.fp"
+      - name: Attach the four artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="${{ steps.build.outputs.out }}"
-          gh release upload "${{ steps.tag.outputs.tag }}" "$out" "$out.sha256" "$out.sig" --clobber
+          # The public half travels WITH the release: a consumer that has this
+          # repository has it at docs/release-key.pub.pem, and one that has only
+          # the release gets it here. One file, no second copy in the tree.
+          gh release upload "${{ steps.tag.outputs.tag }}" "$out" "$out.sha256" "$out.sig" docs/release-key.pub.pem --clobber
           gh release view "${{ steps.tag.outputs.tag }}" --json assets --jq '.assets[].name'

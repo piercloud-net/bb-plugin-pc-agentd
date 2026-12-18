@@ -34,9 +34,19 @@ thing a consumer installs. Per release:
    `bb-plugin-pc-agentd-X.Y.Z/`. `git archive` output is fixed for a commit, so the bytes are
    reproducible; a rebuild of the same tag must reproduce the published digest.
 2. `.sha256` — the digest a consumer pins.
-3. `.sig` — a detached Ed25519 signature over the tarball, made with the release key. The public half is
-   the key the consumer already carries (`piercloud`'s release key, published in
-   `piercloud-net/terraform-piercloud-anchor`'s trust material); a signature by any other key is refused.
+3. `.sig` — a detached Ed25519 signature over the tarball, made with THIS repository's release key.
+4. `release-key.pub.pem` — the **public half** of that key, byte for byte `docs/release-key.pub.pem` in
+   this tree. Fingerprint (sha256 of its DER SubjectPublicKeyInfo, the form a consumer pins):
+   `27f8dc3f1bcabb30f632af3ea2fa2c69c58c937878266f4cf2cf153026f04332`.
+
+**The key is this repository's own, and nothing else's.** Until 2026-12-18 this section said the public
+half was "the key the consumer already carries (`piercloud`'s release key, published in
+`piercloud-net/terraform-piercloud-anchor`'s trust material)". That was wrong twice over: the signatures
+on v0.2.10 and v0.2.11 do not verify against piercloud's `release.pub.pem`, and that repository carries
+no such key. The public half was published nowhere at all — it existed only on an unmerged branch — so a
+consumer had no artifact it could pin. It is published now, in the tree and on every release, and the
+release workflow refuses a tag whose signature does not verify against the committed copy: a secret that
+is not that key cannot ship a release.
 
 Verify by hand:
 
@@ -44,13 +54,21 @@ Verify by hand:
 curl -fsSLO https://github.com/piercloud-net/bb-plugin-pc-agentd/releases/download/vX.Y.Z/bb-plugin-pc-agentd-X.Y.Z.tar.gz
 curl -fsSLO .../bb-plugin-pc-agentd-X.Y.Z.tar.gz.sha256
 curl -fsSLO .../bb-plugin-pc-agentd-X.Y.Z.tar.gz.sig
+curl -fsSLO .../release-key.pub.pem
 sha256sum -c bb-plugin-pc-agentd-X.Y.Z.tar.gz.sha256
-openssl pkeyutl -verify -pubin -inkey release.pub.pem -rawin -in bb-plugin-pc-agentd-X.Y.Z.tar.gz -sigfile bb-plugin-pc-agentd-X.Y.Z.tar.gz.sig
+openssl pkey -pubin -in release-key.pub.pem -outform DER | sha256sum   # 27f8dc3f…f04332
+openssl pkeyutl -verify -pubin -inkey release-key.pub.pem -rawin -in bb-plugin-pc-agentd-X.Y.Z.tar.gz -sigfile bb-plugin-pc-agentd-X.Y.Z.tar.gz.sig
 ```
 
-Live-proof row, owed once per release: the three files exist on the release, `sha256sum -c` passes, the
-signature verifies against the tracked public key, and the tarball's `package.json` carries the tag's
-version. A release missing any of the three is not a release.
+Live-proof row, owed once per release: the four files exist on the release, `sha256sum -c` passes, the
+signature verifies against `release-key.pub.pem`, the published key's fingerprint is the one above (the
+same bytes as `docs/release-key.pub.pem` at the tag), and the tarball's `package.json` carries the tag's
+version. A release missing any of the four is not a release.
+
+The private half lives only in the `PLUGIN_RELEASE_KEY` secret (and in the owner's password manager); it
+never enters the tree, an asset, a log or an argv. A consumer that refuses a signature by any other key —
+piercloud's pc-tenant does exactly that, against this fingerprint — refuses a signature by a rotated key
+until the new public half is published and its pin is bumped.
 
 **Assets are attached in the same workflow run that creates the release**, because immutable releases
 refuse an asset added afterwards. Enabling immutable releases is a separate step, and only after a run
