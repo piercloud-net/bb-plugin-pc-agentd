@@ -675,6 +675,13 @@ const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // show your piercloud's updates right now" (2026-12-17).
 const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
+// The key a staged release verified under, as the slice's one verifier recorded it
+// (pc-tenant scripts/pc-release-update scan, staged.signer): "platform" is the
+// platform's release pin, "own" the owner's own key a source build baked. Anything
+// else is "" -- an older document that does not say -- and the card then falls back
+// to the version's shape (app.ts ownBuild). A BYOH slice trusts both keys (owner
+// ruling 2026-12-18), so the signer and not the number decides who takes the tap.
+const UPDATE_SIGNERS = ["platform", "own"];
 const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // restart-now and restart-later steer the countdown the slice's updater owns
 // after an approved update (apple-update, ADR 2026-12-17 amendment): the
@@ -815,6 +822,7 @@ function updateOffer(candidate: any = undefined, fallbackKind: any = undefined) 
     arrived_at: arrived,
     deadline,
     deadline_reached: candidate.deadline_reached === true,
+    signer: UPDATE_SIGNERS.includes(candidate.signer) ? candidate.signer : "",
   };
 }
 

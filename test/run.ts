@@ -1305,6 +1305,22 @@ cases.app = async () => {
       "approve");
     eq("a platform release is never this page's tap", loaded.tapHere({ ...ownOffer, version: "0.3.143" }), false);
     eq("an offer that is not an object is never this page's tap", loaded.tapHere(null), false);
+    // WHO SIGNED IT decides when the document says (owner ruling 2026-12-18: a BYOH
+    // piercloud trusts both keys). A platform-signed release is the console's offer
+    // even at a build-numbered version, and an own-signed one is this page's tap even
+    // at a platform-shaped number -- the source build cut with no --local.
+    const platformSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...ownOffer, signer: "platform" }], restart_owed: false });
+    eq("a platform-signed release is the console's approval, whatever its number", platformSigned?.action?.kind, "approve");
+    eq("and the answer names its signer", platformSigned?.signed, "Signed by piercloud.");
+    const ownSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false });
+    eq("an own-signed release is this page's tap, whatever its number", ownSigned?.action?.kind, "apply");
+    eq("and the answer names its signer", ownSigned?.signed, "Signed with your own key.");
+    eq("an own-signed boot-image move is still the passkey page's",
+      loaded.tapHere({ ...releaseOffer, kind: "boot-image", signer: "own" }), false);
+    eq("a document that does not name the signer says nothing about it", loaded.signedLine({ ...releaseOffer, signer: "" }), "");
+    const ownFailed = loaded.updateAnswer({ state: "failed", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false,
+      last_result: { version: "0.3.143", detail: "x" } });
+    eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
     check("the tap's own copy promises no passkey page",
       !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("and it does not promise a restart the person has to find",
