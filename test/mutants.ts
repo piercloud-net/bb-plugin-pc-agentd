@@ -906,7 +906,7 @@ const mutants = [
     claim: UPDATE_LOG_LINE_CLAIM,
     name: "the update that just happened is also drawn as the last one",
     file: "src/app.ts",
-    from: '    return updateNews(view) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";',
+    from: '    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";',
     to: '    return UPDATE_COPY.lastApplied(last.version, when);',
     case: "app",
   },

@@ -2005,7 +2005,7 @@ cases.app = async () => {
       at: atISO, outcome: "failed", detail: "The new version could not be set up on your piercloud." } }),
     "The new version could not be set up on your piercloud.");
   eq("the update that just happened is not also drawn as the LAST update",
-    loaded.updateLastLine(newsView({ last_result: applied })), "");
+    loaded.updateLastLine(newsView({ last_result: applied }), justAfter), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

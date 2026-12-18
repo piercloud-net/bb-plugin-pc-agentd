@@ -1185,14 +1185,14 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
 //     a failed attempt, and for every other outcome it is the tool's log line.
 //     "restarting to finish the update" (pc-release-update's do_restart) sat
 //     under the restart toggle for exactly this reason (owner report 2026-12-18).
-export function updateLastLine(view: any = undefined) {
+export function updateLastLine(view: any = undefined, now: any = Date.now()) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last === null) return "";
   if (supersededFailure(last, updateInFlight(view))) return "";
   const when = updateWhen(last.at);
   if (last.outcome === "applied" && typeof last.version === "string" && last.version !== "") {
-    return updateNews(view) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
+    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
     return UPDATE_COPY.lastFailed(last.version, when);
@@ -1463,9 +1463,13 @@ function UpdatesSection() {
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
   const step = updateStep(view);
+  // ONE clock for both readers (the news and the last line): they ask the same
+  // record whether it is news, and two calls to Date.now() across a midnight (or
+  // across a slice's own skew) could draw the same update twice.
+  const drawnAt = Date.now();
   // The last attempt, in the document's own words (updateLastLine): a failed
   // attempt's sentence, a restart asked for while one is owed, or nothing.
-  const lastLine = updateLastLine(view);
+  const lastLine = updateLastLine(view, drawnAt);
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
@@ -1486,7 +1490,7 @@ function UpdatesSection() {
     // (updateVersionLines): the plain "runs version" line and the up-to-date
     // sentence said the same thing twice (owner report 2026-12-18, on the same
     // page as the update nobody could see).
-    updateVersionLines(view).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
+    updateVersionLines(view, drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
       h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
         title: line.at === "" ? undefined : line.at }, line.text),
       line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
