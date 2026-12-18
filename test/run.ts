@@ -1245,6 +1245,33 @@ cases.app = async () => {
     const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
     eq("the section title", section?.title, "Model");
+    // U4 (owner report 2026-12-18): after a reinstall took the model key with
+    // it, the agent said so in a thread while the Sites page, whose advice is
+    // "ask your agent", said nothing. The page names the missing key, links the
+    // door that sets it, and states it only when the status really says so.
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the Sites page carries the missing-key sentence",
+      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site."'));
+    check("the Sites page's link is the one door",
+      appSource.includes('sitesNoKeyLink: "Open Providers"'));
+    check("the Sites page reads the key state from its own status",
+      appSource.includes('rpc.call("model.status")') && appSource.includes("key_set === true"));
+    check("the notice is drawn only when the key is really absent",
+      appSource.includes("keySet === false")
+      && appSource.includes("copy.sitesNoKey") && appSource.includes("copy.sitesNoKeyLink")
+      && appSource.includes("setKeySet(null)"));
+    check("the notice links this plugin's own settings page",
+      appSource.includes('return "/settings/plugins/provider-pi-durable";'));
+    // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+    // confirmation is a status under the buttons it answers, a failure is an
+    // alert, and the two no longer share the standing helper's muted style.
+    check("the key form confirms a save where the press was",
+      appSource.includes('setTone("ok")') && appSource.includes('setTone("error")'));
+    check("a confirmation is a status and a failure is an alert",
+      appSource.includes('role: "status"') && appSource.includes('role: "alert"')
+      && appSource.includes("text-sm text-destructive"));
+    check("the confirmation is no longer the helper line's muted style",
+      !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
@@ -1305,6 +1332,22 @@ cases.app = async () => {
       "approve");
     eq("a platform release is never this page's tap", loaded.tapHere({ ...ownOffer, version: "0.3.143" }), false);
     eq("an offer that is not an object is never this page's tap", loaded.tapHere(null), false);
+    // WHO SIGNED IT decides when the document says (owner ruling 2026-12-18: a BYOH
+    // piercloud trusts both keys). A platform-signed release is the console's offer
+    // even at a build-numbered version, and an own-signed one is this page's tap even
+    // at a platform-shaped number -- the source build cut with no --local.
+    const platformSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...ownOffer, signer: "platform" }], restart_owed: false });
+    eq("a platform-signed release is the console's approval, whatever its number", platformSigned?.action?.kind, "approve");
+    eq("and the answer names its signer", platformSigned?.signed, "Signed by piercloud.");
+    const ownSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false });
+    eq("an own-signed release is this page's tap, whatever its number", ownSigned?.action?.kind, "apply");
+    eq("and the answer names its signer", ownSigned?.signed, "Signed with your own key.");
+    eq("an own-signed boot-image move is still the passkey page's",
+      loaded.tapHere({ ...releaseOffer, kind: "boot-image", signer: "own" }), false);
+    eq("a document that does not name the signer says nothing about it", loaded.signedLine({ ...releaseOffer, signer: "" }), "");
+    const ownFailed = loaded.updateAnswer({ state: "failed", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false,
+      last_result: { version: "0.3.143", detail: "x" } });
+    eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
     check("the tap's own copy promises no passkey page",
       !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("and it does not promise a restart the person has to find",

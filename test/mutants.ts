@@ -115,7 +115,33 @@ const PROGRESS_CLAIM = "a running tool call's output reaches bb as a snapshot on
 const THOUGHT_CLAIM = "a thinking block is opened when the model begins it and closed when its text commits";
 const ABANDONED_THOUGHT_CLAIM = "a thinking block whose text never commits is closed by the bridge, with no text";
 
+// U4 and U6 (owner report 2026-12-18): the Sites page names a missing model
+// key, and the key form confirms a save where the press was. Both were silent
+// on the owner's own run, so both are claims with a mutant each.
+const SITES_NO_KEY_CLAIM = "the Sites page names a missing model key, so its own advice is not a dead end";
+const SAVE_CONFIRM_CLAIM = "the key form's answer to Save sits under the buttons as a status and to a failure as an alert";
+
 const mutants = [
+  {
+    // The notice is drawn whether or not a key is set: a page that always says
+    // the key is missing is as useless as one that never does.
+    claim: SITES_NO_KEY_CLAIM,
+    name: "the missing-key notice is drawn with a key set too",
+    file: "src/app.ts",
+    from: "    keySet === false",
+    to: "    keySet !== undefined",
+    case: "app",
+  },
+  {
+    // The confirmation loses its own semantics and goes back to being a plain
+    // line like the standing helper, which is what the owner read as silence.
+    claim: SAVE_CONFIRM_CLAIM,
+    name: "the confirmation is drawn as a plain line, not a status",
+    file: "src/app.ts",
+    from: '          : h("p", { className: "text-sm", role: "status" }, message),',
+    to: '          : h("p", { className: "text-sm", role: "note" }, message),',
+    case: "app",
+  },
   {
     // The steer never reaches the daemon: a bridge that answers bb "ok" and
     // drops the text is the queue's first half, and cases.steer reads the

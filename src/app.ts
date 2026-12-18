@@ -73,6 +73,12 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   const [picked, setPicked] = useState(initialProvider);
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
+  // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+  // confirmation existed and was a muted `text-xs` line under the standing
+  // helper sentence, indistinguishable from it; a failure and a success were
+  // the same grey paragraph. The tone is what tells them apart, and the
+  // sentence now sits directly under the buttons it answers.
+  const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -103,10 +109,12 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
       const answer = await rpc.call("model.set", { provider, key });
       setKey("");
       setMessage("Key saved.");
+      setTone("ok");
       await refresh();
       if (typeof onSaved === "function") onSaved(provider);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -116,12 +124,15 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    setTone("");
     try {
       await rpc.call("model.delete");
       setMessage("Key deleted.");
+      setTone("ok");
       await refresh();
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -152,8 +163,15 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
         h("button", { type: "button", disabled: busy, onClick: remove, className: "rounded-md border border-border px-3 py-2 text-sm" }, "Delete key"),
       ),
+      // The answer to the press, where the press was: one line under the
+      // buttons it belongs to. A confirmation is a status, a failure is an
+      // alert, and the two do not share a style any more (U6).
+      message === ""
+        ? null
+        : tone === "error"
+          ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+          : h("p", { className: "text-sm", role: "status" }, message),
     ),
-    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message),
     h("p", { className: "text-xs text-muted-foreground" },
       "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
   );
@@ -831,6 +849,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // section 10 tells the owner to press exactly this), and the copy promises only
   // what that door does: install here, then restart.
   install: "Update now",
+  // WHO SIGNED what is offered (owner ruling 2026-12-18: a BYOH piercloud trusts the
+  // platform's key and the owner's own, and the card says which one this release is
+  // signed with). The words are the verifier's record, never a guess from the number.
+  signedPlatform: "Signed by piercloud.",
+  signedOwn: "Signed with your own key.",
   startInstall: "Starting the update…",
   installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
   // One approval takes an update from offer to running (pc-tenant
@@ -1088,8 +1111,27 @@ export function ownBuild(version: any = undefined) {
 // chain's and stays the passkey page's, and so does every platform release: on
 // that slice the executor's op is the other half of the update, so the page's tap
 // is the only action that finishes it (ADR 2026-12-17).
+//
+// WHO SIGNED IT decides, when the document says (staged.signer, the slice's own
+// verifier's record): a release signed with the owner's own key is one the platform
+// never offers, whatever its number -- a source build cut at a platform-shaped
+// version is the case the number alone misread -- and a platform-signed release is
+// the console's offer, whatever its number. Only a document that does not name the
+// signer falls back to the number (ownBuild).
 export function tapHere(offer: any = undefined) {
-  return offer !== null && typeof offer === "object" && offer.kind !== "boot-image" && ownBuild(offer.version);
+  if (offer === null || typeof offer !== "object" || offer.kind === "boot-image") return false;
+  if (offer.signer === "own") return true;
+  if (offer.signer === "platform") return false;
+  return ownBuild(offer.version);
+}
+
+// signedLine is the card's sentence naming the key a staged release verified under,
+// or "" when the document does not say.
+export function signedLine(offer: any = undefined) {
+  if (offer === null || typeof offer !== "object") return "";
+  if (offer.signer === "platform") return UPDATE_COPY.signedPlatform;
+  if (offer.signer === "own") return UPDATE_COPY.signedOwn;
+  return "";
 }
 
 function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefined) {
@@ -1103,6 +1145,7 @@ function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefin
       UPDATE_COPY.severity(UPDATE_COPY.severityWord[offer.severity] || UPDATE_COPY.severityWord.low) +
       (offer.security ? " " + UPDATE_COPY.security : "")),
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
+    signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
       here
         ? UPDATE_COPY.installBody
@@ -1540,6 +1583,13 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   sitesTitle: "Sites",
   sitesDescription: "Your websites, and what the last check saw of each one.",
   sitesOpen: "Open your sites",
+  // U4 (owner report 2026-12-18): after a reinstall took the model key with it,
+  // the agent said so in a thread while this page (the one whose advice is "ask
+  // your agent") said nothing. The Sites page is where a person goes when their
+  // websites look wrong, and it is the page whose only door is the agent, so it
+  // is the page that has to name the dead door.
+  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site.",
+  sitesNoKeyLink: "Open Providers",
   badgeLabel: "An update waits for your piercloud",
 };
 
@@ -1558,6 +1608,13 @@ function sitesPanelHref() {
   // sites.rollback), and bb renders a plugin panel from the plugin that
   // registered it, so the Sites panel keeps its own page.
   return "/plugins/sites/sites";
+}
+
+/** This plugin's own settings page, where the key is entered: the Sites page
+ * names the missing key and links the door that sets it (U4). The id is this
+ * artifact's own, so the link cannot point at another plugin's page. */
+function providersHref() {
+  return "/settings/plugins/provider-pi-durable";
 }
 
 // PIERCLOUD_EXTRA_PANELS is the seam a panel registered by ANOTHER plugin joins
@@ -1614,9 +1671,34 @@ function piercloudPanels() {
 // The Sites row hands off instead of drawing a second copy of the sites panel:
 // one reader for that snapshot, in the plugin that owns it (V9: a card that
 // renders what a file says must be the file's own reader).
+//
+// U4 (owner report 2026-12-18): it also names the fact that makes its own
+// advice unusable. The panel it opens tells the person to ask their agent, and
+// the agent answers nothing without a model key (a reinstall took the key with
+// it, and the thread said so while this page did not). The read is this
+// plugin's own rpc, model.status, so the page states only what the piercloud
+// already knows; a status that cannot be read renders no notice rather than a
+// guess (V9: nothing is rounded up).
 function SitesRow() {
-  return h("p", { className: "text-sm" },
-    h("a", { href: sitesPanelHref(), className: "underline" }, PIERCLOUD_COPY.sitesOpen));
+  const rpc = useRpc();
+  const copy = PIERCLOUD_COPY;
+  const [keySet, setKeySet] = useState(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("model.status").then((next: any) => {
+      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+    }).catch(() => {
+      if (live) setKeySet(null);
+    });
+    return () => { live = false; };
+  }, [rpc]);
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    keySet === false
+      ? h("div", { className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, copy.sitesNoKey),
+        h("p", null, h("a", { href: providersHref(), className: "underline" }, copy.sitesNoKeyLink)))
+      : null,
+    h("p", null, h("a", { href: sitesPanelHref(), className: "underline" }, copy.sitesOpen)));
 }
 
 // The section's page body. bb gives a navPanel the full-bleed body below its own
@@ -1748,10 +1830,15 @@ export function updateAnswer(view: any = undefined) {
     // card's.
     const step = updateStep(view);
     const detail = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
+    // A retry of the owner's own build is this page's tap too: the approval link
+    // would lead to a console that never offers that release.
+    const retryHere = primary !== null && primary.version === attempted && tapHere(primary);
     return {
       headline: updateFailure(view),
       detail,
-      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+      action: retryHere
+        ? { kind: "apply", label: UPDATE_COPY.install, version: attempted }
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work
@@ -1773,6 +1860,7 @@ export function updateAnswer(view: any = undefined) {
       headline: primary.kind === "boot-image"
         ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
         : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      signed: signedLine(primary),
       action: tapHere(primary)
         ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
