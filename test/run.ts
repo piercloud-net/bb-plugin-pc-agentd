@@ -1277,9 +1277,9 @@ cases.app = async () => {
     eq("nothing waiting answers the one line",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
       loaded.PIERCLOUD_COPY.homeUpToDate);
-    // One approval, offer to running (ADR 2026-12-17): every offer's one action
-    // is the passkey approval on the piercloud's own page, never an in-place
-    // Update now that installs half of it.
+    // One approval, offer to running (ADR 2026-12-17): a PLATFORM offer's one
+    // action is the passkey approval on the piercloud's own page, never an
+    // in-place Update now that installs half of it.
     const releaseOffer = { kind: "release", version: "0.3.106", severity: "low", security: false, summary: "", deadline: "2027-03-17T00:00:00Z", deadline_reached: false };
     const offered = loaded.updateAnswer({ state: "staged", running: "0.3.105", offers: [releaseOffer], restart_owed: false });
     eq("a release offer's action is the approval link", offered?.action?.kind, "approve");
@@ -1287,7 +1287,28 @@ cases.app = async () => {
     eq("a boot-image offer's action is the same approval link",
       loaded.updateAnswer({ state: "staged", running: "0.3.105", offers: [{ ...releaseOffer, kind: "boot-image" }], restart_owed: false })?.action?.kind,
       "approve");
-    check("no copy offers Update now", !Object.values(loaded.UPDATE_COPY).some((value: any) => typeof value === "string" && /Update now/.test(value)));
+    // The OWNER'S OWN BUILD is the one offer whose door is this page (#2740): a
+    // patch carrying a build number is a release the console never offers to
+    // anyone, so the approval page it would link to has no offer to take, while
+    // the slice's own updater reads this tap (docs/byoh-own-machine.md section 10).
+    eq("a version carrying a build number is the owner's own build", loaded.ownBuild("0.3.142001"), true);
+    eq("a platform release is not the owner's own build", loaded.ownBuild("0.3.142"), false);
+    eq("a string that is not a release is not", loaded.ownBuild("nightly"), false);
+    eq("an absent version is not", loaded.ownBuild(undefined), false);
+    const ownOffer = { ...releaseOffer, version: "0.3.142001" };
+    const own = loaded.updateAnswer({ state: "staged", running: "0.3.142001", offers: [ownOffer], restart_owed: false });
+    eq("the owner's own build is tapped here, not linked away", own?.action?.kind, "apply");
+    eq("the tap names the release the document offers", own?.action?.version, "0.3.142001");
+    eq("and its word is the one the BYOH doc uses", own?.action?.label, "Update now");
+    eq("a boot-image move is never this page's tap, whatever its number",
+      loaded.updateAnswer({ state: "staged", running: "0.3.142", offers: [{ ...ownOffer, kind: "boot-image" }], restart_owed: false })?.action?.kind,
+      "approve");
+    eq("a platform release is never this page's tap", loaded.tapHere({ ...ownOffer, version: "0.3.143" }), false);
+    eq("an offer that is not an object is never this page's tap", loaded.tapHere(null), false);
+    check("the tap's own copy promises no passkey page",
+      !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
+    check("and it does not promise a restart the person has to find",
+      /restarts itself/.test(String(loaded.UPDATE_COPY.installBody)));
     check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
     // Installing is claimed from a running attempt only, timed from that
     // attempt's own start, never from the document's generated_at.
