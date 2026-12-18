@@ -114,8 +114,42 @@ const PROGRESS_CLAIM = "a running tool call's output reaches bb as a snapshot on
 // model begins it, not when the entry that carries its text commits.
 const THOUGHT_CLAIM = "a thinking block is opened when the model begins it and closed when its text commits";
 const ABANDONED_THOUGHT_CLAIM = "a thinking block whose text never commits is closed by the bridge, with no text";
+// dev-zone-home Decision 2: the side chat is opened through bb's plugin SDK
+// (bb.sdk) in a project for that folder, and claims nothing bb refuses.
+const SIDE_CHAT_CLAIM = "a side chat opens through bb's plugin SDK, in a project for its folder, claiming no startedOnBehalfOf bb refuses";
 
 const mutants = [
+  {
+    // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
+    // has no projects/threads, so EVERY open answered HTTP 500 "Cannot read
+    // properties of undefined (reading 'list')" (thr_h5xjmgcbjy, 2026-12-18).
+    claim: SIDE_CHAT_CLAIM,
+    name: "the side chat reads the API root, not bb.sdk",
+    file: "src/server.ts",
+    from: "  const sdk = pluginSdk(bb);\n  const projects = await sdk.projects.list({});",
+    to: "  const sdk = bb;\n  const projects = await sdk.projects.list({});",
+    case: "sidechat",
+  },
+  {
+    // The spawn claims the source thread as its sender, which bb 0.51.1 refuses
+    // 400 for whenever that thread is in another project — every side chat.
+    claim: SIDE_CHAT_CLAIM,
+    name: "the spawn claims startedOnBehalfOf bb refuses",
+    file: "src/server.ts",
+    from: "        input: [await sideChatMessage(bb, input)],\n      });",
+    to: "        input: [await sideChatMessage(bb, input)],\n        startedOnBehalfOf: { initiator: \"agent\", senderThreadId: input.sourceThreadId },\n      });",
+    case: "sidechat",
+  },
+  {
+    // The guard is what turns "this bb binds no SDK" into a sentence; without it
+    // the same TypeError comes back wearing the refusal's clothes.
+    claim: SIDE_CHAT_CLAIM,
+    name: "a bb with no plugin SDK gets the TypeError, not the sentence",
+    file: "src/server.ts",
+    from: '    throw new Error("this bb does not bind its plugin SDK (bb.sdk), so a side chat cannot open here");',
+    to: "    return sdk;",
+    case: "sidechat",
+  },
   {
     // The steer never reaches the daemon: a bridge that answers bb "ok" and
     // drops the text is the queue's first half, and cases.steer reads the
