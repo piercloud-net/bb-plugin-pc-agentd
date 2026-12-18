@@ -123,6 +123,14 @@ const SIDE_CHAT_CLAIM = "a side chat opens through bb's plugin SDK, in a project
 // on the owner's own run, so both are claims with a mutant each.
 const SITES_NO_KEY_CLAIM = "the Sites page names a missing model key, so its own advice is not a dead end";
 const SAVE_CONFIRM_CLAIM = "the key form's answer to Save sits under the buttons as a status and to a failure as an alert";
+// Owner, 2026-12-18 (twice): the download icon below bb's thread list is drawn
+// only while this piercloud really has an update to get, and nothing a person
+// can read is a second switch for restarts.
+const UPDATE_DOOR_CLAIM = "the sidebar's download icon is drawn only while the piercloud has an update to get";
+// 2026-12-18, the console's own card on tutto: one sentence for five different
+// failures, and advice (reload) that is only true of one of them.
+const UPDATE_READ_CLAIM = "a record the card could not read says which failure it was";
+const WINDOW_IS_THE_RESTART_CLAIM = "the window is when, the restart inside it follows, and the page offers no restart switch of its own";
 
 const mutants = [
   {
@@ -175,6 +183,86 @@ const mutants = [
     from: '          : h("p", { className: "text-sm", role: "status" }, message),',
     to: '          : h("p", { className: "text-sm", role: "note" }, message),',
     case: "app",
+  },
+  {
+    // Every reason is drawn as the standing sentence again: the very collapse the
+    // claim exists to end.
+    claim: UPDATE_READ_CLAIM,
+    name: "every unreadable reason says the same sentence",
+    file: "src/app.ts",
+    from: "  const said = Object.prototype.hasOwnProperty.call(UPDATE_COPY.unreadableReasons, reason)",
+    to: "  const said = false",
+    case: "app",
+  },
+  {
+    // A file this page may not open is reported as a record that is not there:
+    // the failure disappears into "your piercloud has not checked yet".
+    claim: UPDATE_READ_CLAIM,
+    name: "a denied open is not told apart",
+    file: "src/server.ts",
+    from: '    const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";',
+    to: "    const denied = false;",
+    case: "app",
+  },
+  {
+    // The flag is published for any document at all: the icon comes back on a
+    // piercloud with nothing to get, which is the report this claim exists for.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the door is drawn for any document, offer or not",
+    file: "src/app.ts",
+    from: "  return primaryOffer(view) !== null;",
+    to: "  return view !== null && view !== undefined;",
+    case: "app",
+  },
+  {
+    // A document this build cannot read answers "yes": an icon invented from a
+    // document nobody read is the same lie in the other direction.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "an unreadable document still opens the door",
+    file: "src/app.ts",
+    from: "  if (view.state === \"unreadable\" || view.state === \"never_checked\") return null;",
+    to: "  if (view.state === \"never_checked\") return null;",
+    case: "app",
+  },
+  {
+    // The badge hook stops publishing: the door is back to the patched chunk's
+    // unconditional icon, which is what the owner saw.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the badge hook never publishes the door",
+    file: "src/app.ts",
+    from: "        publishUpdateDoor(updateDoorOffered(view));",
+    to: "        void publishUpdateDoor;",
+    case: "app",
+  },
+  {
+    // The door is read once and never again: an update staged while the page is
+    // open draws no icon, and one that is taken keeps drawing it.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the door is read once and never re-read",
+    file: "src/app.ts",
+    from: "    const clock = setInterval(read, UPDATE_DOOR_POLL_MS);",
+    to: "    const clock = 0;",
+    case: "app",
+  },
+  {
+    // The checkbox comes back under the window: a second question about a
+    // window that already answers it.
+    claim: WINDOW_IS_THE_RESTART_CLAIM,
+    name: "the restart switch is drawn again under the window",
+    file: "src/app.ts",
+    from: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),",
+    to: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),\n      h(\"label\", { className: \"flex items-center gap-2 text-sm\" }, h(\"input\", { type: \"checkbox\", checked: restarts, disabled: busy, onChange: () => {} }), h(\"span\", null, \"restartToggle\")),",
+    case: "app",
+  },
+  {
+    // The rpc is back in the contract: a verb with no door is a setting a
+    // script can write and no person chose.
+    claim: WINDOW_IS_THE_RESTART_CLAIM,
+    name: "the restart-setting verb is back in the contract",
+    file: "src/server.ts",
+    from: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },",
+    to: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },\n  \"updates.setReleaseRestart\": { input: windowInput, output: tapOutput },",
+    case: "server",
   },
   {
     // The steer never reaches the daemon: a bridge that answers bb "ok" and

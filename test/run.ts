@@ -1026,8 +1026,14 @@ cases.server = async () => {
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.set", "model.status", "plugin.approval",
       "provider.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
+      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setWindow",
       "updates.status"]);
+  // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
+  // updates by itself" on the page). An rpc with no door is a surface nobody
+  // chose, so it is not in the contract at all.
+  check("the restart-setting verb is gone, not merely unused",
+    !Object.keys(registered.contract).includes("updates.setReleaseRestart")
+    && !Object.keys(registered.handlers).includes("updates.setReleaseRestart"));
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
   eq("the composer picker's label names who sets the level",
@@ -1402,6 +1408,80 @@ cases.app = async () => {
       && appSource.includes("text-sm text-destructive"));
     check("the confirmation is no longer the helper line's muted style",
       !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
+    // THE SIDEBAR DOOR (owner, 2026-12-18, twice: "And why does the test slice
+    // show the download icon for the updates to your piercloud? And if I click on
+    // it, it shows no update. That icon should not show ... only show when the
+    // update is there"). bb draws that icon below the thread list and a slice
+    // patches it to open this piercloud's Updates page; the flag it reads is
+    // published from the badge hook, which is the only place that reads this
+    // piercloud's document. The claim is the direction: no offer, no icon.
+    for (const [what, view, want] of [
+      ["no document at all", undefined, false],
+      ["a document this build cannot read", { state: "unreadable" }, false],
+      ["a piercloud that has checked nothing", { state: "never_checked" }, false],
+      ["a piercloud with nothing to get", { state: "current", offers: [] }, false],
+      ["a release offered", { state: "staged", offers: [{ version: "0.3.146", kind: "release" }] }, true],
+      ["a boot image offered", { state: "staged", offers: [{ version: "0.3.146", kind: "boot-image" }] }, true],
+      ["an install already running", { state: "applying", offers: [] }, false],
+      ["a failed attempt", { state: "failed", offers: [], last_result: { version: "0.3.146", outcome: "failed" } }, false],
+      ["a restart that is owed", { state: "current", offers: [], restart_owed: true }, false],
+      ["a restart counting down", { state: "current", offers: [], restart: { version: "0.3.146", remaining_seconds: 42 } }, false],
+    ]) {
+      eq("the sidebar door, " + what, loaded.updateDoorOffered(view), want);
+    }
+    check("the door is one page flag and one page event, and nothing else",
+      loaded.UPDATE_DOOR_FLAG === "__pcPiercloudUpdateOffered"
+      && loaded.UPDATE_DOOR_EVENT === "pc-piercloud-update-offered");
+    check("the badge hook publishes the door answer from the same read as its dot",
+      appSource.includes("publishUpdateDoor(updateDoorOffered(view))"));
+    check("a read that failed publishes no door",
+      appSource.includes("publishUpdateDoor(false)"));
+    check("the door is re-read on a clock, so it is true at load and still true later",
+      appSource.includes("setInterval(read, UPDATE_DOOR_POLL_MS)")
+      && /const UPDATE_DOOR_POLL_MS = \d+;/.test(appSource));
+    // ... AND NO RESTART SWITCH UNDER THE WINDOW (owner, 2026-12-18: "I don't
+    // think that Apple has this checkbox to restart for updates by itself"). The
+    // window is when, and what happens inside it is not a second question.
+    check("the Updates page draws no restart checkbox",
+      !appSource.includes("restartToggle") && !appSource.includes('type: "checkbox"'));
+    check("the page still names the restart the window carries",
+      appSource.includes('restartOn: "Your piercloud then restarts by itself to finish it."'));
+    check("the page still names the lock a restart can cost",
+      appSource.includes('restartDesc: "A restart can leave your piercloud locked until you unlock it."'));
+    check("the restart sentence is drawn only with a window, and the lock line always",
+      appSource.includes("window === null ? null : h(\"p\", { className: \"text-muted-foreground\" }, UPDATE_COPY.restartOn)"));
+    check("the window setting itself is untouched", appSource.includes('tap("updates.setWindow"'));
+    check("no rpc writes a restart setting any more",
+      !readFileSync(join(pluginDir, "src", "server.ts"), "utf8").includes("setReleaseRestart"));
+    // THE CARD SAYS WHY IT COULD NOT READ THE RECORD (2026-12-18: the console's own
+    // card on tutto said "We cannot show your piercloud's updates right now. Reload
+    // this page in a minute." every time, and reload is advice that can never work
+    // for a file this page is not allowed to open). The reason is the server's own
+    // closed word, and it decides the sentence.
+    const said = [
+      ["denied", "not readable by this page"],
+      ["not-a-file", "is not a file this page can read"],
+      ["too-big", "is bigger than this page can read"],
+      ["not-json", "is rewriting its update record"],
+    ];
+    for (const [reason, line] of said) {
+      check("the card names the reason " + reason + " in its own words",
+        loaded.unreadableSays({ state: "unreadable", unreadable_reason: reason }).includes(line));
+    }
+    eq("a reason this build does not know falls back to the standing sentence",
+      loaded.unreadableSays({ state: "unreadable", unreadable_reason: "something-new" }),
+      loaded.UPDATE_COPY.unreadable);
+    eq("an older server artifact's answer keeps the standing sentence too",
+      loaded.unreadableSays({ state: "unreadable" }), loaded.UPDATE_COPY.unreadable);
+    const serverText = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
+    for (const reason of ["denied", "not-a-file", "too-big", "not-json"]) {
+      check("the reader can report " + reason,
+        serverText.includes('"' + reason + '"') && serverText.includes("UPDATE_READ_REASONS"));
+    }
+    check("a denied open is told apart from a missing record",
+      serverText.includes('error.code === "ENOENT"') && serverText.includes('problem: denied ? "denied" : "unreadable"'));
+    check("the reader measures the record before parsing it",
+      serverText.includes("info.size > UPDATE_STATUS_MAX") && serverText.includes('problem: "too-big"'));
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
