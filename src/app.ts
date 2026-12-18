@@ -831,6 +831,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // section 10 tells the owner to press exactly this), and the copy promises only
   // what that door does: install here, then restart.
   install: "Update now",
+  // WHO SIGNED what is offered (owner ruling 2026-12-18: a BYOH piercloud trusts the
+  // platform's key and the owner's own, and the card says which one this release is
+  // signed with). The words are the verifier's record, never a guess from the number.
+  signedPlatform: "Signed by piercloud.",
+  signedOwn: "Signed with your own key.",
   startInstall: "Starting the update…",
   installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
   // One approval takes an update from offer to running (pc-tenant
@@ -1079,8 +1084,27 @@ export function ownBuild(version: any = undefined) {
 // chain's and stays the passkey page's, and so does every platform release: on
 // that slice the executor's op is the other half of the update, so the page's tap
 // is the only action that finishes it (ADR 2026-12-17).
+//
+// WHO SIGNED IT decides, when the document says (staged.signer, the slice's own
+// verifier's record): a release signed with the owner's own key is one the platform
+// never offers, whatever its number -- a source build cut at a platform-shaped
+// version is the case the number alone misread -- and a platform-signed release is
+// the console's offer, whatever its number. Only a document that does not name the
+// signer falls back to the number (ownBuild).
 export function tapHere(offer: any = undefined) {
-  return offer !== null && typeof offer === "object" && offer.kind !== "boot-image" && ownBuild(offer.version);
+  if (offer === null || typeof offer !== "object" || offer.kind === "boot-image") return false;
+  if (offer.signer === "own") return true;
+  if (offer.signer === "platform") return false;
+  return ownBuild(offer.version);
+}
+
+// signedLine is the card's sentence naming the key a staged release verified under,
+// or "" when the document does not say.
+export function signedLine(offer: any = undefined) {
+  if (offer === null || typeof offer !== "object") return "";
+  if (offer.signer === "platform") return UPDATE_COPY.signedPlatform;
+  if (offer.signer === "own") return UPDATE_COPY.signedOwn;
+  return "";
 }
 
 function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefined) {
@@ -1094,6 +1118,7 @@ function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefin
       UPDATE_COPY.severity(UPDATE_COPY.severityWord[offer.severity] || UPDATE_COPY.severityWord.low) +
       (offer.security ? " " + UPDATE_COPY.security : "")),
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
+    signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
       here
         ? UPDATE_COPY.installBody
@@ -1739,10 +1764,15 @@ export function updateAnswer(view: any = undefined) {
     // card's.
     const step = updateStep(view);
     const detail = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
+    // A retry of the owner's own build is this page's tap too: the approval link
+    // would lead to a console that never offers that release.
+    const retryHere = primary !== null && primary.version === attempted && tapHere(primary);
     return {
       headline: updateFailure(view),
       detail,
-      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+      action: retryHere
+        ? { kind: "apply", label: UPDATE_COPY.install, version: attempted }
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work
@@ -1764,6 +1794,7 @@ export function updateAnswer(view: any = undefined) {
       headline: primary.kind === "boot-image"
         ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
         : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      signed: signedLine(primary),
       action: tapHere(primary)
         ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
