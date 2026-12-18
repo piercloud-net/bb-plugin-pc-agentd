@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.14] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+The card that stages a release now says who signed it, and that signature decides which door the card offers: your own build is installed here, everything else keeps its passkey approval. The Sites page of your piercloud now tells you when this piercloud has no model key set, with one link to the page that sets it, instead of leaving you to ask an agent that cannot answer. The key form answers Save where you pressed it, and a failure looks different from a save. Side chats open again on this bb. And the card no longer promises a restart that has not started: a tap that did not land says so, and a landed one is drawn from the document rather than from the tap.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- updates card: who signed a staged release decides its door, and the card names the signer (closes #76)
+- Sites: the page names a missing model key, and the key form answers Save where the press was (closes #78)
+- the side chat opens through bb's plugin SDK, and claims no sender bb refuses (closes #80)
+
 ## [0.2.13] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
