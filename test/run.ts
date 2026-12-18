@@ -1912,6 +1912,100 @@ cases.app = async () => {
     "1 other update is waiting. It is an operating system package that is not a security fix.");
   eq("with automatic updates off the count promises nothing",
     loaded.UPDATE_COPY.patchWaiting(121, true, false), "121 security updates are waiting.");
+
+  // THE UPDATE THAT HAPPENED IS SAID FIRST, IN WORDS (owner report 2026-12-18
+  // 20:17Z). Pier opened this page fifteen minutes after his piercloud went
+  // 0.3.145001 -> 0.3.147001 and read "Your piercloud runs version 0.3.147001."
+  // twice: nothing on the page said an update had happened at all. The clock is
+  // pinned to a local 21:02 so the sentence can be compared word for word, and
+  // the instant it names rides the paragraph's title as the ISO the document
+  // wrote.
+  const at = new Date(2026, 11, 18, 21, 2, 0);
+  const atISO = at.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const justAfter = at.getTime() + 15 * 60_000;
+  const newsView = (fields: any) => ({ state: "up_to_date", running: "0.3.147001", offers: [], restart_owed: false, ...fields });
+  const finished = { version: "0.3.147001", at: atISO, summary: "" };
+  eq("a finished update is the card's first sentence, with its own instant",
+    loaded.updateNews(newsView({ updated: finished }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // The attempt as a release the platform installed leaves it: an APPLY that
+  // converged, before any restart, and no "updated" record (only the consent
+  // path writes one).
+  const applied = { action: "apply", version: "0.3.147001", at: atISO, outcome: "applied",
+    detail: "updated to 0.3.147001; a restart finishes it" };
+  eq("an apply that converged is the same sentence, and its log line is not",
+    loaded.updateNews(newsView({ last_result: applied }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // Pier's own document: the restart he asked for (or the window took) is the
+  // record left standing, and it names the release this piercloud now runs.
+  const restarted = { action: "restart", version: "0.3.147001", at: atISO, outcome: "restarting",
+    detail: "restarting to finish the update" };
+  eq("the restart that finished the update is the update, said",
+    loaded.updateNews(newsView({ last_result: restarted }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // A countdown record that names the release it came from has its name used;
+  // one that names none claims none (the updater's own rule for the version it
+  // could not name).
+  eq("the release the update came from is named when the document names it",
+    loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "0.3.145001",
+      due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  eq("... and an unnamed one is not invented",
+    loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "",
+      due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // HISTORY IS NOT NEWS: a record about a release this piercloud does not run,
+  // a document that is not up to date, and an update older than the updater
+  // keeps its own record (72 h, pc-tenant's updateUpdatedKeep).
+  eq("a record about another release is history",
+    loaded.updateNews(newsView({ last_result: { ...applied, version: "0.3.145001" } }), justAfter), null);
+  eq("an install under way is not news about the last one",
+    loaded.updateNews(newsView({ state: "applying", last_result: applied }), justAfter), null);
+  eq("an offer that waits for the person is not news either",
+    loaded.updateNews({ ...newsView({ last_result: applied }), state: "staged" }, justAfter), null);
+  eq("an update from the day before says so",
+    loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 26 * 3600_000),
+    { text: "Updated to 0.3.147001 yesterday at 21:02.", at: atISO, summary: "" });
+  eq("an update the updater no longer keeps is not news",
+    loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 4 * 86400_000), null);
+
+  // ONE SENTENCE ABOUT THE RELEASE THE PIERCLOUD RUNS (the same report): the
+  // up-to-date sentence already names the version, so the plain "runs version"
+  // line above it said the same thing twice.
+  const upToDate = newsView({ updated: null });
+  eq("the release the piercloud runs is said once",
+    loaded.updateVersionLines(upToDate, justAfter).map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("... and the news comes before it",
+    loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.text),
+    ["Updated to 0.3.147001 today at 21:02.",
+      "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("with an update waiting the version it runs is still its own line",
+    loaded.updateVersionLines({ ...upToDate, offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter)
+      .map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001."]);
+  eq("the instant is the paragraph's title, and the up-to-date line has none",
+    loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.at),
+    [atISO, ""]);
+
+  // THE UPDATER'S LOG LINE IS NOT A SENTENCE ABOUT THE PIERCLOUD (the same
+  // report, defect 3): "restarting to finish the update" sat under the restart
+  // toggle because the reader dropped the document's own outcome word
+  // ("restarting") and the card fell through to last_result.detail.
+  eq("a restart with nothing owed is history, not a line under the toggle",
+    loaded.updateLastLine(newsView({ last_result: restarted })), "");
+  eq("... and while a restart IS owed it says when it was asked for",
+    loaded.updateLastLine(newsView({ restart_owed: true, last_result: restarted })),
+    "Last restart requested " + new Date(atISO).toLocaleString() + ".");
+  eq("an outcome this build cannot name draws no log line either",
+    loaded.updateLastLine(newsView({ last_result: { action: "restart", version: "0.3.147001", at: atISO,
+      outcome: "hmm", detail: "restarting to finish the update" } })), "");
+  eq("the sentence a FAILED attempt wrote is still drawn",
+    loaded.updateLastLine({ ...newsView({}), state: "failed", last_result: { action: "apply", version: "",
+      at: atISO, outcome: "failed", detail: "The new version could not be set up on your piercloud." } }),
+    "The new version could not be set up on your piercloud.");
+  eq("the update that just happened is not also drawn as the LAST update",
+    loaded.updateLastLine(newsView({ last_result: applied }), justAfter), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -4074,6 +4168,52 @@ cases.updatesRestart = async () => {
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
     }
+
+    // THE RESTART THAT FINISHED THE UPDATE IS A RECORD THIS READER KEEPS (owner
+    // report 2026-12-18 20:17Z, pier-laptop). pc-release-update's do_restart
+    // writes {"action":"restart","outcome":"restarting",
+    // "detail":"restarting to finish the update"}; "restarting" was outside this
+    // reader's closed list, so the outcome became "" and the card fell through to
+    // that detail and drew the updater's log line under the restart toggle.
+    const restartedAt = stamp(Date.now() - 15 * 60_000);
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart_owed: false,
+      last_result: { action: "restart", version: "0.3.147001", at: restartedAt, outcome: "restarting",
+        detail: "restarting to finish the update" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("the document's own word for a restart under way is kept", view.last_result?.outcome, "restarting");
+    const restartApp = await loadAppInTemp("pc-updates-just-updated-");
+    try {
+      const lines = restartApp.loaded.updateVersionLines(view).map((line: any) => line.text);
+      eq("the card says the update happened, first, before the version it runs", lines, [
+        "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
+          + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
+        "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing.",
+      ]);
+      eq("... and the updater's log line is no longer the card's last sentence",
+        restartApp.loaded.updateLastLine(view), "");
+    } finally {
+      rmSync(restartApp.dir, { recursive: true, force: true });
+    }
+    // A countdown that names the release the update came from has its name used,
+    // and a word this build cannot read is no release: the same closed shape the
+    // document's own version fields are read with.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart: { version: "0.3.147001", from_version: "0.3.145001", due_at: stamp(Date.now() + 42_000),
+        set_by: "default", unlock: "auto", summary: "" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("the release an update came from rides the countdown", view.restart?.from_version, "0.3.145001");
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart: { version: "0.3.147001", from_version: "../../etc/shadow", due_at: stamp(Date.now() + 42_000),
+        set_by: "default", unlock: "auto", summary: "" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a from that is not a version is no from", view.restart?.from_version, "");
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;

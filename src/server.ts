@@ -994,8 +994,15 @@ function updateRestart(restart: any = undefined, now: number = Date.now()) {
   if (version === "" || dueAt === "" || !RESTART_UNLOCK.includes(restart.unlock) || !RESTART_SET_BY.includes(restart.set_by)) return null;
   const due = Date.parse(dueAt);
   const next = updateStamp(restart.window_next);
+  // The release this update came FROM, when the countdown record names one: the
+  // updater writes it (begin_restart's from_version) and no record it leaves
+  // behind after the restart carries it, so the sentence that says an update
+  // happened can name the version it came from only while the countdown stands.
+  // Read with the same closed shape as every other version here.
+  const fromVersion = updateVersion(restart.from_version);
   return {
     version,
+    from_version: fromVersion,
     due_at: dueAt,
     remaining_seconds: Math.max(0, Math.ceil((due - now) / 1000)),
     set_by: restart.set_by,
@@ -1113,7 +1120,12 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
       // staged). It is a failure the tenant must be able to read, and a card that
       // dropped the word would draw a run that "did not finish" for one that was
       // cut off.
-      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",
+      // "restarting" is do_restart's own word for the moment a restart is under
+      // way (pc-release-update writes it with last_result.detail "restarting to
+      // finish the update"). Dropping it left the outcome empty, and the card then
+      // fell through to last_result.detail and drew the updater's log line under
+      // the restart toggle (owner report 2026-12-18 20:17Z, pier-laptop).
+      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),

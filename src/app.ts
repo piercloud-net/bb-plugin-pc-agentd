@@ -919,6 +919,13 @@ export const UPDATE_COPY: Record<string, any> = {
   restartHourSaid: "Your piercloud restarts in an hour.",
   restartWindowSaid: "Your piercloud restarts in your window.",
   updatedTo: (version: any) => "Updated to " + version + ".",
+  // THE UPDATE THAT HAPPENED, IN WORDS (owner report 2026-12-18 20:17Z): pier-laptop
+  // went 0.3.145001 -> 0.3.147001 and its Updates page never said so. "today" /
+  // "yesterday" and the clock are the reader's own, and the ISO the document wrote
+  // rides the paragraph's title (V10: the instant is the record's, the words are
+  // the person's).
+  updatedNews: (to: any, when: any, from: any) => "Updated to " + to + " " + when
+    + (from === "" ? "" : ", from " + from) + ".",
   windowTitle: "When updates install by themselves",
   windowNone: "No window is set, so an update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
@@ -1068,6 +1075,135 @@ function minuteChoices(minutes: any = undefined) {
 function updateWhen(value: any = undefined) {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : "";
+}
+
+// --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
+//
+// Pier opened this page fifteen minutes after his piercloud went 0.3.145001 ->
+// 0.3.147001 and read "Your piercloud runs version 0.3.147001." twice: nothing on
+// the page said an update had happened. The document holds three records of one,
+// and updateNews reads all three, in the order the slice keeps them:
+//   - updated, the restart's own record of the boot that closed its countdown
+//     (written only when the update was approved on the piercloud's own page);
+//   - last_result.outcome "applied", the apply that converged, before any restart
+//     (a release the platform installs writes no updated record at all);
+//   - last_result.action "restart" for a release this piercloud runs now, with no
+//     restart owed: the restart that finished it, which is the shape pier-laptop
+//     had.
+// A record naming another release is history (the slice does not run it), and an
+// update older than the updater keeps its own record (pc-tenant's 72 h) is not
+// news. The "from" release is named only when the document names one: the
+// countdown carries it, and the record a finished update leaves does not.
+const UPDATE_NEWS_KEEP_MS = 72 * 3600 * 1000;
+
+// updateClock is 24-hour local time, the way the owner's own example reads
+// ("today at 21:02"), never the browser's locale guess.
+function updateClock(at: any) {
+  if (at === null || typeof at !== "object") return "";
+  return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
+}
+
+function dayStart(ms: any) {
+  const at = new Date(ms);
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+}
+
+// updateNewsWhen names the instant the way a person says it: "today at 21:02",
+// "yesterday at 21:02", and the day itself once it is older than that.
+export function updateNewsWhen(at: any, now: any = Date.now()) {
+  const when = new Date(at);
+  if (!Number.isFinite(when.getTime())) return "";
+  const days = Math.round((dayStart(now) - dayStart(at)) / 86400_000);
+  const clock = updateClock(when);
+  if (days === 0) return "today at " + clock;
+  if (days === 1) return "yesterday at " + clock;
+  return "on " + when.toLocaleDateString() + " at " + clock;
+}
+
+export function updateNews(view: any = undefined, now: any = Date.now()) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  // An install under way, an offer that waits, a failure and a document this
+  // build could not read are each their own subject: none of them is news about
+  // the update before this one.
+  if (view.state !== "up_to_date") return null;
+  const running = typeof view.running === "string" ? view.running : "";
+  if (running === "") return null;
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const updated = view.updated !== null && view.updated !== undefined && typeof view.updated === "object"
+    ? view.updated : null;
+  let at = "";
+  let summary = "";
+  if (updated !== null && updated.version === running) {
+    at = updated.at;
+    summary = typeof updated.summary === "string" ? updated.summary : "";
+  } else if (last !== null && last.version === running && last.outcome === "applied") {
+    at = last.at;
+  } else if (last !== null && last.version === running && last.action === "restart"
+    && (last.outcome === "restarting" || last.outcome === "restarted") && view.restart_owed !== true) {
+    at = last.at;
+  }
+  const then = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(then)) return null;
+  const age = now - then;
+  if (age < -60_000 || age > UPDATE_NEWS_KEEP_MS) return null;
+  const restart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
+    ? view.restart : null;
+  const from = restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";
+  return { text: UPDATE_COPY.updatedNews(running, updateNewsWhen(then, now), from), at, summary };
+}
+
+// updateVersionLines is every sentence the card opens with about the release it
+// runs: the news first, then exactly ONE line naming that release. It used to
+// draw both UPDATE_COPY.running and UPDATE_COPY.upToDate for an up-to-date
+// piercloud with no offer, so "Your piercloud runs version 0.3.147001." was
+// printed twice (the same report).
+export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
+  const lines = [];
+  const news = updateNews(view, now);
+  if (news !== null) lines.push(news);
+  const running = view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
+    ? view.running : "";
+  if (running === "") return lines;
+  const offers = Array.isArray(view.offers) ? view.offers : [];
+  const text = view.state === "up_to_date" && offers.length === 0
+    ? UPDATE_COPY.upToDate(running)
+    : UPDATE_COPY.running(running);
+  lines.push({ text, at: "", summary: "" });
+  return lines;
+}
+
+// updateLastLine is the muted sentence at the foot of the card: what became of
+// the last attempt the document records. It is drawn from the document's own
+// closed vocabulary and never as a fallback:
+//   - an attempt a later one superseded is under Details, not here;
+//   - the update that just happened is the card's FIRST line, so it is not also
+//     its last;
+//   - a restart the updater records is history unless one is owed now, and then
+//     it says when it was asked for;
+//   - last_result.detail is drawn only for an attempt the document says FAILED
+//     or was interrupted: that field is the updater's tenant-facing sentence for
+//     a failed attempt, and for every other outcome it is the tool's log line.
+//     "restarting to finish the update" (pc-release-update's do_restart) sat
+//     under the restart toggle for exactly this reason (owner report 2026-12-18).
+export function updateLastLine(view: any = undefined, now: any = Date.now()) {
+  const last = view !== null && view !== undefined && typeof view === "object"
+    && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (last === null) return "";
+  if (supersededFailure(last, updateInFlight(view))) return "";
+  const when = updateWhen(last.at);
+  if (last.outcome === "applied" && typeof last.version === "string" && last.version !== "") {
+    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
+  }
+  if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
+    return UPDATE_COPY.lastFailed(last.version, when);
+  }
+  if (last.outcome === "restarting" || last.outcome === "restarted") {
+    return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
+  }
+  if (last.outcome === "failed" || last.outcome === "interrupted") {
+    return typeof last.detail === "string" ? last.detail : "";
+  }
+  return "";
 }
 
 // EVERY_DAY is the seven-day window the form offers as "Every day"; the line above
@@ -1327,6 +1463,13 @@ function UpdatesSection() {
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
   const step = updateStep(view);
+  // ONE clock for both readers (the news and the last line): they ask the same
+  // record whether it is news, and two calls to Date.now() across a midnight (or
+  // across a slice's own skew) could draw the same update twice.
+  const drawnAt = Date.now();
+  // The last attempt, in the document's own words (updateLastLine): a failed
+  // attempt's sentence, a restart asked for while one is owed, or nothing.
+  const lastLine = updateLastLine(view, drawnAt);
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
@@ -1343,7 +1486,14 @@ function UpdatesSection() {
     reading
       ? h("p", { className: "text-muted-foreground" }, failure === "agent" ? UPDATE_COPY.agentNotRunning : UPDATE_COPY.stillReading)
       : null,
-    running === "" ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)),
+    // The news first, then exactly one line naming the release it runs
+    // (updateVersionLines): the plain "runs version" line and the up-to-date
+    // sentence said the same thing twice (owner report 2026-12-18, on the same
+    // page as the update nobody could see).
+    updateVersionLines(view, drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
+      h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
+        title: line.at === "" ? undefined : line.at }, line.text),
+      line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
     // (updateFailure), and the step the converge's own record names when the
     // slice has one the server artifact could vouch for (updateStep). Absent,
@@ -1354,16 +1504,8 @@ function UpdatesSection() {
         h("p", { className: "font-medium" }, updateFailure(view)),
         step === "" ? null : h("p", { className: "text-muted-foreground" }, step))
       : null,
-    view.state === "up_to_date" && offers.length === 0 && running !== ""
-      ? h("p", null, UPDATE_COPY.upToDate(running))
-      : null,
     h(UpdateProgress, { view }),
     (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
-    (view as any).phase === "updated" && (view as any).updated
-      ? h("div", { className: "flex flex-col gap-1" },
-        h("p", { className: "font-medium" }, UPDATE_COPY.updatedTo((view as any).updated.version)),
-        (view as any).updated.summary ? h("p", { className: "text-muted-foreground" }, (view as any).updated.summary) : null)
-      : null,
     (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
@@ -1471,11 +1613,7 @@ function UpdatesSection() {
       ? h("details", { className: "text-xs text-muted-foreground" },
         h("summary", null, UPDATE_COPY.lastFailedSuperseded),
         h("p", { className: "mt-1" }, UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))))
-      : h("p", { className: "text-xs text-muted-foreground" },
-        last.outcome === "applied" && last.version !== "" ? UPDATE_COPY.lastApplied(last.version, updateWhen(last.at))
-          : last.outcome === "failed" && last.version !== "" ? UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))
-            : last.outcome === "restarting" || last.outcome === "restarted" ? UPDATE_COPY.lastRestarted(updateWhen(last.at))
-              : last.detail),
+      : lastLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, lastLine),
     message === "" ? null : h("p", { className: "text-muted-foreground" }, message),
   );
 }
