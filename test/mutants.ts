@@ -610,6 +610,22 @@ const mutants = [
     case: "app",
   },
   {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a tap the piercloud did not carry out goes back to silence",
+    file: "src/app.ts",
+    from: "  return tapFollowUp(promise, view);",
+    to: '  return "";',
+    case: "app",
+  },
+  {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a restart the document never recorded reads as carried out",
+    file: "src/app.ts",
+    from: '    if (last !== null && last.action === "restart") return "";',
+    to: '    if (last !== null) return "";',
+    case: "app",
+  },
+  {
     claim: READ_GAP_CLAIM,
     name: "a rejected read replaces the card with the unreadable sentence",
     file: "src/app.ts",
