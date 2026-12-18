@@ -146,6 +146,7 @@ const PI_RESOLVE_CLAIM = "the card shows the bytes this process read: the digest
 const PI_SOURCE_CLAIM = "a pi package source is one registry package at one exact version, refused before anything is fetched";
 const PI_HELPER_CLAIM = "an approved pi package installs through the root helper or installs nothing, and the answer says which";
 const PI_CARD_CLAIM = "the pi package card is raised and returned, then polled in short calls, and one request is one card";
+const PI_EXECUTE_CLAIM = "the install helper is invoked the way the slice's grant is written: no argv, the card's five fields on stdin, and its own refusals passed through as they stand";
 const mutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -1456,6 +1457,48 @@ const mutants = [
     from: "function piHelperProblem() {",
     to: "function piHelperProblem() {\n  return null;",
     case: "piPackage",
+  },
+  {
+    // The document IS the request: five fields, no path, no URL. Dropping the
+    // id makes the helper's own answer unanswerable -- it refuses an id it
+    // cannot name -- so the row that compares the document catches it.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper is handed a document with no request id",
+    file: "src/host.ts",
+    from: "    integrity,\n    requestId: request.requestId,\n  });",
+    to: "    integrity,\n    requestId: \"\",\n  });",
+    case: "piPackageExec",
+  },
+  {
+    // The grant names the command with "": an argv is refused by sudo before the
+    // helper ever runs, so this side must never add one.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper is handed an argument",
+    file: "src/host.ts",
+    from: '      child = spawn(PI_SUDO, ["-n", PI_HELPER], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
+    to: '      child = spawn(PI_SUDO, ["-n", PI_HELPER, request.version], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
+    case: "piPackageExec",
+  },
+  {
+    // The helper's refusal names the rule that fired. Paraphrased by this side,
+    // the person reads a sentence nobody wrote and the rule stops being visible.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper's own refusal is re-worded by this side",
+    file: "src/host.ts",
+    from: '      if (refusal !== undefined) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
+    to: '      if (refusal !== undefined && false) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
+    case: "piPackageExec",
+  },
+  {
+    // "The helper was not run as root" is a different sentence from "the helper
+    // ran and refused": without sudo's branch, a missing grant reads as a
+    // package problem and the person edits the wrong thing.
+    claim: PI_EXECUTE_CLAIM,
+    name: "sudo's refusal is answered as the helper's",
+    file: "src/host.ts",
+    from: '      if (/^sudo:/m.test(String(stderr)) || /a (?:terminal )?password is required|is not allowed to execute|no tty present/i.test(String(stderr))) {',
+    to: "      if (false) {",
+    case: "piPackageExec",
   },
   {
     // The staged tarball IS the record of what the owner saw: staged empty, the

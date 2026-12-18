@@ -3397,6 +3397,132 @@ cases.piPackage = async () => {
   }
 };
 
+// cases.piPackageExec: the execute leg (plan piece 4). The owner approved the
+// bytes; the install is the root helper's, reached through sudo with NO argv and
+// handed the card's five fields on stdin. This case runs a real fake helper and a
+// real fake sudo — both scripts, both spawned — because the three refusal paths
+// are about what those two processes say, and a stubbed spawn would prove
+// nothing about the contract either of them is held to.
+cases.piPackageExec = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-pipexec-"));
+  const registry = fakeRegistry();
+  await registry.listen();
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_BB_STAGED_PACKAGES = join(dir, "staged-packages");
+  process.env.PC_PI_REGISTRY = registry.url;
+  process.env.FAKE_BB_LOG = cli.log;
+  // The two processes the plugin actually runs. The helper records the document
+  // it was handed and its own argv; the fake sudo records its argv and then
+  // execs what it was told to, exactly as sudo's NOPASSWD path does.
+  const helperPath = join(dir, "fake-helper");
+  const helperStdin = join(dir, "helper-stdin.json");
+  const helperArgv = join(dir, "helper-argv.txt");
+  const sudoArgv = join(dir, "sudo-argv.txt");
+  writeFileSync(helperPath, [
+    "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > " + JSON.stringify(helperArgv),
+    "cat > " + JSON.stringify(helperStdin),
+    'case "$FAKE_HELPER_SAYS" in',
+    '  refuse) echo "refused: the tarball of dino-pkg@1.2.3 is not the approved bytes" >&2; exit 2 ;;',
+    '  *) echo "installed dino-pkg@1.2.3; receipt /var/lib/pc-pi/approved/pp_exec.json"; exit 0 ;;',
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const sudoPath = join(dir, "fake-sudo");
+  writeFileSync(sudoPath, [
+    "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > " + JSON.stringify(sudoArgv),
+    'if [ "$FAKE_SUDO_SAYS" = "refuse" ]; then echo "sudo: a password is required" >&2; exit 1; fi',
+    "shift",
+    'exec "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  process.env.PC_PI_PACKAGE_HELPER = helperPath;
+  process.env.PC_PI_PACKAGE_SUDO = sudoPath;
+  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
+  approve();
+  delete process.env.FAKE_HELPER_SAYS;
+  delete process.env.FAKE_SUDO_SAYS;
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  let nextTurn = 9000;
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_exec", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.packages.length;
+      agent.state.piPackageRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_exec", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.packagesAtLeast(before + 1);
+      return agent.state.packages[before];
+    };
+    const bytes = Buffer.from("a pi package's tarball bytes\n");
+    const published = registry.publish("dino-pkg", "1.2.3", bytes);
+
+    // --- approved, the helper is there, the install runs --------------------
+    const installed = await ask({ requestId: "pp_exec", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e1");
+    eq("an approved card installs through the helper", installed.outcome, "installed");
+    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
+    check("the answer is the helper's own line", /installed dino-pkg@1\.2\.3/.test(String(installed.reason)), installed.reason);
+    eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
+    // The document is the card's five fields and nothing else: no path, no URL,
+    // no environment, no argv — the helper trusts none of those, so this side
+    // never sends them.
+    const handed = JSON.parse(readFileSync(helperStdin, "utf8"));
+    eq("the helper is handed the card's five fields", handed,
+      { v: "1", name: "dino-pkg", version: "1.2.3", integrity: published.digest, requestId: "pp_exec" });
+    eq("the helper is handed no path to the staged bytes", Object.keys(handed).sort(), ["integrity", "name", "requestId", "v", "version"]);
+    // sudo is told -n (never prompt) and the helper's path, and NOTHING else: the
+    // slice's grant names the command with "" and an argv would be refused there.
+    eq("sudo is given no argument beyond -n and the helper", readFileSync(sudoArgv, "utf8").trim().split("\n"), ["-n", helperPath]);
+    eq("the helper itself is given no arguments", readFileSync(helperArgv, "utf8").trim(), "");
+    // Nothing installs through bb's own verb: the install was the helper's.
+    eq("an approved card drove no bb install verb", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
+
+    // --- the helper's own refusal is the answer ----------------------------
+    process.env.FAKE_HELPER_SAYS = "refuse";
+    const refused = await ask({ requestId: "pp_exec_refuse", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e2");
+    eq("a helper that refuses answers refused", refused.outcome, "refused");
+    eq("the refusals sentence is the helper's own, passed through",
+      String(refused.reason), "the tarball of dino-pkg@1.2.3 is not the approved bytes");
+    delete process.env.FAKE_HELPER_SAYS;
+
+    // --- sudo's refusal is named as sudo's --------------------------------
+    process.env.FAKE_SUDO_SAYS = "refuse";
+    const notRoot = await ask({ requestId: "pp_exec_sudo", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e3");
+    eq("a sudo that refuses answers refused", notRoot.outcome, "refused");
+    check("and the answer says the helper was not run as root, in sudo's words",
+      /the install helper was not run as root: sudo: a password is required/.test(String(notRoot.reason)), notRoot.reason);
+    delete process.env.FAKE_SUDO_SAYS;
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_BB_STAGED_PACKAGES;
+    delete process.env.PC_PI_REGISTRY;
+    delete process.env.PC_PI_PACKAGE_HELPER;
+    delete process.env.PC_PI_PACKAGE_SUDO;
+    delete process.env.FAKE_HELPER_SAYS;
+    delete process.env.FAKE_SUDO_SAYS;
+    delete process.env.FAKE_BB_DECISION;
+    await agent.close();
+    await api.close();
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.pluginRequest = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   const { validate } = await import("./schema.ts");
