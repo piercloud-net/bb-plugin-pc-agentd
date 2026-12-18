@@ -1478,8 +1478,13 @@ cases.app = async () => {
       check("the reader can report " + reason,
         serverText.includes('"' + reason + '"') && serverText.includes("UPDATE_READ_REASONS"));
     }
+    // ... and the classes that make it a denial are named, not just the word the
+    // answer carries: a mutant that emptied this line left the ternary intact and
+    // survived the first cut of this check.
     check("a denied open is told apart from a missing record",
-      serverText.includes('error.code === "ENOENT"') && serverText.includes('problem: denied ? "denied" : "unreadable"'));
+      serverText.includes('error.code === "ENOENT"')
+      && serverText.includes('const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";')
+      && serverText.includes('problem: denied ? "denied" : "unreadable"'));
     check("the reader measures the record before parsing it",
       serverText.includes("info.size > UPDATE_STATUS_MAX") && serverText.includes('problem: "too-big"'));
     check("the section has a component", typeof section?.component === "function");
