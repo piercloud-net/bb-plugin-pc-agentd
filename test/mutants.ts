@@ -86,6 +86,17 @@ const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on t
 const NODE_SENTENCE_CLAIM = "the CAA sentence is the node's own (the unlock page takes two accounts, an edge name is unpinned and nothing is wrong)";
 const FAILED_UPDATE_CLAIM = "a failed update is the root tool's own state, and the card says what failed and what follows";
 const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
+// The two defects of 2026-12-18 (piercloud release 0.3.134 with 0.3.135
+// installing, home.pier.piercloud.net): a read that failed drew "We cannot show
+// your piercloud's updates right now" and the card then stopped reading, and the
+// failure that followed did not say the step it stopped at.
+const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
+const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
+const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is";
+// The same walk's second half (2026-12-18): with pc-agentd down the card claimed
+// the piercloud's updates could not be shown, and the chat printed the
+// transport's own words. An agent that is not running is named, in plain words.
+const AGENT_ABSENT_CLAIM = "an agent that is not running is named in plain words, by class, and never in the transport's own words";
 const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
 const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
 const WORKSPACE_CLAIM = "the thread's workspace is the cwd bb carries, translated over the one personal-workspace prefix and never defaulted";
@@ -537,6 +548,134 @@ const mutants = [
     from: '  if (stamp === "" || stamp !== promise.stamp) return "";',
     to: '  if (stamp === "") return "";',
     case: "app",
+  },
+  {
+    claim: READ_GAP_CLAIM,
+    name: "a rejected read replaces the card with the unreadable sentence",
+    file: "src/app.ts",
+    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error) };\n  }',
+    to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
+    case: "app",
+  },
+  {
+    claim: READ_GAP_CLAIM,
+    name: "an unreadable answer ends a run the card last saw in flight, so it stops reading",
+    file: "src/app.ts",
+    from: "  return Math.max(tick(read.view), tick(read.known), retrying);",
+    to: "  return tick(read.view);",
+    case: "app",
+  },
+  {
+    claim: READ_GAP_CLAIM,
+    name: "a card whose first read failed waits for a reload instead of reading again",
+    file: "src/app.ts",
+    from: "  const retrying = read.reading === true ? APPLY_POLL_MS : 0;",
+    to: "  const retrying = 0;",
+    case: "app",
+  },
+  {
+    claim: READ_GAP_CLAIM,
+    name: "the card stops saying it is still reading",
+    file: "src/app.ts",
+    from: "  stillReading: \"Still reading your piercloud's updates…\",",
+    to: '  stillReading: "",',
+    case: "app",
+  },
+  {
+    claim: FAILED_STEP_CLAIM,
+    name: "a failed attempt claims a step it has no record for",
+    file: "src/app.ts",
+    from: '  if (converge === null || typeof converge.task !== "string" || converge.task === "") return "";',
+    to: '  if (converge === null || typeof converge.task !== "string" || converge.task === "") return UPDATE_COPY.stoppedAt("the update", "");',
+    case: "app",
+  },
+  {
+    claim: FAILED_STEP_CLAIM,
+    name: "the step sentence loses the one-step shape the piercloud's own page has",
+    file: "src/app.ts",
+    from: '  stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task',
+    to: '  stoppedAt: (task: any, role: any) => "The update stopped: " + task',
+    case: "app",
+  },
+  {
+    claim: FAILED_STEP_CLAIM,
+    name: "an attempt whose run was killed reads as a run that refused",
+    file: "src/app.ts",
+    from: '    + (version === "" ? "the new version" : "version " + version) + " was interrupted before it finished"',
+    to: '    + (version === "" ? "the new version" : "version " + version) + " did not finish"',
+    case: "app",
+  },
+  {
+    claim: FAILED_STEP_CLAIM,
+    name: "the document's own word for a killed run is dropped, so the card cannot say it",
+    file: "src/server.ts",
+    from: '      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    to: '      outcome: ["applied", "failed", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    case: "updatesRestart",
+  },
+  {
+    claim: FAILED_STEP_CLAIM,
+    name: "a converge record about another release answers for this one",
+    file: "src/server.ts",
+    from: '  if (failed !== null && version !== "" && [failed[2], failed[3], failed[4]].join(".") !== version) return null;',
+    to: '  if (failed !== null && version !== "" && false) return null;',
+    case: "updatesRestart",
+  },
+  {
+    claim: OS_PACKAGES_CLAIM,
+    name: "the release sentence says your piercloud is up to date beside the packages",
+    file: "src/app.ts",
+    from: '  upToDate: (version: any) => "Your piercloud runs version " + version + ", the current release. Operating system packages are a separate thing.",',
+    to: '  upToDate: (version: any) => "Your piercloud runs version " + version + ". It is up to date.",',
+    case: "app",
+  },
+  {
+    claim: OS_PACKAGES_CLAIM,
+    name: "the security count promises the install with automatic updates turned off",
+    file: "src/app.ts",
+    from: '    if (unattended === false) return head;',
+    to: '    if (unattended === false) return head + " Your piercloud installs them by itself, usually within a day.";',
+    case: "app",
+  },
+  {
+    claim: OS_PACKAGES_CLAIM,
+    name: "the other count loses what it is, so the two counts read two ways",
+    file: "src/app.ts",
+    from: '    if (!security) {\n      return head + (one\n        ? " It is an operating system package that is not a security fix."\n        : " They are operating system packages that are not security fixes.");\n    }',
+    to: '    if (!security) {\n      return head;\n    }',
+    case: "app",
+  },
+  {
+    claim: AGENT_ABSENT_CLAIM,
+    name: "the card cannot name an agent that is not there, so it says nothing useful",
+    file: "src/app.ts",
+    from: '  return code === "agent-unreachable" || name === "AgentUnreachable" ? "agent" : "reading";',
+    to: '  return "reading";',
+    case: "app",
+  },
+  {
+    claim: AGENT_ABSENT_CLAIM,
+    name: "the card guesses the agent is at fault from an error it cannot name",
+    file: "src/app.ts",
+    from: '  return code === "agent-unreachable" || name === "AgentUnreachable" ? "agent" : "reading";',
+    to: '  return "agent";',
+    case: "app",
+  },
+  {
+    claim: AGENT_ABSENT_CLAIM,
+    name: "the agent's sentence loses its words",
+    file: "src/app.ts",
+    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.\",",
+    to: '  agentNotRunning: "",',
+    case: "app",
+  },
+  {
+    claim: AGENT_ABSENT_CLAIM,
+    name: "the chat is handed the transport's own words again",
+    file: "src/host.ts",
+    from: '  const error: any = new Error(AGENT_COPY.notRunning);',
+    to: '  const error: any = new Error("pc-agentd connection failed");',
+    case: "agentGone",
   },
   {
     claim: COPY_CLAIM,

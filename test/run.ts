@@ -1509,6 +1509,106 @@ cases.app = async () => {
     loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116")
       === "The update to version 0.3.117 did not finish (12/17/2026, 3:21:47 PM). Nothing changed: your piercloud still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
     loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116"));
+
+  // DEFECT A (2026-12-18, home.pier.piercloud.net, release 0.3.134 while 0.3.135
+  // installed): a read that REJECTED is not a sentence about the piercloud. The
+  // install runs the piercloud's own converge, that restarts bb, and this
+  // plugin's server half is gone for a moment. The last view that was read stands,
+  // the card says it is reading again, and the tick keeps going -- the sentence
+  // "We cannot show your piercloud's updates right now" is for a DOCUMENT this
+  // build cannot vouch for, which is an answer about the piercloud and a different
+  // thing.
+  const installing = { state: "applying", running: "0.3.134", offers: [releaseOffer], restart_owed: false, converge: null };
+  const kept = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null);
+  eq("a rejected read keeps the view that was read", kept.view, installing);
+  eq("... and says the card is still reading", kept.reading, true);
+  eq("the still-reading line is the muted one, and it is not the unreadable claim",
+    loaded.UPDATE_COPY.stillReading, "Still reading your piercloud's updates…");
+  check("... which never says the updates cannot be shown",
+    loaded.UPDATE_COPY.stillReading !== loaded.UPDATE_COPY.unreadable
+    && !/cannot show/.test(loaded.UPDATE_COPY.stillReading));
+  // The tick: a rejection during a run keeps the interval, an ANSWER this build
+  // cannot vouch for does not end that run either (only the next read can say how
+  // it ended), and a settled view stops it.
+  eq("a run in flight keeps the tick through a rejection",
+    loaded.updateMoving({ view: installing, known: installing, reading: true }), 5000);
+  eq("a rejection before anything was read schedules the next read too",
+    loaded.updateMoving({ view: null, known: null, reading: true }), 5000);
+  const cannotVouch = { state: "unreadable", running: "", offers: [], restart_owed: false, converge: null };
+  eq("an unreadable answer does not end a run the card last saw in flight",
+    loaded.updateMoving(loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, cannotVouch)), 5000);
+  eq("... and is drawn as the document answered",
+    loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, cannotVouch).view, cannotVouch);
+  eq("a settled view stops the tick",
+    loaded.updateMoving(loaded.updatesAfterRead({ view: installing, known: installing, reading: false },
+      { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false })), 0);
+
+  // DEFECT B: the failed state says the four things, and the step comes from the
+  // converge's own record (updateStep) -- or is not claimed at all.
+  const failedView = { state: "failed", running: "0.3.134", offers: [{ ...releaseOffer, version: "0.3.135" }], restart_owed: false,
+    last_result: { action: "apply", version: "0.3.135", at: "2026-12-18T06:25:00Z", outcome: "failed", detail: "the converge did not finish" },
+    converge: { task: "root-full", role: "slice_openbao" } };
+  eq("a failed attempt names the step its converge stopped at, with the role it named",
+    loaded.updateStep(failedView), "The update stopped at one step: root-full (slice_openbao).");
+  eq("a record naming no role has no parenthesis",
+    loaded.updateStep({ ...failedView, converge: { task: "root-full", role: "" } }), "The update stopped at one step: root-full.");
+  eq("no record, no step claim", loaded.updateStep({ ...failedView, converge: null }), "");
+  eq("a record with no word in it is no record", loaded.updateStep({ ...failedView, converge: { task: "", role: "slice_bb" } }), "");
+  const failedWhen = new Date(Date.parse("2026-12-18T06:25:00Z")).toLocaleString();
+  eq("the failed sentence is the four things, unchanged",
+    loaded.updateFailure(failedView),
+    "The update to version 0.3.135 did not finish (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
+  eq("an attempt whose run was killed says so, with the same pledge",
+    loaded.updateFailure({ ...failedView, last_result: { ...failedView.last_result, outcome: "interrupted" } }),
+    "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
+  eq("the home card's failed line is the same sentence, with the step as its detail",
+    [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
+    [loaded.updateFailure(failedView), "The update stopped at one step: root-full (slice_openbao)."]);
+  eq("... and without a step it falls back to the root tool's own sentence",
+    loaded.updateAnswer({ ...failedView, converge: null })?.detail, "the converge did not finish");
+
+  // AND THE ONE CAUSE THE CARD CAN NAME (2026-12-18, the same walk): with the
+  // agent down the read rejects with the bridge's own class, and the card says
+  // that rather than making a claim about the piercloud's updates. Every other
+  // rejection stays unnamed -- a guess is worse than "still reading".
+  const agentDown = loaded.updatesAfterRead({ view: null, known: null, reading: false }, null, { code: "agent-unreachable" });
+  eq("a read that failed because the agent is not there is drawn as that",
+    [agentDown.reading, agentDown.failure], [true, "agent"]);
+  eq("the agent's sentence is plain, and says what the person can do",
+    loaded.UPDATE_COPY.agentNotRunning,
+    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.");
+  eq("a gone socket keeps the tick, so the card clears by itself when it is back",
+    loaded.updateMoving(agentDown), 5000);
+  const unnamed = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null,
+    new Error("Command thread.start failed: pc-agentd connection failed"));
+  eq("an error this build cannot name is not called the agent's",
+    [unnamed.view, unnamed.failure], [installing, "reading"]);
+  check("... and no transport word is drawn by the unnamed line",
+    !/pc-agentd|Command |socket|connection/i.test(loaded.UPDATE_COPY.stillReading));
+  eq("a card with nothing read yet names the agent when that is the class",
+    loaded.updatesLead(agentDown), loaded.UPDATE_COPY.agentNotRunning);
+  eq("... and asks for updates when the read named nothing",
+    loaded.updatesLead(unnamed), loaded.UPDATE_COPY.loading);
+  eq("a read that answers clears the class",
+    loaded.updatesAfterRead(agentDown, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }).failure, "");
+
+  // COPY ITEM (owner report 2026-12-18): "It is up to date." sat beside a count of
+  // waiting updates on two pierclouds in two different vocabularies. The release
+  // sentence is about the RELEASE, and the count says which count it is.
+  eq("the up-to-date sentence is about the release, and says packages are separate",
+    loaded.UPDATE_COPY.upToDate("0.3.135"),
+    "Your piercloud runs version 0.3.135, the current release. Operating system packages are a separate thing.");
+  eq("a waiting security count names what it is",
+    loaded.UPDATE_COPY.patchWaiting(121, true, true),
+    "121 security updates are waiting. Your piercloud installs them by itself, usually within a day.");
+  eq("a waiting other count names what it is too",
+    loaded.UPDATE_COPY.patchWaiting(39, false, true),
+    "39 other updates are waiting. They are operating system packages that are not security fixes.");
+  eq("one other update reads as one",
+    loaded.UPDATE_COPY.patchWaiting(1, false, true),
+    "1 other update is waiting. It is an operating system package that is not a security fix.");
+  eq("with automatic updates off the count promises nothing",
+    loaded.UPDATE_COPY.patchWaiting(121, true, false), "121 security updates are waiting.");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -3520,9 +3620,16 @@ cases.updatesRestart = async () => {
   const statusPath = join(dir, "update-status.json");
   const spool = join(dir, "spool");
   mkdirSync(spool);
-  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL };
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_SPOOL = spool;
+  // The converge's own two records (defect B): the server artifact reads them from
+  // the paths the slice has, so the case names them before the module loads.
+  const convergeFailed = join(dir, "converge.failed");
+  const convergeReason = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
+  process.env.PC_CONVERGE_REASON_FILE = convergeReason;
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   try {
     const server = await loadServer(undefined);
@@ -3607,9 +3714,105 @@ cases.updatesRestart = async () => {
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
+
+    // DEFECT B, THE STEP (2026-12-18): the updater's document says an attempt
+    // failed and never says where; the converge's own two records do, and this
+    // reader copies pc-tenant's shape for them (whole-line match, size caps,
+    // O_NOFOLLOW, regular file only, and a record about another release is
+    // history). The reader runs only for an attempt the document says ENDED.
+    writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=root-full need=1048719360 have=802668544\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("the step the converge's own record names is read, in its own words", view.converge, { task: "root-full", role: "" });
+    writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=store-not-restored role=slice_openbao\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("... and the role it names rides beside it", view.converge, { task: "store-not-restored", role: "slice_openbao" });
+    writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.118\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("a converge record about ANOTHER release is history, so no step is claimed", view.converge, null);
+    writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.117\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("... and one about this release keeps it", view.converge, { task: "store-not-restored", role: "slice_openbao" });
+    writeFileSync(convergeReason, "the converge was sad\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("a reason line this build cannot read exactly is no reason", view.converge, null);
+    writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=" + "a".repeat(600) + "\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("a reason past its cap is no reason", view.converge, null);
+    // THE RUN UNDER WAY IS NOT THE RUN A FAILURE RECORD CAN BE ABOUT.
+    writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=converge rc=2\n");
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.116" },
+      staged: { version: "0.3.117", severity: "medium", security: false, summary: "An update.", arrived_at: stamp(Date.now() - 7200_000) },
+      attempt: { version: "0.3.117", started_at: stamp(Date.now() - 60_000), outcome: "running" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("an install under way claims no step", view.converge, null);
+
+    // AND AN ATTEMPT WHOSE RUN WAS KILLED IS A FAILURE THE TENANT CAN READ: the
+    // document's own word is "interrupted" (pc-release-update's settle_applying),
+    // and without it in this reader's allowlist the card drew a run that "did not
+    // finish" for one that was cut off.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(Date.now()), running: { version: "0.3.116" },
+      staged: { version: "0.3.117", severity: "medium", security: false, summary: "An update.", arrived_at: stamp(Date.now() - 7200_000) },
+      attempt: { version: "0.3.117", started_at: stamp(Date.now() - 90_000), outcome: "interrupted" },
+      last_result: { action: "apply", version: "0.3.117", at: stamp(Date.now() - 20 * 60_000), outcome: "interrupted",
+        detail: "The update stopped before it finished setting the new version up, so it was not switched to it." },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("an attempt whose run was killed keeps the document's own word", [view.state, view.last_result?.outcome], ["failed", "interrupted"]);
+    const cut = await loadAppInTemp("pc-updates-cut-");
+    try {
+      const answer = cut.loaded.updateAnswer(view);
+      check("... and the card says it was interrupted, not that it refused",
+        /was interrupted before it finished/.test(answer?.headline) && !/did not finish/.test(answer?.headline), answer?.headline);
+      check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
+      eq("... with the step its converge named", answer?.detail, "The update stopped at one step: converge.");
+    } finally {
+      rmSync(cut.dir, { recursive: true, force: true });
+    }
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// The agent is not there (2026-12-18, the same walk as the Updates card): with
+// pc-agentd down the chat read "Command thread.start failed / pc-agentd
+// connection failed" -- the transport's words and the daemon's own name, neither
+// of which a tenant can do anything with. The bridge answers in the sentence its
+// surfaces show, and the transport's words stay on the error (as its raw field)
+// and on stderr under PC_AGENT_DEBUG, where a person debugging their piercloud
+// looks.
+cases.agentGone = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-agent-gone-"));
+  // A path with NO daemon behind it: the dial is refused, which is exactly the
+  // class this walk measured.
+  const host = await loadHost(join(dir, "agent.sock"));
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_gone", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1);
+    eq("the chat is told the agent is not running, in plain words", answer.error?.message,
+      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.");
+    check("... and never the transport's own words",
+      !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
+    // The same failure as the card reads it: the CLASS, never the words.
+    const app = await loadAppInTemp("j4c-agent-gone-card-");
+    try {
+      eq("the card recognises the bridge's class", app.loaded.readFailure({ code: "agent-unreachable" }), "agent");
+      eq("... and calls nothing else the agent's", app.loaded.readFailure(new Error(String(answer.error?.message))), "reading");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    out.restore();
     rmSync(dir, { recursive: true, force: true });
   }
 };
