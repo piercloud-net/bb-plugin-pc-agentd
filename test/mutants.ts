@@ -769,7 +769,10 @@ const mutants = [
     claim: READ_GAP_CLAIM,
     name: "a rejected read replaces the card with the unreadable sentence",
     file: "src/app.ts",
-    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error) };\n  }',
+    // THE ANCHOR MOVED WITH THE READ'S OWN WINDOW (lane canary-ux, 2026-12-19): the
+    // rejected-read arm now carries the failed-read count that ends "still reading",
+    // so the bytes this mutant rewrites are the same arm, one field longer.
+    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error),',
     to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
     case: "app",
   },
