@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 🧪 Testing
+
+- UpdatesRestart draws the card at the record's own instant, so the first hour of a day is not red (closes #104) ([#105](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/105))
+
+
 ## [0.2.19] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
