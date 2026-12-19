@@ -753,12 +753,63 @@ function updateText(value: any = undefined) {
 // recorded (pc-release-update's boot_chain.detail) and it is the tenant's words
 // already, so a second author here would be a second thing two pages could say.
 const UPDATE_CHAIN_OUTCOMES = ["armed", "awaiting-consent", "refused", "fault"];
+// WHAT THE BOOT ITSELF DID ABOUT AN ARM, in the updater's three words (lane
+// card-chain-live, 2026-12-19; the standing BYOH canary slice-45925eed85f5,
+// release 0.3.167002, 18:46Z). The record above is the ARM's: it says a chain is
+// ready and is "tried the next time your piercloud restarts". The canary armed
+// 0.3.167002's chain, the machine restarted, and it came up on the OLD chain
+// (PCBOOT-CHAIN 0.3.161) -- and the card drew an update "installed" with a restart
+// to finish it, because it reads this document and this document could only ever
+// say what the ARM did. The boot's answer rides under the arm as boot_chain.live:
+//   armed-this-boot  no boot has happened since the arm: the restart is still the
+//                    act that tries the chain, so it is still owed;
+//   running          the chain this boot starts is the one its release installed:
+//                    nothing to ask;
+//   did-not-start    a boot has happened and it is NOT the chain the arm put
+//                    there: the update is in place, the chain is not, and no
+//                    control on the card may offer a restart for it.
+const UPDATE_CHAIN_LIVE = ["armed-this-boot", "running", "did-not-start"];
+
+// A VERDICT IS CARRIED ONLY AS THE TWO WORDS IT IS, and live is null for anything
+// else: a state outside the three is no verdict (an updater this build does not
+// know, or a word it may not read), and a verdict that names no boot can never be
+// drawn -- the page compares boot_id against this boot's own, so an empty one
+// could only ever match another empty one.
+function updateBootChainLive(raw: any = undefined) {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!UPDATE_CHAIN_LIVE.includes(raw.state)) return null;
+  if (typeof raw.boot_id !== "string" || raw.boot_id === "") return null;
+  return { state: raw.state, boot_id: raw.boot_id };
+}
 
 function updateBootChain(raw: any = undefined) {
   if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
   const outcome = UPDATE_CHAIN_OUTCOMES.includes(raw.outcome) ? raw.outcome : "";
   if (outcome === "") return null;
-  return { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail) };
+  return { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail),
+    // The boot's answer to the arm, or null when there is none to read. Only an
+    // ARM has a boot to answer for (pc-release-update writes this under "armed"
+    // and nowhere else), and this reader does not invent one for the outcomes that
+    // have no boot behind them.
+    live: updateBootChainLive(raw.live) };
+}
+
+// THIS BOOT'S OWN IDENTITY, and the other half of the one rule above: a live
+// verdict is drawn ONLY when it names the boot it was computed on, and this is
+// how a reader knows which boot that is. /proc's boot_id is a fresh UUID per boot
+// -- the same one the updater records -- and a read that FAILS is "", never a
+// guess: no verdict can carry an empty boot id, so a failed read matches nothing
+// instead of matching whatever the document happens to say. (The env names the
+// file for the harness, the way PC_UPDATE_STATUS_FILE names the document.)
+const BOOT_ID_FILE = process.env.PC_BOOT_ID_FILE || "/proc/sys/kernel/random/boot_id";
+const BOOT_ID_MAX = 64;
+
+function readBootId() {
+  try {
+    return readFileSync(BOOT_ID_FILE, "utf8").trim().slice(0, BOOT_ID_MAX);
+  } catch {
+    return "";
+  }
 }
 
 function updateVersion(value: any = undefined) {
@@ -785,29 +836,35 @@ function updateStamp(value: any = undefined) {
 const UPDATE_READ_REASONS = ["denied", "not-a-file", "too-big", "not-json", "unreadable"];
 
 async function updatesSnapshot() {
+  // THIS BOOT'S ID IS READ BESIDE THE DOCUMENT, and every answer below carries it:
+  // the card may draw the boot chain's verdict only for the boot it was computed
+  // on, so the view needs this half even when the document itself cannot be read
+  // (a record nobody can open still has a boot, and "" -- the failed read -- is
+  // what tells the card to draw no verdict at all).
+  const boot_id = readBootId();
   let fh;
   try {
     fh = await open(UPDATE_STATUS, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error: any) {
     // A record that is not there is not a failure: it is a piercloud that has not
     // checked yet, and the card says so.
-    if (error && error.code === "ENOENT") return { doc: null, problem: "" };
+    if (error && error.code === "ENOENT") return { doc: null, problem: "", boot_id };
     const code = error && typeof error.code === "string" ? error.code : "";
     const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";
-    return { doc: undefined, problem: denied ? "denied" : "unreadable" };
+    return { doc: undefined, problem: denied ? "denied" : "unreadable", boot_id };
   }
   try {
     const info = await fh.stat();
-    if (!info.isFile()) return { doc: undefined, problem: "not-a-file" };
-    if (info.size > UPDATE_STATUS_MAX) return { doc: undefined, problem: "too-big" };
+    if (!info.isFile()) return { doc: undefined, problem: "not-a-file", boot_id };
+    if (info.size > UPDATE_STATUS_MAX) return { doc: undefined, problem: "too-big", boot_id };
     const text = await fh.readFile("utf8");
     try {
-      return { doc: JSON.parse(text), problem: "" };
+      return { doc: JSON.parse(text), problem: "", boot_id };
     } catch {
-      return { doc: undefined, problem: "not-json" };
+      return { doc: undefined, problem: "not-json", boot_id };
     }
   } catch {
-    return { doc: undefined, problem: "unreadable" };
+    return { doc: undefined, problem: "unreadable", boot_id };
   } finally {
     await fh.close();
   }
@@ -1166,9 +1223,13 @@ function updateFigures(view: any, progress: any, times: any, now: number = Date.
   return { phase: "", percent: 0, eta_seconds: 0 };
 }
 
-function updatesView(doc: any = undefined, problem: any = undefined) {
+function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
+    // This boot's own id, read where the snapshot was built: the card draws the
+    // boot chain's live verdict only when it names this one. "" is a read that
+    // failed (or a view built without one), and it matches no verdict.
+    boot_id: typeof boot_id === "string" ? boot_id : "",
     release_restart: false, release_restart_set: null,
     restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
@@ -1196,6 +1257,7 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
   const view = {
     state: doc.state,
     running,
+    boot_id: typeof boot_id === "string" ? boot_id : "",
     offers: offers.slice(0, UPDATE_OFFERS),
     window: updateWindow(doc.window),
     window_set: doc.window_set !== null && typeof doc.window_set === "object" && !Array.isArray(doc.window_set)
@@ -1330,7 +1392,7 @@ function writeRequest(request: any = undefined) {
 async function tapRequest(action: any = undefined, version: any = undefined, window: any = undefined, releaseRestart: any = undefined) {
   if (!UPDATE_ACTIONS.includes(action)) throw new Error("the tap named an action this piercloud does not have");
   const read = await updatesSnapshot();
-  const view = updatesView(read.doc, read.problem);
+  const view = updatesView(read.doc, read.problem, read.boot_id);
   if (action === "apply") {
     if (version === "") throw new Error("the tap named no update");
     // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
@@ -2877,7 +2939,7 @@ function handlers(bb: any = undefined) {
     // applied by a stale page.
     "updates.status": async () => {
       const read = await updatesSnapshot();
-      const view = updatesView(read.doc, read.problem);
+      const view = updatesView(read.doc, read.problem, read.boot_id);
       if (view.state === "applying") (view as any).progress = convergeProgress();
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       // THE RUN UNDER WAY IS A FACT OF THE SLICE, NOT OF THE DOCUMENT (2026-12-19).

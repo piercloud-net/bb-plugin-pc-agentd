@@ -105,6 +105,12 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
+// Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
+// the updater armed the release's boot chain, the machine restarted and came up on
+// the OLD one, and the card drew "Restart your piercloud to finish it" over the
+// chain it already starts from. The chain says what the ARM did; the boot's own
+// answer rides under it, and it may be drawn only when it names THIS boot.
+const BOOT_CHAIN_CLAIM = "a boot chain's verdict is drawn only for the boot it was computed on, and an arm this boot cannot answer for asks for nothing";
 // The same walk's second half (2026-12-18): with pc-agentd down the card claimed
 // the piercloud's updates could not be shown, and the chat printed the
 // transport's own words. An agent that is not running is named, in plain words.
@@ -1586,6 +1592,58 @@ const mutants = [
     from: '  if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {',
     to: '  if (typeof value.integrity !== "string") {',
     case: "piPackageCard",
+  },
+  {
+    // THE VERDICT IS DRAWN ONLY FOR THE BOOT IT IS ABOUT (lane card-chain-live).
+    // The document is written by a tick that runs minutes after a boot, so the
+    // verdict under the chain may be the boot before this one's -- and a card that
+    // draws it offers the restart that boots what the slice already runs.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict from another boot is drawn",
+    file: "src/app.ts",
+    from: "  if (boot === \"\" || live.boot_id !== boot) return null;",
+    to: "  if (boot === \"\") return null;",
+    case: "app",
+  },
+  {
+    // ... AND AN ARM WITH NO VERDICT YET IS NOT AN ARM THIS BOOT CAN ANSWER FOR:
+    // nowhere on the card, and above all no restart over a chain nobody has tried.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "an arm with no verdict for this boot asks for a restart",
+    file: "src/app.ts",
+    from: "  return updateBootChainLive(view) === null;\n}",
+    to: "  return false;\n}",
+    case: "app",
+  },
+  {
+    // The reader carries what the updater wrote and nothing it inferred: a word
+    // outside the three is no verdict, and the arm under it is still a fact.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict in a state this build does not know is carried",
+    file: "src/server.ts",
+    from: "  if (!UPDATE_CHAIN_LIVE.includes(raw.state)) return null;",
+    to: "  if (false) return null;",
+    case: "updatesRestart",
+  },
+  {
+    // The one rule's other half: a verdict that names no boot could only ever
+    // match another empty one, so it is no verdict at all.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict that names no boot is carried",
+    file: "src/server.ts",
+    from: "  if (typeof raw.boot_id !== \"string\" || raw.boot_id === \"\") return null;",
+    to: "  if (typeof raw.boot_id !== \"string\") return null;",
+    case: "updatesRestart",
+  },
+  {
+    // This boot's id is READ, on every answer, from /proc: without it the card has
+    // nothing to compare a verdict against and every verdict is somebody else's.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "the view carries no boot id",
+    file: "src/server.ts",
+    from: "  const boot_id = readBootId();",
+    to: "  const boot_id = \"\";",
+    case: "updatesRestart",
   },
 ];
 
