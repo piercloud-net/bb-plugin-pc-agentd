@@ -4974,6 +4974,115 @@ cases.agentGone = async () => {
   }
 };
 
+
+// cases.updatesOfferStale: a converge that failed hours ago is not a fresh offer,
+// and a converge that is RUNNING may not be drawn as a failure with a retry under
+// it (measured on Pier's own BYOH slice, home.pier.piercloud.net, 2026-12-19
+// 10:00-10:05Z: the card said "did not finish ... approve it again" with a live
+// "Approve the update" under it, while the slice's own page read "Installing
+// 0.3.154001: step 16 of 32" of a converge the EXECUTOR had started -- a path that
+// writes no updater document at all, so the document still said "failed" from the
+// attempt before it).
+//
+// Every record here carries a SELF-BUILT release, 0.3.154001: image/byoh-build.sh
+// numbers a piercloud's own build X.Y.(base*1000+local), and a reader whose version
+// grammar stops at four digits cannot read the verdict, cannot tie it to the
+// release on offer, and never sees a run under way (pc-tenant widened the same
+// grammar for the same reason).
+cases.updatesOfferStale = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-stale-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    running: process.env.PC_CONVERGE_RUNNING_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeFailed = join(dir, "converge.failed");
+  const convergeReason = join(dir, "converge.reason");
+  const convergeRunning = join(dir, "converge-running");
+  process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
+  process.env.PC_CONVERGE_REASON_FILE = convergeReason;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const failedAt = Date.now() - 9 * 3600_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const app = await loadAppInTemp("pc-updates-stale-app-");
+    try {
+      writeFileSync(statusPath, JSON.stringify({
+        v: 1, state: "failed", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+        staged: { version: "0.3.154001", severity: "medium", security: false, summary: "An update.", signer: "platform",
+          arrived_at: stamp(failedAt - 600_000) },
+        last_result: { action: "apply", version: "0.3.154001", at: stamp(failedAt), outcome: "failed",
+          detail: "We could not set the new version up on your piercloud." },
+      }));
+      // A VERDICT ABOUT ANOTHER RELEASE IS HISTORY, and the guard that says so can
+      // only run on a record it could read: this one names 0.3.147001, so the step
+      // it carries is not this attempt's.
+      writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.147001\n");
+      writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=task-failed role=slice_bb\n");
+      let view = await registered.handlers["updates.status"]({});
+      eq("a failure record about another release draws no step", view.converge, null);
+      // ... and the record about THIS release does, six-digit patch and all.
+      writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.154001\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("the verdict for the release on offer names its step", view.converge, { task: "task-failed", role: "slice_bb" });
+      // THE SECOND PRESS IS NOT A FIRST ONE: the same door, said as the retry it is.
+      const answer = app.loaded.updateAnswer(view);
+      check("a failed attempt's headline says it did not finish",
+        /did not finish/.test(answer?.headline ?? ""), answer?.headline);
+      eq("... and its one action is a retry, not the first offer's button",
+        answer?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
+      check("... which is not the fresh offer's own word",
+        app.loaded.UPDATE_COPY.retryApprove !== app.loaded.UPDATE_COPY.bootApprove
+        && app.loaded.UPDATE_COPY.retryApprove !== app.loaded.UPDATE_COPY.install);
+      // The owner's OWN build takes its press here rather than on the console's
+      // page, and its retry says the same thing: tried before, tried again.
+      const doc = JSON.parse(readFileSync(statusPath, "utf8"));
+      writeFileSync(statusPath, JSON.stringify({ ...doc, staged: { ...doc.staged, signer: "own" } }));
+      const ownAnswer = app.loaded.updateAnswer(await registered.handlers["updates.status"]({}));
+      eq("a self-built release retries here, in the retry's own words", ownAnswer?.action?.kind, "apply");
+      eq("... and that press is not the first offer's either", ownAnswer?.action?.label, app.loaded.UPDATE_COPY.retryInstall);
+      check("... the two doors say one thing", app.loaded.UPDATE_COPY.retryInstall !== app.loaded.UPDATE_COPY.install,
+        app.loaded.UPDATE_COPY.retryInstall);
+      writeFileSync(statusPath, JSON.stringify(doc));
+      // A RUN UNDER WAY IS NOT A FAILURE TO RETRY.
+      writeFileSync(convergeRunning, "release=0.3.154001 started=" + stamp(Date.now() - 3 * 60_000) + "\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("the converge's own record says a run is under way", view.converge_running?.version, "0.3.154001");
+      const live = app.loaded.updateAnswer(view);
+      check("the card says it is installing, not that it failed",
+        /^Installing 0\.3\.154001/.test(live?.headline ?? ""), live?.headline);
+      eq("... and offers nothing to press over it", live?.action, null);
+      // A MARKER LEFT BY A KILLED RUN IS NOT A RUN: the ceiling is pc-tenant's own
+      // (29 minutes, pc-host's ReleaseConvergeBound).
+      writeFileSync(convergeRunning, "release=0.3.154001 started=" + stamp(Date.now() - 40 * 60_000) + "\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("a marker older than the host's own converge bound is no run", view.converge_running, null);
+      eq("... so the card is back to the failure, with its retry",
+        app.loaded.updateAnswer(view)?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_FAILED_FILE: before.failed, PC_CONVERGE_REASON_FILE: before.reason,
+      PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.forkChoice = async () => {
   const dir = mkdtempSync(join(tmpdir(), "j4c-choice-"));
   const cli = fakeChoiceCli(dir);

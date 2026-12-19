@@ -1327,6 +1327,15 @@ export const UPDATE_COPY: Record<string, any> = {
   signedPlatform: "Signed by piercloud.",
   signedOwn: "Signed with your own key.",
   startInstall: "Starting the update…",
+  // A SECOND PRESS IS NOT A FIRST ONE (2026-12-19, home.pier.piercloud.net). The
+  // failed arm drew its action with bootApprove/install -- "Approve the update" and
+  // "Update now", byte for byte what a FRESH offer's button says -- under a sentence
+  // that had just said the attempt did not finish. One control, two meanings. These
+  // are the words pc-tenant's own page uses for the same press on the same state
+  // ("Try again with your passkey", walk.py's approve target), so the two surfaces a
+  // tenant reads describe one retry in one vocabulary.
+  retryApprove: "Try again with your passkey",
+  retryInstall: "Try again",
   installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
@@ -2438,6 +2447,24 @@ export function updateAnswer(view: any = undefined) {
   // UPDATE_COPY.failed (what did not finish, when, that nothing changed and what
   // still runs), the detail is the root tool's own one-line sentence, and the
   // one action is the same approval every offer has.
+  // A CONVERGE IS RUNNING RIGHT NOW, so there is nothing to approve and nothing to
+  // retry: the slice's own run record says so, and it is drawn before the failure
+  // the document still carries from the attempt before it (2026-12-19, measured on
+  // home.pier.piercloud.net: the executor's converge at step 16 of 32 while this
+  // card said "did not finish ... approve it again" over a LIVE "Approve the update"
+  // -- a press that could only start a second attempt on a run already moving).
+  const runningNow = view.converge_running !== null && typeof view.converge_running === "object"
+    ? view.converge_running : null;
+  if (runningNow !== null) {
+    const installingVersion = typeof runningNow.version === "string" && runningNow.version !== ""
+      ? runningNow.version : primary === null ? "" : primary.version;
+    return {
+      headline: UPDATE_COPY.installing(installingVersion,
+        view.progress !== null && typeof view.progress === "object" ? view.progress : null,
+        typeof runningNow.started === "string" ? runningNow.started : ""),
+      action: null,
+    };
+  }
   if (view.state === "failed") {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
@@ -2454,9 +2481,11 @@ export function updateAnswer(view: any = undefined) {
     return {
       headline: updateFailure(view),
       detail,
+      // The action says it is a RETRY, never the fresh offer's own label: the same
+      // press, said for what it is (retryApprove/retryInstall).
       action: retryHere
-        ? { kind: "apply", label: UPDATE_COPY.install, version: attempted }
-        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+        ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.retryApprove, version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work
