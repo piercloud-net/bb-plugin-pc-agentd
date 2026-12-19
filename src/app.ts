@@ -1835,6 +1835,16 @@ function UpdatesSection() {
   const failure = read.failure;
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // The document a tap's sentence was set against, so a promise about the
+  // piercloud — the apply's "Starting the update…" — stops the moment a newer
+  // document arrives (tapMessageStands). This page is where the Update now
+  // button is and where the person watches the run, and it was the ONE surface
+  // that drew the tap's own words raw: on the standing BYOH canary
+  // slice-45925eed85f5 (2026-12-19, 0.3.164002) the card said "The update to
+  // version 0.3.164002 did not install … Nothing changed" and "Starting the
+  // update…" sat under it for the life of the page. The home card, wired to the
+  // same rule, had already gone quiet.
+  const [promise, setPromise] = useState(null);
   // The form starts at the piercloud's REAL window (owner report 2026-12-13: the
   // line said "Monday … Sunday at 03:00 for 1 h" while the form said Sunday and
   // 2 h, i.e. this file's old defaults). "every" is the seven-day slot the root
@@ -1912,10 +1922,17 @@ function UpdatesSection() {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    // A press is not the previous press's promise: the sentence the catch below
+    // sets (a refusal) is a verdict of its own and must survive, and the frame
+    // it would be measured against belongs to a tap that is over.
+    setPromise(null);
     try {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
+      // The same record the home card keeps: which tap this sentence is, and
+      // the document it was made against (tapMessageStands reads it).
+      setPromise({ method, stamp: before, input });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved
@@ -1952,6 +1969,14 @@ function UpdatesSection() {
   // The last attempt, in the document's own words (updateLastLine): a failed
   // attempt's sentence, a restart asked for while one is owed, or nothing.
   const lastLine = updateLastLine(view, drawnAt);
+  // THE TAP LINE IS A PROMISE ABOUT THE NEXT DOCUMENT, and this page obeys the
+  // one rule for it (tapMessageStands): while the document is the one the tap
+  // was made against it says what was pressed; once a newer document arrives it
+  // is gone — or carries tapFollowUp's own word when the piercloud never
+  // answered the press — because the document is the authority on what the
+  // piercloud is doing, and the verdict (a failure, an install under way, the
+  // new version) is drawn from it.
+  const tapLine = tapMessageStands(message, promise, view);
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
@@ -2096,7 +2121,7 @@ function UpdatesSection() {
         h("summary", null, UPDATE_COPY.lastFailedSuperseded),
         h("p", { className: "mt-1" }, UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))))
       : lastLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, lastLine),
-    message === "" ? null : h("p", { className: "text-muted-foreground" }, message),
+    tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
   );
 }
 
@@ -2866,6 +2891,10 @@ function PiercloudHome() {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    // A press is not the previous press's promise: the sentence the catch below
+    // sets (a refusal) is a verdict of its own and must survive, and the frame
+    // it would be measured against belongs to a tap that is over.
+    setPromise(null);
     try {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
