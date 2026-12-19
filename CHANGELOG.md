@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.25] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+A card no longer goes on saying an update is being prepared once its install has finished: when your piercloud's own records show the converge has ended, the card says the update is in place and asks for the restart that finishes it, without waiting for a reload. And the one step that needs your passkey on your piercloud's own page -- approving the boot chain a release brings -- is now named here, with a link straight to it, instead of being invisible until you went looking.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the converge's own end outranks the document's stale "applying" (closes #128)
+- Updates card: a boot chain waiting for your approval names the page that can take it (closes #128)
+
+
 ## [0.2.24] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
