@@ -1693,14 +1693,74 @@ cases.app = async () => {
     eq("... a chain waiting for the person's approval is not one that did not take",
       loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true })),
       "restart");
-    eq("... and an armed chain keeps the restart that tries it",
-      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "armed" }, restart_owed: true })), "restart");
+    // SUPERSEDED BY THE BOOT'S OWN VERDICT (lane card-chain-live, 2026-12-19): an
+    // arm on a view that cannot name the boot it was recorded on is not THIS boot's
+    // arm, so the card asks nothing for it. The armOn block below carries the whole
+    // rule; before it, this line asked for the restart that booted the old chain.
+    eq("... and an armed chain with no verdict is not this boot's arm: nothing is asked",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "armed" }, restart_owed: true })), "");
     eq("... and a card that cannot read a chain claims nothing",
       loaded.updateNextStep(chainCard({ boot_chain: { outcome: "melted" }, restart_owed: true })), "restart");
     check("the card's own words under a chain that did not take are its two, and the tool's sentence between them",
       loaded.UPDATE_COPY.chainInPlace === "The update is in place."
       && loaded.UPDATE_COPY.chainRetries === "The next update tries the new boot chain again.",
       [loaded.UPDATE_COPY.chainInPlace, loaded.UPDATE_COPY.chainRetries]);
+
+    // THE VERDICT THE BOOT WROTE, DRAWN ONLY FOR THE BOOT IT IS ABOUT (lane
+    // card-chain-live, 2026-12-19; the standing BYOH canary slice-45925eed85f5,
+    // release 0.3.167002, 18:46Z). The updater armed 0.3.167002's chain and said
+    // it was "tried the next time your piercloud restarts"; the machine restarted
+    // and came up on the OLD chain (PCBOOT-CHAIN 0.3.161), and this card drew
+    // "The update is installed. Restart your piercloud to finish it. [Restart now]"
+    // over a restart that boots the chain the slice already starts from. The arm
+    // cannot answer for the boot, so the boot's own verdict rides under it
+    // (boot_chain.live), and the one rule every reader of it obeys is that it is
+    // drawn ONLY when live.boot_id is THIS boot's id
+    // (/proc/sys/kernel/random/boot_id, carried on the view). A verdict from
+    // another boot -- or an arm with no verdict at all, which is the window between
+    // a restart and the tick ~3 minutes into it -- is not this boot's, and the only
+    // honest answer there is that the card asks for nothing: no chain line, and no
+    // restart over a chain this build cannot vouch for.
+    const thisBoot = "6f7c1f1e-9a54-4b1f-8d1f-2f6a0f2f9c11";
+    const otherBoot = "0a1b2c3d-0000-4000-8000-000000000000";
+    const armedChain = { ...chainFaulted, outcome: "armed",
+      detail: "The new boot chain is ready. It is tried the next time your piercloud restarts, and put back if it does not start." };
+    const armOn = (live: any, fields: any = {}) => chainCard({ boot_id: thisBoot, restart_owed: true,
+      boot_chain: live === undefined ? armedChain : { ...armedChain, live }, ...fields });
+    eq("an arm recorded on this boot keeps the restart that tries it",
+      loaded.updateNextStep(armOn({ state: "armed-this-boot", boot_id: thisBoot })), "restart");
+    eq("a chain this boot is already running is no new step of its own",
+      loaded.updateNextStep(armOn({ state: "running", boot_id: thisBoot })), "restart");
+    eq("a boot that came up on the old chain is said, and no restart is offered for it",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: thisBoot })), "chain");
+    eq("... with no restart owed: the same sentence and still no control",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: thisBoot }, { restart_owed: false })), "chain");
+    eq("a verdict computed on another boot is no verdict: no chain line and no restart",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: otherBoot })), "");
+    eq("... and an arm with no verdict at all is the same window: nothing is asked",
+      loaded.updateNextStep(armOn(undefined)), "");
+    eq("... an armed-this-boot verdict from another boot is not this boot's either",
+      loaded.updateNextStep(armOn({ state: "armed-this-boot", boot_id: otherBoot })), "");
+    eq("a fault needs no verdict and keeps its chain step",
+      loaded.updateNextStep(chainCard({ boot_id: thisBoot, restart_owed: true, boot_chain: chainFaulted })), "chain");
+    eq("... and a verdict from another boot does not take it away",
+      loaded.updateNextStep(chainCard({ boot_id: thisBoot, restart_owed: true,
+        boot_chain: { ...chainFaulted, live: { state: "did-not-start", boot_id: otherBoot } } })), "chain");
+    eq("a boot id this reader could not read matches no verdict, so the arm asks nothing",
+      loaded.updateNextStep(chainCard({ boot_id: "", restart_owed: true,
+        boot_chain: { ...armedChain, live: { state: "armed-this-boot", boot_id: "" } } })), "");
+    eq("... and it makes no did-not-start claim either",
+      loaded.updateChainDidNotTake({ boot_id: "",
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: "" } } }), false);
+    eq("the chain step is this boot's own did-not-start",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: thisBoot } } }), true);
+    eq("... never one computed on another boot",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: otherBoot } } }), false);
+    eq("... and an arm that is this boot's did not fail to take",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "armed-this-boot", boot_id: thisBoot } } }), false);
     // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
     // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
     // document went "applying" -> "failed" and the home card drew the install
@@ -4860,6 +4920,54 @@ cases.updatesRestart = async () => {
     withChain({});
     view = await registered.handlers["updates.status"]({});
     eq("a document with no chain claims none", view.boot_chain, null);
+    // THIS BOOT'S OWN IDENTITY, AND THE BOOT'S VERDICT UNDER THE CHAIN (lane
+    // card-chain-live, 2026-12-19). The arm records the boot it was made on
+    // (boot_chain.boot_id) and a tick ~3 minutes after a boot writes what became of
+    // it (boot_chain.live). The card may draw that verdict ONLY for the boot it was
+    // computed on, so this reader exposes this boot's own id on the view (read from
+    // /proc/sys/kernel/random/boot_id, trimmed) and carries the verdict's two words
+    // through. A verdict this build cannot read is no verdict, and the chain record
+    // it sat under still rides: the arm itself is a fact either way.
+    const thisBootNow = readFileSync(process.env.PC_BOOT_ID_FILE || "/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const otherBootNow = "0a1b2c3d-0000-4000-8000-000000000000";
+    const armedDetail = "The new boot chain is ready. It is tried the next time your piercloud restarts, and put back if it does not start.";
+    const armedDoc = { version: "0.3.166002", outcome: "armed", at: stamp(Date.now()), detail: armedDetail, boot_id: thisBootNow };
+    // The record's shape is pinned whole, live key and all: an absent verdict is
+    // null (this reader's one shape for "no record") and never a dropped key a
+    // reader could mistake for "does not apply".
+    const chainShape = (live: any) => ({ version: "0.3.166002", outcome: "armed", detail: armedDetail, live });
+    withChain({ restart_owed: true, boot_chain: armedDoc });
+    view = await registered.handlers["updates.status"]({});
+    eq("the view carries this boot's own id, trimmed", view.boot_id, thisBootNow);
+    eq("an arm with no verdict yet rides with none", view.boot_chain, chainShape(null));
+    withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: thisBootNow } } });
+    view = await registered.handlers["updates.status"]({});
+    eq("the boot's verdict rides the chain record, in its two words",
+      view.boot_chain, chainShape({ state: "did-not-start", boot_id: thisBootNow }));
+    // The verdict is carried, never judged, here: which boot it is about is the
+    // card's to decide, and this reader's job is only to hand it on intact.
+    withChain({ boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: otherBootNow } } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a verdict computed on another boot rides as it was written, and the card is what refuses it",
+      view.boot_chain, chainShape({ state: "did-not-start", boot_id: otherBootNow }));
+    // A VERDICT THIS BUILD CANNOT READ IS NO VERDICT, and the arm under it still
+    // rides: a word outside the three, a boot id that is not a non-empty string,
+    // and a live that is not a plain object at all.
+    const noVerdicts = [
+      ["a state this build does not know", { state: "armed", boot_id: thisBootNow }],
+      ["a state that is not a string", { state: 1, boot_id: thisBootNow }],
+      ["an empty boot id", { state: "running", boot_id: "" }],
+      ["no boot id", { state: "running" }],
+      ["a boot id that is not a string", { state: "running", boot_id: 42 }],
+      ["a live that is not an object", "armed-this-boot"],
+      ["a live that is an array", [{ state: "running", boot_id: thisBootNow }]],
+      ["a live that is null", null],
+    ];
+    for (const [why, live] of noVerdicts) {
+      withChain({ boot_chain: { ...armedDoc, live } });
+      view = await registered.handlers["updates.status"]({});
+      eq("a verdict with " + why + " is no verdict", view.boot_chain, chainShape(null));
+    }
     const chainApp = await loadAppInTemp("pc-updates-chain-");
     try {
       // A FIXED "NOW" FOR THE CARD (2026-12-19). The record is an hour old so the
@@ -4878,6 +4986,23 @@ cases.updatesRestart = async () => {
       check("a proved chain says the update, with the release it came from",
         /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text ?? ""),
         chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text);
+      // THE WHOLE PATH, on documents the server artifact really parsed (lane
+      // card-chain-live): a release that armed its chain and a restart that came up
+      // on the OLD one is the card's "chain" step with no restart under it; the same
+      // arm read a few seconds after a restart, before the tick wrote its verdict, is
+      // the one case where the card asks for nothing at all.
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: thisBootNow } } });
+      const bootedOld = await registered.handlers["updates.status"]({});
+      eq("a boot that came up on the old chain is said, and nothing is offered for it",
+        chainApp.loaded.updateNextStep(bootedOld), "chain");
+      withChain({ restart_owed: true, boot_chain: armedDoc });
+      const beforeTheTick = await registered.handlers["updates.status"]({});
+      eq("an arm with no verdict yet asks for nothing, and offers no restart",
+        chainApp.loaded.updateNextStep(beforeTheTick), "");
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "armed-this-boot", boot_id: thisBootNow } } });
+      const stillOwed = await registered.handlers["updates.status"]({});
+      eq("... and an arm recorded on this boot keeps the restart that tries it",
+        chainApp.loaded.updateNextStep(stillOwed), "restart");
     } finally {
       rmSync(chainApp.dir, { recursive: true, force: true });
     }
@@ -5022,6 +5147,35 @@ cases.updatesRestart = async () => {
     }));
     view = await registered.handlers["updates.status"]({});
     eq("a from that is not a version is no from", view.restart?.from_version, "");
+    // A BOOT ID THIS READER CANNOT READ IS "", NEVER A GUESS (lane card-chain-live,
+    // 2026-12-19). The verdict is drawn only when it names THIS boot, so a read that
+    // failed must not be able to match one: "" is what an unreadable file answers,
+    // and no verdict can carry an empty boot id (the chain validator drops it). The
+    // read is pointed at a file that is not there, and the whole path is walked
+    // again on the view that comes back.
+    const beforeBoot = process.env.PC_BOOT_ID_FILE;
+    process.env.PC_BOOT_ID_FILE = join(dir, "no-such-boot-id");
+    try {
+      const blind = await loadServer(undefined);
+      let blindRegistered: any;
+      blind.default({
+        providers: { register: () => ({ dispose: () => {} }) },
+        onDispose: () => {},
+        rpc: { register: (contract: any, handlers: any) => { blindRegistered = { contract, handlers }; } },
+      });
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, boot_id: thisBootNow, live: { state: "armed-this-boot", boot_id: thisBootNow } } });
+      const blindView = await blindRegistered.handlers["updates.status"]({});
+      eq("a boot id this reader cannot read is empty, never a guess", blindView.boot_id, "");
+      const blindApp = await loadAppInTemp("pc-updates-blind-boot-");
+      try {
+        eq("an arm no boot can vouch for asks for nothing, not even the restart",
+          blindApp.loaded.updateNextStep(blindView), "");
+      } finally {
+        rmSync(blindApp.dir, { recursive: true, force: true });
+      }
+    } finally {
+      if (beforeBoot === undefined) delete process.env.PC_BOOT_ID_FILE; else process.env.PC_BOOT_ID_FILE = beforeBoot;
+    }
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;

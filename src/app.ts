@@ -2801,10 +2801,14 @@ export function primaryOffer(view: any = undefined) {
 //   countdown  a restart already scheduled (PCREL-RESTART-DUE) restarts the slice
 //              and draws its own clock, so nothing is stood beside it;
 //   (nothing)  an install running, or a card with nothing to ask;
-//   chain      a boot chain that faulted or was refused: the update is in place and
-//              the chain it came to replace is the one that keeps starting, so
-//              there is no control at all and the card says which chain this
-//              piercloud starts (the updater's own boot_chain.detail, verbatim);
+//   chain      a boot chain that faulted or was refused, or an arm whose boot says
+//              it did not start: the update is in place and the chain it came to
+//              replace is the one that keeps starting, so there is no control at
+//              all and the card says which chain this piercloud starts (the
+//              updater's own boot_chain.detail, verbatim);
+//   (nothing)  an armed chain whose boot's verdict is not this boot's -- no verdict
+//              yet is the window right after a restart -- so nothing is asked: see
+//              updateChainArmNotThisBoot;
 //   restart    a restart is owed and it is the next step.
 export function updateNextStep(view: any = undefined): "offer" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
@@ -2817,8 +2821,47 @@ export function updateNextStep(view: any = undefined): "offer" | "countdown" | "
   // boot_chain, but one that wrote a faulted chain and a restart together is the
   // shape this rule exists for, and the restart cannot finish it.
   if (updateChainDidNotTake(view)) return "chain";
-  if (view.restart_owed === true) return "restart";
+  // AN ARM THIS BOOT CANNOT ANSWER FOR ASKS FOR NOTHING: no chain line (the chain
+  // has not been tried and may well be fine) and no restart (the restart it would
+  // take is the one the arm already took). This is the canary's other half: the
+  // arm's own sentence -- "It is tried the next time your piercloud restarts" -- is
+  // true only while no boot has happened yet, and the document that says which boot
+  // it is talking about is written minutes into that boot. Where the card cannot
+  // tell, it says nothing rather than offering the restart that boots what it
+  // already runs.
+  if (view.restart_owed === true) return updateChainArmNotThisBoot(view) ? "" : "restart";
   return "";
+}
+
+// THE BOOT'S OWN VERDICT, AND THE ONE RULE EVERY READER OF IT OBEYS (lane
+// card-chain-live, 2026-12-19; the standing BYOH canary slice-45925eed85f5,
+// release 0.3.167002, 18:46Z): boot_chain says what the ARM did, and the boot's
+// answer rides under it as boot_chain.live. That verdict may be drawn ONLY when it
+// is about THIS boot -- live.boot_id must be the id this machine booted with, which
+// the server reads from /proc/sys/kernel/random/boot_id and hands over on the view
+// -- because the document is written by a tick that runs some minutes after a boot,
+// so for that while, and for ever after a document from another boot, the verdict
+// under the chain is somebody else's. A verdict from another boot is not this
+// boot's, and neither is no verdict at all: both answer null here, and every reader
+// below asks this one function rather than the field.
+//
+// The three words are src/server.ts's UPDATE_CHAIN_LIVE (the updater's own set),
+// repeated here because this bundle never trusts a view it did not build; a word
+// outside them is no verdict, and a boot id that is not a non-empty string could
+// only ever match another empty one, so it is no verdict either.
+const UPDATE_CHAIN_LIVE = ["armed-this-boot", "running", "did-not-start"];
+
+export function updateBootChainLive(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return null;
+  const live = chain.live;
+  if (live === null || live === undefined || typeof live !== "object" || Array.isArray(live)) return null;
+  if (!UPDATE_CHAIN_LIVE.includes(live.state)) return null;
+  if (typeof live.boot_id !== "string" || live.boot_id === "") return null;
+  const boot = typeof view.boot_id === "string" ? view.boot_id : "";
+  if (boot === "" || live.boot_id !== boot) return null;
+  return live;
 }
 
 // updateChainDidNotTake: the release's own boot chain was TRIED and did not
@@ -2827,10 +2870,34 @@ export function updateNextStep(view: any = undefined): "offer" | "countdown" | "
 // answer one question one way. A chain waiting for the tenant's approval is NOT
 // one of them: that approval is the person's next act, and the arm it leads to is
 // the restart's.
+//
+// ... AND A BOOT THAT CAME UP ON THE OLD CHAIN IS THE SAME VERDICT, said by the
+// boot instead of by the install: the arm recorded outcome "armed" and its live
+// verdict for THIS boot is "did-not-start", which is the canary's 18:46Z -- the
+// update in place, PCBOOT-CHAIN still 0.3.161, and a restart that boots the chain
+// the slice already starts from. fault and refused keep working exactly as they
+// did and need no verdict: an updater that predates the boot's own answer still
+// says a chain did not take, and this card still says so about it.
 export function updateChainDidNotTake(view: any = undefined) {
   const chain = view !== null && view !== undefined && typeof view === "object" ? view.boot_chain : undefined;
   if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return false;
-  return chain.outcome === "fault" || chain.outcome === "refused";
+  if (chain.outcome === "fault" || chain.outcome === "refused") return true;
+  const live = updateBootChainLive(view);
+  return live !== null && live.state === "did-not-start";
+}
+
+// updateChainArmNotThisBoot: an ARMED chain whose boot's verdict is not this
+// boot's -- including an arm with no verdict at all, which is the few minutes
+// after every restart. Only an arm has a boot to answer for (pc-release-update
+// writes live under "armed" and nowhere else), so nothing else is in this rule: a
+// document with no chain, and one whose chain is awaiting consent, are exactly
+// what they were.
+function updateChainArmNotThisBoot(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return false;
+  if (chain.outcome !== "armed") return false;
+  return updateBootChainLive(view) === null;
 }
 
 // UpdateAction is the answer's one action. A boot-image move, and every platform
