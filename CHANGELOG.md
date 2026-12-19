@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.21] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
 <!-- Add your curated release notes here. -->
