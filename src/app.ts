@@ -1268,6 +1268,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // muted register as loading, that the card is reading again rather than that
   // the piercloud has nothing to show.
   stillReading: "Still reading your piercloud's updates…",
+  // AND THAT SENTENCE IS A WINDOW, NOT A STATE (F6, lane canary-ux, 2026-12-19, the
+  // same BYOH canary, 0.3.168002): at t+96 s of the install the card was frozen on
+  // "Still reading your piercloud's updates…" (shot 05-progress-120.png), and the
+  // next successful read put the same frozen sentence back -- a page admitting it is
+  // guessing, for as long as the reads kept failing. The card retries every
+  // APPLY_POLL_MS, so READ_GAP_READINGS failed reads are a few seconds of a converge
+  // restarting bb; past them the card says this instead, in the same muted register
+  // and with the one act a person has, and the last view that was read stays drawn
+  // above it. It is NOT UPDATE_COPY.unreadable: that sentence is about an answer this
+  // build cannot read, and this one is about no answer at all.
+  readStalled: "Your piercloud's updates have not answered for a while. Reload this page in a minute.",
   // AND WHEN THE READ FAILED BECAUSE THE AGENT IS NOT THERE (2026-12-18, the same
   // walk: with pc-agentd down the card still drew "We cannot show your piercloud's
   // updates right now", which is a claim about the piercloud's updates and not
@@ -1319,7 +1330,9 @@ export const UPDATE_COPY: Record<string, any> = {
   // cannot take. The slice's own updater is the door that exists
   // (scripts/pc-release-update reads the request tap; docs/byoh-own-machine.md
   // section 10 tells the owner to press exactly this), and the copy promises only
-  // what that door does: install here, then restart.
+  // what that door does: install here while the piercloud keeps working, and then
+  // the restart THIS CARD performs -- never one the piercloud takes by itself
+  // (installBody, and the measurement under it).
   install: "Update now",
   // WHO SIGNED what is offered (owner ruling 2026-12-18: a BYOH piercloud trusts the
   // platform's key and the owner's own, and the card says which one this release is
@@ -1336,7 +1349,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // tenant reads describe one retry in one vocabulary.
   retryApprove: "Try again with your passkey",
   retryInstall: "Try again",
-  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
+  // NOTHING RESTARTS ITSELF ON THIS PATH (F3, lane canary-ux, 2026-12-19, the BYOH
+  // canary slice-45925eed85f5, release 0.3.168002 updated from 0.3.167002 off an
+  // attached disk image). This sentence said "then restarts itself to finish", and
+  // the install ended with no restart at all: PCREL-UPDATE-END rc=0 came 224 s
+  // after the press (21:05:43Z), the card then drew "The update is installed.
+  // Restart your piercloud to finish it." with a Restart now button, and the
+  // restart was that press -- the owner pressed it at 21:07:15Z and the machine
+  // rebooted 37 s later (shots 03-updates-card.png before the press,
+  // 06-card-after-install.png after the install). The offer promises the press the
+  // card then asks for, and no act of the piercloud's own.
+  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
   // piercloud's own update page stages, installs, restarts and checks it. This
@@ -1346,11 +1369,24 @@ export const UPDATE_COPY: Record<string, any> = {
   approveWindow: "If you do not approve it, it installs by itself in your window.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
+  // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
+  // canary slice-45925eed85f5, 0.3.168002): the converge runs the play twice when
+  // the first pass dies in a queued handler, and every pass starts its own count at
+  // 1, so the card's number goes BACKWARDS -- 32 of 32, then 11 of 32 -- and a
+  // person who watched it do that read it as a failure (the canary's console:
+  // step=10 of=32, 15/32, 32/32, then 11/32, 16/32, 23/32). It says which pass, and
+  // only when there is more than one: a single pass is one number, and a line with
+  // no pair at all is said exactly as it was before.
   installing: (version: any, progress: any, since: any) => {
     const started = Date.parse(typeof since === "string" ? since : "");
     const minutes = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 60000)) : -1;
+    const pass = progress !== null && typeof progress === "object"
+      && Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
+      && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
+      ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";
     return "Installing " + (version === "" ? "the update" : version)
       + (progress !== null && typeof progress === "object" ? ": step " + String(progress.step) + " of " + String(progress.of) : "")
+      + pass
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
       + ". Your piercloud keeps working while it runs.";
   },
@@ -2005,7 +2041,7 @@ function UpdatesSection() {
     // again (defect A: the sentence used to replace the view, and the card then
     // stopped reading).
     reading
-      ? h("p", { className: "text-muted-foreground" }, failure === "agent" ? UPDATE_COPY.agentNotRunning : UPDATE_COPY.stillReading)
+      ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
       : null,
     // The news first, then exactly one line naming the release it runs
     // (updateVersionLines): the plain "runs version" line and the up-to-date
@@ -2136,7 +2172,12 @@ function UpdatesSection() {
     ),
     // NO SWITCH UNDER THE WINDOW (owner, 2026-12-18). The window is when, and
     // what happens inside it is not a second question: the piercloud installs
-    // the update there and restarts itself to finish it. The two sentences that
+    // the update there and restarts itself to finish it. (That self-restart is the
+    // WINDOW's, and the window is the one thing that schedules one; the offer
+    // pressed with Update now owes the restart this card's own Restart now performs
+    // instead, which is installBody's sentence and not this one -- measured 2026-12-19
+    // on the BYOH canary, where the install ended and nothing restarted.) The two
+    // sentences that
     // follow the window say exactly that and the one cost a person has to know
     // about it, and neither of them is a checkbox.
     last === null || typeof last !== "object" ? null : supersededFailure(last, inFlight)
@@ -2725,13 +2766,45 @@ export function readFailure(error: any = undefined) {
 //
 // It returns the whole read state, so one function decides what the card draws
 // and the components only carry it.
+//
+// AND A READ THAT FAILS IS A SHORT WINDOW, NOT A STATE (F6, lane canary-ux,
+// 2026-12-19, the same BYOH canary, release 0.3.168002): the "still reading" sentence
+// stood for as long as the reads kept failing, so a page admitted it was guessing and
+// then went on guessing (t+96 s of the install, shot 05-progress-120.png, and the
+// same sentence again under the next document). The card retries every APPLY_POLL_MS
+// (5 s), so READ_GAP_READINGS reads is about fifteen seconds -- the converge that
+// restarts bb, which is the gap this whole rule is for -- and past it the card says
+// the wait out loud (updatesReadingLine, UPDATE_COPY.readStalled) with the last view
+// that was read still standing above it. The count is SATURATED at the window plus
+// one: the state stays small, the sentence settles, and a card that failed a
+// thousand reads reads exactly like one that failed four.
+export const READ_GAP_READINGS = 3;
 export function updatesAfterRead(before: any = undefined, doc: any = undefined, error: any = undefined) {
   const had = before !== null && before !== undefined && typeof before === "object"
     ? before : { view: null, known: null, reading: false, failure: "" };
   if (doc === null || doc === undefined || typeof doc !== "object") {
-    return { ...had, reading: true, failure: readFailure(error) };
+    return { ...had, reading: true, failure: readFailure(error),
+      fails: Math.min(READ_GAP_READINGS + 1, (Number.isInteger(had.fails) ? had.fails : 0) + 1) };
   }
-  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "" };
+  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };
+}
+
+// updatesReadingLine is the ONE line a read that failed draws, and it is closed:
+// the failure class this build can name first (the agent is not running), then a
+// bounded window of "still reading", then the wait said out loud. Nothing here can
+// be "still reading" for ever, which is what F6 measured on the canary.
+export function updatesReadingLine(read: any = undefined) {
+  const state = read !== null && read !== undefined && typeof read === "object" ? read : {};
+  if (state.reading !== true) return "";
+  if (state.failure === "agent") return UPDATE_COPY.agentNotRunning;
+  return readGapOver(state) ? UPDATE_COPY.readStalled : UPDATE_COPY.stillReading;
+}
+
+// readGapOver: has this card's reading gone on past its window? The count is
+// saturated by updatesAfterRead, so the answer settles and the sentence with it.
+function readGapOver(read: any = undefined) {
+  const fails = read !== null && read !== undefined && typeof read === "object" && Number.isInteger(read.fails) ? read.fails : 0;
+  return fails > READ_GAP_READINGS;
 }
 
 // updateMoving: how long until the next read, 0 for none. A surface polls while
@@ -2763,7 +2836,12 @@ export function updateMoving(state: any = undefined) {
 export function updatesLead(state: any = undefined) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   if (read.reading === true && read.failure === "agent") return UPDATE_COPY.agentNotRunning;
-  return UPDATE_COPY.loading;
+  // A card with nothing read yet says "Checking for updates…" while the first reads
+  // are still coming (that is not the same claim as "still reading", which stands
+  // OVER a view), and says the wait once they have been failing for the whole
+  // window: a spinner under no sentence at all turns for ever, which is F6 again in
+  // the one state that has no view to draw the other line over.
+  return readGapOver(read) ? UPDATE_COPY.readStalled : UPDATE_COPY.loading;
 }
 
 

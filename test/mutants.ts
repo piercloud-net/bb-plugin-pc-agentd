@@ -111,6 +111,25 @@ const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could pr
 // chain it already starts from. The chain says what the ARM did; the boot's own
 // answer rides under it, and it may be drawn only when it names THIS boot.
 const BOOT_CHAIN_CLAIM = "a boot chain's verdict is drawn only for the boot it was computed on, and an arm this boot cannot answer for asks for nothing";
+// Lane canary-ux, 2026-12-19 (the standing BYOH canary slice-45925eed85f5, release
+// 0.3.168002): the converge writes its pass pair onto the progress line, the reader
+// wanted "step=N of=M" alone, and the card showed no progress at all for 222 s while
+// 384 tasks ran. The grammar is pc-tenant's own, and a pair that is not a coherent
+// count is dropped rather than invented.
+const CONVERGE_PROGRESS_CLAIM = "the converge's whole progress line is read, pass pair and all, and a pair that is not a coherent count is dropped rather than invented";
+// The same walk's other half: one pass's count drawn as the whole run's loses two
+// thirds of the bar at the boundary (32 of 32, then 11 of 32), says "about 0 minutes
+// left" over the roles a second pass still has to run, and leaves the reader with a
+// number that goes backwards and no word for why.
+const CONVERGE_PASS_CLAIM = "the bar and the time left count finished roles across the whole run, and the card says which pass it is in";
+// F6 on the same canary: "Still reading your piercloud's updates…" stood for as long
+// as the reads kept failing, so the page admitted it was guessing and went on
+// guessing. The sentence is a bounded window now, and an answer clears it.
+const READ_WINDOW_CLAIM = "a failed read is a short window that ends in the wait said out loud, and a read that answers clears it";
+// F3 on the same canary: the own-build offer promised a self-restart this path does
+// not perform, and the restart that finished the update was the owner's own press of
+// the card's Restart now.
+const INSTALL_RESTART_CLAIM = "the offer's own sentence promises the restart this card performs, never a self-restart";
 // The same walk's second half (2026-12-18): with pc-agentd down the card claimed
 // the piercloud's updates could not be shown, and the chat printed the
 // transport's own words. An agent that is not running is named, in plain words.
@@ -750,7 +769,10 @@ const mutants = [
     claim: READ_GAP_CLAIM,
     name: "a rejected read replaces the card with the unreadable sentence",
     file: "src/app.ts",
-    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error) };\n  }',
+    // THE ANCHOR MOVED WITH THE READ'S OWN WINDOW (lane canary-ux, 2026-12-19): the
+    // rejected-read arm now carries the failed-read count that ends "still reading",
+    // so the bytes this mutant rewrites are the same arm, one field longer.
+    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error),',
     to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
     case: "app",
   },
@@ -1644,6 +1666,87 @@ const mutants = [
     from: "  const boot_id = readBootId();",
     to: "  const boot_id = \"\";",
     case: "updatesRestart",
+  },
+  {
+    // THE LINE THE CONVERGE WROTE ON THE CANARY, read by the reader that was there
+    // before this release: "step=N of=M" alone, so every line with the pass pair on
+    // it was no progress at all.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "the progress line is matched without its pass pair, so a two-pass converge draws nothing",
+    file: "src/server.ts",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\\n?$/;",
+    to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})\\n?$/;",
+    case: "updatesProgress",
+  },
+  {
+    // A PAIR OUTSIDE ITS OWN BOUND IS DROPPED, NEVER REPAIRED: the count above it is
+    // a fact whether or not the pass is, so a broken pair loses the word only.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "a pass beyond its own total is carried as if the converge had written it",
+    file: "src/server.ts",
+    from: "      if (seen >= 1 && total >= 1 && seen <= total) {",
+    to: "      if (true) {",
+    case: "updatesProgress",
+  },
+  {
+    // ONE PASS'S COUNT IS NOT THE RUN'S: read on its own, the bar loses two thirds at
+    // the boundary and never comes back.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the bar counts one pass, so it runs backwards when the second one starts",
+    file: "src/server.ts",
+    from: "    const done = paired ? (progress.pass - 1) * progress.of + progress.step - 1 : progress.step - 1;",
+    to: "    const done = progress.step - 1;",
+    case: "updatesProgress",
+  },
+  {
+    // ... AND THE CLOCK IS THE SAME COUNT: at 32 of 32 of the first of two passes,
+    // one role left in a pass is "about 0 minutes left" over a whole pass to go.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the time left is measured on one pass, so the first pass's end reads as the end",
+    file: "src/server.ts",
+    from: "      eta = Math.max(0, Math.round((per * (total - done) - (now - times.stepAt)) / 1000));",
+    to: "      eta = Math.max(0, Math.round((per * (progress.of - progress.step + 1) - (now - times.stepAt)) / 1000));",
+    case: "updatesProgress",
+  },
+  {
+    // THE WORD THE READER NEEDS, because the step count goes backwards across the
+    // boundary and a person who watched it do that read it as a failure.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the card says the step with no word for which pass it is in",
+    file: "src/app.ts",
+    from: '      ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";',
+    to: '      ? "" : "";',
+    case: "updatesProgress",
+  },
+  {
+    // A PAGE THAT ADMITS IT IS GUESSING, FOR EVER (F6): the sentence never changes,
+    // however long the reads have been failing.
+    claim: READ_WINDOW_CLAIM,
+    name: "a read that keeps failing goes on saying it is still reading",
+    file: "src/app.ts",
+    from: "  return readGapOver(state) ? UPDATE_COPY.readStalled : UPDATE_COPY.stillReading;",
+    to: "  return UPDATE_COPY.stillReading;",
+    case: "app",
+  },
+  {
+    // ... AND AN ANSWER ENDS THE WINDOW: a card whose failures carried over into the
+    // next run would say the wait over a read that had just worked.
+    claim: READ_WINDOW_CLAIM,
+    name: "a read that answers keeps the failures it inherited",
+    file: "src/app.ts",
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: had.fails };',
+    case: "app",
+  },
+  {
+    // THE SENTENCE THE OFFER CARRIES (F3): nothing restarts itself on this path, and
+    // the restart that finishes the update is the press of the card's own Restart now.
+    claim: INSTALL_RESTART_CLAIM,
+    name: "the offer promises a restart the piercloud performs itself",
+    file: "src/app.ts",
+    from: '  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",',
+    to: '  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",',
+    case: "app",
   },
 ];
 
