@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.23] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card now offers Restart only when a restart is the thing that would actually change your piercloud's boot chain. If your piercloud has already restarted since the new chain was armed and it came up on the chain it was already running, the card says the update is in place and asks nothing of you -- the same sentence your piercloud's own Updates page draws, because both read the one answer the updater writes. And in the minutes between a restart and your piercloud checking itself again, the card asks nothing at all rather than promising a restart it cannot know about.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the boot chain's own verdict, drawn only for the boot it is about (closes #120)
+
+
 ## [0.2.22] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
