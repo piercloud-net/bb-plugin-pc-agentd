@@ -1685,8 +1685,16 @@ cases.app = async () => {
     check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
     eq("the reason is the root tool's own sentence", failedAnswer?.detail, failedRecord.detail);
-    eq("its one action is the approval every offer has", [failedAnswer?.action?.kind, failedAnswer?.action?.label],
-      ["approve", loaded.UPDATE_COPY.bootApprove]);
+    // THE SAME DOOR, SAID FOR WHAT IT IS (2026-12-19, #110). The failed arm's action
+    // is the same press a first offer's is -- the passkey approval on the
+    // piercloud's own page -- and the label is the only thing that says which of the
+    // two a person is looking at. It carried bootApprove, byte for byte a first
+    // offer's button, under a sentence that had just said the attempt did not
+    // finish; it now carries the retry's own words, which are pc-tenant's page's.
+    eq("its one action is the same approval, said as the retry it is",
+      [failedAnswer?.action?.kind, failedAnswer?.action?.label], ["approve", loaded.UPDATE_COPY.retryApprove]);
+    check("... and never the first offer's own word",
+      failedAnswer?.action?.label !== loaded.UPDATE_COPY.bootApprove, failedAnswer?.action?.label);
     eq("a failure the document cannot name still says it did not finish",
       loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
       loaded.UPDATE_COPY.failed("", "", "0.3.95"));
