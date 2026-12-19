@@ -955,7 +955,17 @@ const CONVERGE_FAILED_FILE = process.env.PC_CONVERGE_FAILED_FILE || "/var/lib/pc
 const CONVERGE_REASON_FILE = process.env.PC_CONVERGE_REASON_FILE || "/var/lib/pc-slice/converge.reason";
 const CONVERGE_FAILED_MAX = 256;
 const CONVERGE_REASON_MAX = 512;
-const CONVERGE_FAILED_RE = /^PCCONVERGE-FAIL phase=(?:identity|full) rc=([0-9]{1,3}) release=([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})\n?$/;
+// THE PATCH MAY CARRY SIX DIGITS, BECAUSE A SELF-BUILT RELEASE IS ONE (Pier's own
+// BYOH slice, home.pier.piercloud.net, 2026-12-19). image/byoh-build.sh numbers a
+// piercloud's own build X.Y.(base*1000+local), so the release that slice applies is
+// 0.3.154001 -- and read as a four-digit patch this line matched nothing, so the
+// verdict was invisible, the "is this record about the release on offer" guard below
+// was SKIPPED (it can only compare a record it could read), and the card fell through
+// to the reason's own class alone: "The update stopped at one step: converge", which
+// is the machinery's word and not a step a person can act on. pc-tenant's own reader
+// widened the same grammar for the same reason (update_serve.go's updateVersionRE,
+// six digits); this is that grammar, line for line.
+const CONVERGE_FAILED_RE = /^PCCONVERGE-FAIL phase=(?:identity|full) rc=([0-9]{1,3}) release=([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,6})\n?$/;
 const CONVERGE_REASON_RE = /^PCCONVERGE-FAIL reason=([a-z][a-z0-9-]{0,39})((?: [a-z][a-z0-9-]{0,20}=[^ \n]{1,40})*)\n?$/;
 const CONVERGE_PAIRS = 8;
 
@@ -1074,18 +1084,37 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
 // The converge's own record that a run is under way ("release=<v>
 // started=<RFC3339>", scripts/002-converge) and the instant its progress line
 // was written: the two facts the estimate is measured from.
-const CONVERGE_RUNNING = "/run/pc-boot/converge-running";
-function convergeTimes() {
-  let started = NaN;
-  let stepAt = NaN;
+//
+// THE CEILING IS pc-tenant'S OWN (updateRunCeiling, 29 minutes: pc-host's
+// ReleaseConvergeBound, two guest passes plus a margin). A marker left behind by a
+// run killed where no trap reaches it stops being a run at the same instant the
+// host has already refused that converge, so a stale file cannot make this card
+// claim an install for ever.
+const CONVERGE_RUNNING = process.env.PC_CONVERGE_RUNNING_FILE || "/run/pc-boot/converge-running";
+const CONVERGE_RUNNING_MAX = 96;
+const CONVERGE_RUNNING_RE = /^release=([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}) started=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\n?$/;
+const CONVERGE_RUNNING_CEILING_MS = 29 * 60 * 1000;
+function convergeRun(now: number = Date.now()) {
+  let text = "";
   try {
-    const match = /^release=\d{1,4}\.\d{1,4}\.\d{1,4} started=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\n?$/.exec(readFileSync(CONVERGE_RUNNING, "utf8").slice(0, 96));
-    if (match !== null) started = Date.parse(match[1]);
-  } catch { /* no run under way */ }
+    text = readFileSync(CONVERGE_RUNNING, "utf8").slice(0, CONVERGE_RUNNING_MAX);
+  } catch {
+    return null;
+  }
+  const match = CONVERGE_RUNNING_RE.exec(text);
+  if (match === null) return null;
+  const started = Date.parse(match[2]);
+  if (!Number.isFinite(started) || started > now) return null;
+  if (now - started > CONVERGE_RUNNING_CEILING_MS) return null;
+  return { version: updateVersion(match[1]), started: match[2] };
+}
+function convergeTimes() {
+  const run = convergeRun();
+  let stepAt = NaN;
   try {
     stepAt = statSync(CONVERGE_PROGRESS).mtimeMs;
   } catch { /* no position */ }
-  return { started, stepAt };
+  return { started: run === null ? NaN : Date.parse(run.started), stepAt };
 }
 
 // updateFigures is the progress bar: the phase, the percent and the seconds
@@ -1121,6 +1150,7 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
     release_restart: false, release_restart_set: null,
     restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
+    converge_running: null,
     // One closed word, or "": why this page could not read the record, so the card
     // can say which of the four it is instead of one sentence with the wrong advice.
     unreadable_reason: UPDATE_READ_REASONS.includes(problem) ? problem : "",
@@ -1198,6 +1228,14 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
     // the converge's own records and null everywhere else: a run under way, a
     // settled slice and a document this build cannot vouch for claim no step.
     converge: null,
+    // A CONVERGE THAT IS RUNNING NOW, from the converge's own "a run is under way"
+    // record and never from the document's word about the last attempt (the
+    // executor's converge writes no updater document at all, so on a slice the
+    // platform is moving the document can say "failed" for hours while a run is in
+    // flight -- measured on home.pier.piercloud.net, 2026-12-19 10:05Z: step 16 of
+    // 32 on the slice's own page, "did not finish ... approve it again" on this card,
+    // and a live retry drawn over it).
+    converge_running: null,
   };
   // A staged state with no offer the card could show is not a state the root
   // tool writes; saying "up to date" about it would be the one lie this card
@@ -2816,6 +2854,12 @@ function handlers(bb: any = undefined) {
       const view = updatesView(read.doc, read.problem);
       if (view.state === "applying") (view as any).progress = convergeProgress();
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
+      // THE RUN UNDER WAY IS A FACT OF THE SLICE, NOT OF THE DOCUMENT (2026-12-19).
+      // scripts/002-converge writes it at the play's start and removes it on every
+      // exit, whichever half started the run, so it is the one record that answers
+      // "is something being installed right now" on a converge the EXECUTOR runs --
+      // the path that leaves the document saying "failed" from the attempt before.
+      (view as any).converge_running = convergeRun();
       // THE STEP A FAILED ATTEMPT STOPPED AT comes from the converge's own two
       // records, never from this reader's reasoning, and it is read only for an
       // attempt the document itself says ended: a run that is under way is not
