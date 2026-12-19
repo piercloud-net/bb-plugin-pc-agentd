@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.20] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your agent can now ask you to add or change a model provider. The card says which provider it is, which models it would offer and where your requests would go — "Your piercloud will start sending requests to <host>" — before you tap Approve, and nothing is written unless you do. You can also add and edit providers yourself in the Models settings: the form shows you the same summary first, refuses to save over a list that changed while you were looking, and asks for the provider's account id, with the key, exactly where one is needed.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Model routes: an agent's provider row is written only by the owner's tap, and the tenant adds or edits their own rows in the Models settings beside it (closes #102)
+
 ## [0.2.19] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->
