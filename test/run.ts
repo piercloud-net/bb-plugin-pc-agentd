@@ -5529,6 +5529,48 @@ cases.modelRoute = async () => {
     eq("the card knew the row was already there", raises()[raises().length - 1]?.body?.exists, true);
     eq("and knew where its key goes today", raises()[raises().length - 1]?.body?.previous_host, "api.example.com");
 
+    // --- the row's own fields, checked structurally ------------------------
+    // A regex over every key refused max_tokens as a credential (main's finding,
+    // 2026-12-19), so the checks are field lists plus a headers name/value rule.
+    // A rich row goes through whole — its tokens, its context window, its
+    // models[] counts, a compat choice and two ordinary headers — and the write
+    // carries every one of them.
+    const richRow = routeRow({
+      id: "custom-rich",
+      max_tokens: 32768,
+      context_window: 262144,
+      models: [{ id: "some-model", name: "Some Model", reasoning: true, context_window: 262144, max_tokens: 32768 }],
+      compat: { maxTokensField: "max_completion_tokens", supportsTemperature: false },
+      headers: { "x-title": "piercloud", "http-referer": "https://pcad.it" },
+    });
+    const rich = await ask(request({ requestId: "mr_rich", row: richRow }), "r6b");
+    eq("a row with max_tokens, a context window, models[] counts and compat passes", rich.outcome, "added");
+    eq("and the write carries every one of them",
+      relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body, canonicalForTest(richRow));
+    // The refusals, each in its own words.
+    const writesBeforeRefusals = relay.state.rowWrites.length;
+    const raisesBeforeRefusals = raises().length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say token", { headers: { "x-auth-token": "x" } }, /names a credential/],
+      ["a header value that opens with Bearer", { headers: { "x-title": "Bearer abc" } }, /looks like a key/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["a compat choice that is not a string", { compat: { maxTokensField: 1 } }, /'compat\.maxTokensField' must be a string/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [index, entry] of refusedRows.entries()) {
+      // One clientRequestId per ask: pc-agentd deduplicates a submit by it, so a
+      // repeated id would answer "duplicate" and never start a turn.
+      const answer = await ask(request({ requestId: "mr_refuse_" + String(index), row: routeRow({ id: "custom-refused", ...entry[1] }) }), "r6c-" + String(index));
+      eq("refused: " + String(entry[0]), answer.outcome, "refused");
+      check("the refusal says why: " + String(entry[0]), entry[2].test(String(answer.reason)), String(answer.reason));
+    }
+    eq("no field refusal raised a card", raises().length, raisesBeforeRefusals);
+    eq("and none of them wrote", relay.state.rowWrites.length, writesBeforeRefusals);
+
     // --- the table moved under the card ------------------------------------
     relay.state.conflictOnWrite = true;
     const conflict = await ask(request({ requestId: "mr_conflict", action: "edit" }), "r7");
@@ -5643,6 +5685,42 @@ cases.providerForm = async () => {
     try { await registered.handlers["provider.dryrun"]({ row: routeRow({ api: "" }) }); } catch (error: any) { refused = error; }
     check("a row missing a field is refused before the relay is asked", /api must be a non-empty string/.test(String(refused?.message)));
     eq("no row write was attempted for either refusal", relay.state.rowWrites.length, writesBefore);
+
+    // --- the same rules on the form's side --------------------------------
+    // The tenant's editor carries the check the agent's path carries, because a
+    // row a person types must be refused in the same words: the field lists plus
+    // the headers name/value rule, never a regex over every key.
+    const richPlan: any = await registered.handlers["provider.dryrun"]({
+      row: routeRow({
+        id: "custom-rich",
+        max_tokens: 32768,
+        context_window: 262144,
+        models: [{ id: "some-model", context_window: 262144, max_tokens: 32768 }],
+        compat: { maxTokensField: "max_completion_tokens" },
+        headers: { "x-title": "piercloud" },
+      }),
+    });
+    eq("a row with max_tokens and a compat choice is reviewed, not refused", richPlan.view.id, "custom-rich");
+    const writesBeforeFieldRefusals = relay.state.rowWrites.length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say apikey", { headers: { api_key: "x" } }, /names a credential/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [label, override, pattern] of refusedRows) {
+      let refusal: any = null;
+      try {
+        await registered.handlers["provider.dryrun"]({ row: routeRow({ id: "custom-bad", ...override }) });
+      } catch (error: any) {
+        refusal = error;
+      }
+      check("the form refuses " + String(label), pattern.test(String(refusal?.message)), String(refusal?.message));
+    }
+    eq("no field refusal wrote a row", relay.state.rowWrites.length, writesBeforeFieldRefusals);
 
     // --- the save -----------------------------------------------------------
     const saved: any = await registered.handlers["provider.put"]({ row: fresh, rows_version: 3 });

@@ -2410,9 +2410,38 @@ const MODEL_ROUTE_POLL_INTERVAL_MS = 2000;
  * the relay's tenant-row id shape (config.go's customRE). */
 const MODEL_ROUTE_ROW_MAX = 16384;
 const MODEL_ROUTE_ID = /^custom-[a-z0-9][a-z0-9._-]{0,56}$/;
-/** A field NAMED like a credential is refused before anything is dry-run:
- * modelroute.ts refuses one too, and this is the side that would WRITE it. */
-const MODEL_ROUTE_CREDENTIAL = /(key|token|secret|password|passphrase|credential)/i;
+/** The fields one provider row may carry, in the relay's own spelling: its
+ * Provider struct (config.go) minus local and auth, the two an AGENT may never
+ * name. A field outside this list is refused by name here, because the relay
+ * decodes a row with DisallowUnknownFields and its refusal would arrive only
+ * after the dry run. */
+const ROW_TOP_FIELDS = ["id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name", "thinking_level", "context_window", "max_tokens", "models", "headers", "compat", "role"];
+/** The fields of one model a row offers, in pi's own names: the relay copies
+ * them into the generated document. */
+const ROW_MODEL_FIELDS = ["id", "name", "reasoning", "context_window", "max_tokens"];
+/** The relay's ProviderCompat fields, by the type each takes (config.go): a bare
+ * flag is a boolean, a choice is a string, and nothing nests. */
+const COMPAT_BOOL_FIELDS = [
+  "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
+  "supportsFinishReason", "requiresToolResultName", "requiresAssistantAfterToolResult", "requiresThinkingAsText",
+  "requiresReasoningContentOnAssistantMessages", "supportsStrictTools", "supportsEagerToolInputStreaming",
+  "supportsTemperature", "sendSessionAffinityHeaders", "supportsLongCacheRetention", "supportsMidConvoSystemMessages",
+];
+const COMPAT_STRING_FIELDS = ["maxTokensField", "thinkingFormat", "cacheControlFormat", "sessionAffinityFormat"];
+/** The headers a key is ever written to, plus the request's cookie (config.go's
+ * credentialHeaders): a row's own header may never be one of them, because a row
+ * header is public by construction. */
+const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "x-goog-api-key", "cookie"];
+/** The name TOKENS that make a header a credential's home. WHOLE tokens, never a
+ * substring: x-api-key, api_key and x-auth-token are refused, while x-title,
+ * http-referer and the row's own max_tokens pass. A substring rule here refused
+ * every row carrying max_tokens as a "credential" (main's finding, 2026-12-19),
+ * which is why the rule is a token match and the field lists above are explicit. */
+const CREDENTIAL_HEADER_TOKENS = ["key", "apikey", "token", "secret", "password", "passphrase", "credential", "authorization"];
+/** The shapes a key starts with (config.go's credentialValuePrefixes): a row
+ * header lands in a 0644 file the tenant reads, so a key here is a plaintext key
+ * on the slice. */
+const CREDENTIAL_VALUE_PREFIXES = ["sk-", "sk_", "bearer ", "token ", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "aiza", "akia", "asam_"];
 /** The relay's admin answers are small documents (a table of at most 32 rows): a
  * bigger answer is not one this side reads. */
 const MODEL_ADMIN_MAX = 256 * 1024;
@@ -2499,22 +2528,90 @@ function upstreamHostOf(upstream: any = undefined) {
   }
 }
 
-/** The first field name in the value that is named like a credential, or null.
- * Depth-bounded: a row is three levels deep, and a value deeper than this is not
- * one. */
-function credentialFieldName(value: any, depth: number): string | null {
-  if (depth > 6 || value === null || typeof value !== "object") return null;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = credentialFieldName(item, depth + 1);
-      if (found !== null) return found;
-    }
-    return null;
+/** A header name's WHOLE tokens: split on dashes, underscores, dots and at
+ * camelCase transitions, so apiKey, api-key and API_KEY are the same tokens and
+ * max_tokens is max + tokens. */
+function headerNameTokens(name: any = undefined) {
+  return String(name)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[-_.\s]+/)
+    .map((token: string) => token.toLowerCase())
+    .filter((token: string) => token !== "");
+}
+
+/** Why a row may not send this header name, or null: the four headers a key is
+ * written to, and any name whose whole tokens say credential. */
+function headerNameProblem(name: any = undefined) {
+  if (CREDENTIAL_HEADERS.includes(String(name).toLowerCase())) {
+    return "is where a key goes: a row's header is public, the key is not";
   }
-  for (const [key, item] of Object.entries(value as any)) {
-    if (MODEL_ROUTE_CREDENTIAL.test(key)) return key;
-    const found = credentialFieldName(item, depth + 1);
-    if (found !== null) return found;
+  for (const token of headerNameTokens(name)) {
+    if (CREDENTIAL_HEADER_TOKENS.includes(token)) return "names a credential: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Why a row may not send this header value, or null: it opens with the shape a
+ * key has. */
+function headerValueProblem(value: any = undefined) {
+  const lower = String(value).toLowerCase();
+  for (const prefix of CREDENTIAL_VALUE_PREFIXES) {
+    if (lower.startsWith(prefix)) return "looks like a key: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Every model entry a row offers: pi's five fields and nothing else, the id
+ * required, the two counts whole numbers. */
+function rowModelsProblem(models: any = undefined) {
+  if (!Array.isArray(models)) return "'models' must be a list of models, each an object with an id";
+  for (const [index, entry] of models.entries()) {
+    const at = "'models[" + String(index) + "]'";
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return at + " must be an object with an id";
+    for (const field of Object.keys(entry as any)) {
+      if (!ROW_MODEL_FIELDS.includes(field)) return at + " carries '" + field + "', which is not one of " + ROW_MODEL_FIELDS.join(", ");
+    }
+    if (typeof (entry as any).id !== "string") return at + " must carry its model id as a string";
+    if ((entry as any).name !== undefined && typeof (entry as any).name !== "string") return at + ".name must be a string";
+    if ((entry as any).reasoning !== undefined && typeof (entry as any).reasoning !== "boolean") return at + ".reasoning must be true or false";
+    for (const field of ["context_window", "max_tokens"]) {
+      const value = (entry as any)[field];
+      if (value !== undefined && (!Number.isInteger(value) || value < 0)) return at + "." + field + " must be a whole number";
+    }
+  }
+  return null;
+}
+
+/** The row's compatibility flags: the relay's own ProviderCompat names, a boolean
+ * where the relay takes a flag and a string where it takes a choice. */
+function rowCompatProblem(compat: any = undefined) {
+  if (compat === null || typeof compat !== "object" || Array.isArray(compat)) {
+    return "'compat' must be an object of pi compatibility flags";
+  }
+  for (const [field, value] of Object.entries(compat as any)) {
+    if (COMPAT_BOOL_FIELDS.includes(field)) {
+      if (typeof value !== "boolean") return "'compat." + field + "' must be true or false";
+    } else if (COMPAT_STRING_FIELDS.includes(field)) {
+      if (typeof value !== "string") return "'compat." + field + "' must be a string";
+    } else {
+      return "'compat." + field + "' is not one of the compatibility flags this relay carries: " + COMPAT_BOOL_FIELDS.concat(COMPAT_STRING_FIELDS).join(", ");
+    }
+  }
+  return null;
+}
+
+/** The row's own extra headers: public by construction, so a credential's name or
+ * a credential's shape is refused here as the relay refuses it. */
+function rowHeadersProblem(headers: any = undefined) {
+  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) {
+    return "'headers' must be an object of header name to header value";
+  }
+  for (const [name, value] of Object.entries(headers as any)) {
+    if (typeof value !== "string") return "'headers." + name + "' must be a string";
+    const nameProblem = headerNameProblem(name);
+    if (nameProblem !== null) return "'headers." + name + "' " + nameProblem;
+    const valueProblem = headerValueProblem(value);
+    if (valueProblem !== null) return "'headers." + name + "' " + valueProblem;
   }
   return null;
 }
@@ -2530,9 +2627,12 @@ const MODEL_ROUTE_NOT_YOURS: Record<string, string> = {
 };
 
 /** What makes a committed row something this side will not even dry-run. The
- * relay decides what a VALID row is; these are the facts the CARD must not get
- * wrong: an id that is not the tenant's own, a field named like a credential, the
- * two fields an agent may not name, and the schema's own cap on one row. */
+ * relay decides what a VALID row is (ValidateRow, behind the dry run); these are
+ * the facts the CARD must not get wrong: the fields a row may carry at all, the
+ * id being the tenant's own, the two fields an agent may never name, and the
+ * schema's own cap on one row. The checks are STRUCTURAL on purpose — a name
+ * regex over every key refused max_tokens as a credential (main's finding,
+ * 2026-12-19) — and each sentence says what to do instead. */
 function modelRouteRowProblem(row: any = undefined) {
   if (row === null || typeof row !== "object" || Array.isArray(row)) {
     return "the request's row is not one JSON object, so there is nothing to show and nothing to write";
@@ -2541,12 +2641,33 @@ function modelRouteRowProblem(row: any = undefined) {
   if (text.length > MODEL_ROUTE_ROW_MAX) {
     return "that row is " + String(text.length) + " bytes of JSON, over the " + String(MODEL_ROUTE_ROW_MAX) + " one row may be: a row names a provider and its models, it is not a document";
   }
-  const credential = credentialFieldName(row, 0);
-  if (credential !== null) {
-    return "'" + credential + "' looks like a credential: a model row carries no key, token, secret or password, and the owner types the key into the Models form themselves";
-  }
   for (const [field, sentence] of Object.entries(MODEL_ROUTE_NOT_YOURS)) {
     if ((row as any)[field] !== undefined) return sentence;
+  }
+  for (const field of Object.keys(row as any)) {
+    if (!ROW_TOP_FIELDS.includes(field)) {
+      return "'" + field + "' is not a field of a provider row. The fields are: " + ROW_TOP_FIELDS.join(", ")
+        + " (local and auth are never asked for here, and a key is not a field at all)";
+    }
+  }
+  for (const field of ["id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name", "thinking_level", "role"]) {
+    if ((row as any)[field] !== undefined && typeof (row as any)[field] !== "string") return "'" + field + "' must be a string";
+  }
+  for (const field of ["context_window", "max_tokens"]) {
+    const value = (row as any)[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) return "'" + field + "' must be a whole number";
+  }
+  if ((row as any).models !== undefined) {
+    const problem = rowModelsProblem((row as any).models);
+    if (problem !== null) return problem;
+  }
+  if ((row as any).headers !== undefined) {
+    const problem = rowHeadersProblem((row as any).headers);
+    if (problem !== null) return problem;
+  }
+  if ((row as any).compat !== undefined) {
+    const problem = rowCompatProblem((row as any).compat);
+    if (problem !== null) return problem;
   }
   const id = (row as any).id;
   if (typeof id !== "string" || !MODEL_ROUTE_ID.test(id)) {

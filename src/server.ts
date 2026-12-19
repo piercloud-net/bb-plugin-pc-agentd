@@ -2119,13 +2119,128 @@ const PROVIDER_ROW_FIELDS = [
 ];
 const PROVIDER_ROW_MAX_CHARS = 16384;
 
+/** The fields of one model a row offers, in pi's own names (the relay copies
+ * them into the generated document), and the compatibility flags it carries, by
+ * the type each takes (config.go's ProviderCompat). These are the SAME rules
+ * host.ts's copy holds for the agent's path: the two artifacts are separate
+ * bundles, so each carries the check rather than importing one, and the sentences
+ * are the same on both sides. */
+const ROW_MODEL_FIELDS = ["id", "name", "reasoning", "context_window", "max_tokens"];
+const COMPAT_BOOL_FIELDS = [
+  "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
+  "supportsFinishReason", "requiresToolResultName", "requiresAssistantAfterToolResult", "requiresThinkingAsText",
+  "requiresReasoningContentOnAssistantMessages", "supportsStrictTools", "supportsEagerToolInputStreaming",
+  "supportsTemperature", "sendSessionAffinityHeaders", "supportsLongCacheRetention", "supportsMidConvoSystemMessages",
+];
+const COMPAT_STRING_FIELDS = ["maxTokensField", "thinkingFormat", "cacheControlFormat", "sessionAffinityFormat"];
+/** The headers a key is ever written to, plus the request's cookie (config.go's
+ * credentialHeaders) and the name TOKENS that make a header a credential's home:
+ * WHOLE tokens, never a substring, so x-title and http-referer pass while x-api-key
+ * and api_key do not. A substring rule here refused every row carrying
+ * max_tokens as a "credential" (main's finding, 2026-12-19). */
+const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "x-goog-api-key", "cookie"];
+const CREDENTIAL_HEADER_TOKENS = ["key", "apikey", "token", "secret", "password", "passphrase", "credential", "authorization"];
+/** The shapes a key starts with (config.go's credentialValuePrefixes). */
+const CREDENTIAL_VALUE_PREFIXES = ["sk-", "sk_", "bearer ", "token ", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "aiza", "akia", "asam_"];
+
+/** A header name's WHOLE tokens: split on dashes, underscores, dots and at
+ * camelCase transitions, so apiKey, api-key and API_KEY are the same tokens and
+ * max_tokens is max + tokens. */
+function headerNameTokens(name: any = undefined) {
+  return String(name)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[-_.\s]+/)
+    .map((token: string) => token.toLowerCase())
+    .filter((token: string) => token !== "");
+}
+
+/** Why a row may not send this header name, or null: the four headers a key is
+ * written to, and any name whose whole tokens say credential. */
+function headerNameProblem(name: any = undefined) {
+  if (CREDENTIAL_HEADERS.includes(String(name).toLowerCase())) {
+    return "is where a key goes: a row's header is public, the key is not";
+  }
+  for (const token of headerNameTokens(name)) {
+    if (CREDENTIAL_HEADER_TOKENS.includes(token)) return "names a credential: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Why a row may not send this header value, or null: it opens with the shape a
+ * key has. */
+function headerValueProblem(value: any = undefined) {
+  const lower = String(value).toLowerCase();
+  for (const prefix of CREDENTIAL_VALUE_PREFIXES) {
+    if (lower.startsWith(prefix)) return "looks like a key: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Every model entry a row offers: pi's five fields and nothing else, the id
+ * required, the two counts whole numbers. */
+function rowModelsProblem(models: any = undefined) {
+  if (!Array.isArray(models)) return "'models' must be a list of models, each an object with an id";
+  for (const [index, entry] of models.entries()) {
+    const at = "'models[" + String(index) + "]'";
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return at + " must be an object with an id";
+    for (const field of Object.keys(entry as any)) {
+      if (!ROW_MODEL_FIELDS.includes(field)) return at + " carries '" + field + "', which is not one of " + ROW_MODEL_FIELDS.join(", ");
+    }
+    if (typeof (entry as any).id !== "string") return at + " must carry its model id as a string";
+    if ((entry as any).name !== undefined && typeof (entry as any).name !== "string") return at + ".name must be a string";
+    if ((entry as any).reasoning !== undefined && typeof (entry as any).reasoning !== "boolean") return at + ".reasoning must be true or false";
+    for (const field of ["context_window", "max_tokens"]) {
+      const value = (entry as any)[field];
+      if (value !== undefined && (!Number.isInteger(value) || value < 0)) return at + "." + field + " must be a whole number";
+    }
+  }
+  return null;
+}
+
+/** The row's compatibility flags: the relay's own ProviderCompat names, a boolean
+ * where the relay takes a flag and a string where it takes a choice. */
+function rowCompatProblem(compat: any = undefined) {
+  if (compat === null || typeof compat !== "object" || Array.isArray(compat)) {
+    return "'compat' must be an object of pi compatibility flags";
+  }
+  for (const [field, value] of Object.entries(compat as any)) {
+    if (COMPAT_BOOL_FIELDS.includes(field)) {
+      if (typeof value !== "boolean") return "'compat." + field + "' must be true or false";
+    } else if (COMPAT_STRING_FIELDS.includes(field)) {
+      if (typeof value !== "string") return "'compat." + field + "' must be a string";
+    } else {
+      return "'compat." + field + "' is not one of the compatibility flags this relay carries: " + COMPAT_BOOL_FIELDS.concat(COMPAT_STRING_FIELDS).join(", ");
+    }
+  }
+  return null;
+}
+
+/** The row's own extra headers: public by construction, so a credential's name or
+ * a credential's shape is refused here as the relay refuses it. */
+function rowHeadersProblem(headers: any = undefined) {
+  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) {
+    return "'headers' must be an object of header name to header value";
+  }
+  for (const [name, value] of Object.entries(headers as any)) {
+    if (typeof value !== "string") return "'headers." + name + "' must be a string";
+    const nameProblem = headerNameProblem(name);
+    if (nameProblem !== null) return "'headers." + name + "' " + nameProblem;
+    const valueProblem = headerValueProblem(value);
+    if (valueProblem !== null) return "'headers." + name + "' " + valueProblem;
+  }
+  return null;
+}
+
+
 /** What the form must have filled in before anything is sent: the relay decides
  * whether the row can be SERVED (ValidateRow, behind the dry run), and this is
  * only the shape of a row at all. */
 function providerRowProblem(row: any = undefined) {
   if (row === null || typeof row !== "object" || Array.isArray(row)) return "a provider row is one object";
   for (const field of Object.keys(row)) {
-    if (!PROVIDER_ROW_FIELDS.includes(field)) return JSON.stringify(field) + " is not a field of a provider row: the fields are " + PROVIDER_ROW_FIELDS.join(", ");
+    if (!PROVIDER_ROW_FIELDS.includes(field)) {
+      return "'" + field + "' is not a field of a provider row. The fields are: " + PROVIDER_ROW_FIELDS.join(", ");
+    }
   }
   if (typeof row.id !== "string" || !MODEL_ROUTE_ID.test(row.id)) {
     return "the id must be custom- followed by lower-case letters, digits, dots, dashes or underscores: the shipped provider rows are the release's";
@@ -2141,19 +2256,16 @@ function providerRowProblem(row: any = undefined) {
   }
   if (row.local !== undefined && typeof row.local !== "boolean") return "local must be true or false";
   if (row.models !== undefined) {
-    if (!Array.isArray(row.models)) return "models must be a list, one entry per model id";
-    for (const entry of row.models) {
-      if (entry === null || typeof entry !== "object" || typeof entry.id !== "string" || entry.id === "") return "each model must carry its id";
-    }
+    const problem = rowModelsProblem(row.models);
+    if (problem !== null) return problem;
   }
   if (row.headers !== undefined) {
-    if (row.headers === null || typeof row.headers !== "object" || Array.isArray(row.headers)) return "headers must be an object of header name to header value";
-    for (const [name, value] of Object.entries(row.headers as any)) {
-      if (typeof value !== "string") return "headers." + name + " must be a string";
-    }
+    const problem = rowHeadersProblem(row.headers);
+    if (problem !== null) return problem;
   }
-  if (row.compat !== undefined && (row.compat === null || typeof row.compat !== "object" || Array.isArray(row.compat))) {
-    return "compat must be an object of pi compatibility flags";
+  if (row.compat !== undefined) {
+    const problem = rowCompatProblem(row.compat);
+    if (problem !== null) return problem;
   }
   const text = canonicalRowJson(row);
   if (text.length > PROVIDER_ROW_MAX_CHARS) {
