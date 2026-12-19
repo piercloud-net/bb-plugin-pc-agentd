@@ -1699,9 +1699,19 @@ cases.app = async () => {
       loaded.updateNextStep(chainCard({ boot_chain: chainFaulted, restart_owed: true })), "chain");
     eq("... a refused chain is the same rule",
       loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "refused" } })), "chain");
-    eq("... a chain waiting for the person's approval is not one that did not take",
+    // ... AND THE CHAIN THAT WAITS FOR THE PERSON IS ITS OWN STEP, WITH A LINK
+    // (lane byoh-canary-h's finding, 2026-12-19; lane canary-ux). It is not one that did
+    // not take, and it is not the restart either: the restart offered here would boot
+    // the chain no arm has been made for. Its one act is the passkey ceremony on the
+    // piercloud's own page, so the card says so and links there.
+    eq("... a chain waiting for the person's approval is its own step, not a restart",
       loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true })),
-      "restart");
+      "approve-chain");
+    const waitingAnswer = loaded.updateAnswer(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true }));
+    eq("... whose one action is a link to the piercloud's own approval page",
+      [waitingAnswer.action.kind, /\/pc-update\/$/.test(String(waitingAnswer.action.href))], ["approve", true]);
+    check("... and the card's sentence says the chain waits for the person",
+      /waiting for your approval/.test(String(waitingAnswer.headline)), String(waitingAnswer.headline));
     // SUPERSEDED BY THE BOOT'S OWN VERDICT (lane card-chain-live, 2026-12-19): an
     // arm on a view that cannot name the boot it was recorded on is not THIS boot's
     // arm, so the card asks nothing for it. The armOn block below carries the whole
@@ -5506,6 +5516,85 @@ cases.updatesProgress = async () => {
   } finally {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+cases.updatesConvergeEnded = async () => {
+  // THE CONVERGE'S OWN END OUTRANKS THE DOCUMENT'S STALE "applying" (BYOH canary,
+  // 2026-12-19, lane canary-ux, and measured again the same evening by lane
+  // byoh-canary-h on 0.3.169002): after PCCONVERGE-OK the card still said "Preparing
+  // 0.3.169002" over a piercloud whose converge had finished, and it said so until the
+  // tab was reloaded. pc-first-boot --update writes /var/lib/pc-slice/release.current
+  // inside the block that runs only after 002-converge returned zero, so a
+  // release.current naming the release the document says it is applying is that
+  // apply's converge ending green -- the same read pc-install's own page makes
+  // (updateApplyEnded). The card then says what the reload said: installed, restart to
+  // finish it.
+  const dir = mkdtempSync(join(tmpdir(), "j4c-ended-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const current = join(dir, "release.current");
+  const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    current: process.env.PC_RELEASE_CURRENT_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_RELEASE_CURRENT_FILE = current;
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = join(dir, "converge-progress");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.168002" },
+      staged: { version: "0.3.169002", severity: "medium", security: false, summary: "An update.", signer: "own",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: { version: "0.3.169002", started_at: stamp(Date.now() - 119_000), outcome: "running" },
+    }));
+    writeFileSync(process.env.PC_CONVERGE_PROGRESS_FILE as string, "step=32 of=32 pass=1 passes=1\n");
+    // THE CONVERGE IS STILL RUNNING: the document's word stands, and so does the count.
+    let view = await registered.handlers["updates.status"]({});
+    eq("a converge that is still running is drawn from the document", view.state, "applying");
+    // ... AND NOW IT HAS ENDED, and the document has not been rewritten yet.
+    writeFileSync(current, "0.3.169002\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("the document's stale applying is not what the card draws once the converge ended",
+      [view.state, view.running, view.restart_owed], ["up_to_date", "0.3.169002", true]);
+    eq("... and no offer is raised for the release that is already installed", view.offers, []);
+    const app = await loadAppInTemp("j4c-ended-app-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      eq("... the card asks for the one act left, the restart", answer?.action?.kind, "restart");
+      check("... in the words its own restart line uses", /installed/i.test(String(answer?.headline ?? "")),
+        String(answer?.headline));
+      check("... and it no longer says Preparing anything",
+        !/Preparing/i.test(String(answer?.headline ?? "")), String(answer?.headline));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // A RECORD NAMING ANOTHER RELEASE IS NOT THIS APPLY'S END, and neither is no record
+    // at all: the card keeps the document's word rather than claiming an install.
+    writeFileSync(current, "0.3.168002\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("a converge of ANOTHER release is not this apply ending", view.state, "applying");
+    rmSync(current, { force: true });
+    view = await registered.handlers["updates.status"]({});
+    eq("... and no record at all is no answer either", view.state, "applying");
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
+      PC_CONVERGE_PROGRESS_FILE: before.progress };
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }

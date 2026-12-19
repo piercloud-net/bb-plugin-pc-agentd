@@ -1668,6 +1668,40 @@ const mutants = [
     case: "updatesRestart",
   },
   {
+    // THE CHAIN THAT WAITS FOR THE PERSON IS ITS OWN STEP (lane byoh-canary-h's
+    // finding, 2026-12-19; lane canary-ux): without this arm the card offers the
+    // restart that boots a chain no arm has been made for, which is the dead end the
+    // product's own door led to.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a chain waiting for the person's approval is drawn as a restart",
+    file: "src/app.ts",
+    from: '  if (updateChainAwaitingApproval(view) !== null) return "approve-chain";',
+    to: '  if (false) return "approve-chain";',
+    case: "app",
+  },
+  {
+    // ... AND ITS ONE ACTION IS THE PIERCLOUD'S OWN APPROVAL PAGE: a link anywhere
+    // else is a page that cannot take the ceremony.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "the approval link points somewhere other than the piercloud's own page",
+    file: "src/app.ts",
+    from: '      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: waitingChain.version },',
+    to: '      action: { kind: "approve", href: consoleURL, label: UPDATE_COPY.bootApprove, version: waitingChain.version },',
+    case: "app",
+  },
+  {
+    // AND THE READER CARRIES THE CONVERGE'S OWN END (lane byoh-canary-h, 0.3.169002):
+    // a document that still says "applying" over a release.current that names the
+    // release it is applying is an install that finished, and without this the card
+    // says Preparing until the tab is reloaded.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "a converge that has ended is drawn as still applying",
+    file: "src/server.ts",
+    from: '      const ended = view.state === "applying" ? convergeEnded((view as any).applying) : "";',
+    to: '      const ended = "";',
+    case: "updatesConvergeEnded",
+  },
+  {
     // THE LINE THE CONVERGE WROTE ON THE CANARY, read by the reader that was there
     // before this release: "step=N of=M" alone, so every line with the pass pair on
     // it was no progress at all.
