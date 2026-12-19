@@ -749,7 +749,14 @@ function CertificatesSection() {
             "Subscribe your phone to alerts"), " (this link does not work yet; it will in a coming update.)")
           : h("p", { className: "text-muted-foreground" },
             status.ntfy.topic_set
-              ? "Your alerts are set up, but the subscribe link is not available yet."
+              // The witness keeps the subscribe document root-only on the slice
+              // (pc-tenant, owner ruling 2026-12-19, t863): this card's RPC
+              // takes no caller identity, so a link this page could show would
+              // be a link every member of a shared piercloud could read, and
+              // the topic name is the whole capability of the alert channel.
+              // So the sentence says where it is instead of pretending it does
+              // not exist yet.
+              ? "Your alerts are set up. The link that puts them on your phone is kept on this piercloud so only its owner can read it: as root, open /var/lib/pc-tenant/ntfy-subscribe.json to find it."
               : "Alerts are not set up on your piercloud yet."),
         subscribe !== null && status.ntfy.detail !== ""
           ? h("p", { className: "text-muted-foreground" }, status.ntfy.detail)
