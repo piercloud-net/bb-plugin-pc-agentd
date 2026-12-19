@@ -1570,6 +1570,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // author here would be a second thing this card and /pc-update/ could disagree
   // about.
   chainInPlace: "The update is in place.",
+  // THE ONE ACT THE CARD HAS NO TAP FOR (BYOH canary, 2026-12-19, lane canary-ux,
+  // measured by lane byoh-canary-h on 0.3.169002). A release's own boot chain is armed
+  // only after the tenant approves it with their passkey, and that ceremony lives on
+  // the piercloud's own page (approvalPageURL, https://id.<alias>.piercloud.net/
+  // pc-update/). This card drew the chain's states it has a button for -- fault,
+  // refused, did-not-take -- and said NOTHING about the one that waits for the person,
+  // so the product's own door led to a page that showed no approval and no link to it.
+  // The approval is a link, never a button here, for the same reason every offer is:
+  // the passkey is the piercloud's own ceremony (ADR 2026-12-17).
+  chainAwaiting: "The update is installed, and its new boot chain is waiting for your approval.",
+  chainAwaitingNext: "Your piercloud does not put new boot files in place behind your back: approve them with the passkey that unlocks it, on its own page, and the next restart starts them.",
   chainRetries: "The next update tries the new boot chain again.",
   // The skipped hop, under Details: an earlier attempt at the SAME release that
   // did not install, while a later one runs. It is history, so it is not the
@@ -2106,6 +2117,25 @@ function UpdatesSection() {
     // could still have taken -- booting the release's own chain -- is not there: the
     // release is applied, so nothing re-arms it, and the next update carries a new
     // chain. What the chain did is the updater's sentence, drawn verbatim.
+    // THE APPROVAL THIS PAGE HAS NO TAP FOR, AND THE LINK TO THE PAGE THAT DOES
+    // (lane byoh-canary-h's finding, 2026-12-19; lane canary-ux). Until this block
+    // existed the card said nothing at all about a chain waiting for the person -- the
+    // one chain state whose act is the passkey on the piercloud's own page -- and the
+    // product's own door led to this page, which cannot take it.
+    nextStep === "approve-chain"
+      ? h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainAwaiting),
+        typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
+          ? h("p", { className: "text-muted-foreground" }, (view as any).boot_chain.detail)
+          : null,
+        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainAwaitingNext),
+        h("p", null,
+          h("a", {
+            href: approvalPageURL(),
+            rel: "noreferrer",
+            className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
+          }, UPDATE_COPY.bootApprove)))
+      : null,
     nextStep === "chain"
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainInPlace),
@@ -2520,6 +2550,19 @@ export function updateAnswer(view: any = undefined) {
   if (view.restart !== null && view.restart !== undefined && typeof view.restart === "object") {
     return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
   }
+  // ... AND THE ONE CHAIN STATE WHOSE ACT IS ON ANOTHER PAGE (lane byoh-canary-h's
+  // finding, 2026-12-19; lane canary-ux): a release's boot chain waits for the tenant's
+  // own passkey on the piercloud's own page, and this card said nothing about it. Its
+  // one action is that page -- a link, like every approval -- and never a restart,
+  // which would boot the chain no arm has been made for.
+  const waitingChain = updateChainAwaitingApproval(view);
+  if (waitingChain !== null) {
+    return {
+      headline: UPDATE_COPY.chainAwaiting,
+      detail: typeof waitingChain.detail === "string" ? waitingChain.detail : "",
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: waitingChain.version },
+    };
+  }
   // An apply is running (the root tool wrote "applying" and an attempt whose
   // outcome is still "running"): say so, with the converge's own position and
   // the time since THAT attempt began (never the document's generated_at, which
@@ -2888,9 +2931,24 @@ export function primaryOffer(view: any = undefined) {
 //              yet is the window right after a restart -- so nothing is asked: see
 //              updateChainArmNotThisBoot;
 //   restart    a restart is owed and it is the next step.
-export function updateNextStep(view: any = undefined): "offer" | "countdown" | "restart" | "chain" | "" {
+// updateChainAwaitingApproval: the release is applied and its boot chain is waiting
+// for the tenant's own passkey. It is the one chain state whose act is on ANOTHER page,
+// and the card must say so rather than leave the door to a page that cannot take it.
+export function updateChainAwaitingApproval(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return null;
+  if (chain.outcome !== "awaiting-consent") return null;
+  if (typeof chain.version !== "string" || chain.version === "") return null;
+  return chain;
+}
+
+export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
   if (primaryOffer(view) !== null) return "offer";
+  // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO: the restart
+  // offered here would boot the chain the arm has not been made for yet.
+  if (updateChainAwaitingApproval(view) !== null) return "approve-chain";
   const countdown = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
   if (countdown) return "countdown";
   if (updateInFlight(view)) return "";

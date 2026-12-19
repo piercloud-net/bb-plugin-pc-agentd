@@ -1225,6 +1225,34 @@ function convergeRun(now: number = Date.now()) {
   if (now - started > CONVERGE_RUNNING_CEILING_MS) return null;
   return { version: updateVersion(match[1]), started: match[2] };
 }
+// THE CONVERGE'S OWN END, AND THE DOCUMENT'S STALE "applying" (BYOH canary,
+// 2026-12-19, lane canary-ux, slice-45925eed85f5, release 0.3.168002 -- and measured
+// again the same evening by lane byoh-canary-h on 0.3.169002). After PCCONVERGE-OK the
+// card went on saying "Preparing 0.3.169002" over a piercloud whose converge had ended,
+// and it said so until the tab was reloaded. The document's state is written by the
+// updater's RUN, and a run that converged green has finished its work while its document
+// still says "applying" -- on a BYOH piercloud the next run that would rewrite it is the
+// boot timer or the hourly tick, so "until the next run" can be an hour.
+//
+// The proof is the one pc-install's own page already reads (agent/cmd/pc-install,
+// updateApplyEnded): pc-first-boot --update writes /var/lib/pc-slice/release.current
+// INSIDE the block that runs only after 002-converge returned zero, so a release.current
+// naming the release the document says it is applying is that apply's converge ending
+// green. Nothing else is inferred: an unreadable or absent record is no answer (the card
+// keeps the document's word), and a record naming another release is not this apply's.
+const RELEASE_CURRENT = process.env.PC_RELEASE_CURRENT_FILE || "/var/lib/pc-slice/release.current";
+function convergeEnded(applying: any) {
+  const version = typeof applying === "string" ? updateVersion(applying) : "";
+  if (version === "") return "";
+  let text = "";
+  try {
+    text = readFileSync(RELEASE_CURRENT, "utf8").slice(0, 64);
+  } catch {
+    return "";
+  }
+  return updateVersion(text.trim()) === version ? version : "";
+}
+
 function convergeTimes() {
   const run = convergeRun();
   let stepAt = NaN;
@@ -1313,6 +1341,10 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   const view = {
     state: doc.state,
     running,
+    // The release the document says it is APPLYING, which is the staged one for as
+    // long as the apply runs (pc-release-update's apply_staged keeps it until
+    // claim_applied clears it). "" when nothing is staged.
+    applying: staged !== null ? staged.version : "",
     boot_id: typeof boot_id === "string" ? boot_id : "",
     offers: offers.slice(0, UPDATE_OFFERS),
     window: updateWindow(doc.window),
@@ -2997,6 +3029,21 @@ function handlers(bb: any = undefined) {
       const read = await updatesSnapshot();
       const view = updatesView(read.doc, read.problem, read.boot_id);
       if (view.state === "applying") (view as any).progress = convergeProgress();
+      // AND WHEN THAT CONVERGE HAS ENDED, THE DOCUMENT'S "applying" IS THE STALE WORD:
+      // the release the document says it is applying is the release release.current
+      // names, so it converged green and the one act left is the restart (the same
+      // state the card draws after a reload, and the state its own restart_owed
+      // sentence is for). Nothing is invented: this is the state the updater's next run
+      // writes for itself, and the release it runs is the one it just installed.
+      const ended = view.state === "applying" ? convergeEnded((view as any).applying) : "";
+      if (ended !== "") {
+        view.state = "up_to_date";
+        view.running = ended;
+        view.restart_owed = true;
+        view.offers = [];
+        (view as any).applying = "";
+        (view as any).progress = null;
+      }
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       // THE RUN UNDER WAY IS A FACT OF THE SLICE, NOT OF THE DOCUMENT (2026-12-19).
       // scripts/002-converge writes it at the play's start and removes it on every
