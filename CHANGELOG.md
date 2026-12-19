@@ -10,7 +10,6 @@ Your piercloud's own Updates page now drops the line it wrote when you tapped Up
 
 ### 💼 Other
 
-- The Updates page drops its own press line when the attempt ends, so "Starting the update…" never sits under a verdict that says the update did not install (closes #112, carried as c663c5f)
 - A failed attempt is offered as the retry it is, and a converge that is running is said so (closes #110)
 
 
