@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.22] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+When an update installs but the new boot chain could not be installed, your Updates card now says so instead of offering a restart that would start the same version again: the update is in place, your piercloud keeps starting the current boot chain, and the next update tries the new one. And a card offers one thing at a time: an update that is ready to install comes before a restart left owed by the update you already run.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: a chain that did not take is said, not restarted, and one card asks for one thing (closes #116)
+
+
 ## [0.2.21] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
