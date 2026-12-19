@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.24] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+While an update installs, your Updates card now shows how far it has got -- the step, and which pass of the install it is in when there are two -- instead of the same unchanged sentence for the whole conversation between your piercloud and its converge. If the card's own reads stop answering, it says so after a few seconds and keeps the last thing it read on screen, rather than going on saying it is still reading. And the offer no longer promises a restart your piercloud takes by itself: the install finishes while you keep working, and the restart that finishes it is the card's own Restart now, which it offers as soon as the install is done.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the converge's whole progress line (pass pair included), and a failed read that ends in an honest wait (closes #124)
+- Updates card: the offer promises the restart this card performs, never a self-restart (closes #124)
+
+
 ## [0.2.23] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
