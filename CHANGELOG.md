@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.21] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your piercloud's own Updates page now drops the line it wrote when you tapped Update now as soon as your piercloud answers that tap. An update that fails says so, and nothing says "Starting the update…" under it any more; an update that installs, and one your piercloud refused, end the same way, with the verdict alone.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A failed attempt is offered as the retry it is, and a converge that is running is said so (closes #110)
+
+
 ## [0.2.20] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
