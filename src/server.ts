@@ -993,18 +993,56 @@ function compareVersions(left: any = undefined, right: any = undefined) {
 // value is an allowlist; anything else makes the whole answer unreadable
 // rather than a different claim.
 // While the root tool applies a release, the converge's pc_timer callback keeps
-// ONE line, "step=<n> of=<m>" (the running role's index, a count and never a
-// name), in /run/pc-boot/converge-progress. The card shows it so a tenant who
-// approved the update sees it moving instead of the old offer. Anything
-// else in the file reads as no progress, never as an error.
-const CONVERGE_PROGRESS = "/run/pc-boot/converge-progress";
+// ONE line, "step=<n> of=<m>", the converge's own pass beside the count (the
+// running role's index -- a count and never a name), in
+// /run/pc-boot/converge-progress. The card shows it so a tenant who approved the
+// update sees it moving instead of the old offer. Anything else in the file reads
+// as no progress, never as an error.
+//
+// THE PASS IS ON THE LINE, AND A READER THAT WANTED "step=N of=M" ALONE SAW NO
+// PROGRESS AT ALL (F5, lane canary-ux, 2026-12-19, the standing BYOH canary
+// slice-45925eed85f5, arm64, release 0.3.168002 updated from 0.3.167002 off an
+// attached disk image). For 222 s the card was frozen on "Preparing 0.3.168002 /
+// Your piercloud keeps working while it installs" -- no step, no bar value, no ETA
+// -- while the console printed PCBOOT-PROGRESS converge step=10 of=32 pass=1
+// passes=2 s=30, then 15/32 and 32/32, then 11/32, 16/32 and 23/32 on the SECOND
+// pass (console-segments.log t+38 s to t+218 s; shots 05-progress-010.png to
+// -180.png; timeline.jsonl). Every one of those lines failed this reader's
+// whole-line match, so view.progress was null, updateFigures said "preparing" at
+// 0 %, and UPDATE_COPY.installing had no step to draw.
+//
+// THE GRAMMAR IS pc-tenant'S OWN, LINE FOR LINE (update_serve.go's
+// updateConvergeProgressRE, agent/cmd/pc-install): the pass pair is OPTIONAL and
+// comes AFTER the two fields this reader has always read, so a converge older than
+// it writes a line read exactly as before, and a line the converge writes must not
+// change shape under it (which is why the pair is appended and never interleaved,
+// and why this stays a whole-line match).
+const CONVERGE_PROGRESS = process.env.PC_CONVERGE_PROGRESS_FILE || "/run/pc-boot/converge-progress";
+const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\n?$/;
 function convergeProgress() {
   try {
-    const match = /^step=(\d{1,3}) of=(\d{1,3})\n?$/.exec(readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 64));
+    const match = CONVERGE_PROGRESS_RE.exec(readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 64));
     if (match === null) return null;
     const step = Number(match[1]);
     const of = Number(match[2]);
-    return step >= 1 && step <= of ? { step, of } : null;
+    if (!(step >= 1 && step <= of)) return null;
+    // THE PASS, WHERE THE LINE CARRIES ONE, AND ONLY WHERE IT IS A COHERENT PAIR:
+    // the count above is a fact whether or not the pass is, so a broken pair loses
+    // the word and never the count (pc-install's own rule). The regex already makes
+    // the pair all-or-nothing; pass must be 1..passes and passes at least 1, and a
+    // pair outside that is dropped, never repaired and never invented -- a card that
+    // said "pass 0 of 2" would be worse than one that says only the step.
+    let pass = 0;
+    let passes = 0;
+    if (match[3] !== undefined && match[4] !== undefined) {
+      const seen = Number(match[3]);
+      const total = Number(match[4]);
+      if (seen >= 1 && total >= 1 && seen <= total) {
+        pass = seen;
+        passes = total;
+      }
+    }
+    return { step, of, pass, passes };
   } catch {
     return null;
   }
@@ -1201,16 +1239,34 @@ function convergeTimes() {
 // percent counts finished roles (step N of M is running) and never reads 0 or
 // 100 while a run is under way; the estimate is the measured time per finished
 // role times the roles left, and is absent until one role has finished.
+//
+// THE COUNT IS FINISHED ROLES IN THE WHOLE RUN, NOT IN ONE PASS (F5, lane
+// canary-ux, 2026-12-19, the same canary: the converge ran the play TWICE, and
+// every pass starts its own count at 1). Read one pass at a time the card lost
+// two thirds of its bar at the boundary -- 32 of 32, then 11 of 32 -- and its
+// estimate said about 0 minutes left over the 32 roles a second pass still had to
+// run. With the pass pair known, the finished count is (pass-1)*of + step - 1 out
+// of passes*of, so the bar only ever moves forward and the estimate covers what is
+// really left; the clamp (never 0, never 100 while a run is under way) and the
+// arithmetic (the run's own start against the progress line's own mtime) are
+// unchanged, and a line that names no pass is counted exactly as it was before.
 function updateFigures(view: any, progress: any, times: any, now: number = Date.now()) {
   if (view.restart !== null && view.restart !== undefined) {
     return { phase: view.restart.remaining_seconds === 0 ? "restarting" : "ready", percent: 100, eta_seconds: 0 };
   }
   if (view.state === "applying" && progress !== null && progress !== undefined) {
-    const percent = Math.min(99, Math.max(1, Math.floor((100 * (progress.step - 1)) / progress.of)));
+    // A pair this reader vouched for (1..passes, passes >= 1) is the whole run; any
+    // other progress object is one pass, which is what every reader here could see
+    // before the converge wrote the pair.
+    const paired = Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
+      && progress.pass >= 1 && progress.passes >= 1 && progress.pass <= progress.passes;
+    const done = paired ? (progress.pass - 1) * progress.of + progress.step - 1 : progress.step - 1;
+    const total = paired ? progress.passes * progress.of : progress.of;
+    const percent = Math.min(99, Math.max(1, Math.floor((100 * done) / total)));
     let eta = 0;
-    if (progress.step > 1 && Number.isFinite(times?.started) && Number.isFinite(times?.stepAt) && times.stepAt > times.started) {
-      const per = (times.stepAt - times.started) / (progress.step - 1);
-      eta = Math.max(0, Math.round((per * (progress.of - progress.step + 1) - (now - times.stepAt)) / 1000));
+    if (done > 0 && Number.isFinite(times?.started) && Number.isFinite(times?.stepAt) && times.stepAt > times.started) {
+      const per = (times.stepAt - times.started) / done;
+      eta = Math.max(0, Math.round((per * (total - done) - (now - times.stepAt)) / 1000));
     }
     return { phase: "installing", percent, eta_seconds: eta };
   }

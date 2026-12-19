@@ -1593,8 +1593,17 @@ cases.app = async () => {
     eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
     check("the tap's own copy promises no passkey page",
       !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
-    check("and it does not promise a restart the person has to find",
-      /restarts itself/.test(String(loaded.UPDATE_COPY.installBody)));
+    // F3, LANE canary-ux (2026-12-19, the BYOH canary slice-45925eed85f5, release
+    // 0.3.168002 updated from 0.3.167002 off an attached disk image): the offer said
+    // "Your piercloud installs it here, then restarts itself to finish." NOTHING
+    // restarted itself. PCREL-UPDATE-END rc=0 came 224 s after the press, the card
+    // then drew "The update is installed. Restart your piercloud to finish it." with
+    // a Restart now button, and the restart was that press (21:07:15Z, the machine
+    // rebooted 37 s later). The sentence the offer may carry is this card's own
+    // Restart now, and never a self-restart.
+    check("and it promises the restart this card performs, never a self-restart",
+      /Restart now/.test(String(loaded.UPDATE_COPY.installBody))
+      && !/restarts itself/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
     // Installing is claimed from a running attempt only, timed from that
     // attempt's own start, never from the document's generated_at.
@@ -2053,6 +2062,42 @@ cases.app = async () => {
     loaded.updatesLead(unnamed), loaded.UPDATE_COPY.loading);
   eq("a read that answers clears the class",
     loaded.updatesAfterRead(agentDown, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }).failure, "");
+
+  // A FAILED READ IS A SHORT WINDOW, NOT A STATE (F6, lane canary-ux, 2026-12-19,
+  // the same BYOH canary, release 0.3.168002). At t+96 s of the install the card
+  // replaced its content with "Still reading your piercloud's updates..." (shot
+  // 05-progress-120.png) and the next successful read put the same frozen sentence
+  // back: the sentence is drawn while every read FAILS, and it stood for as long as
+  // they did -- a page admitting it is guessing, for ever. The card's own retry is
+  // APPLY_POLL_MS, so the first few failures are a few seconds of a converge that
+  // restarted bb; after them the honest thing is said, in one closed state, and the
+  // last view that was read still stands.
+  let gap = { view: installing, known: installing, reading: false, failure: "" };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    gap = loaded.updatesAfterRead(gap, null, new Error("Command thread.start failed: pc-agentd connection failed"));
+    eq("a read that failed says the card is reading again (" + attempt + " of 3)",
+      loaded.updatesReadingLine(gap), loaded.UPDATE_COPY.stillReading);
+  }
+  gap = loaded.updatesAfterRead(gap, null, new Error("Command thread.start failed: pc-agentd connection failed"));
+  eq("a read that keeps failing stops saying it is still reading, and says the wait",
+    loaded.updatesReadingLine(gap), loaded.UPDATE_COPY.readStalled);
+  check("... and the sentence names the failing read, not the piercloud's updates",
+    /not answered for a while/.test(loaded.UPDATE_COPY.readStalled)
+    && loaded.UPDATE_COPY.readStalled !== loaded.UPDATE_COPY.stillReading
+    && loaded.UPDATE_COPY.readStalled !== loaded.UPDATE_COPY.unreadable, loaded.UPDATE_COPY.readStalled);
+  eq("... while the last view that was read still stands", gap.view, installing);
+  const gapEmpty = loaded.updatesAfterRead(loaded.updatesAfterRead(gap, null, new Error("x")), null, new Error("x"));
+  eq("the same wait is said by a card that has never read anything",
+    loaded.updatesLead({ ...gapEmpty, view: null }), loaded.UPDATE_COPY.readStalled);
+  eq("... and an answer clears it, so the next failure starts the window again",
+    [loaded.updatesAfterRead(gap, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }).fails,
+      loaded.updatesReadingLine(loaded.updatesAfterRead(gap, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }))],
+    [0, ""]);
+  eq("the wait is bounded whatever the card is told",
+    loaded.updatesAfterRead({ view: installing, known: installing, reading: false, fails: 999 }, null, new Error("x")).fails,
+    loaded.READ_GAP_READINGS + 1);
+  eq("an agent that is not running is still named first, however long it is gone",
+    loaded.updatesReadingLine(loaded.updatesAfterRead(gap, null, { code: "agent-unreachable" })), loaded.UPDATE_COPY.agentNotRunning);
 
   // COPY ITEM (owner report 2026-12-18): "It is up to date." sat beside a count of
   // waiting updates on two pierclouds in two different vocabularies. The release
@@ -5324,6 +5369,143 @@ cases.updatesOfferStale = async () => {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_CONVERGE_FAILED_FILE: before.failed, PC_CONVERGE_REASON_FILE: before.reason,
       PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.updatesProgress: THE CONVERGE COUNTS TWO PASSES AND THE CARD READ NONE OF
+// IT (F5, lane canary-ux, 2026-12-19, the standing BYOH canary slice-45925eed85f5,
+// arm64, release 0.3.168002 updated from 0.3.167002 off an attached disk image).
+// For 222 s the card was frozen on "Preparing 0.3.168002 / Your piercloud keeps
+// working while it installs" -- no step, no bar value, no ETA -- while the console
+// printed PCBOOT-PROGRESS converge step=10 of=32 pass=1 passes=2 s=30, then 15/32
+// and 32/32, then 11/32, 16/32 and 23/32 on the SECOND pass (console-segments.log,
+// shots 05-progress-010.png to -180.png, timeline.jsonl).
+//
+// The cause is one line. The converge writes the pass pair onto the progress line
+// (pc-tenant appended it, and widened its own reader for it: update_serve.go's
+// updateConvergeProgressRE), and this reader's whole-line match still wanted
+// "step=N of=M" alone, so every line the converge wrote was no progress at all:
+// view.progress null, updateFigures' "preparing / 0%", and UPDATE_COPY.installing
+// with no step in it. The grammar below is pc-install's, line for line: the pair is
+// optional and all-or-nothing, pass is 1..passes and passes >= 1 or the pass is
+// dropped (never invented) while the step still counts, and anything else on the
+// line is no progress at all and never an error.
+cases.updatesProgress = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-progress-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeProgress = join(dir, "converge-progress");
+  const convergeRunning = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // The canary's own instant: the converge had been running 93 s when the card was
+  // read, and the progress line was written as that read happened.
+  const startedAt = Date.now() - 93_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    // The document an install in flight writes: applying, the release being
+    // installed staged over the one that runs, and the attempt's own start.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.167002" },
+      staged: { version: "0.3.168002", severity: "medium", security: false, summary: "An update.", signer: "own",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: { version: "0.3.168002", started_at: stamp(startedAt), outcome: "running" },
+    }));
+    writeFileSync(convergeRunning, "release=0.3.168002 started=" + stamp(startedAt) + "\n");
+    const progress = async (line: any) => {
+      writeFileSync(convergeProgress, line);
+      return await registered.handlers["updates.status"]({});
+    };
+    let view = await progress("step=10 of=32 pass=1 passes=2\n");
+    eq("the line the converge wrote on the canary is read whole, pass pair and all",
+      view.progress, { step: 10, of: 32, pass: 1, passes: 2 });
+    eq("... and the bar counts the finished roles, so it is not stuck at nothing",
+      [view.phase, view.percent], ["installing", 14]);
+    // THE BAR DOES NOT RUN BACKWARDS ACROSS THE PASS BOUNDARY. The converge finished
+    // its first pass at 32 of 32 and started the second at 11 of 32: read as one
+    // pass, that is 31 finished roles and then 10, and the bar loses two thirds.
+    view = await progress("step=32 of=32 pass=1 passes=2\n");
+    const firstPassEnd = view.percent;
+    eq("... at the end of the first pass it is still under way", [view.phase, view.percent], ["installing", 48]);
+    // THE ETA IS THE SAME WIDENED COUNT: measured from the run's own start (93 s for
+    // 31 finished roles) there is a pass and a half to go, not one role, so the card
+    // cannot say "about 0 minutes left" at 32 of 32 of the first of two passes.
+    check("... and the time left is measured on the whole run, not one role",
+      view.eta_seconds > 30, String(view.eta_seconds));
+    view = await progress("step=11 of=32 pass=2 passes=2\n");
+    eq("... and the second pass carries the count on instead of restarting it",
+      [view.progress, view.percent], [{ step: 11, of: 32, pass: 2, passes: 2 }, 65]);
+    check("... which is forward of where the first pass ended", view.percent > firstPassEnd,
+      String(view.percent) + " after " + String(firstPassEnd));
+    const app = await loadAppInTemp("pc-updates-progress-app-");
+    try {
+      // THE CARD'S OWN WORDS, on the view the server artifact just built. The step
+      // count goes BACKWARDS at the boundary (32 of 32, then 11 of 32), and a person
+      // who watched it do that read it as a failure: the sentence says which pass,
+      // and only when there is more than one (a single-pass run is one number).
+      eq("the card says which pass, because the step count goes backwards at the boundary",
+        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        "Installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
+      check("... and the headline the card draws is that sentence",
+        /^Installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
+        app.loaded.updateAnswer(view)?.headline);
+      // A CONVERGE THAT WRITES NO PASS PAIR IS READ EXACTLY AS BEFORE: the pair is
+      // optional on the line, and the card promised nothing it cannot read.
+      view = await progress("step=3 of=24\n");
+      eq("a line with no pass pair is read as it always was",
+        [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0 }, "installing", 8]);
+      eq("... and the card's sentence is the one it has always said",
+        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        "Installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
+      // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
+      view = await progress("step=3 of=24 pass=1 passes=1\n");
+      eq("a single-pass line carries no pass word in the card", view.progress, { step: 3, of: 24, pass: 1, passes: 1 });
+      eq("... and its sentence is the same one", app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, ""),
+        "Installing 0.3.168002: step 3 of 24. Your piercloud keeps working while it runs.");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // THE MALFORMED SHAPES, from pc-install's own table: the pass pair is
+    // ALL-OR-NOTHING, and a pair that is not a coherent count loses the pass and
+    // never the step. Anything else on the line is no progress at all (the card
+    // then draws "Preparing", as it did on the canary) and never an error.
+    for (const [why, line, want] of [
+      ["only half of the pass pair", "step=10 of=32 pass=1\n", null],
+      ["only the other half", "step=10 of=32 passes=2\n", null],
+      ["a pass beyond its own bound", "step=10 of=32 pass=3 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["a pass below one", "step=10 of=32 pass=0 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["no passes at all", "step=10 of=32 pass=1 passes=0\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["an unknown key on the line", "step=10 of=32 pass=1 passes=2 s=30\n", null],
+      ["two lines", "step=10 of=32 pass=1 passes=2\nstep=11 of=32 pass=1 passes=2\n", null],
+      ["a step of zero", "step=0 of=32\n", null],
+      ["a step past its total", "step=33 of=32 pass=1 passes=2\n", null],
+    ] as any) {
+      view = await progress(line);
+      eq("a progress line with " + why + " reads as " + (want === null ? "no progress at all" : "a count with no pass"),
+        view.progress, want);
+    }
+    view = await progress("step=10 of=32 pass=1 passes=2 s=30\n");
+    eq("... and a line the card cannot read is the state the canary was frozen in",
+      [view.phase, view.percent], ["preparing", 0]);
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_RUNNING_FILE: before.running };
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }
