@@ -62,8 +62,79 @@ function describeRow(rows: any = undefined, provider: any = undefined) {
   // read as a mismatch when a row's default model carries another vendor's
   // name (Mistral serves deepseek-v4-1-flash-1017, the owner's 2026-11-16
   // ruling).
+  // A classifier row is named as what it is: the person keying it must not
+  // expect the chat model to move (it never does: the relay's MakesDefault
+  // refuses a classifier row).
+  const role = row.role === "classifier"
+    ? " Classifier: it only answers classification, and keying it does not change the chat model your conversations run on."
+    : "";
+  const account = row.account_required === true ? " Its requests go to an account URL, so enter its account id with the key." : "";
   return (row.label || row.id) + " serves model " + modelName(row) + " (thinking " + row.thinking_level
-    + "). Your key will be sent to " + row.host + ".";
+    + "). Your key will be sent to " + row.host + "." + role + account;
+}
+
+// --- a provider row, in the owner's words (lane classifier-models, 2026-12-18)
+//
+// One row means a handful of facts to a person, and the sentences below are THE
+// place they are spelled: the agent's card (ModelRouteCard, below) and the Models
+// form's editor both render them, from the same view object (server.ts's
+// providerRowView), so the tenant reads exactly the same words whether an agent
+// asked or they did. Nothing here can carry a key: the view has no field for one.
+//
+// The egress line is first and it is the point of the card: approving a row adds
+// a destination this piercloud sends the person's key to.
+const MODEL_SETTINGS_PLACE = "Settings → Pi (durable) → Model";
+
+export function providerSummaryLines(view: any = undefined) {
+  if (view === null || typeof view !== "object") return [];
+  const host = typeof view.host === "string" ? view.host : "";
+  const upstream = typeof view.upstream === "string" ? view.upstream : "";
+  const scheme = typeof view.scheme === "string" ? view.scheme : "";
+  const path = typeof view.path === "string" ? view.path : "";
+  const lines = [];
+  // Verbatim, and the reason the card exists. An edit that keeps the destination
+  // is not new egress, and says so.
+  lines.push(view.starts_sending === false
+    ? "Your piercloud already sends requests to " + host
+    : "Your piercloud will start sending requests to " + host);
+  lines.push("Upstream: " + (scheme === "" ? upstream : scheme + "://" + host + path));
+  if (scheme !== "" && scheme !== "https") {
+    lines.push("This row is local to your piercloud, so it may speak plain " + scheme + ".");
+  }
+  if (typeof view.api === "string" && view.api !== "") lines.push("Wire kind: " + view.api);
+  lines.push(view.role === "classifier"
+    ? "Role: Classifier: a row that only answers classification. Keying it does not change the chat model your conversations run on."
+    : "Role: Chat: the row your conversations run on.");
+  const header = typeof view.auth_header === "string" ? view.auth_header : "";
+  const prefix = typeof view.auth_prefix === "string" ? view.auth_prefix : "";
+  lines.push("Key header: " + (header === ""
+    ? "none: this row takes no key"
+    : header + (prefix === "" ? ", with no prefix" : ", with the prefix " + JSON.stringify(prefix))));
+  const models = Array.isArray(view.models) ? view.models.filter((id: any) => typeof id === "string") : [];
+  if (models.length > 0) lines.push("Models: " + models.join(", "));
+  const headers = Array.isArray(view.headers) ? view.headers : [];
+  if (headers.length > 0) {
+    lines.push("Extra headers: " + headers
+      .filter((entry: any) => entry !== null && typeof entry === "object")
+      .map((entry: any) => String(entry.name) + ": " + String(entry.value))
+      .join(", "));
+  }
+  lines.push("Key name: " + String(view.key_name ?? "") + (view.holds_key === true ? " (a key is held)" : " (no key is set)"));
+  if (view.clears_key === true) {
+    lines.push("Your saved key for this provider will be removed, because it would now go somewhere else");
+  }
+  if (view.account_required === true) {
+    lines.push("You will enter its account id with the key");
+  }
+  return lines;
+}
+
+// keyFields names the inputs the key form shows for a row. A row whose upstream
+// carries the provider's account placeholder takes the account id WITH the key —
+// the relay requires one exactly there and refuses one everywhere else — and every
+// other row takes the key alone.
+export function keyFields(row: any = undefined) {
+  return row !== null && typeof row === "object" && row.account_required === true ? ["key", "account_id"] : ["key"];
 }
 
 function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
@@ -72,6 +143,10 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   const [rows, setRows] = useState([]);
   const [picked, setPicked] = useState(initialProvider);
   const [key, setKey] = useState("");
+  // The provider's own account id, for a row whose upstream carries the account
+  // placeholder (Cloudflare's Workers AI origin): it is typed WITH the key and
+  // travels with it, and every other row never shows the field at all.
+  const [accountId, setAccountId] = useState("");
   const [message, setMessage] = useState("");
   // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
   // confirmation existed and was a muted `text-xs` line under the standing
@@ -99,15 +174,18 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   // The preselection is the active provider, else the first offered row; a
   // pick the tenant already made always wins over a refresh.
   const provider = picked ?? (status?.provider || options[0]?.id || "");
+  const chosen = rows.find((entry: any) => entry.id === provider);
+  const needsAccount = keyFields(chosen).includes("account_id");
 
   const submit = async (event: any) => {
     event.preventDefault();
-    if (busy || key.length === 0 || provider === "") return;
+    if (busy || key.length === 0 || provider === "" || (needsAccount && accountId.trim().length === 0)) return;
     setBusy(true);
     setMessage("");
     try {
-      const answer = await rpc.call("model.set", { provider, key });
+      const answer = await rpc.call("model.set", { provider, key, account_id: needsAccount ? accountId.trim() : "" });
       setKey("");
+      setAccountId("");
       setMessage("Key saved.");
       setTone("ok");
       await refresh();
@@ -147,8 +225,25 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         disabled: busy || options.length === 0,
         onChange: (event: any) => setPicked(event.target.value),
         className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
-      }, options.map((option: any) => h("option", { key: option.id, value: option.id }, option.label + " (" + option.id + ")"))),
+      }, options.map((option: any) => h("option", { key: option.id, value: option.id },
+        option.label + " (" + option.id + ")" + (option.role === "classifier" ? " (Classifier)" : "")))),
       h("p", { className: "text-xs text-muted-foreground" }, describeRow(rows, provider)),
+      // The account id, only where the relay says the row's upstream carries one
+      // (rowJSON's account_required): 32 lower-case hex digits, and the relay
+      // refuses a key for such a row without it.
+      needsAccount
+        ? h("input", {
+          type: "text",
+          value: accountId,
+          autoComplete: "off",
+          spellCheck: false,
+          placeholder: "The provider's account id",
+          disabled: busy,
+          onChange: (event: any) => setAccountId(event.target.value),
+          "aria-label": "The provider's account id",
+          className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+        })
+        : null,
       h("div", { className: "flex flex-col gap-2 sm:flex-row" },
         h("input", {
           type: "password",
@@ -160,7 +255,7 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
           onChange: (event: any) => setKey(event.target.value),
           className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
         }),
-        h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
+        h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "" || (needsAccount && accountId.trim().length === 0), className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
         h("button", { type: "button", disabled: busy, onClick: remove, className: "rounded-md border border-border px-3 py-2 text-sm" }, "Delete key"),
       ),
       // The answer to the press, where the press was: one line under the
@@ -390,12 +485,277 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   );
 }
 
+// --- the tenant's own provider rows (pc-tenant #2815 item 7) ---------------
+//
+// The Models form can now do by hand what an agent can only ASK for: add a
+// provider of the person's own (custom-*), edit it, or remove it. The editor is
+// the agent's card, in reverse: fill the row in, REVIEW it (the relay's own dry
+// run, which writes nothing) and read back the same summary the card shows, then
+// save it against the rows version that review named.
+//
+// A row is the relay's own document, so the fields are the relay's: the id, the
+// label, the upstream, the header the key goes in and its prefix, the wire kind,
+// the models it offers, the role, and the thinking level those turns run at. The
+// relay decides whether the row can be served (its ValidateRow, behind the dry
+// run) and this form shows its sentence when it cannot.
+const PROVIDER_API_KINDS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai", "mistral-conversations", "pi-messages"];
+const PROVIDER_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const INPUT_CLASS = "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground";
+const LABEL_CLASS = "text-xs text-muted-foreground";
+
+function blankProviderRow() {
+  return {
+    id: "custom-",
+    label: "",
+    upstream: "",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "",
+    thinking_level: "medium",
+    models: [],
+    role: "",
+  };
+}
+
+function modelIdsText(row: any = undefined) {
+  return (Array.isArray(row?.models) ? row.models : [])
+    .map((entry: any) => String(entry !== null && typeof entry === "object" ? entry.id ?? "" : ""))
+    .filter((id: string) => id !== "")
+    .join("\n");
+}
+
+/** The row the editor sends: every field the person changed, and every field they
+ * cannot see (the extra headers, the compatibility flags, a model entry's name
+ * and context window) travelling back unchanged, so an edit of a label cannot
+ * silently drop them. A model id typed in new is a model the person states; one
+ * that was already there keeps everything the relay gave it. */
+function editorDraftRow(draft: any = undefined, modelsText: any = undefined) {
+  const known = new Map((Array.isArray(draft?.models) ? draft.models : [])
+    .filter((entry: any) => entry !== null && typeof entry === "object")
+    .map((entry: any): [string, any] => [String(entry.id ?? ""), entry]));
+  const models = String(modelsText ?? "").split("\n").map((line: string) => line.trim()).filter((line: string) => line !== "");
+  return { ...draft, models: models.map((id: string) => known.get(id) ?? { id }) };
+}
+
+function ProviderEditor({ row, rowsVersion, title, editing, onCancel, onSaved }: any = undefined) {
+  const rpc = useRpc();
+  const initial = row !== null && typeof row === "object" ? row : blankProviderRow();
+  const [draft, setDraft] = useState(initial);
+  const [modelsText, setModelsText] = useState(modelIdsText(initial));
+  const [view, setView] = useState(null as any);
+  const [version, setVersion] = useState(Number.isInteger(rowsVersion) ? rowsVersion : 0);
+  const [message, setMessage] = useState("");
+  const [tone, setTone] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const set = (name: any) => (event: any) => {
+    setDraft({ ...draft, [name]: event.target.value });
+    // A changed row is a different question: the review below belongs to the row
+    // the person read it for.
+    setView(null);
+  };
+
+  const review = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      const answer: any = await rpc.call("provider.dryrun", { row: editorDraftRow(draft, modelsText) });
+      setView(answer.view ?? null);
+      setVersion(answer.rows_version ?? 0);
+    } catch (error: any) {
+      setView(null);
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (busy || view === null) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      const answer: any = await rpc.call("provider.put", { row: editorDraftRow(draft, modelsText), rows_version: version });
+      setMessage("Provider saved.");
+      setTone("ok");
+      if (typeof onSaved === "function") onSaved(answer);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const textField = (label: string, name: string, placeholder: string, fixed: boolean) => h("label", { className: "flex flex-col gap-1" },
+    h("span", { className: LABEL_CLASS }, label),
+    h("input", {
+      type: "text",
+      value: String(draft[name] ?? ""),
+      placeholder,
+      disabled: busy || fixed,
+      onChange: set(name),
+      className: INPUT_CLASS,
+    }));
+
+  const selectField = (label: string, name: string, options: any[]) => h("label", { className: "flex flex-col gap-1" },
+    h("span", { className: LABEL_CLASS }, label),
+    h("select", {
+      value: String(draft[name] ?? ""),
+      disabled: busy,
+      onChange: set(name),
+      className: INPUT_CLASS,
+    }, options.map((option: any) => h("option", { key: option.value, value: option.value }, option.label))));
+
+  const lines = view === null ? [] : providerSummaryLines(view);
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+    h("p", { className: "font-medium" }, title),
+    h("p", { className: LABEL_CLASS },
+      "A provider you add is your own row: it leaves your piercloud only on the upstream you name, over TLS, and only through your model relay."),
+    textField("Id", "id", "custom-mine", editing === true),
+    textField("Name", "label", "My provider", false),
+    textField("Upstream", "upstream", "https://api.example.com/v1", false),
+    textField("Key header", "auth_header", "authorization", false),
+    textField("Key prefix", "auth_prefix", "Bearer ", false),
+    selectField("Wire kind", "api", PROVIDER_API_KINDS.map((kind: string) => ({ value: kind, label: kind }))),
+    textField("Default model", "default_model", "some-model", false),
+    h("label", { className: "flex flex-col gap-1" },
+      h("span", { className: LABEL_CLASS }, "Models, one id per line"),
+      h("textarea", {
+        value: modelsText,
+        rows: 3,
+        disabled: busy,
+        onChange: (event: any) => { setModelsText(event.target.value); setView(null); },
+        className: INPUT_CLASS,
+      })),
+    selectField("Thinking level", "thinking_level", PROVIDER_THINKING_LEVELS.map((level: string) => ({ value: level, label: level }))),
+    selectField("Role", "role", [
+      { value: "", label: "Chat: your conversations can run on it" },
+      { value: "classifier", label: "Classifier: only answers classification" },
+    ]),
+    draft.role === "classifier"
+      ? h("p", { className: LABEL_CLASS }, "A classifier row is shown as Classifier, and keying it does not change the chat model your conversations run on.")
+      : null,
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", { type: "button", disabled: busy, onClick: review, className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Checking…" : view === null ? "Review" : "Review again"),
+      view === null ? null : h("button", { type: "button", disabled: busy, onClick: save, className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save provider"),
+      h("button", { type: "button", disabled: busy, onClick: onCancel, className: "rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
+    ),
+    lines.length === 0 ? null : h("div", { className: "flex flex-col gap-1 rounded-md border border-border p-3" },
+      h("p", { className: LABEL_CLASS }, "What saving this provider changes"),
+      h("ul", { className: "flex flex-col gap-1" }, lines.map((line: any, index: any) => h("li", { key: index }, line)))),
+    message === ""
+      ? null
+      : tone === "error"
+        ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+        : h("p", { className: "text-sm", role: "status" }, message),
+  );
+}
+
+function ProviderRows() {
+  const rpc = useRpc();
+  const [rows, setRows] = useState([] as any[]);
+  const [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState(null as any);
+  const [message, setMessage] = useState("");
+  const [tone, setTone] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const listed: any = await rpc.call("provider.list");
+      setRows((listed.providers ?? []).filter((entry: any) => entry.custom === true));
+      setVersion(Number.isInteger(listed.rows_version) ? listed.rows_version : 0);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    }
+  }, [rpc]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const remove = async (id: any) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      await rpc.call("provider.delete", { id });
+      setMessage("Provider removed.");
+      setTone("ok");
+      await refresh();
+    } catch (error: any) {
+      // The relay refuses a row that still holds a key or that new conversations
+      // start on, with its own sentence: it says which of the two it is.
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing !== null) {
+    return h(ProviderEditor, {
+      row: editing.row,
+      rowsVersion: version,
+      title: editing.title,
+      editing: editing.editing,
+      onCancel: () => setEditing(null),
+      onSaved: () => { setEditing(null); void refresh(); },
+    });
+  }
+
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+    h("p", { className: "font-medium" }, "Your own providers"),
+    h("p", { className: LABEL_CLASS },
+      "A provider you add yourself is a row of your own model relay. You set its key afterwards, in this page."),
+    rows.length === 0
+      ? h("p", { className: LABEL_CLASS }, "You have not added a provider of your own yet.")
+      : h("ul", { className: "flex flex-col gap-2" }, rows.map((entry: any) => h("li", { key: entry.id, className: "flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between" },
+        h("span", null, (entry.label || entry.id) + " (" + entry.id + ")" + (entry.role === "classifier" ? " (Classifier)" : "")),
+        h("span", { className: "flex gap-2" },
+          h("button", {
+            type: "button",
+            disabled: busy,
+            onClick: () => setEditing({ row: entry.row ?? entry, title: "Edit this provider", editing: true }),
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+          }, "Edit"),
+          h("button", {
+            type: "button",
+            disabled: busy,
+            onClick: () => remove(entry.id),
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+          }, "Remove"))))),
+    h("button", {
+      type: "button",
+      disabled: busy,
+      onClick: () => setEditing({ row: blankProviderRow(), title: "Add a provider", editing: false }),
+      className: "self-start rounded-md border border-border px-3 py-2 text-sm",
+    }, "Add provider"),
+    message === ""
+      ? null
+      : tone === "error"
+        ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+        : h("p", { className: "text-sm", role: "status" }, message),
+  );
+}
+
 function ConnectAIGuide({ onSetupStarted }: any = undefined) {
   return h(ConnectAI, { inGuide: true, onSetupStarted });
 }
 
 function ConnectAISettings() {
-  return h(ConnectAI, { inGuide: false });
+  // The Models section is the person's whole model page: what they connect, and
+  // the provider rows of their own (pc-tenant #2815 item 7) — the same rows an
+  // agent can only ASK for, on the card above.
+  return h("div", { className: "flex flex-col gap-4" },
+    h(ConnectAI, { inGuide: false }),
+    h(ProviderRows, {}),
+  );
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -477,6 +837,58 @@ function PiPackageCard({ interaction, submit, cancel }: any = undefined) {
         disabled: busy,
         className: "rounded-md border border-border px-3 py-2 text-sm",
         onClick: () => answer("install"),
+      }, yes),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("decline"),
+      }, no),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => { if (!busy) cancel(); },
+      }, "Not now"),
+    ),
+  );
+}
+
+
+// The model route card (lane classifier-models). Your agent asked to add or
+// change one of your model provider rows; the harness dry-ran it against the
+// relay, so what is drawn here is a row the relay would accept. The owner
+// approves with one button, and nothing is written until they do. Every sentence
+// is providerSummaryLines' (above), which is the SAME function the Models form's
+// editor renders, so the two surfaces cannot drift.
+//
+// The key is never part of an answer here: this card's whole reply is one word,
+// and the key is typed afterwards in the Models form, straight to the relay.
+function ModelRouteCard({ interaction, submit, cancel }: any = undefined) {
+  const payload = (interaction && interaction.payload) || {};
+  const [busy, setBusy] = useState(false);
+  const answer = (decision: any) => {
+    if (busy) return;
+    setBusy(true);
+    submit({ decision });
+  };
+  const headline = typeof payload.headline === "string" && payload.headline !== ""
+    ? payload.headline
+    : "Your agent asks to change a model provider.";
+  const lines = providerSummaryLines(payload);
+  const yes = typeof payload.approve === "string" && payload.approve !== "" ? payload.approve : "Approve";
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "font-medium" }, headline),
+    h("ul", { className: "flex flex-col gap-1 text-muted-foreground" }, lines.map((line: any, index: any) => h("li", { key: index }, line))),
+    h("p", { className: "text-xs text-muted-foreground" },
+      "Nothing is written until you approve. You can set its key in " + MODEL_SETTINGS_PLACE + " afterwards."),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("approve"),
       }, yes),
       h("button", {
         type: "button",
@@ -2986,4 +3398,8 @@ export default definePluginApp((app: any) => {
   // The pi package card (t875): its id is the server artifact's
   // PI_PACKAGE_RENDERER, and bb draws it only where the two agree.
   app.slots.pendingInteraction({ id: "pi-package-approval", component: PiPackageCard });
+  // The model route card (lane classifier-models): its id is the server
+  // artifact's MODEL_ROUTE_RENDERER. The person's own rows are edited in the
+  // Model settings section, which renders the same summary this card does.
+  app.slots.pendingInteraction({ id: "model-route", component: ModelRouteCard });
 });

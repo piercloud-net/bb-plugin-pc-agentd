@@ -271,7 +271,10 @@ cases.protocol = async () => {
     // browser is the bb Browser panel's one op (pc-tenant #1788), and
     // pi-package-result is t875's answer to the pi_package tool; both came with
     // the copy vendored from pc-tenant protocol/pc-agent-1.json at 2b55ca929.
-    ["abort", "bb-cli-result", "browser", "create", "fork", "hello", "list", "pi-package-result", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // model-route-result is the lane classifier-models' answer to the model_route
+    // tool, and the copy vendored from pc-tenant c8c476fe carries it (with the
+    // model.route-request event beside it).
+    ["abort", "bb-cli-result", "browser", "create", "fork", "hello", "list", "model-route-result", "pi-package-result", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1025,10 +1028,13 @@ cases.server = async () => {
   // one read, the updates surface's four verbs, and the side chat's opener.
   // Re-derived from the file on day/bb-section: this list had not gained
   // updates.* when those landed, and the pin was red on dev before this branch.
+  // Five since the model route (lane classifier-models): the agent's card's two
+  // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
-      "model.delete", "model.set", "model.status", "pi.package.approval", "pi.package.approvalState", "plugin.approval",
-      "provider.list", "seen.status", "sidechat.open",
+      "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
+      "pi.package.approval", "pi.package.approvalState", "plugin.approval",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "seen.status", "sidechat.open",
       "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setWindow",
       "updates.status"]);
   // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
@@ -1060,9 +1066,13 @@ cases.server = async () => {
   check("status value carries no key", !JSON.stringify(status).includes(secret));
   const listed = await registered.handlers["provider.list"]({});
   eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
+  // Two additions since the lane classifier-models: account_required (the key
+  // form draws the account id for exactly these rows) and role (a classifier is
+  // shown as one). A PRESET still carries no editable row: only the tenant's own
+  // rows are theirs to edit.
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, role: "" });
   eq("a relay that predates the display name lists it as empty", listed.providers[1].default_model_name, "");
   eq("provider.list names only the sign-ins this plugin knows", listed.logins, ["anthropic", "openai-codex", "github-copilot"]);
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
@@ -1341,7 +1351,9 @@ cases.app = async () => {
     // section, the same component as the Model settings section.
     // Seven since t875: the pi package card, its own renderer id beside the
     // plugin approval card's.
-    eq("the app registers seven slots", app.slots.length, 7);
+    // Eight since the model route card (lane classifier-models): the agent's
+    // request to add or edit one of the person's model provider rows.
+    eq("the app registers eight slots", app.slots.length, 8);
     const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
     eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
     check("the guide section has a component", typeof guide?.component === "function");
@@ -1406,11 +1418,18 @@ cases.app = async () => {
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
     // alert, and the two no longer share the standing helper's muted style.
+    // Both halves of U6 are the KEY FORM's claim, so they are read from the key
+    // form's own source. The provider editor and the rows list came later (#102)
+    // and draw their own confirmations, so a file-wide search stayed green with
+    // the key form's line mutated back to a plain one (main's mutants run, #103).
+    const keyFormSource = appSource.slice(appSource.indexOf("function KeyForm("), appSource.indexOf("export function connectedLine("));
+    check("the claims below read the key form and nothing else",
+      keyFormSource.includes('placeholder: "Model provider key"') && !keyFormSource.includes("Save provider"));
     check("the key form confirms a save where the press was",
-      appSource.includes('setTone("ok")') && appSource.includes('setTone("error")'));
+      keyFormSource.includes('setTone("ok")') && keyFormSource.includes('setTone("error")'));
     check("a confirmation is a status and a failure is an alert",
-      appSource.includes('role: "status"') && appSource.includes('role: "alert"')
-      && appSource.includes("text-sm text-destructive"));
+      keyFormSource.includes('role: "status"') && keyFormSource.includes('role: "alert"')
+      && keyFormSource.includes("text-sm text-destructive"));
     check("the confirmation is no longer the helper line's muted style",
       !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
     // THE SIDEBAR DOOR (owner, 2026-12-18, twice: "And why does the test slice
@@ -2061,9 +2080,9 @@ cases.app = async () => {
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
-  eq("the app calls only the eleven pinned rpc methods",
+  eq("the app calls only the fourteen pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -2812,6 +2831,16 @@ function packageCardAnswer(requestId: any = undefined, card: any = undefined) {
   return answer;
 }
 
+// The model route card's own answer (lane classifier-models), modelled the way
+// the server artifact answers it: the same four states, and one word for the
+// owner's click.
+function modelRouteCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = { requestId, state: card.state, expiresAt: Number.isInteger(card.expiresAt) ? card.expiresAt : 0 };
+  if (card.state === "submitted") answer.decision = card.decision === "approve" ? "approve" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") answer.reason = String(card.reason ?? "interrupted");
+  return answer;
+}
+
 // A fake npm registry (t875): the document endpoint for one exact version and
 // the tarball itself. publish() computes the tarball's real sha512 and advertises
 // it; the options exist for the refusals that matter — a document whose integrity
@@ -2889,6 +2918,12 @@ function fakeBbApi(logPath: any = undefined) {
     // raise returns the card's state at once (raise-and-return) and every poll
     // reads this record, exactly as the real server artifact answers.
     packageCards: new Map(),
+    // The model route cards, by requestId: the same raise-and-return shape, one
+    // room over, so a bridge that waited on one held request would hang here too.
+    modelRouteCards: new Map(),
+    // Every model route raise this bb received, in order, with the facts the
+    // bridge sent it: the case reads what the owner would have been shown.
+    modelRouteRaises: [] as any[],
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -2998,6 +3033,42 @@ function fakeBbApi(logPath: any = undefined) {
           res.end(JSON.stringify({ ok: true, result: known === undefined
             ? { requestId, state: "unknown-request", expiresAt: 0 }
             : packageCardAnswer(requestId, known) }));
+          return;
+        }
+        // THE MODEL ROUTE CARD (lane classifier-models): the same two methods,
+        // the same hold, and the owner's click read from FAKE_BB_DECISION.
+        if (method === "model.route.approval") {
+          const requestId = String(body?.requestId ?? "");
+          state.modelRouteRaises.push({ requestId, body });
+          const known = state.modelRouteCards.get(requestId);
+          if (known !== undefined) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: modelRouteCardAnswer(requestId, known) }));
+            return;
+          }
+          const card: any = { state: "pending", decision: "", reason: "", expiresAt: Date.now() + 600000 };
+          state.modelRouteCards.set(requestId, card);
+          void answerApprovalCard(body).then((result) => {
+            if (result !== null && typeof result === "object" && result.outcome === "submitted") {
+              card.state = "submitted";
+              card.decision = result.decision === "approve" ? "approve" : "decline";
+            } else {
+              const raw = String(result?.reason ?? "cancelled");
+              card.state = "cancelled";
+              card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+            }
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: modelRouteCardAnswer(requestId, card) }));
+          return;
+        }
+        if (method === "model.route.approvalState") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.modelRouteCards.get(requestId);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: known === undefined
+            ? { requestId, state: "unknown-request", expiresAt: 0 }
+            : modelRouteCardAnswer(requestId, known) }));
           return;
         }
         void answerApprovalCard(body).then((result) => {
@@ -5136,6 +5207,587 @@ cases.attachments = async () => {
     delete process.env.PC_BB_THREAD_FILES;
     delete process.env.PC_BB_MAX_ATTACHMENT_BYTES;
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// --- the model route (lane classifier-models) ------------------------------
+
+// The canonical row JSON the fingerprint covers: every object's keys sorted, no
+// spaces (pc-agentd's canonicalJson, and the two artifacts' copies of it). The
+// suite spells it once so a case can hash a row the way the plugin does.
+function canonicalForTest(value: any = undefined): string {
+  if (value === null || typeof value !== "object") {
+    const text = JSON.stringify(value);
+    return text === undefined ? "null" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map((item: any) => canonicalForTest(item)).join(",") + "]";
+  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonicalForTest(value[key])).join(",") + "}";
+}
+
+function fingerprintForTest(action: any = undefined, rowText: any = undefined) {
+  return createHash("sha256").update(String(action) + "\n" + String(rowText), "utf8").digest("hex");
+}
+
+// The row every model route scenario asks about: the relay's own fields, a
+// custom id, and a public https origin.
+function routeRow(overrides: any = {}) {
+  return {
+    id: "custom-mine",
+    label: "My provider",
+    upstream: "https://api.example.com/v1",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "some-model",
+    thinking_level: "medium",
+    ...overrides,
+  };
+}
+
+// cases.modelRouteCard: the model route card is raised by the SERVER artifact and
+// answered only by bb's UI, in the two calls an owner's answer can survive — the
+// raise returns the card's state at once and every poll reads the record. Its
+// sentences are app.ts's providerSummaryLines, so this case loads the app module
+// as well and reads the SAME lines the card draws: one render function, both
+// surfaces (the agent's card, and the Models form's editor).
+cases.modelRouteCard = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  // The plugin's own store: shared by both loads, because a restart is the same
+  // plugin reading its own record back.
+  const store = new Map();
+  const kv: any = { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } };
+  const asked: any[] = [];
+  let answer: any = { outcome: "submitted", value: { decision: "approve" } };
+  const register = async () => {
+    const server = await loadServer(relay.socketPath);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+      storage: { kv },
+      ui: {
+        requestInput: (request: any) => {
+          asked.push(request);
+          if (typeof answer === "function") return (answer as any)(request);
+          return Promise.resolve(answer);
+        },
+      },
+    });
+    return registered;
+  };
+  const registered = await register();
+  const { dir, loaded } = await loadAppInTemp("j4c-model-route-");
+  try {
+    const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+    const row = routeRow();
+    const rowText = canonicalForTest(row);
+    const fingerprint = fingerprintForTest("add", rowText);
+    const input = {
+      threadId: "thr_row",
+      requestId: "mr_add",
+      action: "add",
+      row: rowText,
+      fingerprint,
+      host: "api.example.com",
+      previous_host: "",
+      exists: false,
+      holds_key: false,
+      clears_key: false,
+    };
+
+    // --- the input schema ---------------------------------------------------
+    eq("the card's input takes the request's own facts", validate("model.route.approval", input), 0);
+    eq("the card's input refuses a fingerprint that is not 64 hex digits", validate("model.route.approval", { ...input, fingerprint: "abc" }), 1);
+    eq("the card's input refuses an action that is not add or edit", validate("model.route.approval", { ...input, action: "delete" }), 1);
+    eq("the card's input refuses a row over the schema's cap", validate("model.route.approval", { ...input, row: "x".repeat(16385) }), 1);
+    eq("the card's input refuses an unknown field", validate("model.route.approval", { ...input, extra: 1 }), 1);
+    eq("the poll's input is the requestId alone", validate("model.route.approvalState", { requestId: "mr_add" }), 0);
+    eq("the poll's input refuses a second field", validate("model.route.approvalState", { requestId: "mr_add", row: "x" }), 1);
+
+    // --- the raise returns, and the card is drawn from the row --------------
+    answer = () => new Promise(() => undefined);
+    const raised = await registered.handlers["model.route.approval"](input);
+    eq("the raise answers the card's state at once", raised.state, "pending");
+    check("the pending card states its own expiry", Number.isInteger(raised.expiresAt) && raised.expiresAt > Date.now());
+    eq("one raise is one card", asked.length, 1);
+    eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_row");
+    eq("the card names the renderer the app registers", asked[0]?.rendererId, "model-route");
+    eq("the headline names the row's label and id", asked[0]?.payload?.headline, "Your agent asks to add the model provider My provider (custom-mine).");
+    eq("the card's buttons are the owner's words", [asked[0]?.payload?.approve, asked[0]?.payload?.decline], ["Approve", "Decline"]);
+    check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
+    eq("the description names the approval", asked[0].describeSubmission({ decision: "approve" }).title, "Approved My provider (custom-mine)");
+    // The lines the person reads are the app's own, from the same view.
+    const lines = loaded.providerSummaryLines(asked[0]?.payload);
+    eq("the card opens with the egress line", lines[0], "Your piercloud will start sending requests to api.example.com");
+    check("the card names the scheme, the host and the path", lines.includes("Upstream: https://api.example.com/v1"));
+    check("the card names the wire kind", lines.includes("Wire kind: openai-completions"));
+    check("the card names the role", lines.some((line: any) => /^Role: Chat/.test(line)));
+    check("the card names the key header and its prefix",
+      lines.includes('Key header: authorization, with the prefix "Bearer "'));
+    check("the card names the models", lines.includes("Models: some-model"));
+    check("the card names the key's name and whether one is held", lines.includes("Key name: custom-mine (no key is set)"));
+    check("a row with no account placeholder asks for no account id",
+      !lines.some((line: any) => /account id/.test(line)));
+    // NOTHING here can carry a key: the card's whole body is the row's public
+    // facts and one word of answer.
+    check("the card carries no key of any kind", !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(asked[0])));
+    // A second raise for the same request is the SAME question.
+    eq("a repeated raise answers the card already up", (await registered.handlers["model.route.approval"](input)).state, "pending");
+    eq("and raises no second card", asked.length, 1);
+    eq("a request this artifact never raised is its own answer",
+      await registered.handlers["model.route.approvalState"]({ requestId: "mr_never" }),
+      { requestId: "mr_never", state: "unknown-request", expiresAt: 0 });
+
+    // --- the facts a row really carries -------------------------------------
+    // A row whose upstream carries the account placeholder asks for the account
+    // id with the key; an edit that moves a keyed row's destination says the key
+    // will be cleared; a classifier says keying it does not move the chat model.
+    answer = () => new Promise(() => undefined);
+    const accountRow = routeRow({
+      id: "custom-clef",
+      label: "Workers AI",
+      upstream: "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run",
+      api: "openai-completions",
+      default_model: "clef-flash",
+      role: "classifier",
+    });
+    const accountText = canonicalForTest(accountRow);
+    await registered.handlers["model.route.approval"]({
+      ...input,
+      requestId: "mr_account",
+      action: "edit",
+      row: accountText,
+      fingerprint: fingerprintForTest("edit", accountText),
+      host: "api.cloudflare.com",
+      previous_host: "api.cloudflare.com",
+      exists: true,
+      holds_key: true,
+      clears_key: true,
+    });
+    const accountLines = loaded.providerSummaryLines(asked[asked.length - 1]?.payload ?? {});
+    eq("an edit that keeps the destination does not claim new egress",
+      accountLines[0], "Your piercloud already sends requests to api.cloudflare.com");
+    check("a classifier row says what it is and that the chat model does not move",
+      accountLines.some((line: any) => /^Role: Classifier/.test(line) && /does not change the chat model/.test(line)));
+    check("a keyed row says whether a key is held", accountLines.includes("Key name: custom-clef (a key is held)"));
+    check("an approval that clears a key says so, in the owner's words",
+      accountLines.includes("Your saved key for this provider will be removed, because it would now go somewhere else"));
+    check("a row with the account placeholder says the account id comes with the key",
+      accountLines.includes("You will enter its account id with the key"));
+
+    // --- the owner's answer, read through the poll --------------------------
+    answer = { outcome: "submitted", value: { decision: "approve" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_approve" });
+    await waitFor("the approved card's state", () => store.get("model-route-card/mr_approve")?.state === "submitted");
+    const approvedState = await registered.handlers["model.route.approvalState"]({ requestId: "mr_approve" });
+    eq("an Approve tap is an approval", [approvedState.state, approvedState.decision], ["submitted", "approve"]);
+    answer = { outcome: "submitted", value: { decision: "decline" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_decline" });
+    await waitFor("the declined card's state", () => store.get("model-route-card/mr_decline")?.state === "submitted");
+    eq("a Decline tap is a decline", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_decline" })).decision, "decline");
+    // A value that is not one of the two buttons is a decline, never an approval.
+    answer = { outcome: "submitted", value: { decision: "yes" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_odd" });
+    await waitFor("the odd card's state", () => store.get("model-route-card/mr_odd")?.state === "submitted");
+    eq("an unknown value is a decline", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_odd" })).decision, "decline");
+    answer = { outcome: "cancelled", reason: "timeout" };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_expired" });
+    await waitFor("the expired card's state", () => store.get("model-route-card/mr_expired")?.state === "cancelled");
+    eq("an expired card names its reason", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_expired" })).reason, "expired");
+
+    // --- the row is re-hashed here too --------------------------------------
+    // host.ts refused a mismatch before asking; this side refuses one as well,
+    // because these bytes become the sentences the owner acts on.
+    const cardsBefore = asked.length;
+    const mismatch = await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_mismatch", fingerprint: "a".repeat(64) });
+    eq("a row that is not its own bytes raises no card", [mismatch.state, mismatch.reason], ["refused", "refused"]);
+    eq("and shows the owner nothing", asked.length, cardsBefore);
+
+    // --- no card at all is the ONE refusal the host may report as such ------
+    answer = () => { throw new Error("no such thread"); };
+    eq("a card that cannot be raised answers refused, as a state",
+      await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_refused" }),
+      { requestId: "mr_refused", state: "refused", expiresAt: 0, reason: "refused" });
+
+    // --- a card raised by a generation that is gone ------------------------
+    answer = () => new Promise(() => undefined);
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_restart" });
+    asked.length = 0;
+    const restarted = await register();
+    eq("a restart answers the card it did not raise as interrupted",
+      (await restarted.handlers["model.route.approvalState"]({ requestId: "mr_restart" })).reason, "interrupted");
+    eq("and the restart raises nothing", asked.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
+  }
+};
+
+// cases.modelRoute: the whole lane-classifier-models path on the HOST side — the
+// committed event, the fingerprint re-hash, the relay's dry run, the table read,
+// the owner's card (raise and return, then poll) and the model-route-result
+// answer, with a fake pc-agentd, a fake relay admin socket and a fake bb that
+// raises the card. Every claim the design makes about this half is asserted here.
+cases.modelRoute = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-model-route-"));
+  // The relay's options are read per request, so one socket serves every refusal
+  // a scenario needs: the dry run's sentence, and the version clash.
+  const relayOptions: any = {};
+  const relay = fakeAdminRelay(relayOptions);
+  await relay.listen();
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_MODEL_ADMIN_SOCKET = relay.socketPath;
+  process.env.FAKE_BB_LOG = join(dir, "bb.log");
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    await startThread(bridge, out, 1, "thr_mr");
+    let nextTurn = 7000;
+    const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "approve" }); };
+    const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
+    const raises = () => api.state.modelRouteRaises;
+    // ask drives one model.route-request to its model-route-result answer.
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.modelRoutes.length;
+      agent.state.modelRouteRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.modelRoutesAtLeast(before + 1);
+      return agent.state.modelRoutes[before];
+    };
+    // request builds one committed event: the canonical row and the fingerprint
+    // over it, exactly as pc-agentd's events.ts derives them.
+    const request = (overrides: any = {}) => {
+      const action = overrides.action ?? "add";
+      const row = overrides.row ?? routeRow();
+      const text = canonicalForTest(row);
+      return {
+        requestId: overrides.requestId ?? "mr_ok",
+        action,
+        row: text,
+        fingerprint: overrides.fingerprint ?? fingerprintForTest(action, text),
+      };
+    };
+
+    // --- approved: one dry run, one card, one write ------------------------
+    approve();
+    const added = await ask(request({ requestId: "mr_add" }), "r1");
+    eq("an approved add answers added", added.outcome, "added");
+    eq("the answer names the row", added.provider, "custom-mine");
+    eq("the answer names where its requests go", added.host, "api.example.com");
+    eq("the answer carries the table version after the write", added.rows_version, 2);
+    eq("the model-route-result frame matches the schema", validate(protocol.frames.request, added), []);
+    eq("one write reached the relay", relay.state.rowWrites.length, 1);
+    check("the write is a compare-and-set on the version the card was raised at",
+      /[?&]rows_version=1$/.test(String(relay.state.rowWrites[0]?.path)));
+    eq("the write carries exactly the bytes the card fingerprinted",
+      relay.state.rowWrites[0]?.body, canonicalForTest(routeRow()));
+    eq("the dry run was asked with the same bytes",
+      relay.state.requests.find((entry: any) => String(entry.path ?? "").startsWith("/v1/providers?dry_run"))?.body,
+      canonicalForTest(routeRow()));
+    eq("the card was raised once, for the row that was written", raises().length, 1);
+    eq("the card knows the row is not there yet", raises()[0]?.body?.exists, false);
+    eq("the card carries the host the dry run answered", raises()[0]?.body?.host, "api.example.com");
+
+    // --- the fingerprint, re-hashed ----------------------------------------
+    const writesBefore = relay.state.rowWrites.length;
+    const raisesBefore = raises().length;
+    const mismatched = await ask(request({ requestId: "mr_mismatch", fingerprint: "a".repeat(64) }), "r2");
+    eq("a row that is not its own bytes is refused", mismatched.outcome, "refused");
+    check("the refusal says which check failed", /does not hash to the fingerprint/.test(String(mismatched.reason)));
+    eq("no card was raised for it", raises().length, raisesBefore);
+    eq("and nothing was written", relay.state.rowWrites.length, writesBefore);
+
+    // A local row is one the AGENT may never ask for (pc-agentd's tool refuses
+    // it, and this side refuses it again): a destination inside the tenant's own
+    // network is theirs to add in the Models form.
+    const localRow = await ask(request({ requestId: "mr_local", row: routeRow({ local: true }) }), "r2b");
+    eq("a local row is refused, even though the relay would take one", localRow.outcome, "refused");
+    check("with the sentence that says whose row it is", /they can add one in the Models form themselves/.test(String(localRow.reason)));
+    eq("and no card was raised", raises().length, raisesBefore);
+
+    // --- a row the relay refuses -------------------------------------------
+    relayOptions.dryRunRefusal = "pc-model-relay: provider \"custom-http\" upstream \"http://api.example.com/v1\" is not https: the key is only ever sent over TLS";
+    const refusedByRelay = await ask(request({ requestId: "mr_dry", row: routeRow({ id: "custom-http" }) }), "r3");
+    eq("a row the relay refuses is refused", refusedByRelay.outcome, "refused");
+    eq("the refusal is the relay's own sentence", refusedByRelay.reason, relayOptions.dryRunRefusal);
+    eq("no card was raised for a row the relay would not take", raises().length, raisesBefore);
+    eq("and nothing was written", relay.state.rowWrites.length, writesBefore);
+    delete relayOptions.dryRunRefusal;
+
+    // --- the action against the table it names -----------------------------
+    const addExisting = await ask(request({ requestId: "mr_exists" }), "r4");
+    eq("an add of a row that is already there is refused", addExisting.outcome, "refused");
+    check("the refusal says to edit it instead", /already in your model table/.test(String(addExisting.reason)));
+    eq("and raises no card", raises().length, raisesBefore);
+    const editMissing = await ask(request({ requestId: "mr_missing", action: "edit", row: routeRow({ id: "custom-ghost" }) }), "r5");
+    eq("an edit of a row that is not there is refused", editMissing.outcome, "refused");
+    check("the refusal says to add it instead", /not in your model table yet/.test(String(editMissing.reason)));
+    eq("and raises no card either", raises().length, raisesBefore);
+
+    // --- an edit that keeps the destination --------------------------------
+    const edited = await ask(request({ requestId: "mr_edit", action: "edit", row: routeRow({ label: "My provider, renamed" }) }), "r6");
+    eq("an approved edit answers updated", edited.outcome, "updated");
+    check("the write names the version it was raised at", /[?&]rows_version=2$/.test(String(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.path)));
+    eq("the write carries the renamed row unchanged otherwise",
+      relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body, canonicalForTest(routeRow({ label: "My provider, renamed" })));
+    eq("the card knew the row was already there", raises()[raises().length - 1]?.body?.exists, true);
+    eq("and knew where its key goes today", raises()[raises().length - 1]?.body?.previous_host, "api.example.com");
+
+    // --- the row's own fields, checked structurally ------------------------
+    // A regex over every key refused max_tokens as a credential (main's finding,
+    // 2026-12-19), so the checks are field lists plus a headers name/value rule.
+    // A rich row goes through whole — its tokens, its context window, its
+    // models[] counts, a compat choice and two ordinary headers — and the write
+    // carries every one of them.
+    const richRow = routeRow({
+      id: "custom-rich",
+      max_tokens: 32768,
+      context_window: 262144,
+      models: [{ id: "some-model", name: "Some Model", reasoning: true, context_window: 262144, max_tokens: 32768 }],
+      compat: { maxTokensField: "max_completion_tokens", supportsTemperature: false },
+      headers: { "x-title": "piercloud", "http-referer": "https://pcad.it" },
+    });
+    const rich = await ask(request({ requestId: "mr_rich", row: richRow }), "r6b");
+    eq("a row with max_tokens, a context window, models[] counts and compat passes", rich.outcome, "added");
+    eq("and the write carries every one of them",
+      relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body, canonicalForTest(richRow));
+    // The refusals, each in its own words.
+    const writesBeforeRefusals = relay.state.rowWrites.length;
+    const raisesBeforeRefusals = raises().length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say token", { headers: { "x-auth-token": "x" } }, /names a credential/],
+      ["a header value that opens with Bearer", { headers: { "x-title": "Bearer abc" } }, /looks like a key/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["a compat choice that is not a string", { compat: { maxTokensField: 1 } }, /'compat\.maxTokensField' must be a string/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [index, entry] of refusedRows.entries()) {
+      // One clientRequestId per ask: pc-agentd deduplicates a submit by it, so a
+      // repeated id would answer "duplicate" and never start a turn.
+      const answer = await ask(request({ requestId: "mr_refuse_" + String(index), row: routeRow({ id: "custom-refused", ...entry[1] }) }), "r6c-" + String(index));
+      eq("refused: " + String(entry[0]), answer.outcome, "refused");
+      check("the refusal says why: " + String(entry[0]), entry[2].test(String(answer.reason)), String(answer.reason));
+    }
+    eq("no field refusal raised a card", raises().length, raisesBeforeRefusals);
+    eq("and none of them wrote", relay.state.rowWrites.length, writesBeforeRefusals);
+
+    // --- the table moved under the card ------------------------------------
+    relay.state.conflictOnWrite = true;
+    const conflict = await ask(request({ requestId: "mr_conflict", action: "edit" }), "r7");
+    eq("a table that moved refuses the write", conflict.outcome, "refused");
+    eq("in the owner's own sentence", conflict.reason, "the provider rows changed while you were asked; ask again");
+    relay.state.conflictOnWrite = false;
+
+    // --- declined, and expired: NOTHING is written -------------------------
+    decline();
+    const writesBeforeDecline = relay.state.rowWrites.length;
+    const declined = await ask(request({ requestId: "mr_declined", action: "edit" }), "r8");
+    eq("a decline declines", declined.outcome, "declined");
+    eq("in the owner's own words", declined.reason, "they chose Decline on the card");
+    eq("a decline writes nothing", relay.state.rowWrites.length, writesBeforeDecline);
+    process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled", reason: "timeout" });
+    const expired = await ask(request({ requestId: "mr_expired", action: "edit" }), "r9");
+    eq("an expired card declines", expired.outcome, "declined");
+    eq("with the sentence pc-agentd commits for the same expiry", expired.reason, "the card expired unanswered");
+    eq("an expired card writes nothing", relay.state.rowWrites.length, writesBeforeDecline);
+    approve();
+
+    // --- one request is one answer, however many times it is replayed ------
+    const routesBeforeReplay = agent.state.modelRoutes.length;
+    const raisesBeforeReplay = raises().length;
+    agent.state.modelRouteRequest = request({ requestId: "mr_replay", action: "edit" });
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-r10", input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.modelRoutesAtLeast(routesBeforeReplay + 1);
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-r11", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("the replay's turn to end", () => out.messages.filter((message: any) => message.method === "thread/delta").length > 0);
+    await new Promise((resolve: any) => setTimeout(resolve, 300));
+    eq("a replayed request raises no second card", raises().length, raisesBeforeReplay + 1);
+    eq("and answers once", agent.state.modelRoutes.filter((frame: any) => frame.requestId === "mr_replay").length, 1);
+
+    // --- no key, anywhere --------------------------------------------------
+    // This half never handles one: the request has no field for it, the card's
+    // answer is one word, and the key is typed in the Models form.
+    check("no answer carries a key of any kind",
+      !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(agent.state.modelRoutes)));
+    check("no raise carried one either",
+      !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(raises())));
+    eq("and the key path was never used",
+      relay.state.requests.filter((entry: any) => String(entry.path ?? "").startsWith("/v1/model")).length, 0);
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_SERVER_URL;
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_MODEL_ADMIN_SOCKET;
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    await agent.close();
+    await relay.close();
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.providerForm: the Models form's own half (pc-tenant #2815 item 7). The
+// three row verbs go to the relay's own row endpoints, the review writes nothing,
+// the save is a compare-and-set on the version the review named, a delete is
+// refused with the relay's sentence while the row still holds a key, and the key
+// form asks for the provider's account id exactly where the relay says a row
+// carries one. The summary the editor shows is app.ts's, the same lines the
+// agent's card draws.
+cases.providerForm = async () => {
+  const relayOptions: any = {
+    custom: [routeRow()],
+    rowsVersion: 3,
+  };
+  const relay = fakeAdminRelay(relayOptions);
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    storage: { kv: { get: async () => undefined, set: async () => undefined } },
+    ui: { requestInput: () => Promise.resolve({ outcome: "cancelled", reason: "interrupted" }) },
+  });
+  const { dir, loaded } = await loadAppInTemp("j4c-provider-form-");
+  try {
+    const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+
+    // --- the table the form renders ----------------------------------------
+    const listed: any = await registered.handlers["provider.list"]();
+    eq("the form lists the tenant's own rows", listed.providers.filter((entry: any) => entry.custom).map((entry: any) => entry.id), ["custom-mine"]);
+    const own = listed.providers.find((entry: any) => entry.id === "custom-mine");
+    eq("a row of the tenant's own travels whole, so an edit cannot drop what the form does not show",
+      [own.row.upstream, own.row.auth_header, own.row.api, own.row.default_model],
+      ["https://api.example.com/v1", "authorization", "openai-completions", "some-model"]);
+    eq("a shipped preset carries no editable row", listed.providers.filter((entry: any) => entry.custom === false).every((entry: any) => entry.row === undefined), true);
+    eq("and no preset leaks a key through the form", /row-leak-value/.test(JSON.stringify(listed)), false);
+    eq("the table's version comes with it", listed.rows_version, 3);
+
+    // --- the review writes nothing -----------------------------------------
+    const fresh = routeRow({ id: "custom-new", label: "New provider" });
+    const writesBefore = relay.state.rowWrites.length;
+    const plan: any = await registered.handlers["provider.dryrun"]({ row: fresh });
+    eq("the review writes nothing", relay.state.rowWrites.length, writesBefore);
+    eq("the review answers the version the save is a compare-and-set on", plan.rows_version, 3);
+    eq("the review knows the row is new", plan.view.exists, false);
+    eq("the review names the destination the relay would use", plan.view.host, "api.example.com");
+    eq("the review line the editor shows is the card's own",
+      loaded.providerSummaryLines(plan.view)[0], "Your piercloud will start sending requests to api.example.com");
+    // A row this form may not write is refused before anything is asked.
+    let refused: any = null;
+    try { await registered.handlers["provider.dryrun"]({ row: routeRow({ id: "mistral" }) }); } catch (error: any) { refused = error; }
+    check("a shipped preset's id is refused in the form's own words", /custom-/.test(String(refused?.message)));
+    refused = null;
+    try { await registered.handlers["provider.dryrun"]({ row: routeRow({ api: "" }) }); } catch (error: any) { refused = error; }
+    check("a row missing a field is refused before the relay is asked", /api must be a non-empty string/.test(String(refused?.message)));
+    eq("no row write was attempted for either refusal", relay.state.rowWrites.length, writesBefore);
+
+    // --- the same rules on the form's side --------------------------------
+    // The tenant's editor carries the check the agent's path carries, because a
+    // row a person types must be refused in the same words: the field lists plus
+    // the headers name/value rule, never a regex over every key.
+    const richPlan: any = await registered.handlers["provider.dryrun"]({
+      row: routeRow({
+        id: "custom-rich",
+        max_tokens: 32768,
+        context_window: 262144,
+        models: [{ id: "some-model", context_window: 262144, max_tokens: 32768 }],
+        compat: { maxTokensField: "max_completion_tokens" },
+        headers: { "x-title": "piercloud" },
+      }),
+    });
+    eq("a row with max_tokens and a compat choice is reviewed, not refused", richPlan.view.id, "custom-rich");
+    const writesBeforeFieldRefusals = relay.state.rowWrites.length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say apikey", { headers: { api_key: "x" } }, /names a credential/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [label, override, pattern] of refusedRows) {
+      let refusal: any = null;
+      try {
+        await registered.handlers["provider.dryrun"]({ row: routeRow({ id: "custom-bad", ...override }) });
+      } catch (error: any) {
+        refusal = error;
+      }
+      check("the form refuses " + String(label), pattern.test(String(refusal?.message)), String(refusal?.message));
+    }
+    eq("no field refusal wrote a row", relay.state.rowWrites.length, writesBeforeFieldRefusals);
+
+    // --- the save -----------------------------------------------------------
+    const saved: any = await registered.handlers["provider.put"]({ row: fresh, rows_version: 3 });
+    eq("the save answers the table's new version", saved.rows_version, 4);
+    eq("the save sends exactly the row the form held",
+      JSON.parse(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body), fresh);
+    check("and it is the compare-and-set the review named",
+      /[?&]rows_version=3$/.test(String(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.path)));
+    refused = null;
+    try { await registered.handlers["provider.put"]({ row: fresh, rows_version: 1 }); } catch (error: any) { refused = error; }
+    check("a table that moved refuses the save with the relay's own sentence", /the provider rows changed/.test(String(refused?.message)));
+    eq("the save's input must name a version", validate("provider.put", { row: fresh }), 1);
+    eq("and the row is checked like every other row", validate("provider.put", { row: { ...fresh, id: "custom-ok", api: "" }, rows_version: 3 }), 1);
+
+    // --- the delete ---------------------------------------------------------
+    relay.state.holdsKey = true;
+    refused = null;
+    try { await registered.handlers["provider.delete"]({ id: "custom-mine" }); } catch (error: any) { refused = error; }
+    check("a row that still holds a key is not removed, and the relay says which", /still holds a key/.test(String(refused?.message)));
+    eq("the table still holds it", relay.state.custom.some((entry: any) => entry.id === "custom-mine"), true);
+    relay.state.holdsKey = false;
+    const gone: any = await registered.handlers["provider.delete"]({ id: "custom-mine" });
+    eq("a row of the tenant's own is removed", [gone.ok, gone.provider], [true, "custom-mine"]);
+    eq("the delete's input is a row of the tenant's own", validate("provider.delete", { id: "mistral" }), 1);
+    eq("the delete's input takes a custom row", validate("provider.delete", { id: "custom-mine" }), 0);
+
+    // --- the key form's account id -----------------------------------------
+    eq("a row with no account placeholder takes the key alone", loaded.keyFields({ account_required: false }), ["key"]);
+    eq("a row that carries one takes the account id too", loaded.keyFields({ account_required: true }), ["key", "account_id"]);
+    eq("the key form refuses an account id that is not 32 hex digits",
+      validate("model.set", { provider: "mistral", key: "sk-abcdefgh", account_id: "nope" }), 1);
+    eq("and takes one that is", validate("model.set", { provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) }), 0);
+    eq("a key without an account id is still the key alone", validate("model.set", { provider: "mistral", key: "sk-abcdefgh" }), 0);
+    await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) });
+    const keyPut = relay.state.requests.filter((entry: any) => entry.path === "/v1/model").pop();
+    eq("the key travels WITH the account id, in one act",
+      JSON.parse(keyPut?.body), { provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) });
+    await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh" });
+    const secondPut = relay.state.requests.filter((entry: any) => entry.path === "/v1/model").pop();
+    eq("a row with no place for one sends the key alone, so an older relay still keys it",
+      JSON.parse(secondPut?.body), { provider: "mistral", key: "sk-abcdefgh" });
+    // The refusal text of a KEY request is still the plugin's own: the relay's
+    // body could echo the key it was sent, so it is never forwarded.
+    relayOptions.refusePut = true;
+    refused = null;
+    try { await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh" }); } catch (error: any) { refused = error; }
+    check("a refused key answers the plugin's own sentence, never the relay's text",
+      /the relay refused the request with status 400/.test(String(refused?.message)) && !/sk-abcdefgh/.test(String(refused?.message)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
   }
 };
 

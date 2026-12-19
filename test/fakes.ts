@@ -28,13 +28,17 @@ const FIELD_CAPS: Record<string, any> = {
   // maxLength on the pi-package-result branch, which the daemon enforces
   // (src/protocol.ts) and which the bridge must therefore never exceed.
   "pi-package-result": { conversation: 256, requestId: 256, name: 128, version: 64, integrity: 512, reason: 512 },
+  // The answer to a model route request (lane classifier-models): the caps are
+  // protocol/pc-agent-1.json's model-route-result branch. provider, host and
+  // reason may be empty: an answer that named nothing still answers.
+  "model-route-result": { conversation: 256, requestId: 256, outcome: 16, provider: 64, host: 256, reason: 512 },
 };
 
 // respond is the one frame whose hash may be empty (disable, uninstall and a
 // declined request stage nothing), the same exception pc-agentd's decoder has,
 // and whose reason is optional: a host that predates the field sends none
 // (protocol/pc-agent-1.json, an earlier fix).
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "pi-package-result": ["version", "integrity"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 const OPTIONAL_FIELDS: Record<string, any> = { respond: ["reason"] };
 
 function brokenCap(frame: any = undefined) {
@@ -104,6 +108,11 @@ export function fakeAgentd(options: any = {}) {
     packages: [],
     packageAnswered: new Set(),
     packageWaiters: [],
+    // The model route answers this daemon has committed (lane classifier-models),
+    // deduplicated by requestId exactly as pc-agentd's server.ts answers them.
+    modelRoutes: [],
+    modelRouteAnswered: new Set(),
+    modelRouteWaiters: [],
     // The steer frames the bridge wrote, in order, and their requestIds: a
     // steer is admitted ONCE per requestId, like a submit (the daemon's own
     // dedup), and the array is what a case reads to prove a steer never
@@ -118,6 +127,7 @@ export function fakeAgentd(options: any = {}) {
     // The pi.package-request the next turn emits (t875); the same per-scenario
     // switch, on the op the pi package card answers.
     piPackageRequest: options.piPackageRequest ?? null,
+    modelRouteRequest: options.modelRouteRequest ?? null,
     dropped: false,
     nextId: 1,
     connections: 0,
@@ -196,6 +206,9 @@ export function fakeAgentd(options: any = {}) {
     // The pi package the agent's pi_package call committed (t875): the event the
     // bridge resolves, stages, cards and answers with pi-package-result.
     if (state.piPackageRequest) emit(conversation, { type: "pi.package-request", turn: turnId, ...state.piPackageRequest });
+    // The row the agent asked the owner to add or edit (lane classifier-models):
+    // the event the bridge dry-runs, cards and answers with model-route-result.
+    if (state.modelRouteRequest) emit(conversation, { type: "model.route-request", turn: turnId, ...state.modelRouteRequest });
     // The turn's display events (#349): the thinking part and the call are
     // parts of the same committed assistant entry, so they land together,
     // before the call's own result entry.
@@ -410,6 +423,22 @@ export function fakeAgentd(options: any = {}) {
         }
         return reply(socket, id, { accepted: true, duplicate: false });
       }
+      // The model route answer (lane classifier-models): the same dedup as
+      // respond, on its own op. A second answer for one requestId is
+      // duplicate=true and changes nothing.
+      case "model-route-result": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        if (state.modelRouteAnswered.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.modelRouteAnswered.add(key);
+        state.modelRoutes.push(frame);
+        for (const waiter of state.modelRouteWaiters.splice(0)) {
+          if (state.modelRoutes.length >= waiter.count) waiter.resolve();
+          else state.modelRouteWaiters.push(waiter);
+        }
+        return reply(socket, id, { accepted: true, duplicate: false });
+      }
       case "respond": {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
@@ -457,6 +486,11 @@ export function fakeAgentd(options: any = {}) {
     packagesAtLeast: (count: any) => {
       if (state.packages.length >= count) return Promise.resolve();
       return new Promise((resolve) => state.packageWaiters.push({ count, resolve }));
+    },
+    // modelRoutesAtLeast is the same wait for the model route op.
+    modelRoutesAtLeast: (count: any) => {
+      if (state.modelRoutes.length >= count) return Promise.resolve();
+      return new Promise((resolve) => state.modelRouteWaiters.push({ count, resolve }));
     },
     // push writes one frame to every open socket, unrecorded: a frame the
     // client must refuse because the watch it names is closed.
@@ -522,7 +556,24 @@ function rowHost(row: any = undefined) {
 export function fakeAdminRelay(options: any = {}) {
   const dir = tempSocketDir("j4c-relay-");
   const socketPath = join(dir, "admin.sock");
-  const state: any = { key: null, provider: "", kvVersion: 0, bodies: [], status: options.status ?? null, requests: [], refusals: 0 };
+  const state: any = {
+    key: null,
+    provider: "",
+    kvVersion: 0,
+    bodies: [],
+    status: options.status ?? null,
+    requests: [],
+    refusals: 0,
+    // The tenant's own provider rows (lane classifier-models): the table the
+    // row verbs write, its version (the compare-and-set every write carries) and
+    // whether a key is held for it — the three facts the dry run reports.
+    custom: options.custom ?? [],
+    rowsVersion: options.rowsVersion ?? 1,
+    holdsKey: options.holdsKey === true,
+    conflictOnWrite: options.conflictOnWrite === true,
+    // Every row write the plugin attempted, in order, with the exact bytes.
+    rowWrites: [],
+  };
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -574,7 +625,68 @@ export function fakeAdminRelay(options: any = {}) {
         });
       }
       if (req.method === "GET" && req.url === "/v1/providers") {
-        return send(200, { presets: PRESET_ROWS, custom: [], rows_version: 1, logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"] });
+        return send(200, {
+          presets: PRESET_ROWS,
+          custom: state.custom,
+          rows_version: state.rowsVersion,
+          logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"],
+        });
+      }
+      // The two row verbs (lane classifier-models, pc-tenant #2981): the dry run
+      // runs the relay's own rules and writes nothing, the write is a
+      // compare-and-set on the rows version, and the delete refuses a row that
+      // still holds a key. options.dryRunRefusal is the sentence a rule refuses
+      // with, exactly as the relay's ValidateRow writes one.
+      if (req.method === "PUT" && typeof req.url === "string" && req.url.startsWith("/v1/providers")) {
+        const query = new URL(req.url, "http://admin").searchParams;
+        let row: any = null;
+        try { row = JSON.parse(body); } catch { row = null; }
+        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: the body is not one JSON provider row" } });
+        }
+        if (query.has("dry_run") && options.dryRunRefusal !== undefined) {
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: String(options.dryRunRefusal) } });
+        }
+        const existing = state.custom.find((entry: any) => entry !== null && typeof entry === "object" && entry.id === row.id);
+        if (query.has("dry_run")) {
+          return send(200, {
+            provider: row.id,
+            host: rowHost(row),
+            dry_run: true,
+            rows_version: state.rowsVersion,
+            exists: existing !== undefined,
+            holds_key: state.holdsKey,
+            clears_key: state.holdsKey && existing !== undefined && existing.upstream !== row.upstream,
+          });
+        }
+        state.rowWrites.push({ path: req.url, body });
+        if (state.conflictOnWrite === true) {
+          return send(409, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: the provider rows changed (version 9, expected " + String(query.get("rows_version")) + ")" } });
+        }
+        if (typeof row.id !== "string" || !row.id.startsWith("custom-")) {
+          return send(403, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: the shipped provider rows are the release's; a row of your own is named custom-<name>" } });
+        }
+        const expected = query.get("rows_version");
+        if (expected !== null && Number(expected) !== state.rowsVersion) {
+          return send(409, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: the provider rows changed (version " + String(state.rowsVersion) + ", expected " + String(expected) + ")" } });
+        }
+        state.custom = state.custom.filter((entry: any) => entry.id !== row.id).concat([row]);
+        state.rowsVersion += 1;
+        return send(200, { provider: row.id, rows_version: state.rowsVersion, host: rowHost(row) });
+      }
+      if (req.method === "DELETE" && typeof req.url === "string" && req.url.startsWith("/v1/providers")) {
+        const query = new URL(req.url, "http://admin").searchParams;
+        const id = query.get("id") ?? "";
+        const existing = state.custom.find((entry: any) => entry !== null && typeof entry === "object" && entry.id === id);
+        if (existing === undefined) {
+          return send(404, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: no such row " + id } });
+        }
+        if (state.holdsKey === true) {
+          return send(409, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: " + id + " still holds a key; remove the key first" } });
+        }
+        state.custom = state.custom.filter((entry: any) => entry.id !== id);
+        state.rowsVersion += 1;
+        return send(200, { deleted: true, provider: id, rows_version: state.rowsVersion });
       }
       // The sign-in verbs (cad0p/pc-tenant#1778). options.login shapes the
       // answer a test needs (a hostile url, a token field); by default a paste
