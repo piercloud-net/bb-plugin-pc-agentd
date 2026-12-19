@@ -85,6 +85,10 @@ const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on t
 // reading as an unreadable document.
 const NODE_SENTENCE_CLAIM = "the CAA sentence is the node's own (the unlock page takes two accounts, an edge name is unpinned and nothing is wrong)";
 const FAILED_UPDATE_CLAIM = "a failed update is the root tool's own state, and the card says what failed and what follows";
+// 2026-12-19, the standing BYOH canary slice-45925eed85f5: the home card obeyed
+// the tap-line rule and the Updates page -- the surface with the button -- did
+// not, so "Starting the update…" outlived the run and sat under its verdict.
+const UPDATES_PAGE_TAP_LINE_CLAIM = "the Updates page draws its tap line by the same rule the home card does, so no press line outlives the document it was made against";
 const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 // The two defects of 2026-12-18 (piercloud release 0.3.134 with 0.3.135
 // installing, home.pier.piercloud.net): a read that failed drew "We cannot show
@@ -710,6 +714,14 @@ const mutants = [
     file: "src/app.ts",
     from: '  if (stamp !== "" && stamp === promise.stamp) return message;',
     to: '  if (stamp !== "") return message;',
+    case: "app",
+  },
+  {
+    claim: UPDATES_PAGE_TAP_LINE_CLAIM,
+    name: "the Updates page draws the tap's own words, so they outlive the run they were made against",
+    file: "src/app.ts",
+    from: "  const tapLine = tapMessageStands(message, promise, view);",
+    to: "  const tapLine = message;",
     case: "app",
   },
   {

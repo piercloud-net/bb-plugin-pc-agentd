@@ -1736,6 +1736,35 @@ cases.app = async () => {
     eq("a saved window is a fact about the tap itself and stays",
       loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
         { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
+    // THE PAGE THAT CARRIES THE BUTTON DRAWS ITS TAP LINE BY THE SAME RULE
+    // (owner report 2026-12-19, the standing BYOH canary slice-45925eed85f5 on
+    // 0.3.164002): the home card dropped a spent promise, and the piercloud's own
+    // Updates page -- where "Update now" is and where the person watches the run
+    // -- kept "Starting the update…" under "The update to version 0.3.164002 did
+    // not install". One rule, and one surface that never called it.
+    const sectionSource = appSource.slice(appSource.indexOf("function UpdatesSection("),
+      appSource.indexOf("// tapMessageStands: what a tap says"));
+    check("the Updates page draws its tap line through tapMessageStands",
+      sectionSource.includes("tapMessageStands(message, promise, view)"), sectionSource.length);
+    check("... and it records the document the promise was made against",
+      sectionSource.includes("setPromise({ method, stamp: before, input })"), sectionSource.length);
+    check("... so the tap's message is never printed raw",
+      !sectionSource.includes("}, message)"), sectionSource.length);
+    // ... AND A PRESS IS NOT THE PREVIOUS PRESS'S PROMISE: a tap whose call is
+    // REFUSED sets its own sentence in the catch, and it has to survive, so the
+    // frame it would be measured against is cleared before the call.
+    check("... and a new press clears the frame the last one was measured against",
+      sectionSource.includes("setPromise(null)"), sectionSource.length);
+    // AND THE DOCUMENT OF THE REPORT IS SILENT: the failed attempt IS the card's
+    // verdict (updateFailure draws it from the document), so there is nothing to
+    // add underneath it -- and above all not "your piercloud has not started the
+    // update yet" over an attempt that ran and failed.
+    eq("a failed attempt's verdict carries no line of its own",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.startInstall,
+        { method: "updates.apply", stamp: "2026-12-19T09:11:20Z", input: { version: "0.3.164002" } },
+        { generated_at: "2026-12-19T09:12:04Z", state: "failed", running: "0.3.163002",
+          offers: [{ version: "0.3.164002", kind: "release" }],
+          last_result: { action: "apply", outcome: "failed", version: "0.3.164002", at: "2026-12-19T09:11:40Z" } }), "");
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
