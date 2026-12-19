@@ -1044,8 +1044,11 @@ const mutants = [
     claim: KEY_CLAIM,
     name: "a relay refusal carries the key",
     file: "src/server.ts",
-    from: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key }));",
-    to: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key })).catch((error) => { throw new Error(error.message + \" (key \" + input.key + \")\"); });",
+    // The key travels on the body object model.set builds (account_id joins it
+    // only for the rows the relay marks account_required), so the anchor is the
+    // call on that body, not the whole expression it used to be spelled as.
+    from: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify(body));",
+    to: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify(body)).catch((error) => { throw new Error(error.message + \" (key \" + input.key + \")\"); });",
     case: "serverRefusal",
   },
   {

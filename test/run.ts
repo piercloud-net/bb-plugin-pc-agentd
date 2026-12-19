@@ -1418,11 +1418,18 @@ cases.app = async () => {
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
     // alert, and the two no longer share the standing helper's muted style.
+    // Both halves of U6 are the KEY FORM's claim, so they are read from the key
+    // form's own source. The provider editor and the rows list came later (#102)
+    // and draw their own confirmations, so a file-wide search stayed green with
+    // the key form's line mutated back to a plain one (main's mutants run, #103).
+    const keyFormSource = appSource.slice(appSource.indexOf("function KeyForm("), appSource.indexOf("export function connectedLine("));
+    check("the claims below read the key form and nothing else",
+      keyFormSource.includes('placeholder: "Model provider key"') && !keyFormSource.includes("Save provider"));
     check("the key form confirms a save where the press was",
-      appSource.includes('setTone("ok")') && appSource.includes('setTone("error")'));
+      keyFormSource.includes('setTone("ok")') && keyFormSource.includes('setTone("error")'));
     check("a confirmation is a status and a failure is an alert",
-      appSource.includes('role: "status"') && appSource.includes('role: "alert"')
-      && appSource.includes("text-sm text-destructive"));
+      keyFormSource.includes('role: "status"') && keyFormSource.includes('role: "alert"')
+      && keyFormSource.includes("text-sm text-destructive"));
     check("the confirmation is no longer the helper line's muted style",
       !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
     // THE SIDEBAR DOOR (owner, 2026-12-18, twice: "And why does the test slice
