@@ -4768,16 +4768,22 @@ cases.updatesRestart = async () => {
       [view.updated?.chain, view.updated?.from_version], ["", ""]);
     const chainApp = await loadAppInTemp("pc-updates-chain-");
     try {
-      doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "unknown", from_version: "0.3.106" });
+      // A FIXED "NOW" FOR THE CARD (2026-12-19). The record is an hour old so the
+      // server's own news window keeps it, but the card is drawn at the record's
+      // own instant: drawn at the real clock, "an hour ago" is YESTERDAY for the
+      // first hour of every local day, and this case went red from 00:00 to 01:00
+      // and blocked every merge in that hour. updateVersionLines takes its now.
+      const chainAt = Date.now() - 3600_000;
+      doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "unknown", from_version: "0.3.106" });
       const unproved = await registered.handlers["updates.status"]({});
       eq("a chain the slice could not prove leaves the card saying what runs",
-        chainApp.loaded.updateVersionLines(unproved).map((line: any) => line.text),
+        chainApp.loaded.updateVersionLines(unproved, chainAt).map((line: any) => line.text),
         ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
-      doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "confirmed", from_version: "0.3.106" });
+      doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
       const proved = await registered.handlers["updates.status"]({});
       check("a proved chain says the update, with the release it came from",
-        /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved)[0]?.text ?? ""),
-        chainApp.loaded.updateVersionLines(proved)[0]?.text);
+        /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text ?? ""),
+        chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text);
     } finally {
       rmSync(chainApp.dir, { recursive: true, force: true });
     }
@@ -4880,7 +4886,10 @@ cases.updatesRestart = async () => {
     // "detail":"restarting to finish the update"}; "restarting" was outside this
     // reader's closed list, so the outcome became "" and the card fell through to
     // that detail and drew the updater's log line under the restart toggle.
-    const restartedAt = stamp(Date.now() - 15 * 60_000);
+    // The same fixed now as the chain case above: fifteen minutes ago is
+    // yesterday for the first fifteen minutes of a local day.
+    const restartedMs = Date.now() - 15 * 60_000;
+    const restartedAt = stamp(restartedMs);
     writeFileSync(statusPath, JSON.stringify({
       v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
       restart_owed: false,
@@ -4891,7 +4900,7 @@ cases.updatesRestart = async () => {
     eq("the document's own word for a restart under way is kept", view.last_result?.outcome, "restarting");
     const restartApp = await loadAppInTemp("pc-updates-just-updated-");
     try {
-      const lines = restartApp.loaded.updateVersionLines(view).map((line: any) => line.text);
+      const lines = restartApp.loaded.updateVersionLines(view, restartedMs).map((line: any) => line.text);
       eq("the card says the update happened, first, before the version it runs", lines, [
         "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
