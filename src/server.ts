@@ -739,6 +739,28 @@ function updateText(value: any = undefined) {
   return typeof value === "string" && value !== "" ? value.slice(0, UPDATE_TEXT) : "";
 }
 
+// THE RELEASE'S OWN BOOT CHAIN, as the updater recorded it: which release, one
+// closed outcome word, and the updater's one sentence for the tenant. Until this
+// field existed the card could not tell a restart that boots a new chain from one
+// that boots the chain already running, so it offered "Restart your piercloud to
+// finish it" over a chain that had faulted (the standing BYOH canary,
+// 0.3.166002, 2026-12-19 18:27Z: PCREL-BOOT-INSTALL outcome=fault
+// reason=efivar-default, and /pc-update/ saying the truth beside it).
+//
+// The outcome set is the updater's BOOT_CHAIN_DETAIL keys and nothing else: a word
+// this build does not know is no record, and no record claims nothing. The
+// sentence is drawn VERBATIM by both surfaces -- it is written where the fact is
+// recorded (pc-release-update's boot_chain.detail) and it is the tenant's words
+// already, so a second author here would be a second thing two pages could say.
+const UPDATE_CHAIN_OUTCOMES = ["armed", "awaiting-consent", "refused", "fault"];
+
+function updateBootChain(raw: any = undefined) {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const outcome = UPDATE_CHAIN_OUTCOMES.includes(raw.outcome) ? raw.outcome : "";
+  if (outcome === "") return null;
+  return { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail) };
+}
+
 function updateVersion(value: any = undefined) {
   return typeof value === "string" && UPDATE_SEMVER.test(value) ? value : "";
 }
@@ -1148,7 +1170,7 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null,
     release_restart: false, release_restart_set: null,
-    restart_owed: false, switched_off: [], last_result: null, generated_at: "", patch: null,
+    restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
     converge_running: null,
     // One closed word, or "": why this page could not read the record, so the card
@@ -1186,6 +1208,10 @@ function updatesView(doc: any = undefined, problem: any = undefined) {
       && !Array.isArray(doc.release_restart_set) && updateStamp(doc.release_restart_set.at) !== ""
       ? { at: updateStamp(doc.release_restart_set.at) } : null,
     restart_owed: doc.restart_owed === true,
+    // What became of the boot chain this release brought: absent when the release
+    // brought none (or an updater older than the arm wrote the document), which is
+    // also the fail-closed answer -- an absent record makes no claim either way.
+    boot_chain: updateBootChain(doc.boot_chain),
     switched_off: Array.isArray(doc.switched_off)
       ? doc.switched_off.filter((unit: any) => typeof unit === "string" && unit !== "").slice(0, 4).map(updateText) : [],
     last_result: lastRaw === null ? null : {

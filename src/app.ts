@@ -1522,6 +1522,19 @@ export const UPDATE_COPY: Record<string, any> = {
   // takes it; off, so nothing will, and the card says so rather than promising).
   restartOwedWindow: "If you do not, your piercloud restarts for it inside your window.",
   restartOwedNoWindow: "If you do not, nothing restarts it: no window is set, and updates wait for you.",
+  // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
+  // card-restart-truth, the standing BYOH canary slice-45925eed85f5, release
+  // 0.3.166002, 18:27Z: the converge went green, PCREL-BOOT-INSTALL faulted at
+  // reason=efivar-default, and the card went on promising "Restart your piercloud
+  // to finish it" over a chain that was not installed). The update IS in place --
+  // the converge installed it against the live root -- and this piercloud keeps
+  // starting the chain it is on, so there is nothing to press. The chain's own
+  // sentence between these two lines is the updater's (boot_chain.detail, drawn
+  // verbatim), because it is written where the fact is recorded and a second
+  // author here would be a second thing this card and /pc-update/ could disagree
+  // about.
+  chainInPlace: "The update is in place.",
+  chainRetries: "The next update tries the new boot chain again.",
   // The skipped hop, under Details: an earlier attempt at the SAME release that
   // did not install, while a later one runs. It is history, so it is not the
   // card's subject and not a headline the reader can mistake for the current one.
@@ -1962,6 +1975,7 @@ function UpdatesSection() {
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
   const step = updateStep(view);
+  const nextStep = updateNextStep(view);
   // ONE clock for both readers (the news and the last line): they ask the same
   // record whether it is news, and two calls to Date.now() across a midnight (or
   // across a slice's own skew) could draw the same update twice.
@@ -2036,7 +2050,9 @@ function UpdatesSection() {
     // the window, so a reader who ignores it knows what waits for them.
     // ... AND NOT WHILE AN INSTALL RUNS: a restart in the middle of a converge is
     // the one tap this card must not offer, so the sentence says it comes after.
-    view.restart_owed === true && !(view as any).restart && !inFlight
+    // ... AND NOT BESIDE AN OFFER, AND NEVER OVER A CHAIN THAT DID NOT TAKE: both
+    // are updateNextStep's, which names the ONE thing this card asks for.
+    nextStep === "restart"
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
         h("div", { className: "flex flex-wrap gap-2" },
@@ -2048,6 +2064,19 @@ function UpdatesSection() {
           }, busy ? UPDATE_COPY.restarting : UPDATE_COPY.restartNow)),
         h("p", { className: "text-xs text-muted-foreground" },
           restarts ? UPDATE_COPY.restartOwedWindow : UPDATE_COPY.restartOwedNoWindow))
+      : null,
+    // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
+    // card-restart-truth, 2026-12-19). No button, because the one act a restart
+    // could still have taken -- booting the release's own chain -- is not there: the
+    // release is applied, so nothing re-arms it, and the next update carries a new
+    // chain. What the chain did is the updater's sentence, drawn verbatim.
+    nextStep === "chain"
+      ? h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainInPlace),
+        typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
+          ? h("p", { className: "text-muted-foreground" }, (view as any).boot_chain.detail)
+          : null,
+        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainRetries))
       : null,
     switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
     h(PatchLines, { patch: view.patch, inFlight, window }),
@@ -2756,6 +2785,52 @@ export function primaryOffer(view: any = undefined) {
   return offers.find((offer: any) => offer.kind === "boot-image")
     || offers.find((offer: any) => offer.kind === "release")
     || null;
+}
+
+// updateNextStep is THE ONE THING THE CARD ASKS FOR, in the order it asks it.
+// One card, one next step (owner report 2026-12-19 18:47Z, the standing BYOH
+// canary): the Updates card drew "Update available: 0.3.166002 → 0.3.167002
+// [Update now]" and, under it, "The update is installed. Restart your piercloud to
+// finish it. [Restart now]" -- two asks, and the restart was the one that could not
+// finish anything worth while, because the chain it would have booted is the chain
+// the slice already starts from. The offer outranks it: applying an offer converges
+// again and owes its own restart.
+//
+// The order, and each line's own reason:
+//   offer      what would install something is always the next step;
+//   countdown  a restart already scheduled (PCREL-RESTART-DUE) restarts the slice
+//              and draws its own clock, so nothing is stood beside it;
+//   (nothing)  an install running, or a card with nothing to ask;
+//   chain      a boot chain that faulted or was refused: the update is in place and
+//              the chain it came to replace is the one that keeps starting, so
+//              there is no control at all and the card says which chain this
+//              piercloud starts (the updater's own boot_chain.detail, verbatim);
+//   restart    a restart is owed and it is the next step.
+export function updateNextStep(view: any = undefined): "offer" | "countdown" | "restart" | "chain" | "" {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  if (primaryOffer(view) !== null) return "offer";
+  const countdown = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
+  if (countdown) return "countdown";
+  if (updateInFlight(view)) return "";
+  // A CHAIN THAT DID NOT TAKE OUTRANKS AN OWED RESTART, whatever the document's
+  // restart_owed says: an updater that predates the arm writes restart_owed and no
+  // boot_chain, but one that wrote a faulted chain and a restart together is the
+  // shape this rule exists for, and the restart cannot finish it.
+  if (updateChainDidNotTake(view)) return "chain";
+  if (view.restart_owed === true) return "restart";
+  return "";
+}
+
+// updateChainDidNotTake: the release's own boot chain was TRIED and did not
+// happen. The two outcomes are pc-release-update's BOOT_CHAIN_NO_RESTART, and this
+// build names them by the same rule the tool applies, so the card and the document
+// answer one question one way. A chain waiting for the tenant's approval is NOT
+// one of them: that approval is the person's next act, and the arm it leads to is
+// the restart's.
+export function updateChainDidNotTake(view: any = undefined) {
+  const chain = view !== null && view !== undefined && typeof view === "object" ? view.boot_chain : undefined;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return false;
+  return chain.outcome === "fault" || chain.outcome === "refused";
 }
 
 // UpdateAction is the answer's one action. A boot-image move, and every platform

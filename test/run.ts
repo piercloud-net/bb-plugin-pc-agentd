@@ -1667,6 +1667,40 @@ cases.app = async () => {
     eq("... and its label says when", owedRestart?.action?.label, "Restart now");
     eq("a slice that owes nothing is offered no restart",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: false })?.action, null);
+    // (8b) ONE CARD, ONE NEXT STEP (owner report 2026-12-19 18:47Z, the standing
+    // BYOH canary): "Update available: 0.3.166002 -> 0.3.167002 [Update now]" stood
+    // over "The update is installed. Restart your piercloud to finish it.", and the
+    // restart was the ask that could finish nothing: its chain
+    // (PCREL-BOOT-INSTALL outcome=fault reason=efivar-default) had not installed, so
+    // a restart boots the chain the slice already starts from.
+    const chainFaulted = { version: "0.3.166002", outcome: "fault",
+      detail: "The new boot chain could not be installed this time. Your piercloud keeps starting the current one." };
+    const chainCard = (fields: any) => ({ state: "up_to_date", running: "0.3.166002", offers: [], restart_owed: false, ...fields });
+    eq("a card with nothing to ask asks nothing", loaded.updateNextStep(chainCard({})), "");
+    eq("an owed restart is the next step", loaded.updateNextStep(chainCard({ restart_owed: true })), "restart");
+    eq("an offer outranks an owed restart: applying it converges again and owes its own",
+      loaded.updateNextStep({ state: "staged", running: "0.3.166002", offers: [releaseOffer], restart_owed: true }), "offer");
+    eq("a restart already counting down draws its own clock, with nothing beside it",
+      loaded.updateNextStep({ ...chainCard({ restart_owed: true }),
+        restart: { version: "0.3.166002", remaining_seconds: 42 } }), "countdown");
+    eq("an install running asks nothing",
+      loaded.updateNextStep({ state: "applying", running: "0.3.166002", offers: [], restart_owed: false }), "");
+    eq("a chain that faulted is the card's next step", loaded.updateNextStep(chainCard({ boot_chain: chainFaulted })), "chain");
+    eq("... and it takes the restart away from a document that still owes one",
+      loaded.updateNextStep(chainCard({ boot_chain: chainFaulted, restart_owed: true })), "chain");
+    eq("... a refused chain is the same rule",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "refused" } })), "chain");
+    eq("... a chain waiting for the person's approval is not one that did not take",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true })),
+      "restart");
+    eq("... and an armed chain keeps the restart that tries it",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "armed" }, restart_owed: true })), "restart");
+    eq("... and a card that cannot read a chain claims nothing",
+      loaded.updateNextStep(chainCard({ boot_chain: { outcome: "melted" }, restart_owed: true })), "restart");
+    check("the card's own words under a chain that did not take are its two, and the tool's sentence between them",
+      loaded.UPDATE_COPY.chainInPlace === "The update is in place."
+      && loaded.UPDATE_COPY.chainRetries === "The next update tries the new boot chain again.",
+      [loaded.UPDATE_COPY.chainInPlace, loaded.UPDATE_COPY.chainRetries]);
     // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
     // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
     // document went "applying" -> "failed" and the home card drew the install
@@ -4803,6 +4837,29 @@ cases.updatesRestart = async () => {
     view = await registered.handlers["updates.status"]({});
     eq("a chain or a from this build cannot read is neither claim",
       [view.updated?.chain, view.updated?.from_version], ["", ""]);
+    // THE RELEASE'S OWN BOOT CHAIN RIDES THE DOCUMENT (lane card-restart-truth,
+    // 2026-12-19). Until this field the card could not tell a restart that boots a
+    // new chain from one that boots the chain already running, and it drew "Restart
+    // your piercloud to finish it" over PCREL-BOOT-INSTALL outcome=fault while
+    // /pc-update/ said the truth beside it.
+    const withChain = (extra: any) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()),
+      running: { version: "0.3.166002" }, ...extra }));
+    const chainDetail = "The new boot chain could not be installed this time. Your piercloud keeps starting the current one.";
+    withChain({ restart_owed: false, boot_chain: { version: "0.3.166002", outcome: "fault", at: stamp(Date.now()), detail: chainDetail } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain that faulted rides the document, in the tool's own sentence",
+      [view.boot_chain?.version, view.boot_chain?.outcome, view.boot_chain?.detail],
+      ["0.3.166002", "fault", chainDetail]);
+    withChain({ boot_chain: { version: "0.3.166002", outcome: "melted", detail: "x" } });
+    view = await registered.handlers["updates.status"]({});
+    eq("an outcome this build does not know is no record at all", view.boot_chain, null);
+    withChain({ boot_chain: "fault" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain that is not an object is no record at all", view.boot_chain, null);
+    withChain({});
+    view = await registered.handlers["updates.status"]({});
+    eq("a document with no chain claims none", view.boot_chain, null);
     const chainApp = await loadAppInTemp("pc-updates-chain-");
     try {
       // A FIXED "NOW" FOR THE CARD (2026-12-19). The record is an hour old so the
