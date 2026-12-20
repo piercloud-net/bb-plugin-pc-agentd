@@ -1938,6 +1938,12 @@ export const UPDATE_COPY: Record<string, any> = {
   updatedNews: (to: any, when: any, from: any) => "Updated to " + to + " " + when
     + (from === "" ? "" : ", from " + from) + ".",
   windowTitle: "When updates install by themselves",
+  // THE FORM OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run 58, NEW-58-1, tutto):
+  // "We cannot show your piercloud's updates right now" stood over a LIVE Save-window form --
+  // Every day 03:00, 1 h, Europe/Rome, an enabled Save -- with no version line and no check
+  // line. A page that cannot name the release it would schedule restarts of may not offer to
+  // schedule them; it says what it could not read and shows the form off.
+  windowUnreadable: "This page cannot read your piercloud's update state, so it does not show the window your piercloud set or save a new one.",
   windowNone: "No window is set, so an update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
   windowDay: "Day",
@@ -2815,12 +2821,15 @@ function UpdatesSection() {
   // A FORM OVER A WINDOW NOBODY HAS READ IS NOT A FORM: with no document its sentence and its
   // controls would be this browser's guesses, and Save would write them over the window the
   // piercloud really set.
-  const windowFormOff = busy || !haveDoc;
+  // ONE FACT, ASKED ONCE (see windowFormReadable): the form is off while the document is
+  // missing AND while it is one this build could not vouch for.
+  const windowReadable = windowFormReadable(haveDoc ? view : null);
+  const windowFormOff = busy || !windowReadable;
   // THE WINDOW'S OWN BLOCK, BUILT ONCE: the page that is still waiting and the page that has
   // read the document draw the same form, and a second copy is the copy that drifts.
   const windowBlock = h("div", { className: "flex flex-col gap-2" },
     h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
-    haveDoc ? (() => {
+    haveDoc ? (windowReadable ? (() => {
       // WHAT THE SLICE SAYS, UNLESS THIS CARD HAS JUST CHANGED IT (windowNudged). A
       // pending value stands only until the document agrees with it, so the sentence
       // never outlives the run that made it true.
@@ -2832,7 +2841,8 @@ function UpdatesSection() {
       }
       return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
         (saved ? UPDATE_COPY.windowPendingSave : ""));
-    })() : h("p", { className: "text-muted-foreground" }, pending.window),
+    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))
+      : h("p", { className: "text-muted-foreground" }, pending.window),
     // ... AND THE ONE THING A WINDOW CANNOT DO (user-walk N6): a window installs a staged
     // release once, and an attempt that did not finish is held by the updater, so nothing
     // in this schedule will try it again. Said here, beside the schedule it belongs to,
@@ -3725,6 +3735,16 @@ export function platformOffer(view: any = undefined) {
 // cannot tell whether they approve a different build or repeat the one that failed.
 export function approveLabel(view: any = undefined) {
   return attemptEnded(view) ? UPDATE_COPY.retryApprove : UPDATE_COPY.bootApprove;
+}
+
+// windowFormReadable is whether the pane may OFFER the window's form: it is the same fact the
+// headline's own sentence is built from (the view's readability), asked once. A document this
+// build could not vouch for is not a licence to schedule anything: the form is drawn off, with
+// windowUnreadable's one line, and no surface asks the person to save a schedule over a state
+// nobody could read (user-walk run 58, NEW-58-1).
+export function windowFormReadable(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  return view.state !== "unreadable";
 }
 
 // windowHeldShown is the one predicate behind "the attempt your window made did not finish":

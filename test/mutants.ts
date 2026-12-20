@@ -138,6 +138,8 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 // silent about it on every surface for the whole walk.
 // Run 57: one press had two names, one screen blamed a window that is not set, and the
 // sidebar's mark read "An update waits for your piercloud".
+// Run 58: the window's form was offered over a document the card could not read.
+const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document this build could read, and over one it could not it says so in one line";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
@@ -2506,6 +2508,22 @@ const allMutants = [
     case: "platformUpdating",
   },
   {
+    claim: WINDOW_UNREADABLE_CLAIM,
+    name: "the window form is offered over a document the card could not read",
+    file: "src/app.ts",
+    from: '  return view.state !== "unreadable";',
+    to: '  return true;',
+    case: "windowUnreadable",
+  },
+  {
+    claim: WINDOW_UNREADABLE_CLAIM,
+    name: "the form's controls stay live over a document nobody could read",
+    file: "src/app.ts",
+    from: '  const windowFormOff = busy || !windowReadable;',
+    to: '  const windowFormOff = busy || !haveDoc;',
+    case: "windowUnreadable",
+  },
+  {
     claim: RUN57_CLAIM,
     name: "the card's own offer button calls a retry an approval again",
     file: "src/app.ts",
@@ -2768,15 +2786,15 @@ const allMutants = [
     claim: UPDATES_PENDING_CLAIM,
     name: "the window line claims no window is set over a window this page never read",
     file: "src/app.ts",
-    from: '    })() : h("p", { className: "text-muted-foreground" }, pending.window),',
-    to: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
+    from: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))\n      : h("p", { className: "text-muted-foreground" }, pending.window),',
+    to: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))\n      : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
     case: "updatesPendingPage",
   },
   {
     claim: UPDATES_PENDING_CLAIM,
     name: "the form is live over a window nobody has read, so Save writes this browser's defaults",
     file: "src/app.ts",
-    from: "  const windowFormOff = busy || !haveDoc;",
+    from: "  const windowFormOff = busy || !windowReadable;",
     to: "  const windowFormOff = busy;",
     case: "updatesPendingPage",
   },
