@@ -1694,6 +1694,21 @@ cases.app = async () => {
       typeof loaded.PIERCLOUD_EXTRA_PANELS[0].render === "function");
     check("the Access row has a home line",
       typeof loaded.PIERCLOUD_EXTRA_PANELS[0].homeLine === "function");
+    // W2 (user-walk 2026-12-20, all three slices): the Sites tab said "Your websites,
+    // and what the last check saw of each one" and drew that sentence and a button --
+    // no site, no check time -- while the tab beside it lists its facts. The list is the
+    // sites app's own read of the receiver's snapshot and V9 keeps one reader per
+    // snapshot, so the tab now promises the way to the list and the row says where the
+    // list is. A tab may not promise a list it does not draw.
+    // pc-prefix-ok: PIERCLOUD_COPY is the copy table's own name.
+    eq("the Sites tab promises the way to the list, not a list it never draws",
+      loaded.PIERCLOUD_COPY.sitesDescription,
+      "Your websites, and where to see what the last check saw of each one.");
+    check("... and the row says the sites app is where each site and its last check are",
+      /sites app lists every site/.test(loaded.PIERCLOUD_COPY.sitesHere)
+      && /last check saw/.test(loaded.PIERCLOUD_COPY.sitesHere));
+    check("... the row draws that sentence, so the tab is never a button alone",
+      /copy\.sitesHere/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
     // The one answer to "is anything waiting": no surface prints "up to date"
     // from a document it could not read.
     eq("an unreadable document answers nothing", loaded.updateAnswer({ state: "unreadable", offers: [] }), null);
@@ -1714,6 +1729,43 @@ cases.app = async () => {
     eq("... and a document that names no version keeps the plain sentence",
       loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false })?.headline,
       "Everything is up to date.");
+    // W4 (user-walk 2026-12-20, pier-laptop): the home's one line read "Everything is
+    // up to date." while the Updates card, thirty seconds later, named 38 waiting
+    // operating system packages -- the same two sentences the owner reported side by
+    // side on 2026-12-18. "Everything" is a claim about the whole machine and it was
+    // false: the RELEASE is current and the machine is waiting. The pill now says the
+    // release fact and then the count in the card's own words (patchWaitingLines), so
+    // the two surfaces cannot read differently.
+    const packagesPatch = {
+      pending: 38, pending_security: 0, unattended: true, severity_feed: "fresh",
+      severity_counts: {}, severity_unresolved: 0, last_success: "", last_success_untrusted: false,
+      reboot_required: false, reboot_kernel_only: false, kernel_running: "", kernel_release: "",
+      kernel_blacklist: "", last_restart: null,
+    };
+    const packagesAnswer = loaded.updateAnswer({ state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false, patch: packagesPatch });
+    eq("a waiting package count is never answered with 'everything'",
+      /Everything is up to date/.test(String(packagesAnswer?.headline)), false);
+    eq("... the pill says the release fact and names the release it runs",
+      String(packagesAnswer?.headline),
+      "Your piercloud runs version 0.3.170002, the current release.");
+    check("... and the count is the card's own sentence, not a second one",
+      loaded.patchLines(packagesPatch).includes(String(packagesAnswer?.detail)),
+      String(packagesAnswer?.detail));
+    check("... which says what happens to those packages",
+      /38 other updates are waiting/.test(String(packagesAnswer?.detail)));
+    const securePatch = { ...packagesPatch, pending: 41, pending_security: 3 };
+    const secureAnswer = loaded.updateAnswer({ state: "up_to_date", running: "0.3.170", offers: [], restart_owed: false, patch: securePatch });
+    check("security updates waiting are named first, and the rest keep their own sentence",
+      /^3 security updates are waiting/.test(String(secureAnswer?.detail))
+      && /38 other updates are waiting/.test(String(secureAnswer?.detail)),
+      String(secureAnswer?.detail));
+    eq("no waiting count keeps the plain up-to-date line",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false,
+        patch: { ...packagesPatch, pending: 0, pending_security: 0 } })?.headline,
+      "Everything is up to date. Version 0.3.64.");
+    eq("a document that names no version and waits says the release is current without inventing one",
+      loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false, patch: packagesPatch })?.headline,
+      "Your piercloud runs the current release.");
     // One approval, offer to running (ADR 2026-12-17): a PLATFORM offer's one
     // action is the passkey approval on the piercloud's own page, never an
     // in-place Update now that installs half of it.
@@ -2158,8 +2210,67 @@ cases.app = async () => {
   check("drift is reported and what follows from it is said",
     /^Another account can still get a certificate for this name/.test(loaded.caaSentence({ kind: "wildcard", verdict: "drift" })),
     loaded.caaSentence({ kind: "wildcard", verdict: "drift" }));
-  check("an unread node says the next check reads it",
-    /the next check reads it again/.test(loaded.caaSentence({ kind: "base", verdict: "unread" })));
+  // W3 (user-walk 2026-12-20, tutto and test): the one CAA answer the card exists for
+  // read "CAA at tutto.piercloud.site: not checked yet" as the LAST row of the list of
+  // nodes the check HAD read, under "Checked 12/20/2026, 7:51:21 AM" -- a finished
+  // check's own time over a question no read answered. The node's sentence is about the
+  // record now; the half that used to ride on it (nothing needs doing, it is read
+  // again) is the unread block's own lead, said once for the whole list.
+  eq("an unread node says only what happened to its record",
+    loaded.caaSentence({ kind: "base", verdict: "unread" }),
+    "The last check could not read the record that decides this.");
+  check("... and the promise to read it again is the block's lead, not a per-node claim",
+    !/next check/.test(loaded.caaSentence({ kind: "base", verdict: "unread" }))
+    && /reads it again the next time it runs/.test(loaded.CERT_COPY.unreadLead));
+  // The two lists, and the one rule that splits them: a node is unread only when the
+  // check did not answer for it. Drift IS a read.
+  const splitNodes = [
+    { kind: "wildcard", verdict: "ok" },
+    { kind: "base", verdict: "drift", detail: "the base name carries no CAA" },
+    { name: "tutto.piercloud.site", kind: "edge", verdict: "unread" },
+    { kind: "edge", verdict: "unpinned" },
+  ];
+  eq("the graded nodes stay with the facts the check read",
+    loaded.caaGraded(splitNodes).map((node: any) => node.verdict), ["ok", "drift", "unpinned"]);
+  eq("... and the node no read answered comes out on its own",
+    loaded.caaUnread(splitNodes).map((node: any) => node.name), ["tutto.piercloud.site"]);
+  eq("the witness's own two words for its nodes are said as words",
+    [loaded.caaLabel({ name: "wildcard" }), loaded.caaLabel({ name: "base" }), loaded.caaLabel({ name: "id" })],
+    ["the wildcard node", "the name itself", "id"]);
+  // The certificate logs split the same way: what was read is one line beside the
+  // facts, and each log that was not read is a row of the unread list with its reason.
+  const splitLogs = [
+    { id: "certspotter", state: "ok" },
+    { id: "crtsh", state: "blind", detail: "refused: the source answered 404" },
+  ];
+  eq("the logs the check read are the read line", loaded.sourcesRead(splitLogs),
+    "Certificate logs read this check: certspotter.");
+  eq("... and the one it could not read is the unread list's own row",
+    loaded.sourcesUnread(splitLogs), ["crtsh: refused: the source answered 404."]);
+  eq("no log read leaves the read line empty", loaded.sourcesRead([{ id: "crtsh", state: "blind" }]), "");
+  eq("... and the consequence is said once, before the reasons",
+    loaded.sourcesUnread([{ id: "crtsh", state: "blind" }]),
+    ["No certificate log could be read this check, so a new certificate for these names would not show here yet.",
+      "crtsh: no read has succeeded recently"]);
+  // The card's date line: "Checked" where everything printed was read, the RUN when
+  // something was not, and never an instant out of nothing.
+  eq("a fully read check dates itself",
+    loaded.certCheckedLine("2026-12-20T06:51:21Z", 0, true),
+    "Checked " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
+  eq("... a check with something unread is about the run, not the readings",
+    loaded.certCheckedLine("2026-12-20T06:51:21Z", 1, true),
+    "The check ran at " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
+  eq("... and a document with no instant says the time is not known",
+    loaded.certCheckedLine("", 1, true),
+    "The check ran, but the time of that run is not known. Anyone with these names can see the records above.");
+  eq("... as does one that read everything and carries no instant",
+    loaded.certCheckedLine("", 0, true),
+    "Checked at an unknown time. Anyone with these names can see the records above.");
+  eq("... a check outside its window also says so",
+    loaded.certCheckedLine("2026-12-20T06:51:21Z", 0, false),
+    "Checked " + loaded.when("2026-12-20T06:51:21Z")
+      + ". This check is outside the watch's freshness window, so what is above may be out of date"
+      + ". Anyone with these names can see the records above.");
   eq("a node the card cannot identify makes no claim", loaded.caaSentence({ name: "id.demo.piercloud.net", verdict: "ok" }), "");
   // A document written by the witness BEFORE kinds existed still labels the
   // wildcard and the base by the witness's own two words for them, and the
