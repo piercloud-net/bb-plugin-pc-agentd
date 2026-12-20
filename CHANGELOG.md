@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The news names the release, so the line under it does not name it again (closes #191)
+
+
 ## [0.2.31] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
