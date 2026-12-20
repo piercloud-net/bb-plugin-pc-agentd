@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.43] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+The card no longer contradicts itself about an update that stopped partway. It used to say "did not finish. Nothing changed" in one line and then, underneath, that a later try had stopped inside your piercloud. It now says what the console on your account says: the update stopped partway, your piercloud still runs the version it had, and what it had already set up may be left switched off. The line under a failed attempt is your piercloud's own plain sentence and the moment it failed, and it no longer prints the name of the step the run stopped at, the part of your piercloud it was in, or the number the run exited with: those are the platform's words for its own work, and the console stopped printing them for the same reason.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: a pass that ran and stopped says so instead of "nothing changed", and the failed detail carries the plain reason and the failure's own instant with no task, role or exit status (closes #236)
+
 ## [0.2.42] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
