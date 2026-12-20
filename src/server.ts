@@ -1419,6 +1419,9 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // failed (or a view built without one), and it matches no verdict.
     boot_id: typeof boot_id === "string" ? boot_id : "",
     release_restart: false, release_restart_set: null,
+    // Not the person's own machine until the document says so: a card that
+    // guessed would stop offering an approval it should have offered.
+    own_machine: false,
     restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
     converge_running: null,
@@ -1466,6 +1469,12 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
       && !Array.isArray(doc.release_restart_set) && updateStamp(doc.release_restart_set.at) !== ""
       ? { at: updateStamp(doc.release_restart_set.at) } : null,
     restart_owed: doc.restart_owed === true,
+    // WHETHER THIS PIERCLOUD RUNS ON A MACHINE OF THE PERSON'S OWN, read from the
+    // updater's own document (pc-tenant #3418 writes it from one stat of the machine
+    // key's partition). True only for a literal true: an updater older than the word
+    // writes no such key, and "not the person's own machine" is the answer that keeps
+    // today's card.
+    own_machine: doc.own_machine === true,
     // What became of the boot chain this release brought: absent when the release
     // brought none (or an updater older than the arm wrote the document), which is
     // also the fail-closed answer -- an absent record makes no claim either way.
