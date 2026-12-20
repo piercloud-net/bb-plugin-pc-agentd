@@ -1042,6 +1042,12 @@ export const CARD_COPY: Record<string, any> = {
   empty: "No blocked requests in the last 30 days.",
   sampled: "This list may not be complete.",
   unavailable: "These records are unavailable right now.",
+  // THE OWNER'S CLOCK (user-walk 2026-12-20, Y2): this line printed the raw UTC
+  // stamp the snapshot was written with ("as of 2026-12-20T07:36:53Z") while every
+  // sibling page of the same card printed the owner's local time ("Checked
+  // 12/20/2026, 8:38:57 AM"). The instant it is handed is already on that clock
+  // (cardModel runs it through when(), the helper the siblings use); the copy's own
+  // job is the sentence and the full stop.
   asOf: (asOf: any) => "Updated every few minutes; as of " + asOf,
   row: (day: any, site: any, count: any) => day + " · " + site + " · " + String(count) + " requests limited",
   disclosure: "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.",
@@ -1070,6 +1076,22 @@ export function groupRows(rows: any = undefined) {
   return out;
 }
 
+// seenRowLine is one expanded request row: its own instant, the path and the
+// visitor. THE OWNER'S CLOCK, AGAIN (user-walk 2026-12-20, Y2): the freshness line
+// above this list printed the raw stamp the snapshot carried, and so did every row
+// behind the disclosure, on the one page of the card that did not speak the owner's
+// clock. Both go through when() now. A part that cannot be said is left out of the
+// line rather than printed as itself, so a row whose instant its writer mangled
+// reads as its path and visitor instead of as an ISO string in the middle of the
+// list.
+export function seenRowLine(row: any = undefined) {
+  const object = row !== null && typeof row === "object" ? row : {};
+  const at = when(object.at);
+  const path = typeof object.path === "string" ? object.path : "";
+  const ip = typeof object.ip === "string" ? object.ip : "";
+  return [at, path, ip].filter((part) => part !== "").join(" · ");
+}
+
 // cardModel turns the server's view into what the card renders. null means
 // "not loaded yet": the card draws no state it has no words for. Never_fetched
 // and unavailable share the one approved unavailable line (the card cannot
@@ -1094,7 +1116,11 @@ export function cardModel(view: any = undefined) {
   if (view.state === "rows") model.groups = groupRows(view.rows);
   if (view.sampled === true || view.truncated === true || view.stale === true) model.lines.push(CARD_COPY.sampled);
   if (typeof view.as_of === "string" && view.as_of !== "" && Number.isInteger(view.window_days)) {
-    model.asOf = CARD_COPY.asOf(view.as_of);
+    // ... AND ON THE OWNER'S CLOCK (Y2): the stamp is said in the same form every
+    // sibling page prints an instant in, and one no clock can read says nothing
+    // rather than the raw string it arrived as.
+    const stamp = when(view.as_of);
+    if (stamp !== "") model.asOf = CARD_COPY.asOf(stamp);
   }
   return model;
 }
@@ -1120,7 +1146,7 @@ function SeenCard() {
           h("summary", { className: "cursor-pointer" }, CARD_COPY.row(group.day, group.site, group.count)),
           h("ul", { className: "mt-1 flex flex-col gap-1 text-xs text-muted-foreground" },
             group.rows.map((row: any) => h("li", { key: row.at + " " + row.path + " " + row.ip },
-              row.at + " · " + row.path + " · " + row.ip))))))),
+              seenRowLine(row)))))))),
     model.lines.map((line: any) => h("p", { key: line, className: "text-muted-foreground" }, line)),
     model.asOf === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, model.asOf),
     h("p", { className: "text-xs text-muted-foreground" }, model.disclosure),
@@ -1253,6 +1279,18 @@ export const CERT_COPY: Record<string, any> = {
   checkedUnreadUnknown: "The check ran, but the time of that run is not known",
   checkedRead: "Checked ",
   checkedReadUnknown: "Checked at an unknown time",
+  // A PAGE THAT IS READING IS NOT A PAGE WITH NOTHING TO SAY (user-walk 2026-12-20,
+  // Y1: on tutto the card drew a blank body for 7-10 s on the load where its check had
+  // just re-run). While one read is in flight this is what the page says; with nothing
+  // yet to draw it says this ALONE, never the sentence below it ("The certificate check
+  // has not run on your piercloud yet."), which is a fact about a piercloud that
+  // answered and not something to print while the answer is still on its way.
+  checking: "Reading the last certificate check…",
+  // AND WHEN THE READ NEVER COMES BACK: one read is bounded (READ_DEADLINE_MS, the
+  // same bound #171 gave the updates card), so this is what a read that never answers
+  // leaves behind -- the wait said out loud and the one act a person has. The last
+  // answer this tab read stays drawn above it.
+  readStalled: "Your piercloud's certificate records did not answer in time. Press Refresh to read them again.",
   audience: ". Anyone with these names can see the records above.",
   stale: ". This check is outside the watch's freshness window, so what is above may be out of date",
 };
@@ -1342,19 +1380,125 @@ export function when(value: any = undefined) {
   return new Date(parsed).toLocaleString();
 }
 
+// THE PAGE DRAWS BEFORE IT READS (user-walk 2026-12-20, Y1: on tutto the card's
+// page painted NOTHING for 7-10 s -- first paint 8.74 s of a 9.98 s load, 6.99 s on
+// the next, 1.34 s once the check was cached -- while the same page on test and pier
+// painted in 0.82-0.89 s, and the page's own navigation timing said the network was
+// not the problem (ttfb 77 ms, DOMContentLoaded 176 ms). The whole view was one
+// awaited rpc with no placeholder: a person opening the tab that tells them who can
+// get certificates for their names saw an empty screen for as long as the check took.
+//
+// Two things fix that, and neither weakens a claim:
+//   1. the last answer this page drew is drawn again at once, before the next read
+//      (in memory and only in memory: this artifact carries no storage of its own,
+//      which the suite pins, so this is the page session remembering itself);
+//   2. the read itself is bounded like every other read in this file (readWithin,
+//      READ_DEADLINE_MS), so a read nobody answers ends in a sentence instead of an
+//      empty page.
+//
+// The bound the server puts on a subscribe URL (WITNESS_TEXT). The link is the one
+// field on this page that becomes a URL, so a link the page draws out of its own
+// memory passes the same rule the server applied to the one it projected.
+const CERT_LINK_MAX = 400;
+
+// certLastAnswer is what the section drew last: one page session's own memory, never
+// written anywhere (this artifact keeps no storage of its own -- the suite's rule),
+// so it survives a panel that unmounts and comes back, and nothing else.
+let certLastAnswer: any = null;
+
+// certStatusShape is the shape the server writes, and the whole gate a cached
+// document passes: a document that is not this one is refused WHOLE rather than
+// drawn in part, because a page drawn from half a document is a page whose claims
+// nothing graded. It is not a trust boundary (the cache is this tab's own memory);
+// it is what keeps a half-written entry from becoming a certificate page.
+function certStatusShape(status: any = undefined) {
+  if (status === null || typeof status !== "object" || Array.isArray(status)) return false;
+  if (typeof status.generated_at !== "string") return false;
+  if (typeof status.fresh !== "boolean" || typeof status.caa_complete !== "boolean") return false;
+  if (!Array.isArray(status.names) || !status.names.every((name: any) => typeof name === "string")) return false;
+  if (!Array.isArray(status.findings) || !Array.isArray(status.sources) || !Array.isArray(status.caa)) return false;
+  if (status.ledger === null || typeof status.ledger !== "object") return false;
+  if (status.ntfy === null || typeof status.ntfy !== "object") return false;
+  return true;
+}
+
+// certCachedView narrows an answer this page already drew back into the view it
+// draws, or refuses it whole. The subscribe link is re-checked against the server's
+// own https rule: a link the page remembers is not more trustworthy than one that
+// came out of a file.
+export function certCachedView(doc: any = undefined) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
+  const status = doc.status === undefined ? null : doc.status;
+  if (status !== null && !certStatusShape(status)) return null;
+  const url = doc.subscribe !== null && typeof doc.subscribe === "object" ? doc.subscribe.url : "";
+  const subscribe = typeof url === "string" && url !== "" && url.length <= CERT_LINK_MAX && /^https:\/\/[^\s]+$/.test(url)
+    ? { url }
+    : null;
+  // No problems: those are the last READ's own report, and a stale report drawn
+  // beside a remembered document says something about a read that is not this one.
+  return { status, subscribe, problems: [] };
+}
+
+// certRemember keeps the answer this page just drew, so the next mount can draw it
+// before it reads again. A document that does not narrow is not remembered: the page
+// then waits for the read, which is what it did before.
+export function certRemember(view: any = undefined) {
+  const narrowed = certCachedView(view);
+  if (narrowed !== null) certLastAnswer = narrowed;
+}
+
+// certLast is what the section draws on its first render (null the first time).
+export function certLast() {
+  return certLastAnswer;
+}
+
+// certProven is the card's strong claim, and the one thing it needs besides the
+// document is that the document came from a read made NOW. A cached document was
+// judged fresh at the instant of the read it came from, and the witness's own window
+// (2700 s on this release) may have passed since: a cached paint prints the facts and
+// the date line, and never the earned claim (r3's STALE-HEADLINE rule, carried to the
+// client's own memory this time).
+export function certProven(status: any = undefined, drawn: any = undefined) {
+  if (drawn !== true) return false;
+  if (status === null || typeof status !== "object") return false;
+  const findings = Array.isArray(status.findings) ? status.findings : [];
+  const sources = Array.isArray(status.sources) ? status.sources : [];
+  const caa = Array.isArray(status.caa) ? status.caa : [];
+  const ledger = status.ledger !== null && typeof status.ledger === "object" ? status.ledger : {};
+  return status.fresh === true && status.caa_complete === true && findings.length === 0 &&
+    ledger.readable === true &&
+    caaAllPinned(caa) &&
+    sources.length > 0 && sources.every((source: any) => source.state === "ok");
+}
+
 function CertificatesSection() {
   const rpc = useRpc();
-  const [view, setView] = useState(null);
+  // The last answer this page drew, on the first render (Y1).
+  const [view, setView] = useState(() => certLast());
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  // busy starts TRUE: the effect below reads on the same commit, and an initial
+  // false was this page claiming "the certificate check has not run on your
+  // piercloud yet" about a piercloud it had not asked.
+  const [busy, setBusy] = useState(true);
+  // A read that never answers is its own state, never an error message: the
+  // sentence names the wait, and the answer that was drawn stays drawn.
+  const [stalled, setStalled] = useState(false);
+  // drawnNow is what earns the strong claim: true only for an answer that arrived in
+  // this mount (certProven).
+  const [drawnNow, setDrawnNow] = useState(false);
 
   const refresh = useCallback(async () => {
     setBusy(true);
     setMessage("");
+    setStalled(false);
     try {
-      setView(await rpc.call("certificates.status", {}));
+      const next: any = await readWithin(() => rpc.call("certificates.status", {}), READ_DEADLINE_MS, "certificates.status");
+      setView(next);
+      setDrawnNow(true);
+      certRemember(next);
     } catch (error: any) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      if (error !== null && typeof error === "object" && error.code === READ_TIMEOUT_CODE) setStalled(true);
+      else setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
@@ -1382,10 +1526,10 @@ function CertificatesSection() {
   // reads as not fresh. And the graded CAA set must be complete
   // (CAA-CAP-DROP): an answer the cap cut is not "every node ok".
   const fresh = status !== null && status.fresh === true;
-  const proven = status !== null && fresh && status.caa_complete === true && findings.length === 0 &&
-    status.ledger.readable === true &&
-    caaAllPinned(caa) &&
-    sources.length > 0 && sources.every((source: any) => source.state === "ok");
+  // THE CLAIM IS EARNED BY A READ MADE NOW (Y1, certProven): a document this page
+  // painted out of its own memory carries the freshness its read judged then, which is
+  // not a judgement about now.
+  const proven = certProven(status, drawnNow);
   const headline = proven && status.ntfy.topic_set === true
     ? "Only your piercloud can get a certificate for these names, and you are told about every certificate anyone obtains for them."
     : proven
@@ -1398,8 +1542,13 @@ function CertificatesSection() {
       "Add an anchor, a tiny server only you own, and it unlocks itself and alerts you if anything looks wrong."),
     h("p", { className: "text-muted-foreground" },
       "Your anchor cannot alert you yet if your piercloud goes offline. That is coming. Until measured boot is available, whoever runs the server your piercloud is on could read its memory. We tell you this so nothing is hidden."),
+    // "The check has not run yet" is a fact about a piercloud that ANSWERED (Y1).
+    // While a read is in flight, or after one gave up, the page says which of the two
+    // it is and nothing about a check it has not asked.
     status === null
-      ? h("p", { className: "text-muted-foreground" }, "The certificate check has not run on your piercloud yet.")
+      ? busy || stalled
+        ? null
+        : h("p", { className: "text-muted-foreground" }, "The certificate check has not run on your piercloud yet.")
       : h("div", { className: "flex flex-col gap-3" },
         names.length > 0
           ? h("p", { className: "text-muted-foreground" }, "Names: " + names.join(", "))
@@ -1462,6 +1611,10 @@ function CertificatesSection() {
           certCheckedLine(status.generated_at, caaUnread(caa).length + sourcesUnread(sources).length, fresh)),
       ),
     problems.length > 0 ? h("p", { className: "text-muted-foreground" }, problems.join(" ")) : null,
+    // The read in flight under the answer that was drawn (Y1), then the read that
+    // never came back, then any other failure in the server's own words.
+    busy ? h("p", { role: "status", className: "text-muted-foreground" }, CERT_COPY.checking) : null,
+    stalled ? h("p", { role: "alert", className: "text-muted-foreground" }, CERT_COPY.readStalled) : null,
     message !== "" ? h("p", { className: "text-muted-foreground" }, message) : null,
     h("div", null,
       h("button", {
@@ -3617,17 +3770,24 @@ export const READ_DEADLINE_MS = 10000;
 // here -- so a timed-out read is the same class as a rejected one and nothing else changes.
 export const READ_TIMEOUT_CODE = "read-timeout";
 
-// readWithin runs ONE updates.status read and refuses it after deadlineMs. The call's own
-// promise is kept (a late refusal cannot become an unhandled rejection) and the timer is
-// cleared when the call wins.
-export function readWithin(call: any, deadlineMs: any = READ_DEADLINE_MS) {
+// readWithin runs ONE read and refuses it after deadlineMs. The call's own promise is
+// kept (a late refusal cannot become an unhandled rejection) and the timer is cleared
+// when the call wins.
+//
+// what is the read's own name, for the sentence a timed-out read leaves in a log or
+// in a card that prints it: the updates card's read was the first (H3), and the
+// Certificates card's is bounded by the same rule (Y1, user-walk 2026-12-20) -- a
+// page that draws at once must also stop waiting, and the refusal has to say which
+// read it was.
+export function readWithin(call: any, deadlineMs: any = READ_DEADLINE_MS, what: any = "updates.status") {
   const wait = Number.isInteger(deadlineMs) && deadlineMs > 0 ? deadlineMs : READ_DEADLINE_MS;
+  const said = typeof what === "string" && what !== "" ? what : "the read";
   let timer: any = undefined;
   const started = Promise.resolve().then(() => call());
   started.catch(() => {});
   const deadline = new Promise((_resolve: any, reject: any) => {
     timer = setTimeout(() => {
-      const error: any = new Error("updates.status did not answer in " + wait + " ms");
+      const error: any = new Error(said + " did not answer in " + wait + " ms");
       error.code = READ_TIMEOUT_CODE;
       reject(error);
     }, wait);

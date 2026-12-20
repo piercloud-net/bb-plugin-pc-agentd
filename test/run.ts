@@ -2182,7 +2182,7 @@ cases.app = async () => {
     // owner-approved set, so it is gone — the line stops at the instant and
     // nothing is printed in the suffix's place.
     eq("the timestamp names the data instant and stops there",
-      loaded.CARD_COPY.asOf("2026-11-20T03:00:00Z"), "Updated every few minutes; as of 2026-11-20T03:00:00Z");
+      loaded.CARD_COPY.asOf("11/20/2026, 3:00:00 AM"), "Updated every few minutes; as of 11/20/2026, 3:00:00 AM");
     eq("every card string is in the owner-approved set", Object.keys(loaded.CARD_COPY).sort(),
       ["asOf", "disclosure", "empty", "heading", "row", "sampled", "unavailable"]);
     eq("the disclosure is the owner-approved monitoring line", loaded.CARD_COPY.disclosure,
@@ -2219,6 +2219,27 @@ cases.app = async () => {
     eq("never_fetched renders the same approved line", loaded.cardModel({ state: "never_fetched" }).lines,
       ["These records are unavailable right now."]);
     eq("a loading card draws nothing", loaded.cardModel(null), null);
+    // THE OWNER'S CLOCK (user-walk 2026-12-20, Y2): this page printed the raw UTC
+    // stamp it was handed ("Updated every few minutes; as of 2026-12-20T07:36:53Z")
+    // while every sibling page of the same card printed the owner's local time
+    // ("Checked 12/20/2026, 8:38:57 AM", "Last run 12/20/2026, 7:40:51 AM"). One
+    // card, one clock: the instant goes through the same helper the siblings' do,
+    // and an instant no clock can read prints no line rather than the raw string.
+    eq("the timestamp is the owner's clock, in the same form as every sibling page",
+      loaded.cardModel(base).asOf, "Updated every few minutes; as of " + loaded.when("2026-11-20T03:00:00Z"));
+    check("... and never the raw stamp the snapshot was written with",
+      !/T\d{2}:\d{2}:\d{2}Z/.test(loaded.cardModel(base).asOf), loaded.cardModel(base).asOf);
+    eq("an instant no clock can read prints no freshness line at all",
+      loaded.cardModel({ ...base, as_of: "2026-13-45T99:00:00Z" }).asOf, "");
+    eq("... and one that is not a string is not a date either",
+      loaded.cardModel({ ...base, as_of: 7 }).asOf, "");
+    // The same rule behind the disclosure: each request row's own instant.
+    eq("a request row's instant is the owner's clock too",
+      loaded.seenRowLine({ at: "2026-11-20T02:00:00Z", path: "/e", ip: "203.0.113.7" }),
+      loaded.when("2026-11-20T02:00:00Z") + " · /e · 203.0.113.7");
+    eq("... and a row whose instant cannot be read is printed without one",
+      loaded.seenRowLine({ at: "not-a-time", path: "/e", ip: "203.0.113.7" }), "/e · 203.0.113.7");
+
   // --- the Certificates page's sentences (2026-12-17) ---------------------
   //
   // Pier read the page on tutto and it was "not reassuring at all": one
@@ -2300,6 +2321,65 @@ cases.app = async () => {
     "Checked " + loaded.when("2026-12-20T06:51:21Z")
       + ". This check is outside the watch's freshness window, so what is above may be out of date"
       + ". Anyone with these names can see the records above.");
+  // --- THE PAGE THAT PAINTED NOTHING (user-walk 2026-12-20, Y1) ------------
+  //
+  // On tutto the card's "Certificates and names" page drew a blank body for 7-10 s
+  // on the load where its check had just re-run (first paint 8.74 s of a 9.98 s
+  // load; test and pier, same page, same minute: 0.82-0.89 s). The whole view was
+  // one awaited rpc with nothing to draw until it answered. Two rules make the fix
+  // honest, and both are what this block pins: what this tab last read is drawn
+  // BEFORE the next read, and a document drawn from that memory is never dated with
+  // the earned claim, because only a read made now can prove freshness on the
+  // slice's clock (r3's STALE-HEADLINE rule, carried to the client's own cache).
+  const provenDoc = {
+    v: 1, generated_at: "2026-12-20T06:51:21Z", freshness_seconds: 2700, fresh: true, caa_complete: true,
+    names: ["a1.piercloud.net"], findings: [],
+    ledger: { entries: 3, last_at: "2026-12-19T22:00:00Z", readable: true, detail: "" },
+    sources: [{ id: "certspotter", state: "ok", last_ok: "", detail: "", retry_after: "" }],
+    caa: [{ name: "wildcard", kind: "wildcard", verdict: "ok", detail: "", records: [] }],
+    ntfy: { topic_set: true, detail: "" },
+  };
+  eq("the strong claim is earned by a read made now", loaded.certProven(provenDoc, true), true);
+  eq("... and the same document drawn from this tab's own memory cannot make it",
+    loaded.certProven(provenDoc, false), false);
+  eq("... nor can a document that is not fresh", loaded.certProven({ ...provenDoc, fresh: false }, true), false);
+  eq("... nor one whose graded nodes are not all pinned",
+    loaded.certProven({ ...provenDoc, caa: [{ name: "wildcard", kind: "wildcard", verdict: "drift" }] }, true), false);
+  // The page's memory is memory: this artifact carries no storage of its own (the
+  // rule pinned further down this case), so what is remembered is the object this
+  // page drew, and it is drawn again on the next mount before the next read.
+  eq("nothing is remembered before the first answer", loaded.certLast(), null);
+  loaded.certRemember({
+    status: provenDoc, subscribe: { url: "https://ntfy.a1.piercloud.net/TOPIC" }, problems: ["the last read's own report"],
+  });
+  const cachedView = loaded.certLast();
+  eq("what this page last drew is drawn at once", cachedView?.status?.generated_at, "2026-12-20T06:51:21Z");
+  eq("... with the names it carried", cachedView?.status?.names, ["a1.piercloud.net"]);
+  eq("... and the one link on the page", cachedView?.subscribe?.url, "https://ntfy.a1.piercloud.net/TOPIC");
+  eq("... without the previous read's problems, which were about that read",
+    cachedView?.problems, []);
+  eq("a remembered document that is not the one the server writes is refused whole",
+    loaded.certCachedView({ status: { generated_at: 7 } }), null);
+  eq("... as is no document at all", loaded.certCachedView(null), null);
+  eq("... and an answer that is not an object", loaded.certCachedView("not a document"), null);
+  eq("a remembered link that is not https is not a link",
+    loaded.certCachedView({ status: provenDoc, subscribe: { url: "javascript:alert(1)" } })?.subscribe, null);
+  // THE READ IS BOUNDED LIKE EVERY OTHER READ IN THIS FILE (#171's readWithin): the
+  // card that paints at once must also stop waiting, and say so, when nothing answers.
+  let refusedCert: any = null;
+  try { await loaded.readWithin(() => new Promise(() => {}), 20, "certificates.status"); } catch (error: any) { refusedCert = error; }
+  check("a certificate read that never answers is refused by its deadline",
+    refusedCert !== null && refusedCert !== undefined, JSON.stringify(refusedCert));
+  check("... and the refusal names the read that did not answer",
+    /certificates\.status did not answer/.test(String(refusedCert?.message)), String(refusedCert?.message));
+  eq("... as the reading class, never a verdict about the piercloud",
+    loaded.readFailure(refusedCert), "reading");
+  // The page's own words for the two states that have no answer to draw.
+  eq("the card says it is reading, never that the check has not run",
+    loaded.CERT_COPY.checking, "Reading the last certificate check…");
+  eq("... and names the wait when the read never comes back",
+    loaded.CERT_COPY.readStalled,
+    "Your piercloud's certificate records did not answer in time. Press Refresh to read them again.");
   eq("a node the card cannot identify makes no claim", loaded.caaSentence({ name: "id.demo.piercloud.net", verdict: "ok" }), "");
   // A document written by the witness BEFORE kinds existed still labels the
   // wildcard and the base by the witness's own two words for them, and the
