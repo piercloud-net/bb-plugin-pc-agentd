@@ -2042,12 +2042,28 @@ export const UPDATE_COPY: Record<string, any> = {
   // release-keep-follows-an-op) -- and the platform's answer says which release stands instead.
   // A failed attempt is therefore followed by the platform's own next step (updateNextAfterFailure),
   // and by today's words only where the platform did not answer at all.
-  failed: (version: any, running: any, recorded: any = false, next: any = UPDATE_COPY.stillWaiting) => "The update to "
+  failed: (version: any, running: any, next: any = UPDATE_COPY.stillWaiting) => "The update to "
     + (version === "" ? "the new version" : "version " + version) + " did not finish"
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
-    + (recorded === true
-      ? ". A later try stopped inside your piercloud; what it said is below."
-      : ". " + next),
+    + ". " + next,
+  // A CONVERGE THAT RAN AND STOPPED IS NOT "NOTHING CHANGED" (N60-3, 2026-12-20, Pier's
+  // 'test' slice: the console said "stopped partway ... what it had already set up may be
+  // left switched off" while this card's failed sentence said "Nothing changed"). This is
+  // pc-control's own sentence, word for word (boot_update.go's bootPartwaySaid), because two
+  // surfaces describing one state in two vocabularies is how an owner learns not to trust
+  // either. The card can name what the slice still runs; the console cannot.
+  //
+  // It is chosen on the same fact pc-tenant's own page uses (a pass this document does not
+  // account for, recorded later on the slice: convergeRecordedLater), and it promises no
+  // ending: the move is recorded FAILED and nothing is running towards one.
+  partway: (version: any, running: any) => "The update to "
+    + (version === "" ? "the new version" : "version " + version) + " stopped partway. Your piercloud still runs "
+    + (running === "" ? "the version it had" : "version " + running)
+    + ", and what it had already set up may be left switched off.",
+  // ... AND THE PASS'S OWN RECORD IS NEWER THAN THE ATTEMPT THE DOCUMENT WROTE: the card
+  // says so once, as the reason the paragraph under it is the record's rather than the
+  // document's.
+  laterTry: "A later try stopped inside your piercloud; what it said is below.",
   // THE OTHER WAY AN ATTEMPT ENDS WITHOUT SWITCHING ANYTHING (pc-release-update's
   // settle_applying): the run that was applying was killed between "applying" and
   // its verdict, so nothing refused anything. The document says "interrupted",
@@ -2058,22 +2074,16 @@ export const UPDATE_COPY: Record<string, any> = {
     + (when === "" ? "" : " (" + when + ")")
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + ". " + next,
-  // THE STEP IT STOPPED AT, quoted from the converge's own record and never
-  // invented (server.ts's convergeStep reads converge.stopped, converge.reason and
-  // converge.failed): the TASK the pass stopped at, with the role it was reached in
-  // when the record names one (pc-tenant #3472, 1c3e377c -- before that record this
-  // sentence could only name the CLASS the reason file carries, which for every
-  // update is "converge", the executor's whole switch). A release whose converge
-  // predates the task record still reads that class, so the sentence keeps the shape
-  // pc-tenant's own update page draws for it: the two surfaces a tenant reads
-  // describe one failure in one vocabulary.
-  stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task
-    + (role === "" ? "" : " (" + role + ")") + ".",
-  // QUOTED, NEVER INTERPRETED: the pass's own exit status, and only where the record is
-  // the newer of the two accounts. A card that dropped it drew "the update did not finish"
-  // over a watchdog SIGKILL and named the owner's silence instead of a number the slice had
-  // written (W1).
-  stoppedRc: (rc: any) => "It exited " + rc + ".",
+  // THE STEP IT STOPPED AT AND THE PASS'S EXIT STATUS ARE NOT THIS CARD'S COPY ANY MORE
+  // (NEW-61, main's ruling, 2026-12-20). "The update stopped at one step: Assert Pocket ID is
+  // up before the unlock client is touched (slice_pocketid). It exited 2." is an ansible
+  // task's name, its role's and a converge's rc: this platform's vocabulary for its own play,
+  // which the console stopped printing for exactly that reason (pc-control 84e0aae9: "the
+  // task is the gate and not the sentence"). The fact the record CARRIES -- a pass ran and
+  // stopped -- is what the partway sentence says, and this card has no technical-details
+  // disclosure to put the name behind, so it is not drawn here at all: pc-tenant's own page
+  // keeps it under its Technical details row, and that page is the door this card hands the
+  // owner.
   // WHEN IT STOPPED, WHICH IS NOT WHEN IT STARTED (2026-12-20, lane plugin-stopped; the
   // standing BYOH canary, arm64 0.3.172002 on byohcanary1218, that slice's own 06:04Z
   // update). pc-tenant's own page draws this pair of sentences and this is that pair, line
@@ -2966,7 +2976,6 @@ function UpdatesSection() {
   const restarts = view.release_restart === true;
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
-  const step = updateStep(view);
   // THE ATTEMPT A DOCUMENT THIS BUILD COULD NOT READ STILL OWED THE OWNER (run 60, N60-1):
   // drawn from the platform's own answer, on the unreadable arm only, for the reason
   // updateAnswer gives where the same fact is read.
@@ -3018,10 +3027,9 @@ function UpdatesSection() {
     releaseCheckLine(view) === "" ? null
       : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
-    // (updateFailure), and the step the converge's own record names when the
-    // slice has one the server artifact could vouch for (updateStep). Absent,
-    // unreadable or another release's record draws NO step: the card then says
-    // only what the document says.
+    // (updateFailure) and the plain reason under it (updateFailureDetail). The step the
+    // converge stopped at is NOT drawn here: it is the platform's own vocabulary, and this
+    // card has no disclosure to put it behind (NEW-61, 2026-12-20).
     // THE UPDATE THAT WENT BACK, WHERE THE FAILED ATTEMPT WOULD BE DRAWN (user-walk run
     // 48, NEW-1): the same three facts as the door, and no press at all. It takes the
     // failed block's place because the retry sentence under that block ("approve it again")
@@ -3660,22 +3668,17 @@ export function failureInstant(view: any = undefined) {
 export function updateFailureDetail(view: any = undefined) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
-  // THE ROOT TOOL'S OWN SENTENCE FIRST (user-walk run 60, N60-2's class on the owner's own
-  // card). It used to be the FALLBACK: where the converge's record named a step, the card drew
-  // "The update stopped at one step: Assert Pocket ID is up before the unlock client is touched
-  // (slice_pocketid)." as the whole reason, so the owner's plain answer -- the updater's own
-  // "The new version could not be set up on your piercloud, so it was not switched to it." --
-  // never appeared. The plain sentence is the reason a person can act on; the step is the
-  // detail under it, quoted, never interpreted.
+  // THE PLAIN SENTENCE AND ONE INSTANT, AND NOTHING ELSE (NEW-61, main's ruling, 2026-12-20).
+  // This paragraph used to append the converge's step -- "The update stopped at one step:
+  // Assert Pocket ID is up before the unlock client is touched (slice_pocketid)." -- and,
+  // where the record was the newer of the two accounts, the pass's exit status ("It exited
+  // 2."). An ansible task's name, its role and a converge's rc are this platform's
+  // vocabulary for its own play; the console cut the same sentence for the same reason
+  // (pc-control 84e0aae9), and the card has no technical-details disclosure to put them
+  // behind. The root tool's own one-line sentence is the reason a person can act on, and the
+  // failure's own instant is the other fact this paragraph owes.
   const plain = last !== null && typeof last.detail === "string" ? last.detail : "";
-  const step = updateStep(view);
-  const converge = view !== null && view !== undefined && typeof view === "object"
-    && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
-  const rc = converge !== null && Number.isInteger(converge.rc) && converge.rc >= 1 && converge.rc <= 255
-    ? converge.rc : 0;
-  const parts = [plain, step, failureInstant(view)].filter((part: any) => part !== "");
-  if (!convergeRecordedLater(view) || rc === 0) return parts.join(" ");
-  return parts.concat([UPDATE_COPY.stoppedRc(rc)]).join(" ");
+  return [plain, failureInstant(view)].filter((part: any) => part !== "").join(" ");
 }
 
 export function updateFailure(view: any = undefined) {
@@ -3687,23 +3690,18 @@ export function updateFailure(view: any = undefined) {
   const running = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
   const when = last !== null && typeof last.at === "string" ? updateWhen(last.at) : "";
   const next = updateNextAfterFailure(view, attempted);
-  return last !== null && last.outcome === "interrupted"
-    ? UPDATE_COPY.interrupted(attempted, when, running, next)
-    : UPDATE_COPY.failed(attempted, running, convergeRecordedLater(view), next);
-}
-
-// updateStep: the one step the converge's own record says the attempt stopped
-// at, or "" where the slice has no record this build can vouch for. The server
-// artifact reads and normalizes the three files (convergeStep) and this only puts
-// the answer in the card's words: an absent, oversized or unreadable record, one
-// about another release, one whose shape this build does not know, or a task record
-// that says "unknown" is NOT a step, and the card then says only what the document
-// says.
-export function updateStep(view: any = undefined) {
-  const converge = view !== null && view !== undefined && typeof view === "object"
-    && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
-  if (converge === null || typeof converge.task !== "string" || converge.task === "") return "";
-  return UPDATE_COPY.stoppedAt(converge.task, typeof converge.role === "string" ? converge.role : "");
+  if (last !== null && last.outcome === "interrupted") {
+    return UPDATE_COPY.interrupted(attempted, when, running, next);
+  }
+  // A PASS THIS DOCUMENT DOES NOT ACCOUNT FOR (N60-3, 2026-12-20): the slice's own converge
+  // record is newer than the attempt the document last wrote, so a play ran and stopped and
+  // "Nothing changed" would be false over it. This is the arm the card used to answer with
+  // that pledge plus "a later try stopped inside your piercloud" -- one sentence saying a
+  // pass ran and the sentence before it saying nothing had.
+  if (convergeRecordedLater(view)) {
+    return UPDATE_COPY.partway(attempted, running) + " " + UPDATE_COPY.laterTry;
+  }
+  return UPDATE_COPY.failed(attempted, running, next);
 }
 
 // updateAnswer is the ONE answer to "is anything waiting for this piercloud",

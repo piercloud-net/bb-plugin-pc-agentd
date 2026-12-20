@@ -2526,38 +2526,56 @@ cases.app = async () => {
   eq("... which is the withdrawal this tick is for: the record with the stage withheld",
     loaded.primaryOffer({ state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false }), null);
 
-  // DEFECT B: the failed state says the four things, and the step comes from the
-  // converge's own record (updateStep) -- or is not claimed at all.
+  // DEFECT B: the failed state says the four things, and NOTHING OF THE CONVERGE'S OWN
+  // VOCABULARY (NEW-61, main's ruling, 2026-12-20): the build used to put the failed task and
+  // its role in owner copy through updateStep, an ansible task's name which the console
+  // stopped printing for exactly that reason. The reader is gone with it, so the claim is the
+  // absence: nothing the card draws for a failure names a task.
   const failedView = { state: "failed", running: "0.3.134", offers: [{ ...releaseOffer, version: "0.3.135" }], restart_owed: false,
     last_result: { action: "apply", version: "0.3.135", at: "2026-12-18T06:25:00Z", outcome: "failed", detail: "the converge did not finish" },
-    converge: { task: "root-full", role: "slice_openbao" } };
-  eq("a failed attempt names the step its converge stopped at, with the role it named",
-    loaded.updateStep(failedView), "The update stopped at one step: root-full (slice_openbao).");
-  eq("a record naming no role has no parenthesis",
-    loaded.updateStep({ ...failedView, converge: { task: "root-full", role: "" } }), "The update stopped at one step: root-full.");
-  eq("no record, no step claim", loaded.updateStep({ ...failedView, converge: null }), "");
-  eq("a record with no word in it is no record", loaded.updateStep({ ...failedView, converge: { task: "", role: "slice_bb" } }), "");
+    converge: { task: "root-full", role: "slice_openbao", at: "2026-12-18T06:26:00Z", rc: 2 } };
+  eq("the build no longer publishes a step-naming reader at all",
+    typeof loaded.updateStep, "undefined");
+  check("... and no sentence a failure draws names the task its converge stopped at",
+    ![loaded.updateFailure(failedView), loaded.updateFailureDetail(failedView),
+      String(loaded.updateAnswer(failedView)?.headline), String(loaded.updateAnswer(failedView)?.detail)]
+      .some((said: any) => String(said).includes("root-full") || String(said).includes("slice_openbao")),
+    [loaded.updateFailure(failedView), loaded.updateFailureDetail(failedView)].join(" | "));
   const failedWhen = new Date(Date.parse("2026-12-18T06:25:00Z")).toLocaleString();
+  // THE FAILURE'S OWN INSTANT IS THE RECORD'S, NOT THE RUN'S START (lane plugin-stopped): the
+  // fixture's converge.failed is written a minute after the attempt began, and that minute is
+  // the one the detail draws.
+  const failedStopWhen = new Date(Date.parse("2026-12-18T06:26:00Z")).toLocaleString();
   // THE FOUR THINGS, AND NO INSTANT AMONG THEM (2026-12-20, lane plugin-stopped): the moment
   // the parenthesis carried is last_result.at, the run's own start, and it read as the
   // failure's. The failure's own instant is the detail's now, or the start's, said as such.
-  eq("the failed sentence is the four things, and it carries no instant of its own",
+  //
+  // AND THIS FIXTURE'S RECORD IS NEWER THAN ITS DOCUMENT (N60-3, 2026-12-20): converge.at is
+  // after last_result.at, which is the one fact that says a pass ran and stopped -- so the
+  // sentence is the console's own, and "Nothing changed" may not appear over it.
+  eq("the sentence over a pass that ran and stopped is the console's, and never that nothing changed",
     loaded.updateFailure(failedView),
+    "The update to version 0.3.135 stopped partway. Your piercloud still runs version 0.3.134, and what it had already set up may be left switched off. A later try stopped inside your piercloud; what it said is below.");
+  // ... AND WHEN THE DOCUMENT IS THE NEWER ACCOUNT the record says nothing about this move,
+  // so the older, true sentence stays exactly as it was.
+  eq("the sentence over an attempt no later record contradicts is unchanged",
+    loaded.updateFailure({ ...failedView, converge: null }),
     "The update to version 0.3.135 did not finish. Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
   eq("an attempt whose run was killed says so, with the same pledge",
     loaded.updateFailure({ ...failedView, last_result: { ...failedView.last_result, outcome: "interrupted" } }),
     "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
   // ... and the instant the record dates (none here: this fixture's converge names a step and
   // no instant, so the attempt's own start is the one moment there is, said as the start).
-  // THE ROOT TOOL'S OWN SENTENCE IS THE REASON, THE STEP IS THE DETAIL UNDER IT (user-walk run
-  // 60, N60-2's class on the owner's own card): the step used to REPLACE the plain sentence, so
-  // a person read "The update stopped at one step: Assert Pocket ID is up before the unlock
-  // client is touched (slice_pocketid)." and never the updater's own "The new version could not
-  // be set up on your piercloud, so it was not switched to it."
-  eq("the home card's failed line is the same sentence, with the plain reason first and the step under it",
+  // THE ROOT TOOL'S OWN SENTENCE IS THE REASON (user-walk run 60, N60-2's class on the
+  // owner's own card): the step used to REPLACE the plain sentence, so a person read "The
+  // update stopped at one step: Assert Pocket ID is up before the unlock client is touched
+  // (slice_pocketid)." and never the updater's own "The new version could not be set up on
+  // your piercloud, so it was not switched to it." It is not the detail under it either any
+  // more (NEW-61): the plain reason and the failure's own instant are.
+  eq("the home card's failed line is the same sentence, carrying the plain reason and the instant",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
     [loaded.updateFailure(failedView),
-      "the converge did not finish The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
+      "the converge did not finish It failed at " + failedStopWhen + "."]);
   // The root tool's sentence is a whole one in the document (pc-release-update writes it with
   // its own full stop); this fixture's is a fragment, which is why the join reads as it does.
   eq("... and without a step it falls back to the root tool's own sentence",
@@ -5939,14 +5957,20 @@ cases.updatesRestart = async () => {
       check("... and the card says it was interrupted, not that it refused",
         /was interrupted before it finished/.test(answer?.headline) && !/did not finish/.test(answer?.headline), answer?.headline);
       check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
-      // The pass's own exit status rides beside the step where the slice's record is the
-      // newer of the two accounts (W1): this fixture's document dates the attempt and the
-      // record was written after it. The instant between them is the verdict's own — the
-      // moment converge.failed was written — and it is the one moment on this card that is
-      // the failure's (2026-12-20, lane plugin-stopped).
-      eq("... with the plain reason first, then the step its converge named, the instant it was written, and the status it exited with",
-        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. The update stopped at one step: converge. It failed at "
-          + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ". It exited 2.");
+      // THE PLAIN REASON AND ONE INSTANT, AND NOTHING OF THE PLATFORM'S OWN VOCABULARY
+      // (NEW-61, main's ruling, 2026-12-20). This paragraph used to append the converge's
+      // step ("The update stopped at one step: converge.") and, where the record was the
+      // newer of the two accounts, the pass's exit status ("It exited 2.") -- an ansible
+      // task's name, its role and a converge's rc. The console cut the same sentence for the
+      // same reason (pc-control 84e0aae9), and this card has no disclosure to put them
+      // behind. The instant stays: it is the verdict's own, the moment converge.failed was
+      // written (2026-12-20, lane plugin-stopped).
+      eq("... with the plain reason and the instant it was written, and neither the step nor the exit status",
+        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. It failed at "
+          + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ".");
+      check("... and nothing in the card's own copy names a task, a role or an exit status",
+        !/stopped at one step/.test(String(answer?.detail)) && !/It exited/.test(String(answer?.detail)),
+        String(answer?.detail));
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
     }
@@ -6830,8 +6854,15 @@ cases.updatesOfferStale = async () => {
         [view.converge.task, view.converge.role, view.converge.rc], ["task-failed", "slice_bb", 2]);
       // THE SECOND PRESS IS NOT A FIRST ONE: the same door, said as the retry it is.
       const answer = app.loaded.updateAnswer(view);
-      check("a failed attempt's headline says it did not finish",
-        /did not finish/.test(answer?.headline ?? ""), answer?.headline);
+      // A PASS THE SLICE'S OWN RECORD HAS MOVED PAST IS NOT "NOTHING CHANGED" (N60-3,
+      // 2026-12-20, Pier's 'test' slice): this fixture's converge record is newer than the
+      // attempt the document wrote, so a play ran and stopped, and the headline is the
+      // console's own sentence (pc-control bootPartwaySaid) instead of "did not finish.
+      // Nothing changed" over it.
+      check("a failed attempt the slice has gone past says it stopped partway, and never that nothing changed",
+        /stopped partway/.test(answer?.headline ?? "") && !/Nothing changed/.test(answer?.headline ?? ""), answer?.headline);
+      check("... naming what the piercloud still runs",
+        /still runs version 0\.3\.147001/.test(answer?.headline ?? ""), answer?.headline);
       eq("... and its one action is a retry, not the first offer's button",
         answer?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
       check("... which is not the fresh offer's own word",
@@ -7904,9 +7935,10 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
         !/approve it again/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
       check("... it says a later try stopped inside the product",
         /A later try stopped/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
-      check("... and the detail names the step AND the exit status",
-        /stopped at one step: watchdog/.test(app.loaded.updateFailureDetail(view))
-          && /It exited 143\./.test(app.loaded.updateFailureDetail(view)),
+      check("... and the detail carries the plain reason and the failure's own instant, no step and no exit status",
+        /It failed at/.test(app.loaded.updateFailureDetail(view))
+          && !/stopped at one step/.test(app.loaded.updateFailureDetail(view))
+          && !/It exited/.test(app.loaded.updateFailureDetail(view)),
         app.loaded.updateFailureDetail(view));
       check("... the home line says the same thing, from the same function",
         !/approve it again/.test(String(app.loaded.updateAnswer(view)?.headline))
@@ -8016,15 +8048,22 @@ cases.updatesStoppedTask = async () => {
     eq("... dated by the instant the failure itself was recorded", view.converge?.at, stamp(stopped));
     const app = await loadAppInTemp("pc-updates-stopped-app-");
     try {
-      eq("the card names the task that stopped, in the piercloud's own page's words",
-        app.loaded.updateFailureDetail(view),
-        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+      // THE NAME IS NOT OWNER COPY (NEW-61, main's ruling, 2026-12-20): this paragraph used to
+      // read the task's name, its role and the exit status. One decider per fact, and the
+      // console's fact is "a pass ran and stopped".
+      eq("the card's detail is the plain reason and the failure's own instant, and names no task, role or exit status",
+        app.loaded.updateFailureDetail(view), PLAIN + "It failed at " + when(stopped) + ".");
+      check("... and the name of the task is nowhere on the card",
+        !String(app.loaded.updateFailureDetail(view)).includes(CANARY_NAME)
+          && !String(app.loaded.updateFailureDetail(view)).includes("slice_browser"),
+        app.loaded.updateFailureDetail(view));
       check("... and never the moment the update started, dressed as the failure",
         !/It started at/.test(app.loaded.updateFailureDetail(view))
           && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
         app.loaded.updateFailureDetail(view));
-      check("... with the line above it the failure sentence the card always drew, carrying no instant of its own",
-        /did not finish/.test(String(app.loaded.updateAnswer(view)?.headline))
+      check("... with the line above it the stopped-partway sentence, carrying no instant of its own",
+        /stopped partway/.test(String(app.loaded.updateAnswer(view)?.headline))
+          && !/Nothing changed/.test(String(app.loaded.updateAnswer(view)?.headline))
           && !String(app.loaded.updateAnswer(view)?.headline).includes(when(press)),
         String(app.loaded.updateAnswer(view)?.headline));
       // (c) AN OLDER RELEASE: a converge that wrote no converge.stopped still wrote the
@@ -8032,18 +8071,16 @@ cases.updatesStoppedTask = async () => {
       // failure's, which THAT record already carries.
       rmSync(stoppedPath, { force: true });
       view = await registered.handlers["updates.status"]({});
-      eq("a release whose converge wrote no stopped record keeps today's step sentence",
-        app.loaded.updateFailureDetail(view),
-        PLAIN + "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+      eq("a release whose converge wrote no stopped record still draws no step and no exit status",
+        app.loaded.updateFailureDetail(view), PLAIN + "It failed at " + when(stopped) + ".");
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
       writeFileSync(stoppedPath, stoppedLine);
       utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
       view = await registered.handlers["updates.status"]({});
-      eq("where the slice's record predates the attempt, the card names the step and says when it started",
-        app.loaded.updateFailureDetail(view),
-        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
+      eq("where the slice's record predates the attempt, the card names no step and says when it started",
+        app.loaded.updateFailureDetail(view), PLAIN + "It started at " + when(press) + ".");
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -8055,7 +8092,7 @@ cases.updatesStoppedTask = async () => {
         [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
       eq("... so the card keeps the root tool's sentence and adds the failure's own instant",
         app.loaded.updateFailureDetail(view),
-        "The new version could not be set up on your piercloud, so it was not switched to it. It failed at " + when(stopped) + ". It exited 2.");
+        "The new version could not be set up on your piercloud, so it was not switched to it. It failed at " + when(stopped) + ".");
       // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
       // it where the play log carried no task header at all, so a record that READS and names
       // nothing names no step -- it does not borrow the class standing beside it, which is
@@ -8064,7 +8101,7 @@ cases.updatesStoppedTask = async () => {
       writeFileSync(stoppedPath, "PCCONVERGE-STOPPED phase=full rc=2 task=unknown\n");
       view = await registered.handlers["updates.status"]({});
       eq("a task nobody named is no task, and the class is not stood in for it",
-        [view.converge?.task, app.loaded.updateStep(view)], ["", ""]);
+        [view.converge?.task, app.loaded.updateFailureDetail(view).includes("stopped at one step")], ["", false]);
       // (g) AND THE ONE ARM THAT MUST NOT MOVE: a document this reader cannot date a move
       // by keeps the sentence it had, because an instant it cannot place is one it does not
       // draw (the record's own rule, and pc-tenant's).
@@ -8076,9 +8113,8 @@ cases.updatesStoppedTask = async () => {
           detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
       }));
       view = await registered.handlers["updates.status"]({});
-      eq("an attempt this build cannot date is dated by nothing",
-        [view.converge?.task, app.loaded.updateFailureDetail(view)],
-        [CANARY_NAME, PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
+      eq("an attempt this build cannot date is dated by nothing, and names no task",
+        [view.converge?.task, app.loaded.updateFailureDetail(view).trim()], [CANARY_NAME, PLAIN.trim()]);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
