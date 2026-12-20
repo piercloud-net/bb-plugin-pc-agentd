@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - A failure the slice has gone past stops asking the owner to approve it, and the card names the pass that actually stopped (closes #152)
 - The update mark is a word, not a bare count (closes #154)
 - The window stops trying a release the updater has held (closes #156)
+- The home card names the release it runs, own build patch suffix included (closes #158)
 
 
 ## [0.2.28] - 2026-12-20
