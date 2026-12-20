@@ -152,6 +152,11 @@ const SLICE_INSTALL_CLAIM = "no line calls the release current while the slice's
 
 const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
 
+// NEW-63-4 (user-walk runs 63 and 64): test's pane dated the slice's own check and tutto's dated nothing, and
+// that stamp is the updater's hourly RUN -- so after a failure it sits before it and cannot move for an hour.
+// The pane dates its own last read in every state, and the press has one name across home, card and console.
+const FRESHNESS_CLAIM = "a pane dates its own last read in every state, keeps that date through a read that failed, and names the one press the same way on every surface";
+
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
@@ -1031,7 +1036,7 @@ const allMutants = [
     // THE ANCHOR MOVED WITH THE READ'S OWN WINDOW (lane canary-ux, 2026-12-19): the
     // rejected-read arm now carries the failed-read count that ends "still reading",
     // so the bytes this mutant rewrites are the same arm, one field longer.
-    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error),',
+    from: '    return { ...had, reading: true, failure: readFailure(error),',
     to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
     case: "app",
   },
@@ -1270,7 +1275,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
+    from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
     to: '  } else if (view.state === "up_to_date") {',
     case: "app",
   },
@@ -2196,7 +2201,7 @@ const allMutants = [
     claim: READ_WINDOW_CLAIM,
     name: "a read that answers keeps the failures it inherited",
     file: "src/app.ts",
-    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0,\n    read_at: Date.now() };',
     to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: had.fails };',
     case: "app",
   },
@@ -2624,36 +2629,28 @@ const allMutants = [
     case: "updatesSupersededFailure",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "a failed attempt on the offered release invites its press again when the platform said nothing",
+    claim: FRESHNESS_CLAIM,
+    name: "a read that answered does not date itself",
     file: "src/app.ts",
-    from: "  return attempt === null || attempt.retry !== true;",
-    to: "  return attempt !== null && attempt.retry === false;",
-    case: "app",
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0,\n    read_at: Date.now() };',
+    to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    case: "updatesFreshness",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the retry the platform vouches for loses the document's promise",
+    claim: FRESHNESS_CLAIM,
+    name: "the pane's own freshness line is dropped from the page",
     file: "src/app.ts",
-    from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
-    to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
-    case: "app",
+    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),',
+    to: '    null,',
+    case: "updatesFreshness",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the updates page's offer block draws the approve link over a press the platform did not vouch for",
+    claim: FRESHNESS_CLAIM,
+    name: "the offer block names a retry an approval again",
     file: "src/app.ts",
-    from: "      withheld: platformPressWithheld(view, primary.version),",
-    to: "      withheld: false,",
-    case: "updatesWithheldPress",
-  },
-  {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the offer block explains a press it does not draw with the approval sentence",
-    file: "src/app.ts",
-    from: "            : withheld === true",
-    to: "            : withheld === false",
-    case: "updatesWithheldPress",
+    from: "      pressLabel: primary.version === failedRelease(view) ? approveLabel(view) : UPDATE_COPY.bootApprove,",
+    to: "      pressLabel: UPDATE_COPY.bootApprove,",
+    case: "updatesFreshness",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,

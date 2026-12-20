@@ -2197,6 +2197,9 @@ export const UPDATE_COPY: Record<string, any> = {
   // can compare are named for what they are: system patches (daily) here, the
   // piercloud's version check there.
   releaseCheck: (when: any) => "Checked for a new piercloud version " + when + ".",
+  // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
+  // can be an hour old on the card that most needs to say it read something (see pageReadLine).
+  pageRead: (when: any) => "This page last read your piercloud's updates at " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -2676,7 +2679,7 @@ export function signedLine(offer: any = undefined) {
   return "";
 }
 
-function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine, withheld, withheldSays }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine, withheld, withheldSays, pressLabel }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
@@ -2735,7 +2738,10 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
             href: approvalPageURL(),
             className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
             rel: "noreferrer",
-          }, UPDATE_COPY.bootApprove)),
+          // ONE NAME FOR ONE PRESS, THIS BLOCK TOO (run 57's rule; run 64's micro-note): this block
+          // drew "Approve the update" over the attempt that had just failed, while home and the
+          // failure block said "Try again with your passkey" for the same press in the same minute.
+          }, typeof pressLabel === "string" && pressLabel !== "" ? pressLabel : UPDATE_COPY.bootApprove)),
   );
 }
 
@@ -3044,7 +3050,9 @@ function UpdatesSection() {
       h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),
         h("p", { className: "text-muted-foreground" }, pending.security)),
-      windowBlock);
+      windowBlock,
+      // THE PANE SAYS WHEN IT LAST READ SOMETHING, IN EVERY STATE, THE DEAD ONES INCLUDED.
+      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)));
   }
   const offers = Array.isArray(view.offers) ? view.offers : [];
   const last = view.last_result;
@@ -3169,6 +3177,10 @@ function UpdatesSection() {
       // about the release printed beside it.
       withheld: platformPressWithheld(view, primary.version),
       withheldSays: pressWithheldSays(view, primary.version),
+      // ... AND ITS NAME (main's ruling, 2026-12-21): one word for the press the slice performs --
+      // the retry's own name where this press repeats a release that just failed, an approval's
+      // where nobody has tried it.
+      pressLabel: primary.version === failedRelease(view) ? approveLabel(view) : UPDATE_COPY.bootApprove,
       busy,
       // The owner's own build: the slice's own updater is the door (tapHere), and
       // this is the same request tap the home card's answer makes.
@@ -3261,6 +3273,10 @@ function UpdatesSection() {
           : null)
       : lastLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, lastLine),
     tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
+    // THE PANE'S OWN FRESHNESS, THE LAST LINE ANY READER HAS TO PASS (NEW-63-4): the slice's check is
+    // hourly and a failure leaves it behind; this one is the card's own last answer and it moves with
+    // the page's next read.
+    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),
   );
 }
 
@@ -4639,10 +4655,29 @@ export function updatesAfterRead(before: any = undefined, doc: any = undefined, 
   const had = before !== null && before !== undefined && typeof before === "object"
     ? before : { view: null, known: null, reading: false, failure: "" };
   if (doc === null || doc === undefined || typeof doc !== "object") {
+    // ... AND THE DATE OF THE LAST READ THAT ANSWERED IS KEPT (NEW-63-4): a read that failed has no
+    // fresher instant than the one before it, and the pane says which instant it is drawing.
     return { ...had, reading: true, failure: readFailure(error),
       fails: Math.min(READ_GAP_READINGS + 1, (Number.isInteger(had.fails) ? had.fails : 0) + 1) };
   }
-  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };
+  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0,
+    read_at: Date.now() };
+}
+
+// pageReadLine is the pane's OWN freshness, and it exists because the slice's is not the same fact
+// (NEW-63-4, user-walk runs 63 and 64, tutto and test, 2026-12-20). Test's card carried "Checked for
+// a new piercloud version 11:18:20 PM" and tutto's carried nothing at all; on both, the instant the
+// slice writes is its updater's last RUN, hourly, so after a failure at 23:26:22 the card's only date
+// was 11:19:15 PM -- seven minutes BEFORE the failure it sat above -- and it could not advance until
+// the next run. A person asking "is this pane still reading my piercloud" is asking about the read,
+// and the read is this page's own: this line names when it last got an answer, it is drawn in every
+// state of the pane (including the ones where the document dates no check at all), and it moves on
+// the card's next successful read rather than on the slice's next hour.
+export function pageReadLine(read: any = undefined) {
+  const at = read !== null && read !== undefined && typeof read === "object" ? read.read_at : undefined;
+  if (!Number.isFinite(at)) return "";
+  const when = updateWhen(new Date(Number(at)).toISOString());
+  return when === "" ? "" : UPDATE_COPY.pageRead(when);
 }
 
 // updatesReadingLine is the ONE line a read that failed draws, and it is closed:

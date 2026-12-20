@@ -9433,6 +9433,103 @@ cases.updatesSupersededFailure = async () => {
   }
 };
 
+// THE PANE'S OWN FRESHNESS, AND ONE NAME FOR ONE PRESS (NEW-63-4, user-walk runs 63 and 64):
+// test's card carried "Checked for a new piercloud version 11:18:20 PM" and tutto's carried nothing;
+// on both that stamp is the slice's updater RUN, hourly, so it can sit seven minutes before the
+// failure above it and cannot advance until the next hour. A pane that cannot say when it last read
+// is a pane a person cannot tell from a dead one -- and while it is dead the press may not be given
+// two names on two surfaces of the same product.
+cases.updatesFreshness = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-freshness-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+  try {
+    // (1) THE READ DATES ITSELF, AND A FAILED ONE KEEPS THE LAST DATE.
+    const answered = loaded.updatesAfterRead(null, { state: "up_to_date", running: "0.3.175", offers: [] });
+    check("a read that answered dates itself",
+      Number.isInteger(answered.read_at) && Math.abs(answered.read_at - Date.now()) < 60_000,
+      String(answered.read_at));
+    const failed = loaded.updatesAfterRead(answered, null, { code: "agent-unreachable" });
+    eq("a read that failed keeps the date of the last one that answered", failed.read_at, answered.read_at);
+    const when = new Date(Number(answered.read_at)).toLocaleString();
+    eq("... and the pane says it in its own words, never as a check the slice made",
+      loaded.pageReadLine(failed), "This page last read your piercloud's updates at " + when + ".");
+    eq("a pane that has never read anything dates nothing", loaded.pageReadLine(null), "");
+    check("... and the sentence never claims the slice checked anything",
+      !/checked/i.test(String(loaded.UPDATE_COPY.pageRead(when))), String(loaded.UPDATE_COPY.pageRead(when)));
+
+    // (2) THE LINE IS ON THE PANE IN EVERY STATE, INCLUDING THE DEAD ONE.
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const page = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const dead = { view: { state: "unreadable", unreadable_reason: "denied", running: "", offers: [] },
+      known: null, reading: false, failure: "", fails: 0, read_at: answered.read_at };
+    const deadBody = page(dead);
+    check("a pane whose record cannot be read still says when it last read it",
+      text(deadBody).includes(loaded.pageReadLine(dead)), text(deadBody));
+    eq("... and a document that dates no check of its own gets the same line, not a blank pane",
+      loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.175", offers: [], generated_at: "" }), "");
+    check("... the freshness line is the last thing the pane says",
+      (() => {
+        const lines = (Array.isArray(deadBody?.children) ? deadBody.children : [])
+          .filter((child: any) => child !== null && child !== undefined && text(child) !== "");
+        return lines.length > 0 && text(lines[lines.length - 1]) === loaded.pageReadLine(dead);
+      })(), text(deadBody));
+
+    // (3) ONE NAME FOR ONE PRESS: THE OFFER BLOCK SAYS WHICH PRESS IT IS.
+    const failedAt = "2026-12-20T22:26:22Z";
+    const retryView = { state: "failed", running: "0.3.175", own_machine: false, restart_owed: false, window: null,
+      patch: null,
+      offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+      last_result: { action: "apply", version: "0.3.183", at: failedAt, outcome: "failed", detail: "It did not converge." },
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "",
+        attempt: { state: "failed", to: "0.3.183", at: failedAt, retry: true } } };
+    const offerBlock = (body: any) => {
+      const element = elements(body).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdateOffer");
+      check("the page draws the offer block", element !== undefined, text(body));
+      return { element, tree: element.type(element.props || {}) };
+    };
+    const retried = offerBlock(page({ view: retryView, known: retryView, reading: false, failure: "", fails: 0 }));
+    eq("the offer block names a retry of the release that just failed in home's own words",
+      retried.element.props.pressLabel, loaded.UPDATE_COPY.retryApprove);
+    check("... and draws that name on its one control",
+      elements(retried.tree).some((node: any) => node.type === "a" && text(node) === loaded.UPDATE_COPY.retryApprove),
+      text(retried.tree));
+    const fresh = { ...retryView, state: "staged", last_result: null,
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "", attempt: null } };
+    const tried = offerBlock(page({ view: fresh, known: fresh, reading: false, failure: "", fails: 0 }));
+    eq("... while an offer nobody has tried is still an approval",
+      [tried.element.props.pressLabel, elements(tried.tree).some((node: any) => node.type === "a"
+        && text(node) === loaded.UPDATE_COPY.bootApprove)],
+      [loaded.UPDATE_COPY.bootApprove, true]);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesWithheldPress = async () => {
   const { dir, loaded, capture } = await loadAppInTemp("pc-withheld-press-", { captureTree: true });
   const elements = (node: any): any[] => {
