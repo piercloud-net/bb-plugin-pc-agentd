@@ -2895,7 +2895,20 @@ cases.app = async () => {
   const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   eq("the card dates the piercloud's own version check, from the document",
     loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
-    "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + ".");
+    "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + " (1 hour ago).");
+  // ... AND HOW LONG AGO THAT WAS (NEW-67-A): a stamp with no reference read as a fresh check
+  // to the person opening the card, and the check is the one thing on it that can have stopped.
+  const exactNow = Date.parse("2026-12-20T23:41:00Z");
+  eq("the check says how old it is, in the words a person uses for it",
+    loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-20T23:00:01Z" }, exactNow),
+    "Checked for a new piercloud version " + loaded.updateWhen("2026-12-20T23:00:01Z")
+      + " (40 minutes ago).");
+  eq("... an age in hours once it is hours", loaded.updateAge("2026-12-20T21:41:00Z", exactNow), "2 hours ago");
+  eq("... and in days once it is days", loaded.updateAge("2026-12-17T23:41:00Z", exactNow), "3 days ago");
+  eq("a check under a minute old adds no second word",
+    loaded.updateAge("2026-12-20T23:40:30Z", exactNow), "");
+  eq("... and an instant no clock can read is no age",
+    [loaded.updateAge("", exactNow), loaded.updateAge("yesterday", exactNow)], ["", ""]);
   eq("... and the release line it sits beside is unchanged by it",
     loaded.updateVersionLines({ ...upToDate, generated_at: checkedAt }, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
@@ -9635,6 +9648,50 @@ cases.updatesWithheldPress = async () => {
     const refused = offerBlock(page(card({ state: "failed", to: "0.3.183", at: "2026-12-20T22:26:22Z", retry: false })));
     check("... and the platform's own 'a tap cannot help' is the sentence that stands there",
       text(refused).includes(loaded.UPDATE_COPY.nextNoRetry) && approveLinks(refused).length === 0, text(refused));
+
+    // THE PLATFORM'S ANSWER REPLACES A RELEASE THE SLICE STILL HAS STAGED (user-walk run 67,
+    // NEW-67-A, tutto, 2026-12-20 23:39-23:53Z): the card offered "Update available: 0.3.175 ->
+    // 0.3.183" with a live Approve while the console's intent said 0.3.184 was ready -- 0.3.183
+    // being the release whose own attempt had failed at 22:26:22Z and which the platform had
+    // already replaced. The staged-offer arm ran before the platform's, so the one thing the
+    // person could press was a release their piercloud no longer offered.
+    const replaced = { ...card(null), state: "up_to_date",
+      platform: { state: "available", from: "0.3.175", to: "0.3.184", offer: "0.3.184", reason: "", attempt: null } };
+    const replacedPage = page(replaced);
+    const replacedText = text(replacedPage);
+    check("a release the slice staged that the platform replaced is not the card's offer",
+      replacedText.includes(loaded.UPDATE_COPY.available("0.3.175", "0.3.184"))
+        && !replacedText.includes(loaded.UPDATE_COPY.available("0.3.175", "0.3.183")), replacedText);
+    eq("... the page draws no staged block for it, and home names the platform's release",
+      [elements(replacedPage).some((node: any) => typeof node.type === "function" && node.type.name === "UpdateOffer"),
+        loaded.updateAnswer(replaced).action.version],
+      [false, "0.3.184"]);
+    eq("... with one press, at the release the person would approve",
+      approveLinks(replacedPage).length, 1);
+    // ... AND A PLATFORM THAT SAID NOTHING OVERRULES NOTHING (NEW-58-B's rule, from the other
+    // direction): the staged release is what the slice knows, and it keeps its press.
+    const silentPlatform = { ...replaced,
+      platform: { state: "unknown", from: "", to: "", offer: "", reason: "http", attempt: null } };
+    eq("a platform that did not answer leaves the staged release standing, with its own press",
+      [loaded.platformReplacesStaged(silentPlatform, loaded.primaryOffer(silentPlatform)),
+        loaded.updateAnswer(silentPlatform).action.version], [false, "0.3.183"]);
+    // ... AND SO DOES A PLATFORM OFFERING THAT VERY RELEASE: one release, one block, the richer one.
+    const sameRelease = { ...replaced,
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "", attempt: null } };
+    eq("a platform offering the release the slice staged replaces nothing",
+      loaded.platformReplacesStaged(sameRelease, loaded.primaryOffer(sameRelease)), false);
+    // AND A MACHINE OF THE PERSON'S OWN KEEPS ITS OWN CARD: the console never offers it a release.
+    eq("... and a machine of the person's own keeps its own card",
+      loaded.platformReplacesStaged({ ...replaced, own_machine: true }, loaded.primaryOffer(replaced)), false);
+    // A MOVE THE PLATFORM SAYS IS RUNNING IS NO OFFER EITHER (NEW-67-B, test, the same walk): its
+    // card offered Approve for the release its own converge was installing.
+    const moving = { ...card(null), state: "up_to_date",
+      platform: { state: "updating", from: "0.3.175", to: "0.3.184", offer: "", reason: "", attempt: null } };
+    eq("a move that is running is no offer, and draws no press (its one act is the page that shows the steps)",
+      [loaded.platformReplacesStaged(moving, loaded.primaryOffer(moving)), loaded.updateAnswer(moving).action.kind],
+      [true, "link"]);
+    check("... it says which release is moving instead",
+      /0\.3\.184/.test(loaded.updateAnswer(moving).headline), loaded.updateAnswer(moving).headline);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });
