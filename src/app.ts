@@ -226,7 +226,7 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         onChange: (event: any) => setPicked(event.target.value),
         className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
       }, options.map((option: any) => h("option", { key: option.id, value: option.id },
-        option.label + " (" + option.id + ")" + (option.role === "classifier" ? " (Classifier)" : "")))),
+        option.label + (option.role === "classifier" ? " (Classifier)" : "")))),
       h("p", { className: "text-xs text-muted-foreground" }, describeRow(rows, provider)),
       // The account id, only where the relay says the row's upstream carries one
       // (rowJSON's account_required): 32 lower-case hex digits, and the relay
