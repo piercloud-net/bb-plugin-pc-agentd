@@ -122,6 +122,7 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the ste
 // slice_browser's AppArmor push, dated by the moment the update STARTED. pc-tenant #3472 wrote
 // the task and the instant down (converge.stopped, and converge.failed's own mtime served as
 // /pc-update/progress's stopped.at) and this is the card that reads them.
+const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
 const READ_DEADLINE_CLAIM = "a read that never answers is refused, counted and retried, so a card cannot wait on silence for ever";
@@ -366,7 +367,7 @@ const allMutants = [
     claim: UPDATE_DOOR_CLAIM,
     name: "the door is drawn for any document, offer or not",
     file: "src/app.ts",
-    from: "  return primaryOffer(view) !== null;",
+    from: '  return primaryOffer(view) !== null || platformOffer(view) !== "";',
     to: "  return view !== null && view !== undefined;",
     case: "app",
   },
@@ -406,7 +407,7 @@ const allMutants = [
     claim: OFFER_TICK_CLAIM,
     name: "a card that draws an offer never reads it again",
     file: "src/app.ts",
-    from: "    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;",
+    from: '    return primaryOffer(drawn) !== null || platformOffer(drawn) !== "" ? UPDATE_DOOR_POLL_MS : 0;',
     to: "    return 0;",
     case: "app",
   },
@@ -417,7 +418,7 @@ const allMutants = [
     claim: OFFER_TICK_CLAIM,
     name: "the offer is paced like an install instead of the door's minute",
     file: "src/app.ts",
-    from: "    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;",
+    from: '    return primaryOffer(drawn) !== null || platformOffer(drawn) !== "" ? UPDATE_DOOR_POLL_MS : 0;',
     to: "    return primaryOffer(drawn) !== null ? APPLY_POLL_MS : 0;",
     case: "app",
   },
@@ -1164,7 +1165,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "the release line and the up-to-date sentence are drawn together again",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0\n    ? UPDATE_COPY.upToDate(running)\n    : UPDATE_COPY.running(running);\n  lines.push({ text, at: "", summary: "" });',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    ? UPDATE_COPY.upToDate(running)\n    : UPDATE_COPY.running(running);\n  lines.push({ text, at: "", summary: "" });',
     to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
     case: "app",
   },
@@ -1172,7 +1173,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""',
     to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
@@ -2369,6 +2370,70 @@ const allMutants = [
     from: "      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
     to: "      if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
     case: "updatesClock",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the card drops the platform's offer and keeps its own line",
+    file: "src/app.ts",
+    from: '  if (platform === null || platform.state !== "available") return "";',
+    to: '  if (platform === null || platform.state !== "available" || true) return "";',
+    case: "platformCard",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the page claims the current release while the platform offers another",
+    file: "src/app.ts",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0',
+    case: "platformCard",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the 'Updated to' news is drawn over a standing offer",
+    file: "src/app.ts",
+    from: '  if (platformOffer(view) !== "") return null;',
+    to: '  if (platformOffer(view) === "never") return null;',
+    case: "platformCard",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the sidebar's door stays dark over an offer the person can approve",
+    file: "src/app.ts",
+    from: '  return primaryOffer(view) !== null || platformOffer(view) !== "";',
+    to: '  return primaryOffer(view) !== null;',
+    case: "platformCard",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "an offer at the release this piercloud already runs invites a press",
+    file: "src/server.ts",
+    from: '  const above = state === "available" && to !== "" && compareVersions(to, running) > 0;',
+    to: '  const above = state === "available" && to !== "";',
+    case: "updatesPlatform",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a state the console never writes is read as an answer",
+    file: "src/server.ts",
+    from: '  if (!UPDATE_INTENT_STATES.includes(raw.state)) return updateIntentUnknown("state");',
+    to: '  if (false) return updateIntentUnknown("state");',
+    case: "updatesPlatform",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the read is made for a name this build may not put in a URL",
+    file: "src/server.ts",
+    from: '  if (!TENANT_ALIAS.test(alias)) return updateIntentUnknown("no-alias");',
+    to: '  if (false) return updateIntentUnknown("no-alias");',
+    case: "updatesPlatform",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a console that does not answer is waited on",
+    file: "src/server.ts",
+    from: "const UPDATE_INTENT_TIMEOUT_MS = 2000;",
+    to: "const UPDATE_INTENT_TIMEOUT_MS = 10000;",
+    case: "updatesPlatform",
   },
 ];
 

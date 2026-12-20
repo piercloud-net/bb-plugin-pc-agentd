@@ -1617,6 +1617,156 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   return view;
 }
 
+// ---------------------------------------------------------- the platform's offer ----
+//
+// THE RECORD THIS CARD DRAWS IS THE SLICE'S OWN, AND THE OFFER IS NOT ON IT (user-walk
+// 2026-12-20, run 29, V1). /var/lib/pc-update/update-status.json is what the slice's
+// updater has staged, applied or failed; a release the PLATFORM offers before the tenant
+// has approved it is not staged anywhere on the slice, so the document cannot carry it.
+// It lives in one place: pc-control's public GET /pc-update/intent?alias=<alias>, the
+// answer the piercloud's own approval page reads (pc-tenant's
+// agent/cmd/pc-install/update_page.html, intentURL()). Measured on home.test and
+// home.tutto at 11:46Z that morning, in the same minute: the door drew "Version 0.3.175
+// is available. [Approve with your passkey]", the console drew "Version 0.3.175 is ready
+// for your approval", the sidebar card drew "Updated to 0.3.170." and the Updates page
+// drew "Your piercloud runs version 0.3.170. It is up to date." -- and 0.3.175 was the
+// truth. A card that never reads the offer says "up to date" over the one question the
+// person opened it to answer.
+//
+// WHY THE READ IS HERE AND NOT IN THE PAGE: the console sets CORS for exactly one origin,
+// https://id.<alias>.<zone> (pc-control's internal/web/pc_update.go, "All three set CORS
+// for exactly one origin"), which is the door's own name. This plugin's page runs on
+// home.<alias>.<zone>, so a browser read from it is refused by the browser before the
+// answer is ever seen. The plugin's server half has no such rule, and the endpoint is
+// public by design (its answer is release names, a generation and boot-file digests).
+//
+// WHAT THIS READ MAY COST: nothing on the card's first paint beyond a cache miss, and a
+// cache miss is bounded at UPDATE_INTENT_TIMEOUT_MS and runs BESIDE the document read
+// (Promise.all in the handler), never before it. The answer is cached for
+// UPDATE_INTENT_TTL_MS, so a page's own re-reads (60 s while an offer stands, 5 s while
+// an install runs) are file reads again. A stale cache is drawn while it refreshes: a
+// read that is late is never a card that waits.
+//
+// ... AND A READ THAT DID NOT HAPPEN MAKES NO CLAIM: every failure -- no alias, a name
+// this build may not put in a URL, an HTTP error, a body this build cannot read, a
+// timeout -- is the one state "unknown", and the card keeps the slice's own record for
+// its line. That is the limit worth saying out loud: the card suppresses "the current
+// release" when the platform ANSWERED with an offer, and a platform that did not answer
+// leaves the last thing the slice itself knew standing, exactly as every other read in
+// this plugin does.
+const UPDATE_INTENT_URL = (typeof process.env.PC_UPDATE_INTENT_URL === "string"
+  ? process.env.PC_UPDATE_INTENT_URL.trim() : "") || "https://console.piercloud.net/pc-update/intent";
+// One page's own read of an endpoint that answers two release names. Two seconds is the
+// door page's own budget for the same answer (its intent fetch), and it is a ceiling,
+// not a pace: a warm cache answers in the same tick.
+const UPDATE_INTENT_TIMEOUT_MS = 2000;
+const UPDATE_INTENT_TTL_MS = 30_000;
+const UPDATE_INTENT_BYTES = 8 * 1024;
+// The four states pc-control's own view declares (pcUpdateIntentView): available (a tap
+// can be made), current (the slice already boots the offered release or a newer one),
+// updating (a move is already running) and unavailable (the executor could not be asked).
+// Anything else is a shape this build does not know, and it makes no claim.
+const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable"];
+// pc-control's own alias rule (internal/web/pc_update.go aliasRE, the signup alias
+// shape), so a name this build cannot read never becomes a URL it composes.
+const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+
+/** updateIntentUnknown is one answer for every read that did not happen: no state, no
+ * release names, and the reason kept for a log or a test, never for the card. */
+function updateIntentUnknown(reason: any = "") {
+  return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "" };
+}
+
+/** updateIntentRead reads the console's answer strictly: the four states, the two
+ * release names in the document's own shape, and nothing else. A body this build cannot
+ * vouch for is not an offer (it is not "no offer" either -- it is "unknown", which makes
+ * no claim about any release). */
+function updateIntentView(raw: any = undefined) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return updateIntentUnknown("not-an-object");
+  if (!UPDATE_INTENT_STATES.includes(raw.state)) return updateIntentUnknown("state");
+  const to = updateVersion(raw.to);
+  // AN OFFER WHOSE RELEASE THIS BUILD CANNOT READ IS NOT AN OFFER (and not "no offer"
+  // either): the console's one offer state has to name the release, so a body that says
+  // "available" and no readable version is a shape this build does not know.
+  if (raw.state === "available" && to === "") return updateIntentUnknown("release");
+  return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "" };
+}
+
+// The last answer and when it was read. The plugin's server half outlives every page, so
+// this is the cache a second load draws from.
+let updateIntentCache: any = { at: 0, value: null };
+let updateIntentPending: any = null;
+
+/** updateIntentFetch is one read of the console's answer, bounded and total: every way it
+ * can fail answers the unknown view, so no rejection reaches the card. */
+async function updateIntentFetch() {
+  const alias = (typeof process.env.PC_TENANT_USER === "string" ? process.env.PC_TENANT_USER : "").trim();
+  if (!TENANT_ALIAS.test(alias)) return updateIntentUnknown("no-alias");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPDATE_INTENT_TIMEOUT_MS);
+  timer.unref?.();
+  try {
+    const url = UPDATE_INTENT_URL + (UPDATE_INTENT_URL.includes("?") ? "&" : "?") + "alias=" + encodeURIComponent(alias);
+    const response = await fetch(url, {
+      signal: controller.signal,
+      redirect: "follow",
+      headers: { accept: "application/json" },
+    });
+    if (response.ok !== true) return updateIntentUnknown("http");
+    const text = await response.text();
+    if (text.length > UPDATE_INTENT_BYTES) return updateIntentUnknown("too-big");
+    let raw: any = null;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      return updateIntentUnknown("not-json");
+    }
+    return updateIntentView(raw);
+  } catch (error: any) {
+    return updateIntentUnknown(error?.name === "AbortError" ? "timeout" : "unreachable");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** updateIntentRead is the platform's answer for this card: the cache while it is fresh,
+ * the stale answer while a refresh runs, and (only when nothing was ever read) the read
+ * itself, which the handler awaits BESIDE the document rather than after it. */
+function updateIntentRead(now: number = Date.now()) {
+  const fresh = updateIntentCache.value !== null && now - updateIntentCache.at < UPDATE_INTENT_TTL_MS;
+  if (!fresh && updateIntentPending === null) {
+    updateIntentPending = updateIntentFetch()
+      .then((value: any) => {
+        updateIntentCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => { updateIntentPending = null; });
+  }
+  if (updateIntentCache.value === null) return updateIntentPending as Promise<any>;
+  return Promise.resolve(updateIntentCache.value);
+}
+
+/** updatePlatformOnScreen is the platform's answer plus the ONE decision this slice makes
+ * with it: the release it offers that this piercloud does not run yet. That comparison is
+ * here, on the server, because compareVersions is here and one reader per fact is this
+ * plugin's rule -- the card then draws the answer, never its own arithmetic.
+ *
+ * The running release is the VIEW's, not the document's: the handler rewrites it when a
+ * converge ended (an install whose document still says "applying" runs what it installed),
+ * and an offer equal to the release a person runs is not an offer. */
+function updatePlatformOnScreen(platform: any, view: any) {
+  const base = platform !== null && typeof platform === "object" ? platform : updateIntentUnknown();
+  // The state is the reader's own answer and is not re-judged here: updateIntentView is the
+  // ONE strict reader of the console's body (and the one cache writer), so a second list of
+  // the four states here would be a rule no test could reach and two readers could disagree
+  // about. What this function adds is the comparison, nothing else.
+  const state = typeof base.state === "string" ? base.state : "unknown";
+  const to = updateVersion(base.to);
+  const running = view !== null && typeof view === "object" && typeof view.running === "string" ? view.running : "";
+  const above = state === "available" && to !== "" && compareVersions(to, running) > 0;
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "" };
+}
+
 function windowProblem(window: any = undefined) {
   if (window === null || typeof window !== "object" || Array.isArray(window)) return "the window is not an object";
   for (const key of Object.keys(window)) {
@@ -3224,7 +3374,10 @@ function handlers(bb: any = undefined) {
     // (tapRequest) so a version the document no longer offers cannot be
     // applied by a stale page.
     "updates.status": async () => {
-      const read = await updatesSnapshot();
+      // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
+      // second source for the same card, and a card that waited for one before starting
+      // the other would pay both (see the platform's-offer block above).
+      const [read, platform] = await Promise.all([updatesSnapshot(), updateIntentRead()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
       if (view.state === "applying") (view as any).progress = convergeProgress();
       // AND WHEN THAT CONVERGE HAS ENDED, THE DOCUMENT'S "applying" IS THE STALE WORD:
@@ -3283,6 +3436,11 @@ function handlers(bb: any = undefined) {
           ? last.version : view.offers.length > 0 ? view.offers[0].version : "";
         (view as any).converge = await convergeStep(attempted);
       }
+      // THE PLATFORM'S OFFER, judged against the release this view says it runs (which the
+      // arms above may have just rewritten): the card's own two surfaces read this one
+      // field, so the home line, the Updates page and the sidebar's door cannot answer it
+      // two ways.
+      (view as any).platform = updatePlatformOnScreen(platform, view);
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
