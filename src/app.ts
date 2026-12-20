@@ -1710,9 +1710,17 @@ export const UPDATE_COPY: Record<string, any> = {
     const one = count === 1;
     const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
     if (!security) {
+      // ... AND WHAT HAPPENS TO THEM (main, 2026-12-20, pc-tenant #3482 item 2): the count
+      // named what those packages are and stopped there, so the one line on the card with no
+      // control behind it also had no next step. They are not installed by anything on the
+      // machine: unattended-upgrades is enabled for the SECURITY origin only
+      // (slice_baseline's 20auto-upgrades, Ubuntu's own 50unattended-upgrades default), and
+      // the packages come with the release image a piercloud installs -- the same image whose
+      // apply is what "an update" means here. No new button and no privileged work: the
+      // sentence says where they come from and that nothing else moves them.
       return head + (one
-        ? " It is an operating system package that is not a security fix."
-        : " They are operating system packages that are not security fixes.");
+        ? " It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself."
+        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
     }
     if (unattended === false) return head;
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
@@ -1814,9 +1822,23 @@ const WHEN_AHEAD_MAX_MS = 24 * 3600 * 1000;
 // slice's own is the thing that lied. The slice-side half of this guard is
 // scripts/pc-release-update's last_apt_success, which does not publish such an
 // instant at all (it publishes last_success_untrusted instead).
-function updateWhen(value: any = undefined, now: any = undefined) {
+// THE TREE'S ONE WINDOW OF TRUSTED INSTANTS (pc-tenant #3482 item 3, 2026-12-20): an instant
+// before the build epoch or at 2100 and later is not a reading any clock on this tree can
+// vouch for, whichever surface prints it. The two walls are pc-tenant's own
+// (agent/cmd/pc-install/clock.go's clockCeiling and 2026-01-01 build epoch), and #3445's
+// home-down page applies them to every stamp it draws. The comparison below against the
+// READER's clock cannot see this class: pier's card printed "Last run 4/3/2217, 9:05:30 AM"
+// and "2/10/2122, 12:41:45 PM" from a boot whose clock had wrapped, and the writer and the
+// reader were the same wrong clock within a second of each other -- no reading of one wrong
+// clock can tell that it is wrong, only a wall outside it can.
+const WHEN_FIRST_MS = Date.UTC(2026, 0, 1);
+const WHEN_LAST_MS = Date.UTC(2100, 0, 1);
+
+// Exported for the suite: the page's whole claim about an instant is this function.
+export function updateWhen(value: any = undefined, now: any = undefined) {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
   if (!Number.isFinite(parsed)) return "";
+  if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
   return new Date(parsed).toLocaleString();
@@ -2151,7 +2173,7 @@ async function settledStamp(rpc: any = undefined, show: any = undefined) {
   }
 }
 
-const APPLY_POLL_MS = 5000;
+export const APPLY_POLL_MS = 5000;
 function UpdatesSection() {
   const rpc = useRpc();
   // One read state, decided by updatesAfterRead: the view being drawn, the last
@@ -2216,11 +2238,14 @@ function UpdatesSection() {
   // gone for a moment. updatesAfterRead keeps the last view standing and says the
   // card is still reading; the tick below keeps going, so the card comes back by
   // itself instead of waiting for a reload only a person can do.
+  // ... AND A READ THAT NEVER ANSWERS IS REFUSED (H3): readWithin bounds it, so the failure
+  // is counted and the 5 s tick keeps trying instead of the card waiting on a promise nobody
+  // will answer.
   const refresh = useCallback(async () => {
     let doc: any = null;
     let error: any = undefined;
     try {
-      doc = await rpc.call("updates.status");
+      doc = await readWithin(() => rpc.call("updates.status"));
     } catch (rejection: any) {
       doc = null;
       error = rejection;
@@ -3367,6 +3392,43 @@ function readGapOver(read: any = undefined) {
   return fails > READ_GAP_READINGS;
 }
 
+// READ_DEADLINE_MS IS THE LONGEST ONE READ MAY STAND UNANSWERED (user-walk 2026-12-20
+// T064050Z, finding H3: on home.<slice> the card's line arrived at 4.4-6 s on two slices and
+// never in ten on the third). A read that REJECTS is counted (updatesAfterRead) and retried
+// (updateMoving); a promise NOBODY ANSWERS is neither -- it leaves the card on
+// "Checking for updates…" with no failure counted, no stalled sentence and no tick, which is
+// the "absent for ever" half of that finding in the one state that has no view to draw over.
+// The window is a refusal to wait on silence, not a speed limit: the read that IS answered
+// keeps its own path, and a slow-but-real answer inside ten seconds is drawn as itself.
+// Ten, because that is the longest a person was measured waiting, and a deadline shorter than
+// a real slow answer would invent a failure out of a piercloud that was working.
+export const READ_DEADLINE_MS = 10000;
+
+// READ_TIMEOUT_CODE is the refusal's own word. readFailure maps it to "reading" -- this
+// plugin's server half not answering, which is what a converge's bb restart looks like from
+// here -- so a timed-out read is the same class as a rejected one and nothing else changes.
+export const READ_TIMEOUT_CODE = "read-timeout";
+
+// readWithin runs ONE updates.status read and refuses it after deadlineMs. The call's own
+// promise is kept (a late refusal cannot become an unhandled rejection) and the timer is
+// cleared when the call wins.
+export function readWithin(call: any, deadlineMs: any = READ_DEADLINE_MS) {
+  const wait = Number.isInteger(deadlineMs) && deadlineMs > 0 ? deadlineMs : READ_DEADLINE_MS;
+  let timer: any = undefined;
+  const started = Promise.resolve().then(() => call());
+  started.catch(() => {});
+  const deadline = new Promise((_resolve: any, reject: any) => {
+    timer = setTimeout(() => {
+      const error: any = new Error("updates.status did not answer in " + wait + " ms");
+      error.code = READ_TIMEOUT_CODE;
+      reject(error);
+    }, wait);
+  });
+  return Promise.race([started, deadline]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 // updateMoving: how long until the next read, 0 for none. A surface polls while
 // the update moves (installing, waiting, counting down), faster while the
 // countdown runs -- and it is decided on the view being DRAWN and on the last
@@ -3674,11 +3736,14 @@ function PiercloudHome() {
     setRead((before: any) => updatesAfterRead(before, doc));
   }, []);
 
+  // The home card's own read, with the same bound the section's card has (H3, readWithin):
+  // "Checking for updates…" is a sentence for a read that is coming, never for one that was
+  // never answered.
   const refresh = useCallback(async () => {
     let doc: any = null;
     let error: any = undefined;
     try {
-      doc = await rpc.call("updates.status");
+      doc = await readWithin(() => rpc.call("updates.status"));
     } catch (rejection: any) {
       doc = null;
       error = rejection;

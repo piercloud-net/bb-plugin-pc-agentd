@@ -846,10 +846,22 @@ const LAST_RUN_AHEAD_MS = 24 * 3600 * 1000;
 // never reaches a surface as a time, whether or not the document's tool
 // carried the untrusted mark. The RUN is still a fact the document names
 // (last_success_untrusted below); the DRESSING OF IT AS A DATE is not.
+// THE TREE'S ONE WINDOW (app.ts's WHEN_FIRST_MS/WHEN_LAST_MS, pc-tenant's clockCeiling and
+// its 2026-01-01 build epoch): an instant before the epoch or at 2100 and later is not a
+// reading any clock on this tree can vouch for. The comparison below against THIS PROCESS's
+// clock cannot see the class that matters -- pier's "Last run 2/10/2122" was recorded by a boot
+// whose clock had wrapped, and the writer and this reader were the same wrong clock seconds
+// apart (pc-tenant #3482) -- so the wall is the window, and the ahead-of-now rule stays as the
+// second, slower-clock guard it was.
+const RUN_STAMP_FIRST_MS = Date.UTC(2026, 0, 1);
+const RUN_STAMP_LAST_MS = Date.UTC(2100, 0, 1);
+
 function updateRunStamp(value: any = undefined) {
   const text = updateStamp(value);
   if (text === "") return "";
-  return Date.parse(text) - Date.now() > LAST_RUN_AHEAD_MS ? "" : text;
+  const at = Date.parse(text);
+  if (at < RUN_STAMP_FIRST_MS || at >= RUN_STAMP_LAST_MS) return "";
+  return at - Date.now() > LAST_RUN_AHEAD_MS ? "" : text;
 }
 
 // updatesSnapshot reads the document the root tool wrote: O_NOFOLLOW,
