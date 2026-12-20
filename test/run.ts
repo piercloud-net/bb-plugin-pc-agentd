@@ -1698,9 +1698,22 @@ cases.app = async () => {
     // from a document it could not read.
     eq("an unreadable document answers nothing", loaded.updateAnswer({ state: "unreadable", offers: [] }), null);
     eq("a never-checked document answers nothing", loaded.updateAnswer({ state: "never_checked", offers: [] }), null);
-    eq("nothing waiting answers the one line",
+    // U9 (user-walk, 2026-12-20, pier-laptop's own build 0.3.170002): the home
+    // card read only "Everything is up to date." while the two hosted slices read
+    // "Updated to 0.3.170." and the card one click away named 0.3.170002. The one
+    // line a person reads to know what their piercloud runs named nothing -- on
+    // every slice, own builds included, because the sentence had no version in it
+    // and the hosted pair only carried one in the "Updated to" news, which the next
+    // document takes away. It names the release now, in the slice's own words.
+    eq("nothing waiting names the release it runs",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
-      loaded.PIERCLOUD_COPY.homeUpToDate);
+      "Everything is up to date. Version 0.3.64.");
+    eq("... an own build's patch suffix is shown as the slice reports it",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date. Version 0.3.170002.");
+    eq("... and a document that names no version keeps the plain sentence",
+      loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date.");
     // One approval, offer to running (ADR 2026-12-17): a PLATFORM offer's one
     // action is the passkey approval on the piercloud's own page, never an
     // in-place Update now that installs half of it.
@@ -1742,6 +1755,44 @@ cases.app = async () => {
     eq("an own-signed boot-image move is still the passkey page's",
       loaded.tapHere({ ...releaseOffer, kind: "boot-image", signer: "own" }), false);
     eq("a document that does not name the signer says nothing about it", loaded.signedLine({ ...releaseOffer, signer: "" }), "");
+    // NOTHING HERE IS FOR YOU TO APPROVE ON YOUR OWN MACHINE (pc-tenant #3418 writes
+    // "own_machine" into the document; this is the plugin's read of it).
+    //
+    // Measured on Pier's own laptop slice (BYOH, slice-7fa01b5b14cd, 2026-12-20): the
+    // card's one control was an approval link to id.<alias>/pc-update/, and that page's
+    // own answer on such a slice is own_machine/unavailable -- a door that cannot open,
+    // because a release there is installed from the piercloud's own Updates card and a
+    // new boot chain is approved with the OWNER's own passkey on its own update page.
+    // The card must say that instead of drawing the control.
+    const ownMachinePlatform = loaded.updateAnswer({ state: "staged", running: "0.3.169002", own_machine: true,
+      offers: [{ ...releaseOffer, version: "0.3.143", signer: "platform" }], restart_owed: false });
+    eq("a platform offer on the person's own machine is not a link away", ownMachinePlatform?.action, null);
+    check("...and the card says why there is nothing to approve",
+      /nothing to approve here/.test(String(ownMachinePlatform?.detail)), String(ownMachinePlatform?.detail));
+    // THE OWN BUILD, which is what such a slice actually stages: the slice's own tap stays
+    // (it is the piercloud's own updater, not an approval), the approval link never appears,
+    // and the sentence says what the tap is.
+    const ownMachineCard = loaded.updateAnswer({ state: "staged", running: "0.3.169002", own_machine: true,
+      offers: [{ ...releaseOffer, version: "0.3.170002", signer: "own" }], restart_owed: false });
+    eq("an own build on the person's own machine is still the slice's own tap", ownMachineCard?.action?.kind, "apply");
+    check("...and the card draws no approval link for it", ownMachineCard?.action?.href === undefined, JSON.stringify(ownMachineCard?.action));
+    check("...and says there is nothing here to approve",
+      /nothing to approve here/.test(String(ownMachineCard?.detail)), String(ownMachineCard?.detail));
+    // ... AND THE SAME DOOR IS NOT DRAWN FOR A RETRY EITHER.
+    const ownMachineFailed = loaded.updateAnswer({ state: "failed", running: "0.3.169002", own_machine: true,
+      offers: [{ ...releaseOffer, version: "0.3.143", signer: "platform" }], restart_owed: false,
+      last_result: { version: "0.3.143", detail: "x" } });
+    eq("a failed platform attempt on the person's own machine offers no approval link", ownMachineFailed?.action, null);
+    // A HOSTED PIERCLOUD IS UNCHANGED: the same platform offer is still the approval link,
+    // and the card says nothing about a machine.
+    const hostedPlatform = loaded.updateAnswer({ state: "staged", running: "0.3.105", own_machine: false,
+      offers: [{ ...releaseOffer, version: "0.3.106", signer: "platform" }], restart_owed: false });
+    eq("a hosted piercloud's platform offer is still the approval link", hostedPlatform?.action?.kind, "approve");
+    check("...and its detail carries no own-machine sentence",
+      !/own machine/.test(String(hostedPlatform?.detail)), String(hostedPlatform?.detail));
+    check("...and a card read from a document that never says own_machine is a hosted one too",
+      !/own machine/.test(String(loaded.updateAnswer({ state: "staged", running: "0.3.105",
+        offers: [{ ...releaseOffer, version: "0.3.106", signer: "platform" }], restart_owed: false })?.detail)));
     const ownFailed = loaded.updateAnswer({ state: "failed", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false,
       last_result: { version: "0.3.143", detail: "x" } });
     eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
@@ -5419,6 +5470,26 @@ cases.updatesRestart = async () => {
     }));
     view = await registered.handlers["updates.status"]({});
     eq("an install under way claims no step", view.converge, null);
+    // WHETHER THE SLICE IS THE PERSON'S OWN MACHINE, read off the document the plugin is
+    // given (pc-tenant #3418 writes it from one stat of the machine key's partition). True
+    // only for a literal true: an updater older than the word writes no such key, and that
+    // is a hosted piercloud as far as this card is concerned.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "staged", generated_at: stamp(Date.now()), running: { version: "0.3.169002" },
+      own_machine: true,
+      staged: { version: "0.3.170002", severity: "medium", security: false, summary: "An update.",
+        signer: "own", arrived_at: stamp(Date.now() - 7200_000) },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a document from the person's own machine says so", view.own_machine, true);
+    eq("... and the offer it staged names the key it verified under", view.offers[0]?.signer, "own");
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "staged", generated_at: stamp(Date.now()), running: { version: "0.3.105" },
+      staged: { version: "0.3.106", severity: "low", security: false, summary: "An update.",
+        signer: "platform", arrived_at: stamp(Date.now() - 7200_000) },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a document that never says it is not read as one", view.own_machine, false);
 
     // AND AN ATTEMPT WHOSE RUN WAS KILLED IS A FAILURE THE TENANT CAN READ: the
     // document's own word is "interrupted" (pc-release-update's settle_applying),

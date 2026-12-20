@@ -1497,6 +1497,13 @@ export const UPDATE_COPY: Record<string, any> = {
   windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
+  // NOTHING HERE IS FOR YOU TO APPROVE (2026-12-20, pc-tenant #3418). On a machine of the
+  // person's own the stamp in the card's own header is wrong, not cheap: the approval this
+  // card would link to is piercloud's console and its page answers own_machine/unavailable
+  // there, because a release on such a machine is installed from the piercloud's own card and
+  // a new boot chain is approved with the owner's OWN passkey on its own update page. The card
+  // says that instead of drawing a control that can only end in nothing.
+  ownMachineNothingToApprove: "This piercloud is on your own machine, so there is nothing to approve here: it installs the build it staged on its own, and a new boot chain is approved with your own passkey on its update page.",
   // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, 0.3.168002): the converge runs the play twice when
   // the first pass dies in a queued handler, and every pass starts its own count at
@@ -2054,7 +2061,7 @@ export function signedLine(offer: any = undefined) {
   return "";
 }
 
-function UpdateOffer({ offer, running, windowSet, held, busy, onApply }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
@@ -2067,9 +2074,11 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply }: any = u
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
     signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
-      here
-        ? UPDATE_COPY.installBody
-        : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
+      ownMachine === true
+        ? UPDATE_COPY.ownMachineNothingToApprove
+        : here
+          ? UPDATE_COPY.installBody
+          : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
     // The offer's install-by date is not printed: with no window it read as a
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
@@ -2084,6 +2093,9 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply }: any = u
     // there. The owner's OWN build is the exception the ADR cannot cover, because
     // the console never offers that release to anyone: its tap is the request
     // door here (tapHere).
+    // ... AND NO APPROVAL LINK ON A MACHINE OF THE PERSON'S OWN (pc-tenant #3418): the
+    // page it points at answers own_machine/unavailable there. The tap above is the
+    // slice's own updater and stays; the console's door is not drawn at all.
     h("div", null,
       here
         ? h("button", {
@@ -2092,11 +2104,13 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply }: any = u
           className: "rounded-md border border-border px-3 py-2 text-sm",
           onClick: () => { void onApply(offer.version); },
         }, busy ? UPDATE_COPY.startInstall : UPDATE_COPY.install)
-        : h("a", {
-          href: approvalPageURL(),
-          className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
-          rel: "noreferrer",
-        }, UPDATE_COPY.bootApprove)),
+        : ownMachine === true
+          ? null
+          : h("a", {
+            href: approvalPageURL(),
+            className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
+            rel: "noreferrer",
+          }, UPDATE_COPY.bootApprove)),
   );
 }
 
@@ -2330,6 +2344,7 @@ function UpdatesSection() {
       offer: primary,
       running,
       windowSet: window !== null && typeof window === "object",
+      ownMachine: (view as any).own_machine === true,
       // The window will not install THIS release by itself (heldRelease): a promise the
       // updater's own hold has already answered otherwise.
       held: heldHere !== "" && heldHere === primary.version,
@@ -2624,10 +2639,23 @@ function PatchLines({ patch, inFlight = false, window = undefined }: any = undef
 export const PIERCLOUD_COPY: Record<string, any> = {
   title: "Your piercloud",
   open: "Open your piercloud",
-  // The home's one line when nothing is waiting. "Everything" and not "your
-  // piercloud is up to date" under a card titled "Your piercloud": one subject
-  // per screen, and the title already carries it.
-  homeUpToDate: "Everything is up to date.",
+  // The home's one line when nothing is waiting, WITH THE RELEASE IT RUNS (U9,
+  // user-walk 2026-12-20, pier-laptop's own build 0.3.170002): the card read
+  // "Everything is up to date." and named nothing, while the two hosted slices read
+  // "Updated to 0.3.170." and the card one click away named 0.3.170002. It named
+  // nothing on EVERY slice, own builds included: the hosted pair only carried a
+  // version in the "Updated to" news, and that line goes away with the next
+  // document, so the card's own line is the one place the home page can say what
+  // the piercloud runs. The version is the slice's own, exactly as it reports it:
+  // an own build's patch suffix (0.3.170002) is part of it, never something to
+  // tidy away.
+  // A document that names no version keeps the plain sentence: no surface invents
+  // one (V9). "Everything" and not "your piercloud is up to date" under a card
+  // titled "Your piercloud": one subject per screen, and the title already carries
+  // it.
+  homeUpToDate: (version: any) => typeof version === "string" && version !== ""
+    ? "Everything is up to date. Version " + version + "."
+    : "Everything is up to date.",
   // The section's rows, in the owner's order (Updates, Certificates and names,
   // Access, Security records, Sites).
   updatesTitle: "Updates",
@@ -2953,6 +2981,11 @@ export function updateAnswer(view: any = undefined) {
       action: null,
     };
   }
+  // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL TO OFFER, whatever the last attempt did
+  // (pc-tenant #3418, and the ADR's own limit: the console never offers a release to such a
+  // piercloud, so its page's press is the owner's, on the owner's own page). The retry below
+  // keeps the tap when the slice's own updater is the door (tapHere) and draws NO approval
+  // link when it is not, because that page cannot approve anything here.
   if (view.state === "failed") {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
@@ -2972,7 +3005,9 @@ export function updateAnswer(view: any = undefined) {
       // press, said for what it is (retryApprove/retryInstall).
       action: retryHere
         ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
-        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.retryApprove, version: attempted },
+        : view.own_machine === true
+          ? null
+          : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.retryApprove, version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work
@@ -2990,12 +3025,27 @@ export function updateAnswer(view: any = undefined) {
   if (primary !== null) {
     // The owner's own build takes its tap here (tapHere): the approval link
     // leads to a page whose console round trip has no offer for it.
+    const here = tapHere(primary);
+    const headline = primary.kind === "boot-image"
+      ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
+      : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version);
+    // ON A MACHINE OF THE PERSON'S OWN THERE IS NOTHING TO APPROVE HERE (pc-tenant
+    // #3418 writes own_machine into the document; the plugin's follow-up reads it).
+    // The tap this card's own request door makes stays -- it is the slice's own
+    // updater, not an approval -- and the console's approval page is never linked,
+    // because on a BYOH piercloud that page answers own_machine/unavailable.
+    if (view.own_machine === true) {
+      return {
+        headline,
+        signed: signedLine(primary),
+        detail: UPDATE_COPY.ownMachineNothingToApprove,
+        action: here ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version } : null,
+      };
+    }
     return {
-      headline: primary.kind === "boot-image"
-        ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
-        : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      headline,
       signed: signedLine(primary),
-      action: tapHere(primary)
+      action: here
         ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
     };
@@ -3014,7 +3064,9 @@ export function updateAnswer(view: any = undefined) {
       action: { kind: "restart", label: UPDATE_COPY.restartNow, version: running === "" ? "0.0.1" : running },
     };
   }
-  return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
+  // ... and it names the release it runs, which is the one fact the hosted
+  // cards' "Updated to" news carried only for as long as the record was news.
+  return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
 // restartWhen names an instant the way a person says it: "tonight at 21:00",
