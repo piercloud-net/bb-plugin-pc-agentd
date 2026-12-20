@@ -146,6 +146,11 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // attempt started. They stay readable until a later attempt succeeds.
 const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
 
+// NEW-63-1 (user-walk run 63, tutto, 22:18-22:22Z): five of six loads during an install drew the dead pane
+// and healed six seconds later -- an install rewrites the update record as it runs, and a read that lands
+// mid-write is a gap in the plumbing, never a verdict about the piercloud.
+const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of the update record keeps the last facts the card read, says it is reading again, and is never a verdict about the piercloud";
+
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
@@ -327,6 +332,14 @@ const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and d
 // quoting of an address that is not a page name.
 const PANE_ROUTE_CLAIM = "an address the section has no page for says so and offers the pages it has, and never draws another row's page";
 const allMutants = [
+  {
+    claim: REWRITE_READ_CLAIM,
+    name: "a record caught mid-rewrite becomes a verdict about the piercloud",
+    file: "src/app.ts",
+    from: '    && (doc.unreadable_reason === "not-json" || doc.unreadable_reason === "unreadable");',
+    to: '    && doc.unreadable_reason === "denied";',
+    case: "updatesRewriteRead",
+  },
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
     // has no projects/threads, so EVERY open answered HTTP 500 "Cannot read

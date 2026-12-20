@@ -4626,6 +4626,22 @@ export function updatesAfterRead(before: any = undefined, doc: any = undefined, 
     return { ...had, reading: true, failure: readFailure(error),
       fails: Math.min(READ_GAP_READINGS + 1, (Number.isInteger(had.fails) ? had.fails : 0) + 1) };
   }
+  // A RECORD CAUGHT MID-REWRITE IS NOT AN ANSWER ABOUT THE PIERCLOUD (NEW-63-1, user-walk run 63,
+  // tutto, 2026-12-20): during the 0.3.183 install five of six loads returned the dead pane ("We
+  // cannot show your piercloud's updates right now"), and six seconds later the same URL read
+  // clean. An install rewrites this record as it runs, and a read that lands between the truncate
+  // and the write parses as nothing -- which is a gap in the plumbing, exactly like a rejected
+  // read, and never a claim that the piercloud has nothing to show. The two reasons that are
+  // about a read rather than about the file's own content are the rewriting ones (not-json) and
+  // an I/O error; "denied", "too-big" and "not-a-file" are settled facts and keep their own
+  // sentence. Where this card has a view it read earlier, that view stands and the pane says it is
+  // reading again; where it has none, the reason's own sentence is all there is to say.
+  const rewritten = doc.state === "unreadable"
+    && (doc.unreadable_reason === "not-json" || doc.unreadable_reason === "unreadable");
+  if (rewritten && had.known !== null && had.known !== undefined) {
+    return { view: had.known, known: had.known, reading: true, failure: "",
+      fails: Math.min(READ_GAP_READINGS + 1, (Number.isInteger(had.fails) ? had.fails : 0) + 1) };
+  }
   return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };
 }
 

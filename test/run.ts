@@ -9374,6 +9374,46 @@ cases.updatesSupersededFailure = async () => {
   }
 };
 
+// THE LOAD THAT FAILED WHILE AN INSTALL RAN (NEW-63-1, user-walk run 63, tutto, 2026-12-20
+// 22:18-22:22Z): five of six loads during the 0.3.183 install returned the dead pane, and six
+// seconds later the same URL read clean. An install rewrites its own record as it runs, so the
+// read that lands mid-write parses as nothing -- and the card drew that as a verdict about the
+// piercloud instead of as the gap in the plumbing it is.
+cases.updatesRewriteRead = async () => {
+  const { loaded } = await loadAppInTemp("pc-rewrite-read-");
+  const installing = { state: "applying", phase: "preparing", applying: "0.3.183", running: "0.3.175",
+    offers: [], restart_owed: false, platform: null, patch: null, window: null, last_result: null, converge: null };
+  const last = { view: installing, known: installing, reading: false, failure: "", fails: 0 };
+  const rewritten = { state: "unreadable", unreadable_reason: "not-json", running: "", offers: [] };
+  const after = loaded.updatesAfterRead(last, rewritten);
+  eq("a record caught mid-rewrite is not an answer about the piercloud",
+    [after.view.state, after.reading], ["applying", true]);
+  eq("... the card keeps drawing the facts it last read", after.view, installing);
+  eq("... and says it is reading again rather than that it cannot show anything",
+    loaded.updatesReadingLine(after), loaded.UPDATE_COPY.stillReading);
+  check("... never the reply that reads as a verdict on the piercloud",
+    !/cannot show/i.test(loaded.updatesReadingLine(after)), loaded.updatesReadingLine(after));
+  eq("... the read keeps its tick, so the card heals by itself",
+    loaded.updateMoving(after), loaded.APPLY_POLL_MS);
+  // AN I/O ERROR OVER THE SAME FILE IS THE SAME GAP, and the page stays on the facts it has.
+  eq("a read that could not open the record keeps the last view too",
+    loaded.updatesAfterRead(last, { ...rewritten, unreadable_reason: "unreadable" }).view, installing);
+  // A SETTLED REFUSAL KEEPS ITS OWN SENTENCE: a record this page may not open will never be
+  // readable by reading it again, and the card says so instead of pretending to keep reading.
+  const denied = { state: "unreadable", unreadable_reason: "denied", running: "", offers: [] };
+  eq("a record this page may not open is still the card's own answer",
+    [loaded.updatesAfterRead(last, denied).view, loaded.updatesAfterRead(last, denied).reading], [denied, false]);
+  eq("... and a too-big record likewise",
+    loaded.updatesAfterRead(last, { ...denied, unreadable_reason: "too-big" }).view.state, "unreadable");
+  // WITH NOTHING READ BEFORE THERE IS NOTHING TO KEEP, AND NO FACT IS INVENTED.
+  const cold = loaded.updatesAfterRead(null, rewritten);
+  eq("a rewrite caught before anything was read draws the reason rather than a blank card",
+    [cold.view, cold.reading], [rewritten, false]);
+  // ... AND THE CONTROLS THAT WOULD WRITE STAY OFF OVER A DOCUMENT NOBODY COULD READ.
+  eq("the window's form is not offered over a record this page could not read",
+    loaded.windowFormReadable(cold.view), false);
+};
+
 cases.updatesWithheldPress = async () => {
   const { dir, loaded, capture } = await loadAppInTemp("pc-withheld-press-", { captureTree: true });
   const elements = (node: any): any[] => {
