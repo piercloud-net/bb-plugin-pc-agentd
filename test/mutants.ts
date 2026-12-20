@@ -136,6 +136,9 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the ste
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
+// Run 57: one press had two names, one screen blamed a window that is not set, and the
+// sidebar's mark read "An update waits for your piercloud".
+const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
@@ -2503,11 +2506,35 @@ const allMutants = [
     case: "platformUpdating",
   },
   {
+    claim: RUN57_CLAIM,
+    name: "the card's own offer button calls a retry an approval again",
+    file: "src/app.ts",
+    from: '  return attemptEnded(view) ? UPDATE_COPY.retryApprove : UPDATE_COPY.bootApprove;',
+    to: '  return UPDATE_COPY.bootApprove;',
+    case: "run57Card",
+  },
+  {
+    claim: RUN57_CLAIM,
+    name: "the card blames a window that is not set",
+    file: "src/app.ts",
+    from: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {\n  if (window === null || window === undefined || typeof window !== "object") return false;',
+    to: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {',
+    case: "run57Card",
+  },
+  {
+    claim: RUN57_CLAIM,
+    name: "the sidebar's update mark says an update waits for the piercloud again",
+    file: "src/app.ts",
+    from: '  return version === "" ? "An update needs your approval" : "An update to " + version + " needs your approval";',
+    to: '  return "An update waits for your piercloud";',
+    case: "run57Card",
+  },
+  {
     claim: PLATFORM_UPDATING_CLAIM,
     name: "a running move lights the sidebar's update mark",
     file: "src/app.ts",
-    from: '        setWaiting(answer !== null && answer.action !== null && answer.action.kind !== "link");',
-    to: '        setWaiting(answer !== null && answer.action !== null);',
+    from: '        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";',
+    to: '        const wanted = answer !== null && answer.action !== null;',
     case: "platformUpdating",
   },
   {
@@ -2725,8 +2752,8 @@ const allMutants = [
     claim: UPDATES_PENDING_CLAIM,
     name: "a page with nothing read replaces its settings with the one line again (run 51's blank tab)",
     file: "src/app.ts",
-    from: '  if (!haveDoc) {\n    return h("div", { className: "flex flex-col gap-4 text-sm" },',
-    to: '  if (!haveDoc) {\n    return h("p", { className: "text-muted-foreground" }, pending.update);\n    return h("div", { className: "flex flex-col gap-4 text-sm" },',
+    from: '  if (!haveDoc) {\n    // ... AND IT SAYS SO TO A SCREEN READER (run 57, NEW-57-4): the paint whose lines say a\n    // read is still out must not report itself settled while it does.\n    return h("div", { className: "flex flex-col gap-4 text-sm", "aria-busy": "true" },',
+    to: '  if (!haveDoc) {\n    return h("p", { className: "text-muted-foreground" }, pending.update);\n    return h("div", { className: "flex flex-col gap-4 text-sm", "aria-busy": "true" },',
     case: "updatesPendingPage",
   },
   {

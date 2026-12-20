@@ -1690,8 +1690,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // The two blocks of the same page that need NOTHING from the document say the same thing
   // about themselves while the update read is out. They are drawn at once, and they claim no
   // window and no package state (V9: nothing is rounded up).
-  windowReading: "This page has not read the window your piercloud set yet.",
-  patchReading: "This page has not read your piercloud's security updates yet.",
+  // ... IN THE PIERCLOUD'S OWN TERMS, NEVER THE PAGE'S (user-walk run 57, NEW-57-4): "This page
+  // has not read your piercloud's security updates yet." was the product talking about its own
+  // machinery, twice on one screen, long enough to read as settled. Each line names the subject
+  // it is about and nothing about this page's plumbing.
+  windowReading: "Your piercloud's update window is not read yet.",
+  patchReading: "Your piercloud's security updates are not read yet.",
   // A READ THAT FAILED IS NOT AN ANSWER ABOUT THE PIERCLOUD (defect A,
   // 2026-12-18): the last view that was read stands, and this says, in the same
   // muted register as loading, that the card is reading again rather than that
@@ -2833,7 +2837,11 @@ function UpdatesSection() {
     // release once, and an attempt that did not finish is held by the updater, so nothing
     // in this schedule will try it again. Said here, beside the schedule it belongs to,
     // without repeating the attempt's own instant (the block above already carries it).
-    primary !== null && heldHere === primary.version
+    // A WINDOW THAT IS NOT SET MADE NO ATTEMPT (user-walk run 57, NEW-57-3): this sentence
+    // sat three lines under "No window is set, so an update waits for your approval", and both
+    // cannot be true. The hold is the updater's; the ACTOR this sentence names is the window's,
+    // and with no window there is no such actor. windowHeldShown is the one predicate.
+    windowHeldShown(heldHere, primary, window)
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
       : null,
     // The restart the window carries, in one sentence, and only when there is a
@@ -2909,7 +2917,9 @@ function UpdatesSection() {
   // section's heading and the window's form are all drawn, and only the first of them says
   // the read is still out.
   if (!haveDoc) {
-    return h("div", { className: "flex flex-col gap-4 text-sm" },
+    // ... AND IT SAYS SO TO A SCREEN READER (run 57, NEW-57-4): the paint whose lines say a
+    // read is still out must not report itself settled while it does.
+    return h("div", { className: "flex flex-col gap-4 text-sm", "aria-busy": "true" },
       h("p", { className: "text-muted-foreground" }, pending.update),
       h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),
@@ -3010,11 +3020,14 @@ function UpdatesSection() {
     // ... AND NOTHING ON A MACHINE OF THE PERSON'S OWN: the console never offers a release
     // to it (pc-tenant #3418), so that page can only refuse. The sentence above already
     // says where an approval lives; the link would name a door that draws nothing.
+    // ... AND ONE NAME FOR ONE PRESS (run 57, NEW-57-2): the home card drew "Try again with
+    // your passkey" over the attempt that had just failed while this block drew "Approve the
+    // update" for the same release in the same minute. approveLabel is that one name.
     (view as any).own_machine === true ? null : h("a", {
       href: approvalPageURL(),
       rel: "noreferrer",
       className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
-    }, UPDATE_COPY.bootApprove)),
+    }, approveLabel(view))),
     primary === null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
@@ -3326,7 +3339,8 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   noPageDescription: (path: any) => "There is no page at "
     + (typeof path === "string" && path !== "" ? "/" + path : "that address")
     + " on this piercloud. These are the pages it has:",
-  badgeLabel: "An update waits for your piercloud",
+  // (the accessible label is updateBadgeLabel's now: a mark that says "An update waits for your
+  // piercloud" leaves the person out of it and names no release -- run 57, NEW-57-5.)
   // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
   // THE BADGE'S OWN WORD (2026-12-20, the 03:48Z user walk's W4: home pier's sidebar
   // carried a button whose whole visible text was "1" -- the rail's COUNT badge with
@@ -3702,6 +3716,45 @@ export function platformOffer(view: any = undefined) {
 // that shows each step. Drawing one as the other was the choice that left the arm out, and a
 // slice mid-update then said "the current release" (run 56's NEW-56-1: home and the pane both
 // silent while the console moved 0.3.175 to 0.3.182).
+// approveLabel is THE ONE NAME for the one press a pressed-once offer carries: an attempt
+// that ended without switching anything is a RETRY ("Try again with your passkey", the words
+// pc-tenant's own page uses for the same press) and an offer nobody has tried is an approval.
+// It exists because the two surfaces drew the same press two ways in the same minute: home
+// said "Try again with your passkey" over run 57's failed 0.3.182 attempt while the card's own
+// offer block said "Approve the update" (user-walk run 57, NEW-57-2). A person reading both
+// cannot tell whether they approve a different build or repeat the one that failed.
+export function approveLabel(view: any = undefined) {
+  return attemptEnded(view) ? UPDATE_COPY.retryApprove : UPDATE_COPY.bootApprove;
+}
+
+// windowHeldShown is the one predicate behind "the attempt your window made did not finish":
+// a release the updater has stopped relaunching is a fact about the RELEASE, and the sentence
+// that says it names a WINDOW as the actor. With no window set there is no such actor, and the
+// card drew both sentences three lines apart (user-walk run 57, NEW-57-3).
+export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {
+  if (window === null || window === undefined || typeof window !== "object") return false;
+  if (primary === null || primary === undefined || typeof primary !== "object") return false;
+  return typeof held === "string" && held !== "" && held === primary.version;
+}
+
+// updateBadgeLabel is the accessible name of the sidebar's update mark, in the same words the
+// card asks with: the release it is about and what the person has to do. It replaced a static
+// "An update waits for your piercloud", which a screen reader heard as "Your piercloud, An
+// update waits for your piercloud" -- an update waiting for a machine, no version, and
+// nothing that says the person is needed (user-walk run 57, NEW-57-5).
+export function updateBadgeLabel(view: any = undefined) {
+  const answer = updateAnswer(view);
+  if (answer === null || answer.action === null || answer.action.kind === undefined) return "";
+  if (answer.action.kind === "link") return "";
+  const version = typeof answer.action.version === "string" ? answer.action.version : "";
+  if (answer.action.kind === "restart") {
+    return version === ""
+      ? "An update is installed and waits for a restart"
+      : "The update to " + version + " is installed and waits for a restart";
+  }
+  return version === "" ? "An update needs your approval" : "An update to " + version + " needs your approval";
+}
+
 const RELEASE_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 export function platformUpdating(view: any = undefined) {
@@ -4823,7 +4876,10 @@ export function unreadableSays(view: any = undefined) {
 // they cannot disagree about whether an update is there.
 function useWaitingBadge() {
   const rpc = useRpc();
-  const [waiting, setWaiting] = useState(false);
+  // THE MARK IS THE ANSWER (run 57, NEW-57-5): the label a screen reader hears is computed from
+  // the same answer the card draws, so it names the release and the act. Keeping the view
+  // beside the flag is the only way that label cannot be a constant registered once.
+  const [mark, setMark] = useState(null);
   useEffect(() => {
     let live = true;
     const read = () => {
@@ -4833,11 +4889,14 @@ function useWaitingBadge() {
         // A MOVE THAT IS RUNNING IS NOT AN APPROVAL WAITING (run 56, NEW-56-1): the link arm
         // the updating state draws would otherwise light the sidebar's update mark for
         // something nobody can press.
-        setWaiting(answer !== null && answer.action !== null && answer.action.kind !== "link");
+        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";
+        // A WORD, NOT A COUNT (see PIERCLOUD_COPY.badgeText): one update waits or none does,
+        // so "1" was a number nobody could have read as anything. bb refuses both keys at once.
+        setMark(wanted ? { text: PIERCLOUD_COPY.badgeText, tone: "warning", label: updateBadgeLabel(view) } : null);
         publishUpdateDoor(updateDoorOffered(view));
       }).catch(() => {
         if (!live) return;
-        setWaiting(false);
+        setMark(null);
         publishUpdateDoor(false);
       });
     };
@@ -4845,9 +4904,7 @@ function useWaitingBadge() {
     const clock = setInterval(read, UPDATE_DOOR_POLL_MS);
     return () => { live = false; clearInterval(clock); publishUpdateDoor(false); };
   }, [rpc]);
-  // A WORD, NOT A COUNT (see PIERCLOUD_COPY.badgeText): one update waits or none does,
-  // so "1" was a number nobody could have read as anything. bb refuses both keys at once.
-  return waiting ? { text: PIERCLOUD_COPY.badgeText, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
+  return mark;
 }
 
 // --- Terminal and admin access  ----------------
