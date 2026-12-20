@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The attempt the platform recorded is drawn, and what follows is its standing offer (closes #230)
+
+
 ## [0.2.41] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
