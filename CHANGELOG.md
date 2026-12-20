@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The provider row shows its label, not the raw relay id (closes #132)
+
+
 ## [0.2.25] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
