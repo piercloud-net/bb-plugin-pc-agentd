@@ -704,6 +704,23 @@ function updateStamp(value: any = undefined) {
   return Number.isFinite(Date.parse(text)) ? text : "";
 }
 
+// LAST_RUN_AHEAD_MS is the most a merely SLOW clock can be out and still be
+// describing the same run. Anything further ahead is a wrong clock, not a slow
+// one.
+const LAST_RUN_AHEAD_MS = 24 * 3600 * 1000;
+
+// updateRunStamp is updateStamp for an instant the SLICE's clock wrote (the
+// apt run stamps): it is published only when this server's clock can reconcile
+// it, so the wrapped 2217 stamp a guest kernel produced (pier, pc-tenant #3333)
+// never reaches a surface as a time, whether or not the document's tool
+// carried the untrusted mark. The RUN is still a fact the document names
+// (last_success_untrusted below); the DRESSING OF IT AS A DATE is not.
+function updateRunStamp(value: any = undefined) {
+  const text = updateStamp(value);
+  if (text === "") return "";
+  return Date.parse(text) - Date.now() > LAST_RUN_AHEAD_MS ? "" : text;
+}
+
 // updatesSnapshot reads the document the root tool wrote: O_NOFOLLOW,
 // O_NONBLOCK (a FIFO parked there must never hold a renderer thread), regular
 // file only, capped. null is "the tool has not run", undefined is unreadable.
@@ -776,6 +793,13 @@ function updatePatch(apt: any = undefined, restart: any = undefined) {
       outcome: done.outcome === "failed" ? "failed" : "ok",
     }
     : null;
+  const lastSuccess = updateRunStamp(apt.last_success);
+  // "Cannot tell" is never a value here either: the slice's own word for an
+  // unusable stamp, or this server's refusal of an instant its clock cannot
+  // reconcile, which is the same answer to the card's one question (may I print
+  // a date?). The run happened in both.
+  const lastSuccessUntrusted = apt.last_success_untrusted === true
+    || (lastSuccess === "" && updateStamp(apt.last_success) !== "");
   return {
     unattended: updateFlag(apt.unattended),
     kernel_blacklist: ["release-owned", "absent", "other"].includes(apt.kernel_blacklist) ? apt.kernel_blacklist : "",
@@ -783,7 +807,16 @@ function updatePatch(apt: any = undefined, restart: any = undefined) {
     kernel_release: kernelText(kernel.release),
     pending: updateCount(pending.upgradable),
     pending_security: updateCount(pending.security),
-    last_success: updateStamp(apt.last_success),
+    last_success: lastSuccess,
+    // The other half of the same fact, and the one the card needs to keep
+    // saying something true when the instant is not printable: the root tool
+    // writes this key ONLY when a periodic apt run happened and the clock that
+    // stamped it cannot be vouched for (scripts/pc-release-update's
+    // last_apt_success; pier's guest clock wrapped into the year 2217,
+    // pc-tenant #3333). Absent is "the stamp's time was fine or there is no
+    // stamp", so this is a boolean and not a tri-state like updateFlag: the
+    // absence is the answer.
+    last_success_untrusted: lastSuccessUntrusted,
     reboot_required: apt.reboot_required === true,
     reboot_kernel_only: updateFlag(apt.reboot_kernel_only),
     last_restart: lastRestart,
