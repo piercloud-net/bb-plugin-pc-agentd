@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- One name for one press, no window's excuse without a window, and a mark that names the release (closes #222)
+
+
 ## [0.2.39] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
