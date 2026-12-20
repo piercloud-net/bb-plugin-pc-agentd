@@ -74,6 +74,24 @@ until the new public half is published and its pin is bumped.
 refuse an asset added afterwards. Enabling immutable releases is a separate step, and only after a run
 has shown the assets attached inside the same job that published.
 
+### Rows added after the live run of 2026-12-18
+
+`suite` and `mutants` hold two claims the owner's own run put on this plugin (the Sites page and the key form), each with a mutant of its own in `test/mutants.ts`:
+
+- **U4, the Sites page names a missing model key.** After a reinstall took the model key with it, the agent told him so in a thread while the Sites page (the page whose only door is "ask your agent") said nothing. `SitesRow` now reads this plugin's own `model.status` and, only when it answers `key_set: false`, draws `PIERCLOUD_COPY.sitesNoKey` with a link to this plugin's own settings page; a status that cannot be read draws no notice rather than a guess. Mutant: the notice drawn with a key set too. Owed live: one Sites page on a piercloud with no key, and one with a key, which needs the release that carries it.
+- **U6, the key form answers Save where the press was.** The confirmation existed as a muted `text-xs` line under the standing helper sentence, so a save and a failure read as the same grey paragraph. The answer now sits under the buttons as `role="status"` (a save) or `role="alert"` with the failure style (a refusal), and `setTone` keeps the two apart. Mutant: the confirmation drawn as a plain line, not a status. Owed live: one save and one refused save on the release that carries this.
+
+### t875, the pi install approval card (the ask's answer: piece 2 of the plan)
+
+The agent asks for ONE pi package by exact version (`pi_package` in pc-agentd, `protocol/pc-agent-1.json` vendored here at pc-tenant `2b55ca929`). This repository's half resolves the bytes, stages them, asks the owner and answers with `pi-package-result`. Two cases, every claim with at least one mutant in `test/mutants.ts`:
+
+- **`piPackage` (the host artifact).** Validate the source again, resolve `<name>@<version>` from the registry, stage the tarball, ask on the card, answer. Claims: the card shows the bytes this process read (the digest is computed from the tarball and must equal the document's, and the staged copy is those bytes); a source is one registry package at one exact version, refused before anything is fetched (a range, an upper-case name, and the three packages piercloud installs from its signed release: the registry's hit count proves the refusal came before the network); an approved package installs through the root helper or installs nothing and says which; the card is raised and returned, then polled in short calls.
+- **`piPackageCard` (the server artifact).** The card's own surface: `pi.package.approval` raises and returns, `pi.package.approvalState` reads, one request is one card, a card that cannot be raised answers `refused` (the only answer that may be reported as "nothing was shown"), a card from a server generation that is gone is `interrupted` and never re-asked, and bb's `timeout` is normalized to `expired`.
+
+The wait is the reason for that shape: bb's CLI transport is undici with a 300 s default headers timeout while a card lives ten minutes, so a handler that awaited its card could only answer into a request that had already died (#54, the plugin card's own failure, measured on tutto 2026-12-18). No HTTP request may last as long as a card.
+
+**Owed live, on the release that carries it:** one card raised by a real `pi_package` call, tapped a minute after it appears (the resolve, the card's digest and the staged tarball's sha256 agreeing); one card tapped five to ten minutes late answering the same answer as a fresh tap, not a transport error; one approved card on a piercloud with no install helper, whose answer names the helper's path and installs nothing; and one declined card, which stages nothing.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

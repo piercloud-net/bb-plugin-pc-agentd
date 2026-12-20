@@ -20,9 +20,9 @@
 import { connect } from "node:net";
 import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 
 const PROTOCOL = "pc-agent/1";
@@ -113,12 +113,23 @@ const FIELD_CAPS: Record<string, any> = {
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
   "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
   "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
+  // The answer to a pi package request (t875). Every string here is a field of
+  // the schema's pi-package-result branch; version and integrity are empty on a
+  // request refused before anything was resolved, which is why they are listed
+  // as allowed to be empty below.
+  "pi-package-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, version: 64, integrity: 512 },
+  // The answer to a model route request (lane classifier-models). Every string
+  // here is a field of the schema's model-route-result branch: provider is the
+  // row id, host the upstream's host, and all three of provider, host and reason
+  // are empty on an answer that named nothing (a request refused before the row
+  // was read), which is why they are listed as allowed to be empty below.
+  "model-route-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, provider: 64, host: 256, reason: 512 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -509,6 +520,11 @@ const state: any = {
   // pluginRequests, which keeps every answered id forever for the dedup and so
   // cannot say whether a pending copy still has a reader .
   pluginInFlight: new Set(),
+  // The pi package requests holding a staged tarball right now. The sweep in
+  // stagePackage() keeps these and drops every directory with no live request:
+  // a tarball whose request answered has no reader, and one a dead process left
+  // behind would hold the slice's disk for nobody.
+  packagesInFlight: new Set(),
   // The approval cards this process has UP, by the question they ask (#1888):
   // a thread, a verb and the id, plus the fingerprint for a staged tree. Two
   // identical requests — the owner typing the same sentence twice, which is
@@ -896,6 +912,25 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "pi.package-request": {
+      // The agent asked its harness for one pi package by exact version (t875).
+      // Off this event's stack, like a plugin request: the resolve, the card and
+      // the answer take minutes, and the delta stream never waits on a human.
+      void handlePiPackageRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "model.route-request": {
+      // The agent asked the owner to add or edit one of their own model provider
+      // rows (lane classifier-models). Off this event's stack, like a plugin
+      // request: the dry run, the card and the write take minutes, and the delta
+      // stream never waits on a human.
+      void handleModelRouteRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("model route: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
     case "bb.cli-request": {
       // The agent asked bb to run one of its own plugins' commands (pc-tenant
       // #1787). Off this event's stack, like a plugin request: a CLI verb takes
@@ -973,6 +1008,15 @@ function relayStatus() {
 // failedTurnWords is the sentence a failed turn shows: the cause the relay can
 // name, else the daemon's own reason. Only booleans, a provider id and a status
 // number are read from the status, so no free text from the relay is shown.
+//
+// A status that says a key IS set and the provider's last answer WAS a 2xx never
+// speaks about the key (owner report on the test slice, 2026-12-20: a turn in
+// thr_7qja3jhpgn ended model_error while key_set was true and the provider had
+// answered HTTP 200, and the page told the person to go and check a key that was
+// set — twice wrong, since the key was fine and the sentence pointed at the one
+// thing that was not the cause). The status document is slice-wide, so it says
+// what happened elsewhere a moment ago, never what this turn's own call did:
+// those words hand back the fact and the next move and no address at all.
 function failedTurnWords(reason: any = undefined, status: any = undefined) {
   const code = String(reason || "model_error");
   // an earlier fix: the daemon retried a completion that carried no answer and
@@ -997,9 +1041,32 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
     return "The model provider" + (provider ? " (" + provider + ")" : "") + " is rate-limiting this key (HTTP 429). "
       + "Wait a moment, then send your message again.";
   }
-  return "The agent could not reach its model (" + code + (upstream ? ", last provider status " + upstream : "")
-    + "). Your model key is in " + MODEL_KEY_PLACE + ".";
+  // The provider answered and the key was accepted: the answer, not the key, is
+  // what was unusable. Say that, and send the person back to their message.
+  if (upstream >= 200 && upstream < 300) {
+    return "The model answered (HTTP " + upstream + ") but the agent could not use its answer (" + code + "). "
+      + "Your key is fine — send your message again.";
+  }
+  if (upstream >= 500) {
+    return "The model provider" + (provider ? " (" + provider + ")" : "") + " failed (HTTP " + upstream + "). "
+      + "Your key is fine; send your message again in a moment.";
+  }
+  // A key IS set and the relay has not reported an upstream status yet: the
+  // daemon's own reason is all there is, and nothing here contradicts the key.
+  if (status !== null && status !== undefined && status.key_set === true) {
+    return "The agent's model call failed (" + code + "). A key is set, so this is not the place to fix it — "
+      + "send your message again.";
+  }
+  // The relay's admin socket did not answer at all: no sentence about the key can
+  // be drawn from a document nobody read, so the pointer is conditional and last.
+  return "The agent's model call failed (" + code + "). Send your message again; if it keeps failing, check "
+    + MODEL_KEY_PLACE + ".";
 }
+
+// Exported for the test harness only: the sentences are the claim (run.ts's
+// failed-turn case reads them through this name, the way the app cases read
+// connectedLine). Nothing else imports it.
+export { failedTurnWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined) {
   const status = /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -1852,6 +1919,1002 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("plugin request failed: " + message + "\n");
   } finally {
     state.pluginInFlight.delete(request.requestId);
+  }
+}
+
+// --- pi packages (t875, owner ruling 2026-12-18) --------------------------
+//
+// The agent asked its harness to install ONE pi package into the person's own
+// ~/.pi/agent, by exact version. pc-agentd committed pi.package-request BEFORE
+// anything waited (its pipkg.ts), so the request exists whether or not this
+// process is up; this bridge is the party that resolves the bytes, stages them,
+// asks the owner and answers with the pi-package-result op.
+//
+// Two rules this side is authoritative for — the daemon holds a copy of both,
+// and both are checked AGAIN here because this is the side that fetches: the
+// source is one registry package at one exact version, and the digest the card
+// shows is computed from the tarball this process read, never copied out of the
+// registry's document.
+//
+// Nothing here installs BY ITSELF. The install belongs to the root helper
+// (pc-tenant /usr/local/sbin/pc-pi-package-install, plan piece 3): it runs pi as
+// the TENANT, resolves and hashes the tarball itself and installs from those
+// bytes, writes the receipt the converge's gate re-verifies. This side hands it
+// the five fields the card approved, on stdin, and carries its sentence back. A
+// piercloud that does not carry the helper installs nothing, and says exactly
+// that.
+const PI_REGISTRY = process.env.PC_PI_REGISTRY === undefined || process.env.PC_PI_REGISTRY === ""
+  ? "https://registry.npmjs.org"
+  : String(process.env.PC_PI_REGISTRY);
+const PI_HELPER = process.env.PC_PI_PACKAGE_HELPER === undefined || process.env.PC_PI_PACKAGE_HELPER === ""
+  ? "/usr/local/sbin/pc-pi-package-install"
+  : String(process.env.PC_PI_PACKAGE_HELPER);
+// How the helper is reached: sudo, with NO arguments of its own beyond -n. The
+// slice's one grant is `pc-bb ALL=(root) NOPASSWD: /usr/local/sbin/pc-pi-package-install ""`
+// — the empty argument list is the grant — so an argv would be refused by sudo
+// before this side ever spoke to the helper. -n never prompts: a piercloud
+// without the grant refuses here instead of waiting on a password nobody can
+// type. The seam exists for the fixture, which cannot be root; the slice sets
+// nothing and gets sudo.
+const PI_SUDO = process.env.PC_PI_PACKAGE_SUDO === undefined || process.env.PC_PI_PACKAGE_SUDO === ""
+  ? "/usr/bin/sudo"
+  : String(process.env.PC_PI_PACKAGE_SUDO);
+// One install is bounded by the helper's own 600 s and a margin for the manager
+// on either side of it: a helper that never answers is a refusal, not a thread
+// waiting all afternoon.
+const PI_HELPER_TIMEOUT_MS = 660000;
+// The resolved tarballs, under the plugin's data dir: one directory per LIVE
+// request, keyed by the request so two requests for the same bytes are two
+// copies, and dropped when the request is answered (nothing after the answer
+// can read them).
+const STAGED_PACKAGES = process.env.PC_BB_STAGED_PACKAGES || join(BB_DATA_DIR, "staged-packages");
+// npm's own name grammar (the daemon's pipkg.ts has the same expression), and
+// an EXACT semver: a range, a tag, "latest" and a wildcard all resolve to other
+// bytes tomorrow, which is the whole point of the owner's ruling.
+const PI_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+const PI_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
+// npm's subresource-integrity for a tarball: sha512 in base64. Anything else is
+// a document this side cannot bind bytes to.
+const PI_INTEGRITY = /^sha512-[A-Za-z0-9+/]+={0,2}$/;
+// The packages piercloud itself installs from its signed release. A second copy
+// under ~/.pi/agent would be an unpinned one, and the converge's identity
+// resolver exists to prevent exactly that.
+const PI_PLATFORM_PACKAGES = ["@cad0p/pi-napkin", "@cad0p/napkin", "@earendil-works/pi-coding-agent"];
+const MAX_PI_SOURCE_CHARS = 320;
+// The one tarball this side will hold and hash. The same tightening rule as the
+// staging caps: an env value only ever lowers it.
+const MAX_PI_BYTES = tightenOnly("PC_BB_MAX_PACKAGE_BYTES", 32 * 1024 * 1024);
+// One registry document is a JSON object of a few kilobytes; a megabyte is a
+// bound, not a budget.
+const MAX_PI_DOCUMENT_BYTES = 1024 * 1024;
+const PI_RESOLVE_TIMEOUT_MS = 60000;
+// The card is asked and then POLLED (the sites card's shape, and the fix the
+// plugin card needed too, #54): no HTTP request may last as long as a card,
+// because bb's CLI transport dies at undici's 300 s headersTimeout while a card
+// lives ten minutes. These three bounds are all short — a raise, a poll, and
+// the gap between polls — and the card's own expiresAt is the wait.
+const PI_CARD_RAISE_TIMEOUT_MS = 20000;
+const PI_CARD_POLL_TIMEOUT_MS = 20000;
+const PI_CARD_POLL_INTERVAL_MS = 2000;
+
+/** The exact <name>@<version> this side will resolve, or the sentence that
+ * stops the request before anything is fetched. The daemon refuses the same
+ * shapes (pipkg.ts parseSource); this copy is the authority, because this is
+ * the side that would put bytes on the disk. */
+function piSourceProblem(request: any = undefined) {
+  const name = String(request.name ?? "");
+  const version = String(request.version ?? "");
+  const source = String(request.source ?? "");
+  if (source.length > MAX_PI_SOURCE_CHARS) return "the request's source is longer than " + String(MAX_PI_SOURCE_CHARS) + " characters";
+  // The wire cannot carry a longer name in the answer (the schema's maxLength),
+  // so a longer one is refused here rather than resolved and then unsayable.
+  if (name.length > MAX_NAME_CHARS) {
+    return "the package name is longer than the " + String(MAX_NAME_CHARS) + " characters an answer can carry, so nothing was resolved";
+  }
+  if (!PI_NAME.test(name)) {
+    return "'" + name + "' is not an npm package name: lower-case letters, digits, '.', '_', '~' and '-' (one optional @scope/ prefix)";
+  }
+  if (version.length > 64 || !PI_VERSION.test(version)) {
+    return "'" + version + "' is not an exact version: write 1.2.3 (or 1.2.3-rc.1), never a range, a tag or 'latest' — what is approved has to be the same bytes tomorrow";
+  }
+  if (PI_PLATFORM_PACKAGES.includes(name)) {
+    return name + " is one of the packages piercloud itself installs from its signed release: a second copy here would be an unpinned one, so the release is where it comes from";
+  }
+  return null;
+}
+
+/** One registry URL for one exact version. The scoped '/' is the registry's own
+ * separator and stays encoded, so a scope can never become a path segment. */
+function piDocumentUrl(name: string = "", version: string = "") {
+  const base = PI_REGISTRY.endsWith("/") ? PI_REGISTRY.slice(0, -1) : PI_REGISTRY;
+  return base + "/" + name.replace("/", "%2F") + "/" + encodeURIComponent(version);
+}
+
+/** The tarball's URL, or "" when this side will not fetch it. The integrity
+ * binds the bytes, but the URL decides where the request GOES: pc-bb can reach
+ * this slice's loopback (bb's own API, the daemon's socket), so a document that
+ * points the tarball anywhere but the registry's own origin is refused rather
+ * than used as a request forger. */
+function piTarballUrl(raw: any = undefined) {
+  const text = String(raw ?? "");
+  if (text === "" || text.length > 2048) return "";
+  let url;
+  let base;
+  try {
+    url = new URL(text);
+    base = new URL(PI_REGISTRY);
+  } catch {
+    return "";
+  }
+  if (url.username !== "" || url.password !== "") return "";
+  return url.origin === base.origin ? url.href : "";
+}
+
+/** One bounded GET with the body's own byte cap: a document, or the tarball.
+ * The cap is checked against both the declared length and the bytes as they
+ * arrive, because a server may declare nothing. */
+async function fetchBytes(url: string = "", limit: number = 0, what: string = "fetch") {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PI_RESOLVE_TIMEOUT_MS);
+  if (typeof (timer as any).unref === "function") (timer as any).unref();
+  try {
+    const response = await fetch(url, { signal: controller.signal, redirect: "follow" });
+    if (!response.ok) throw new Error("the " + what + " answered " + String(response.status));
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > limit) throw new Error("the " + what + " is larger than " + mib(limit) + " MB");
+    const chunks: Buffer[] = [];
+    let size = 0;
+    if (response.body !== null) {
+      for await (const chunk of response.body as any) {
+        const piece = Buffer.from(chunk);
+        size += piece.length;
+        if (size > limit) throw new Error("the " + what + " is larger than " + mib(limit) + " MB");
+        chunks.push(piece);
+      }
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Resolve ONE package at ONE exact version: the registry document, then the
+ * tarball, then the digest of the bytes THIS process read. The document's
+ * dist.integrity must equal that digest — a mismatch means the registry's
+ * answer and the bytes it served disagree, and nothing is staged. */
+async function resolvePiPackage(request: any = undefined) {
+  const name = String(request.name ?? "");
+  const version = String(request.version ?? "");
+  const what = name + "@" + version;
+  const documentText = (await fetchBytes(piDocumentUrl(name, version), MAX_PI_DOCUMENT_BYTES, "registry (for " + what + ")")).toString("utf8");
+  let document;
+  try {
+    document = JSON.parse(documentText);
+  } catch {
+    throw new Error("the registry's answer about " + what + " is not a document");
+  }
+  if (document === null || typeof document !== "object" || Array.isArray(document)) {
+    throw new Error("the registry's answer about " + what + " is not a document");
+  }
+  // The document must be about the version that was ASKED for: a registry that
+  // answers another one would put bytes on the card that no approved version
+  // names.
+  if (document.name !== name || document.version !== version) {
+    throw new Error("the registry answered about " + String(document.name) + "@" + String(document.version) + " for " + what);
+  }
+  const dist = document.dist;
+  if (dist === null || typeof dist !== "object" || Array.isArray(dist)) {
+    throw new Error("the registry's document for " + what + " carries no dist object, so there are no bytes to approve");
+  }
+  const integrity = typeof dist.integrity === "string" ? dist.integrity : "";
+  if (!PI_INTEGRITY.test(integrity) || integrity.length > 512) {
+    throw new Error("the registry's document for " + what + " carries no sha512 integrity, so there are no bytes to approve");
+  }
+  const tarball = piTarballUrl(dist.tarball);
+  if (tarball === "") {
+    throw new Error("the registry's document for " + what + " names a tarball this piercloud will not fetch: only " + PI_REGISTRY + "'s own origin is resolved");
+  }
+  const body = await fetchBytes(tarball, MAX_PI_BYTES, "tarball of " + what);
+  if (body.length === 0) throw new Error("the tarball of " + what + " is empty, so there are no bytes to approve");
+  const digest = "sha512-" + createHash("sha512").update(body).digest("base64");
+  if (digest !== integrity) {
+    throw new Error("the tarball of " + what + " is not the bytes the registry's document declares (" + digest + " ≠ " + integrity + "), so nothing was staged");
+  }
+  return { integrity, tarballSha256: createHash("sha256").update(body).digest("hex"), bytes: body.length, body };
+}
+
+/** The file name a resolved tarball is staged under: npm's own convention
+ * ("<name>-<version>.tgz"), with a scope's '/' flattened so the name can never
+ * become a path. */
+function stagedPackageName(name: string = "", version: string = "") {
+  return name.split("/").join("-") + "-" + version + ".tgz";
+}
+
+/** Copy the resolved tarball into the data dir and return its path, pc-bb only.
+ * The copy is built under a private name and renamed once it is whole, so a
+ * staged tarball is always the bytes that were hashed (the same rule stage()
+ * follows for a plugin tree). */
+function stagePackage(requestId: string = "", request: any = undefined, resolved: any = undefined) {
+  mkdirSync(STAGED_PACKAGES, { recursive: true, mode: 0o700 });
+  chmodSync(STAGED_PACKAGES, 0o700);
+  // Residue, never a staged tarball: a half-written temp directory, and a
+  // request directory whose request is not in flight in this process (a dead
+  // worker's leftovers — a restarted bridge re-resolves any request it replays,
+  // so the sweep loses nothing).
+  for (const entry of readdirSync(STAGED_PACKAGES, { withFileTypes: true })) {
+    if (entry.name.startsWith(".staging-")) rmSync(join(STAGED_PACKAGES, entry.name), { force: true });
+    else if (!state.packagesInFlight.has(entry.name)) rmSync(join(STAGED_PACKAGES, entry.name), { recursive: true, force: true });
+  }
+  const dir = join(STAGED_PACKAGES, requestId);
+  rmSync(dir, { recursive: true, force: true });
+  const tmp = join(STAGED_PACKAGES, ".staging-" + requestId);
+  rmSync(tmp, { recursive: true, force: true });
+  mkdirSync(tmp, { mode: 0o700 });
+  try {
+    const file = join(tmp, stagedPackageName(request.name, request.version));
+    writeFileSync(file, resolved.body, { mode: 0o600 });
+    renameSync(tmp, dir);
+    return join(dir, stagedPackageName(request.name, request.version));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // a no-op once renamed away
+  }
+}
+
+/** A short sleep the ask loop owns. Unref'd: a pending poll must never be the
+ * reason this process stays alive. */
+function piSleep(ms: number = 0) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    if (typeof (timer as any).unref === "function") (timer as any).unref();
+  });
+}
+
+/** The owner's answer to one card: raise ONCE and return, then read the card's
+ * own record in short calls until it closes.
+ *
+ * A transport failure is a fact about the pipe, never an answer about the card:
+ * it does not end the ask, and the loop only gives up when the card's own expiry
+ * plus one poll bound has passed. The one answer that says no card was shown is
+ * the server's own "refused" state, which it returns BEFORE raising. */
+async function askPiPackageOwner(threadId: string = "", request: any = undefined, resolved: any = undefined, staged: string = "") {
+  const input = {
+    threadId,
+    requestId: request.requestId,
+    name: request.name,
+    version: request.version,
+    integrity: resolved.integrity,
+    tarball_sha256: resolved.tarballSha256,
+    bytes: resolved.bytes,
+    tarball: staged,
+  };
+  let raised = false;
+  // A window for the first answer, until the card states its own expiry.
+  let deadline = Date.now() + APPROVAL_TIMEOUT_MS + PI_CARD_POLL_TIMEOUT_MS;
+  while (true) {
+    let answer: any = null;
+    try {
+      answer = raised
+        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId: request.requestId }, PI_CARD_POLL_TIMEOUT_MS)
+        : await pluginRpc(PLUGIN_ID, "pi.package.approval", input, PI_CARD_RAISE_TIMEOUT_MS);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) {
+        process.stderr.write("pi package card " + request.requestId + ": " + String(error?.message ?? error) + "\n");
+      }
+    }
+    let wait = PI_CARD_POLL_INTERVAL_MS;
+    if (answer !== null && typeof answer === "object") {
+      const cardState = String(answer.state ?? "");
+      if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
+      if (cardState === "submitted") {
+        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline") };
+      }
+      if (cardState === "cancelled") return { approved: false, reason: "the card was closed unanswered: " + String(answer.reason ?? "interrupted") };
+      if (cardState === "unknown-request") {
+        // The raise never landed (or this artifact restarted under it): the
+        // raise is idempotent per requestId, so a card that DID land answers
+        // its own state and never becomes a second question.
+        raised = false;
+        wait = 0;
+      } else if (cardState === "pending") {
+        const expiresAt = Number(answer.expiresAt ?? 0);
+        if (Number.isFinite(expiresAt) && expiresAt > 0) deadline = expiresAt + PI_CARD_POLL_TIMEOUT_MS;
+        if (!raised) {
+          raised = true;
+          wait = 0; // the owner may already have tapped it
+        }
+      }
+    }
+    if (Date.now() >= deadline) {
+      return { approved: false, reason: "the card's window closed before anything could be read from it" };
+    }
+    if (wait > 0) await piSleep(Math.min(wait, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/** What is wrong with installing through the helper, or null when it is there.
+ * Read, never guessed: a missing helper is a sentence about this piercloud, and
+ * this release runs no install of its own. */
+function piHelperProblem() {
+  try {
+    if (!statSync(PI_HELPER).isFile()) return "the install helper " + PI_HELPER + " is not a file on this piercloud, so nothing was installed";
+  } catch {
+    return "the install helper " + PI_HELPER + " is not on this piercloud yet, so nothing was installed: it arrives with the release that ships it";
+  }
+  return null;
+}
+
+/** Run the install helper for ONE approved request, and answer with the
+ * sentence the person (through the agent) gets.
+ *
+ * The contract is the slice's, not this file's: one JSON document on stdin
+ * (`{v, name, version, integrity, requestId}`), no argv, and the helper resolves
+ * and hashes the bytes itself before it installs. So this side hands over the
+ * five fields the card was about and NOTHING else — no path, no URL, no digest
+ * of its own computing, no environment — because every one of those is an
+ * opinion the helper is written not to trust.
+ *
+ * Three refusals, each with its own sentence: the helper cannot be started (a
+ * piercloud without sudo), sudo will not run it (the grant is not there or the
+ * account is not the one it names), and the helper itself refuses (exit 2, with
+ * its reason on stderr behind "refused: ") — that last sentence is the helper's
+ * and is passed through rather than paraphrased, because it names the rule that
+ * fired. */
+function runPiHelper(request: any = undefined, integrity: any = undefined): Promise<any> {
+  const document = JSON.stringify({
+    v: "1",
+    name: request.name,
+    version: request.version,
+    integrity,
+    requestId: request.requestId,
+  });
+  return new Promise((resolve) => {
+    let child: any;
+    try {
+      child = spawn(PI_SUDO, ["-n", PI_HELPER], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+    } catch (error: any) {
+      resolve({ ok: false, reason: "the install helper could not be started: " + String(error?.message ?? error) });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (result: any) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+      finish({ ok: false, reason: "the install helper did not answer within " + String(Math.round(PI_HELPER_TIMEOUT_MS / 1000)) + " s, so nothing was recorded" });
+    }, PI_HELPER_TIMEOUT_MS);
+    const lines = () => String(stderr || stdout).trim().split("\n").map((line: any) => line.trim()).filter((line: any) => line !== "");
+    child.stdout.on("data", (chunk: any) => { stdout += String(chunk); });
+    child.stderr.on("data", (chunk: any) => { stderr += String(chunk); });
+    child.on("error", (error: any) => {
+      const detail = String(error?.message ?? error);
+      finish({ ok: false, reason: error?.code === "ENOENT"
+        ? "the install helper cannot be run on this piercloud (" + PI_SUDO + " is not there), so nothing was installed: " + detail
+        : "the install helper could not be started: " + detail });
+    });
+    child.on("close", (code: any) => {
+      const all = lines();
+      const last = all.length > 0 ? all[all.length - 1] : "";
+      if (code === 0) {
+        finish({ ok: true, reason: last !== "" ? last : "installed " + request.name + "@" + request.version + " as the tenant" });
+        return;
+      }
+      // The helper's own refusal is a sentence beginning "refused: " on stderr:
+      // it is passed through as it stands, never re-worded.
+      const refusal = all.find((line: any) => line.startsWith("refused: "));
+      if (refusal !== undefined) {
+        finish({ ok: false, reason: refusal.slice("refused: ".length) });
+        return;
+      }
+      // sudo's own words, when they are sudo's: the grant is missing, or the
+      // account asking is not the one it names.
+      if (/^sudo:/m.test(String(stderr)) || /a (?:terminal )?password is required|is not allowed to execute|no tty present/i.test(String(stderr))) {
+        finish({ ok: false, reason: "the install helper was not run as root: " + (last !== "" ? last : "sudo refused it") });
+        return;
+      }
+      finish({ ok: false, reason: "the install helper failed (exit " + String(code) + ")" + (last !== "" ? ": " + last : "") });
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(document, "utf8");
+  });
+}
+
+/** The whole request, from the committed event to the pi-package-result op.
+ * Every exit answers: a request that cannot be resolved, is refused, is
+ * declined, or cannot be installed is still one answer, so the agent is never
+ * left waiting on a card nobody will raise. */
+async function handlePiPackageRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    source: String(event.source ?? ""),
+    name: String(event.name ?? ""),
+    version: String(event.version ?? ""),
+  };
+  const answer = async (outcome: any, integrity: any, reason: any) => {
+    await state.client.request("pi-package-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      name: request.name === "" ? "unknown" : request.name,
+      version: request.version,
+      integrity: integrity ?? "",
+      reason: reasonText(reason),
+    });
+    // Only once the daemon has committed the result: a crash before this line
+    // leaves the request answerable, a crash after it leaves it answered.
+    markAnswered(request.requestId);
+  };
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  state.packagesInFlight.add(request.requestId);
+  let staged = null;
+  try {
+    const problem = piSourceProblem(request);
+    if (problem !== null) {
+      await answer("refused", "", problem);
+      return;
+    }
+    const resolved = await resolvePiPackage(request);
+    staged = stagePackage(request.requestId, request, resolved);
+    const decision = await askPiPackageOwner(threadId, request, resolved, staged);
+    if (!decision.approved) {
+      await answer("declined", resolved.integrity, decision.reason === "decline"
+        ? "they chose Decline on the card"
+        : decision.reason);
+      return;
+    }
+    // The owner approved these bytes. The install itself is the root helper's
+    // and never this side's: this release answers with the reason it does not
+    // install, which is also the sentence the agent needs to act on.
+    const helper = piHelperProblem();
+    if (helper !== null) {
+      await answer("refused", resolved.integrity, helper);
+      return;
+    }
+    // The owner approved these bytes and the helper is here: the install is the
+    // helper's, and this side only carries the answer back. The document is the
+    // card's five fields and nothing else.
+    const installed = await runPiHelper(request, resolved.integrity);
+    if (!installed.ok) {
+      await answer("refused", resolved.integrity, installed.reason);
+      return;
+    }
+    await answer("installed", resolved.integrity, installed.reason);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    // Everything this side refuses before or after the card is a rule with a
+    // sentence: the resolve's refusals (a document that is not the version
+    // asked for, no integrity, a digest that differs) and the staging's.
+    await answer("refused", "", message).catch(() => undefined);
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("pi package request failed: " + message + "\n");
+  } finally {
+    state.packagesInFlight.delete(request.requestId);
+    // Nothing after the answer can read the staged bytes: the helper takes the
+    // name, the version and the integrity, never this path, and resolves the
+    // bytes again on its own side. A request that was never staged has nothing
+    // to drop.
+    if (staged !== null) rmSync(dirname(staged), { recursive: true, force: true });
+  }
+}
+
+// --- the model route card (lane classifier-models, 2026-12-18) -------------
+//
+// The agent asked its harness to add or edit ONE of the owner's own model
+// provider rows (pc-tenant #2986: the model_route tool commits a
+// model.route-request entry and parks on a pi-durable signal). pc-agentd commits
+// the request BEFORE anything waits, so the question exists whether or not this
+// process is up; this bridge — inside bb, as pc-bb, the pc-model-admin member
+// the relay's admin socket admits — is the party that dry-runs the row, reads
+// the table, raises the owner's card, and writes the row when they approve.
+// pc-agent itself stays refused on admin.sock by name and by group, so this is
+// the only route by which an agent's request can become a row.
+//
+// The three rules this side is authoritative for:
+//
+//   1. THE CARD APPROVES BYTES. The fingerprint is sha256 over the action and
+//      the row's canonical JSON, recomputed here from the row as it arrived
+//      (modelroute.ts's fingerprintOf). A request whose row does not hash to its
+//      own fingerprint is refused and raises no card, so what the owner reads is
+//      what gets written.
+//   2. THE RELAY DECIDES WHAT A VALID ROW IS. Nothing is written before the owner
+//      taps, and nothing the relay's own ValidateRow refuses reaches a card: the
+//      dry run (PUT /v1/providers?dry_run=1) runs those rules and writes
+//      nothing, and its sentence is the answer. The write is a compare-and-set
+//      on the rows version the card was raised against, so a table that moved
+//      while the owner was reading is refused rather than overwritten.
+//   3. A KEY IS NEVER HERE. The request has no key field (modelroute.ts refuses
+//      one by name), the relay refuses a credential-shaped header value, the
+//      card's answer carries a decision and nothing else, and the key a person
+//      types is typed into the Models form, app -> pc-bb -> admin.sock
+//      (server.ts's model.set). Nothing in this section holds, logs or forwards
+//      one.
+const MODEL_ROUTE_RAISE_TIMEOUT_MS = 20000;
+const MODEL_ROUTE_POLL_TIMEOUT_MS = 20000;
+const MODEL_ROUTE_POLL_INTERVAL_MS = 2000;
+/** The schema's own cap on model.route-request.row (protocol/pc-agent-1.json) and
+ * the relay's tenant-row id shape (config.go's customRE). */
+const MODEL_ROUTE_ROW_MAX = 16384;
+const MODEL_ROUTE_ID = /^custom-[a-z0-9][a-z0-9._-]{0,56}$/;
+/** The fields one provider row may carry, in the relay's own spelling: its
+ * Provider struct (config.go) minus local and auth, the two an AGENT may never
+ * name. A field outside this list is refused by name here, because the relay
+ * decodes a row with DisallowUnknownFields and its refusal would arrive only
+ * after the dry run. */
+const ROW_TOP_FIELDS = ["id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name", "thinking_level", "context_window", "max_tokens", "models", "headers", "compat", "role"];
+/** The fields of one model a row offers, in pi's own names: the relay copies
+ * them into the generated document. */
+const ROW_MODEL_FIELDS = ["id", "name", "reasoning", "context_window", "max_tokens"];
+/** The relay's ProviderCompat fields, by the type each takes (config.go): a bare
+ * flag is a boolean, a choice is a string, and nothing nests. */
+const COMPAT_BOOL_FIELDS = [
+  "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
+  "supportsFinishReason", "requiresToolResultName", "requiresAssistantAfterToolResult", "requiresThinkingAsText",
+  "requiresReasoningContentOnAssistantMessages", "supportsStrictTools", "supportsEagerToolInputStreaming",
+  "supportsTemperature", "sendSessionAffinityHeaders", "supportsLongCacheRetention", "supportsMidConvoSystemMessages",
+];
+const COMPAT_STRING_FIELDS = ["maxTokensField", "thinkingFormat", "cacheControlFormat", "sessionAffinityFormat"];
+/** The headers a key is ever written to, plus the request's cookie (config.go's
+ * credentialHeaders): a row's own header may never be one of them, because a row
+ * header is public by construction. */
+const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "x-goog-api-key", "cookie"];
+/** The name TOKENS that make a header a credential's home. WHOLE tokens, never a
+ * substring: x-api-key, api_key and x-auth-token are refused, while x-title,
+ * http-referer and the row's own max_tokens pass. A substring rule here refused
+ * every row carrying max_tokens as a "credential" (main's finding, 2026-12-19),
+ * which is why the rule is a token match and the field lists above are explicit. */
+const CREDENTIAL_HEADER_TOKENS = ["key", "apikey", "token", "secret", "password", "passphrase", "credential", "authorization"];
+/** The shapes a key starts with (config.go's credentialValuePrefixes): a row
+ * header lands in a 0644 file the tenant reads, so a key here is a plaintext key
+ * on the slice. */
+const CREDENTIAL_VALUE_PREFIXES = ["sk-", "sk_", "bearer ", "token ", "ghp_", "gho_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "aiza", "akia", "asam_"];
+/** The relay's admin answers are small documents (a table of at most 32 rows): a
+ * bigger answer is not one this side reads. */
+const MODEL_ADMIN_MAX = 256 * 1024;
+
+/** The one canonical form of a row: JSON with every object's keys sorted and no
+ * spaces — the same bytes pc-agentd fingerprinted (its canonicalJson, and the
+ * schema's description of the event's row). */
+function canonicalRowJson(value: any = undefined): string {
+  if (value === null || typeof value !== "object") {
+    const text = JSON.stringify(value);
+    return text === undefined ? "null" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map((item: any) => canonicalRowJson(item)).join(",") + "]";
+  const object: any = value;
+  return "{" + Object.keys(object).sort().map((key) => JSON.stringify(key) + ":" + canonicalRowJson(object[key])).join(",") + "}";
+}
+
+/** sha256 over the action and the canonical row: the bytes the card approves. */
+function modelRouteFingerprint(action: any = undefined, rowText: any = undefined) {
+  return createHash("sha256").update(String(action) + "\n" + String(rowText), "utf8").digest("hex");
+}
+
+/** The relay's sentence, made safe for a card: one line, bounded, no control
+ * characters. */
+function relaySentence(doc: any = undefined) {
+  const message = doc !== null && typeof doc === "object" && doc.error !== null && typeof doc.error === "object"
+    ? (doc.error as any).message
+    : undefined;
+  if (typeof message !== "string") return "";
+  const text = message.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return text.length > MAX_REASON_CHARS ? text.slice(0, MAX_REASON_CHARS) : text;
+}
+
+/** One admin request against the relay, with the relay's own sentence when it
+ * refuses. Unlike a KEY request (server.ts's adminRequest forwards no text at
+ * all, because a relay could echo the key it was sent), every body this section
+ * sends is a provider ROW, which carries no key by construction, and the relay's
+ * ValidateRow sentence is the sentence that tells the owner which field to fix.
+ * The answer never rejects: a status of 0 is the socket being unreachable, and
+ * every caller has its own sentence for that. */
+function relayRowAnswer(method: any, path: any, body: any): Promise<any> {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? null : Buffer.from(String(body), "utf8");
+    const req = httpRequest({
+      socketPath: MODEL_ADMIN_SOCKET,
+      path,
+      method,
+      headers: payload === null ? {} : { "Content-Type": "application/json", "Content-Length": String(payload.length) },
+      timeout: 10000,
+    }, (res: any) => {
+      const chunks: any = [];
+      let size = 0;
+      res.on("data", (chunk: any) => {
+        size += chunk.length;
+        if (size > MODEL_ADMIN_MAX) { req.destroy(); return; }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let doc: any = null;
+        try { doc = raw === "" ? null : JSON.parse(raw); } catch { doc = null; }
+        resolve({
+          status: Number(res.statusCode ?? 0),
+          doc: doc !== null && typeof doc === "object" ? doc : null,
+          message: relaySentence(doc),
+        });
+      });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", (error: any) => resolve({ status: 0, doc: null, message: "cannot reach the relay's admin socket: " + String(error?.message ?? error) }));
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+/** The host of an upstream, or "" when it does not parse: the same fact the
+ * relay's own dry run reports as its host. */
+function upstreamHostOf(upstream: any = undefined) {
+  if (typeof upstream !== "string") return "";
+  try {
+    return new URL(upstream).host;
+  } catch {
+    return "";
+  }
+}
+
+/** A header name's WHOLE tokens: split on dashes, underscores, dots and at
+ * camelCase transitions, so apiKey, api-key and API_KEY are the same tokens and
+ * max_tokens is max + tokens. */
+function headerNameTokens(name: any = undefined) {
+  return String(name)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[-_.\s]+/)
+    .map((token: string) => token.toLowerCase())
+    .filter((token: string) => token !== "");
+}
+
+/** Why a row may not send this header name, or null: the four headers a key is
+ * written to, and any name whose whole tokens say credential. */
+function headerNameProblem(name: any = undefined) {
+  if (CREDENTIAL_HEADERS.includes(String(name).toLowerCase())) {
+    return "is where a key goes: a row's header is public, the key is not";
+  }
+  for (const token of headerNameTokens(name)) {
+    if (CREDENTIAL_HEADER_TOKENS.includes(token)) return "names a credential: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Why a row may not send this header value, or null: it opens with the shape a
+ * key has. */
+function headerValueProblem(value: any = undefined) {
+  const lower = String(value).toLowerCase();
+  for (const prefix of CREDENTIAL_VALUE_PREFIXES) {
+    if (lower.startsWith(prefix)) return "looks like a key: a row's header is public, the key is not";
+  }
+  return null;
+}
+
+/** Every model entry a row offers: pi's five fields and nothing else, the id
+ * required, the two counts whole numbers. */
+function rowModelsProblem(models: any = undefined) {
+  if (!Array.isArray(models)) return "'models' must be a list of models, each an object with an id";
+  for (const [index, entry] of models.entries()) {
+    const at = "'models[" + String(index) + "]'";
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return at + " must be an object with an id";
+    for (const field of Object.keys(entry as any)) {
+      if (!ROW_MODEL_FIELDS.includes(field)) return at + " carries '" + field + "', which is not one of " + ROW_MODEL_FIELDS.join(", ");
+    }
+    if (typeof (entry as any).id !== "string") return at + " must carry its model id as a string";
+    if ((entry as any).name !== undefined && typeof (entry as any).name !== "string") return at + ".name must be a string";
+    if ((entry as any).reasoning !== undefined && typeof (entry as any).reasoning !== "boolean") return at + ".reasoning must be true or false";
+    for (const field of ["context_window", "max_tokens"]) {
+      const value = (entry as any)[field];
+      if (value !== undefined && (!Number.isInteger(value) || value < 0)) return at + "." + field + " must be a whole number";
+    }
+  }
+  return null;
+}
+
+/** The row's compatibility flags: the relay's own ProviderCompat names, a boolean
+ * where the relay takes a flag and a string where it takes a choice. */
+function rowCompatProblem(compat: any = undefined) {
+  if (compat === null || typeof compat !== "object" || Array.isArray(compat)) {
+    return "'compat' must be an object of pi compatibility flags";
+  }
+  for (const [field, value] of Object.entries(compat as any)) {
+    if (COMPAT_BOOL_FIELDS.includes(field)) {
+      if (typeof value !== "boolean") return "'compat." + field + "' must be true or false";
+    } else if (COMPAT_STRING_FIELDS.includes(field)) {
+      if (typeof value !== "string") return "'compat." + field + "' must be a string";
+    } else {
+      return "'compat." + field + "' is not one of the compatibility flags this relay carries: " + COMPAT_BOOL_FIELDS.concat(COMPAT_STRING_FIELDS).join(", ");
+    }
+  }
+  return null;
+}
+
+/** The row's own extra headers: public by construction, so a credential's name or
+ * a credential's shape is refused here as the relay refuses it. */
+function rowHeadersProblem(headers: any = undefined) {
+  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) {
+    return "'headers' must be an object of header name to header value";
+  }
+  for (const [name, value] of Object.entries(headers as any)) {
+    if (typeof value !== "string") return "'headers." + name + "' must be a string";
+    const nameProblem = headerNameProblem(name);
+    if (nameProblem !== null) return "'headers." + name + "' " + nameProblem;
+    const valueProblem = headerValueProblem(value);
+    if (valueProblem !== null) return "'headers." + name + "' " + valueProblem;
+  }
+  return null;
+}
+
+/** The two row fields an AGENT may never name, exactly as pc-agentd's tool
+ * refuses them (modelroute.ts's NOT_YOURS): a local row is one that does not
+ * leave the piercloud (this machine's loopback or the tenant's own network) and
+ * a custom row never signs in, it takes a key. Both are the owner's to set in the
+ * Models form, and this is the side that would WRITE them. */
+const MODEL_ROUTE_NOT_YOURS: Record<string, string> = {
+  local: "a 'local' row is one that does not leave your piercloud: they can add one in the Models form themselves, and an agent cannot ask for one",
+  auth: "'auth' is how the relay authenticates to a row (a pasted key, or a sign-in the relay runs itself): it is not part of a row an agent asks for",
+};
+
+/** What makes a committed row something this side will not even dry-run. The
+ * relay decides what a VALID row is (ValidateRow, behind the dry run); these are
+ * the facts the CARD must not get wrong: the fields a row may carry at all, the
+ * id being the tenant's own, the two fields an agent may never name, and the
+ * schema's own cap on one row. The checks are STRUCTURAL on purpose — a name
+ * regex over every key refused max_tokens as a credential (main's finding,
+ * 2026-12-19) — and each sentence says what to do instead. */
+function modelRouteRowProblem(row: any = undefined) {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) {
+    return "the request's row is not one JSON object, so there is nothing to show and nothing to write";
+  }
+  const text = canonicalRowJson(row);
+  if (text.length > MODEL_ROUTE_ROW_MAX) {
+    return "that row is " + String(text.length) + " bytes of JSON, over the " + String(MODEL_ROUTE_ROW_MAX) + " one row may be: a row names a provider and its models, it is not a document";
+  }
+  for (const [field, sentence] of Object.entries(MODEL_ROUTE_NOT_YOURS)) {
+    if ((row as any)[field] !== undefined) return sentence;
+  }
+  for (const field of Object.keys(row as any)) {
+    if (!ROW_TOP_FIELDS.includes(field)) {
+      return "'" + field + "' is not a field of a provider row. The fields are: " + ROW_TOP_FIELDS.join(", ")
+        + " (local and auth are never asked for here, and a key is not a field at all)";
+    }
+  }
+  for (const field of ["id", "label", "upstream", "auth_header", "auth_prefix", "api", "default_model", "default_model_name", "thinking_level", "role"]) {
+    if ((row as any)[field] !== undefined && typeof (row as any)[field] !== "string") return "'" + field + "' must be a string";
+  }
+  for (const field of ["context_window", "max_tokens"]) {
+    const value = (row as any)[field];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) return "'" + field + "' must be a whole number";
+  }
+  if ((row as any).models !== undefined) {
+    const problem = rowModelsProblem((row as any).models);
+    if (problem !== null) return problem;
+  }
+  if ((row as any).headers !== undefined) {
+    const problem = rowHeadersProblem((row as any).headers);
+    if (problem !== null) return problem;
+  }
+  if ((row as any).compat !== undefined) {
+    const problem = rowCompatProblem((row as any).compat);
+    if (problem !== null) return problem;
+  }
+  const id = (row as any).id;
+  if (typeof id !== "string" || !MODEL_ROUTE_ID.test(id)) {
+    return "a row an agent may ask for is the owner's own: an id is custom- followed by up to 57 lower-case letters, digits, dots, dashes or underscores, and a shipped preset is the release's";
+  }
+  return null;
+}
+
+/** The owner's answer to one model route card: raise ONCE and return, then read
+ * the card's own record in short calls until it closes (the pi package card's
+ * shape, and #54's lesson: one request held open for ten minutes cannot outlive
+ * bb's own transport). A transport failure is a fact about the pipe, never an
+ * answer about the card: it does not end the ask, and the loop only gives up
+ * when the card's own expiry plus one poll bound has passed. */
+async function askModelRouteOwner(threadId: any = undefined, request: any = undefined, facts: any = undefined) {
+  const input = {
+    threadId,
+    requestId: request.requestId,
+    action: request.action,
+    row: facts.rowText,
+    fingerprint: request.fingerprint,
+    host: facts.host,
+    previous_host: facts.previousHost,
+    exists: facts.exists,
+    holds_key: facts.holds,
+    clears_key: facts.clears,
+  };
+  let raised = false;
+  let deadline = Date.now() + APPROVAL_TIMEOUT_MS + MODEL_ROUTE_POLL_TIMEOUT_MS;
+  while (true) {
+    let answer: any = null;
+    try {
+      answer = raised
+        ? await pluginRpc(PLUGIN_ID, "model.route.approvalState", { requestId: request.requestId }, MODEL_ROUTE_POLL_TIMEOUT_MS)
+        : await pluginRpc(PLUGIN_ID, "model.route.approval", input, MODEL_ROUTE_RAISE_TIMEOUT_MS);
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) {
+        process.stderr.write("model route card " + request.requestId + ": " + String(error?.message ?? error) + "\n");
+      }
+    }
+    let wait = MODEL_ROUTE_POLL_INTERVAL_MS;
+    if (answer !== null && typeof answer === "object") {
+      const cardState = String(answer.state ?? "");
+      if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
+      if (cardState === "submitted") {
+        return answer.decision === "approve"
+          ? { approved: true, reason: "they approved the card" }
+          : { approved: false, reason: "they chose Decline on the card" };
+      }
+      if (cardState === "cancelled") {
+        // bb's own word for the ten minutes running out is "timeout" or
+        // "expired": one sentence either way, and it is the same one pc-agentd
+        // commits when its own park expires unanswered.
+        const reason = String(answer.reason ?? "interrupted");
+        return {
+          approved: false,
+          reason: reason === "expired" || reason === "timeout" ? "the card expired unanswered" : "the card was closed unanswered: " + reason,
+        };
+      }
+      if (cardState === "unknown-request") {
+        // The raise never landed (or this artifact restarted under it): the
+        // raise is idempotent per requestId, so a card that DID land answers its
+        // own state and never becomes a second question.
+        raised = false;
+        wait = 0;
+      } else if (cardState === "pending") {
+        const expiresAt = Number(answer.expiresAt ?? 0);
+        if (Number.isFinite(expiresAt) && expiresAt > 0) deadline = expiresAt + MODEL_ROUTE_POLL_TIMEOUT_MS;
+        if (!raised) {
+          raised = true;
+          wait = 0; // the owner may already have tapped it
+        }
+      }
+    }
+    if (Date.now() >= deadline) {
+      return { approved: false, reason: "the card's window closed before anything could be read from it" };
+    }
+    if (wait > 0) await piSleep(Math.min(wait, Math.max(0, deadline - Date.now())));
+  }
+}
+
+/** The whole request, from the committed event to the model-route-result op.
+ * Every exit answers: a row that is not the bytes its fingerprint names, a row
+ * the relay refuses, a card nobody clicks, and a write that loses the
+ * compare-and-set are all one answer, so the agent is never left waiting on a
+ * card nobody will raise. */
+async function handleModelRouteRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    action: String(event.action ?? ""),
+    row: String(event.row ?? ""),
+    fingerprint: String(event.fingerprint ?? ""),
+  };
+  // The answer's own facts, filled in as the request is read: an exit before the
+  // row is parsed names nothing, which is what the schema allows.
+  let provider = "";
+  let host = "";
+  let rowsVersion = 0;
+  const answer = async (outcome: any, reason: any) => {
+    await state.client.request("model-route-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      provider: provider.slice(0, 64),
+      host: host.slice(0, 256),
+      rows_version: Number.isInteger(rowsVersion) && rowsVersion > 0 ? rowsVersion : 0,
+      reason: reasonText(reason),
+    });
+    // Only once the daemon has committed the result: a crash before this line
+    // leaves the request answerable, a crash after it leaves it answered.
+    markAnswered(request.requestId);
+  };
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    if (request.action !== "add" && request.action !== "edit") {
+      await answer("refused", "the request is neither add nor edit, so there is nothing for the owner to decide");
+      return;
+    }
+    let row: any = null;
+    try { row = JSON.parse(request.row); } catch { row = null; }
+    const problem = modelRouteRowProblem(row);
+    if (problem !== null) {
+      await answer("refused", problem);
+      return;
+    }
+    provider = String(row.id);
+    // THE BYTES THE CARD SHOWS ARE THE BYTES THAT WERE COMMITTED. Re-canonicalise
+    // the row and re-hash it: a request whose row does not hash to its own
+    // fingerprint is refused here, before any dry run, so a card can never show
+    // one row and write another.
+    const rowText = canonicalRowJson(row);
+    if (modelRouteFingerprint(request.action, rowText) !== request.fingerprint) {
+      await answer("refused", "the row does not hash to the fingerprint this request carries, so a card could not show the bytes that were committed: nothing was asked and nothing was written");
+      return;
+    }
+    // The dry run: the relay's own rules (ValidateRow, the id namespace, the
+    // https-and-public-host rule) and nothing written. A refusal is its own
+    // sentence and raises no card.
+    const dry = await relayRowAnswer("PUT", "/v1/providers?dry_run=1", rowText);
+    if (dry.status !== 200) {
+      await answer("refused", dry.message !== "" ? dry.message : "the relay answered " + String(dry.status) + " and wrote nothing");
+      return;
+    }
+    host = typeof dry.doc.host === "string" && dry.doc.host !== "" ? dry.doc.host : upstreamHostOf(row.upstream);
+    // The table read: the version the write is a compare-and-set on, whether the
+    // row is there at all, and where its key goes today.
+    const list = await relayRowAnswer("GET", "/v1/providers", undefined);
+    if (list.status !== 200) {
+      await answer("refused", "the relay could not list its model provider rows" + (list.message !== "" ? ": " + list.message : "") + ", so nothing was asked");
+      return;
+    }
+    const custom = Array.isArray(list.doc.custom) ? list.doc.custom : [];
+    const existing = custom.find((entry: any) => entry !== null && typeof entry === "object" && entry.id === provider);
+    const exists = existing !== undefined;
+    const version = Number(list.doc.rows_version);
+    if (!Number.isInteger(version) || version < 0) {
+      await answer("refused", "the relay answered no rows version, so nothing can be approved against a table nobody read");
+      return;
+    }
+    if (request.action === "add" && exists) {
+      await answer("refused", "the row " + provider + " is already in your model table, so there is nothing to add: ask to edit it instead");
+      return;
+    }
+    if (request.action === "edit" && !exists) {
+      await answer("refused", "the row " + provider + " is not in your model table yet, so there is nothing to edit: ask to add it instead");
+      return;
+    }
+    const previousHost = exists ? upstreamHostOf(String(existing.upstream ?? "")) : "";
+    // One question, one card: a second request for the same thread and the same
+    // bytes reads the card already up instead of stacking another (the plugin
+    // card's rule, #1888). The owner answered a question, not a request.
+    const cardKey = [threadId, request.action, request.fingerprint].join("\u0000");
+    let card = state.cards.get(cardKey);
+    if (card === undefined) {
+      card = askModelRouteOwner(threadId, request, {
+        rowText,
+        host,
+        previousHost,
+        exists,
+        holds: dry.doc.holds_key === true,
+        clears: dry.doc.clears_key === true,
+      }).finally(() => {
+        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
+      });
+      state.cards.set(cardKey, card);
+    }
+    const decision = await card;
+    if (!decision.approved) {
+      // A decline, an expiry and a refusal write nothing, and each says so in
+      // its own words.
+      await answer("declined", decision.reason);
+      return;
+    }
+    // Approved: exactly the bytes that were fingerprinted, against the version
+    // the owner's card was raised at.
+    const write = await relayRowAnswer("PUT", "/v1/providers?rows_version=" + String(version), rowText);
+    if (write.status === 409) {
+      await answer("refused", "the provider rows changed while you were asked; ask again");
+      return;
+    }
+    if (write.status !== 200) {
+      await answer("failed", write.message !== "" ? write.message : "the relay answered " + String(write.status) + ", so the row was not written");
+      return;
+    }
+    const written = Number(write.doc.rows_version);
+    rowsVersion = Number.isInteger(written) && written > 0 ? written : 0;
+    if (typeof write.doc.host === "string" && write.doc.host !== "") host = write.doc.host;
+    await answer(exists ? "updated" : "added", "they approved the card");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", message).catch(() => undefined);
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("model route request failed: " + message + "\n");
   }
 }
 

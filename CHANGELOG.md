@@ -2,6 +2,180 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.28] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+You are no longer sent to your model key when the key is not the problem. A message that fails while a key is set used to end with the same sentence every time -- the agent could not reach its model, and here is where the key lives -- even when the provider had just answered and the key was fine. Now it says what the relay actually reports: if the provider answered, the agent could not use that answer, so send the message again; if the provider itself failed, it names the provider and says your key is fine; and the key page is named only when there is no key, or the provider refused the one you set.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- A failed turn never points at the model key when a key is set and the provider answered; the key page is named only where the status says the key is the cause (closes #140)
+
+## [0.2.27] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Model settings page now asks which wallet first. **Subscription** holds the plans you already pay for -- Claude, ChatGPT, GitHub Copilot: sign in once and your agent runs on it. **API, pay per use** holds a key you paste -- Mistral, Google Gemini, or any provider in the full list -- and you pay for what you use rather than a plan. Below them, when your piercloud can serve one, confidential inference is featured as its own choice with the one sentence that matters: your prompt is encrypted on this machine, the proxy checks the enclave before it goes, and only that enclave can read it. A provider whose attestation nothing here checks is not offered there.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The Model page is two sections, Subscription and API, pay per use, so a choice says which wallet it spends (closes #137)
+- Confidential inference is featured as one choice, drawn from the row the relay serves through its own helper rather than from anything its name says (closes #137)
+- A row served through this release's own proxy says so in words, instead of telling you your key goes to 127.0.0.1 (closes #137)
+
+
+## [0.2.26] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Pi settings panel draws each provider as its own label, without the relay's machine id in parentheses beside it. The id still decides where a request goes -- it stays inside the choice instead of being read out -- so a row that says "Mistral" over a model that carries another vendor's name no longer looks like the settings page disagreeing with itself.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The provider row shows its label, not the raw relay id (closes #132)
+
+
+## [0.2.25] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+A card no longer goes on saying an update is being prepared once its install has finished: when your piercloud's own records show the converge has ended, the card says the update is in place and asks for the restart that finishes it, without waiting for a reload. And the one step that needs your passkey on your piercloud's own page -- approving the boot chain a release brings -- is now named here, with a link straight to it, instead of being invisible until you went looking.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the converge's own end outranks the document's stale "applying" (closes #128)
+- Updates card: a boot chain waiting for your approval names the page that can take it (closes #128)
+
+
+## [0.2.24] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+While an update installs, your Updates card now shows how far it has got -- the step, and which pass of the install it is in when there are two -- instead of the same unchanged sentence for the whole conversation between your piercloud and its converge. If the card's own reads stop answering, it says so after a few seconds and keeps the last thing it read on screen, rather than going on saying it is still reading. And the offer no longer promises a restart your piercloud takes by itself: the install finishes while you keep working, and the restart that finishes it is the card's own Restart now, which it offers as soon as the install is done.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the converge's whole progress line (pass pair included), and a failed read that ends in an honest wait (closes #124)
+- Updates card: the offer promises the restart this card performs, never a self-restart (closes #124)
+
+
+## [0.2.23] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card now offers Restart only when a restart is the thing that would actually change your piercloud's boot chain. If your piercloud has already restarted since the new chain was armed and it came up on the chain it was already running, the card says the update is in place and asks nothing of you -- the same sentence your piercloud's own Updates page draws, because both read the one answer the updater writes. And in the minutes between a restart and your piercloud checking itself again, the card asks nothing at all rather than promising a restart it cannot know about.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the boot chain's own verdict, drawn only for the boot it is about (closes #120)
+
+
+## [0.2.22] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+When an update installs but the new boot chain could not be installed, your Updates card now says so instead of offering a restart that would start the same version again: the update is in place, your piercloud keeps starting the current boot chain, and the next update tries the new one. And a card offers one thing at a time: an update that is ready to install comes before a restart left owed by the update you already run.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: a chain that did not take is said, not restarted, and one card asks for one thing (closes #116)
+
+
+## [0.2.21] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your piercloud's own Updates page now drops the line it wrote when you tapped Update now as soon as your piercloud answers that tap. An update that fails says so, and nothing says "Starting the update…" under it any more; an update that installs, and one your piercloud refused, end the same way, with the verdict alone.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A failed attempt is offered as the retry it is, and a converge that is running is said so (closes #110)
+
+
+## [0.2.20] - 2026-12-19
+
+<!-- USER-EDITABLE SECTION START -->
+Your agent can now ask you to add or change a model provider. The card says which provider it is, which models it would offer and where your requests would go — "Your piercloud will start sending requests to <host>" — before you tap Approve, and nothing is written unless you do. You can also add and edit providers yourself in the Models settings: the form shows you the same summary first, refuses to save over a list that changed while you were looking, and asks for the provider's account id, with the key, exactly where one is needed.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Model routes: an agent's provider row is written only by the owner's tap, and the tenant adds or edits their own rows in the Models settings beside it (closes #102)
+
+## [0.2.19] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+When you tap Install on a pi package card, the package is now actually installed for you. The install runs as your own user, from the exact bytes the card showed you: the plugin hands the request to your piercloud's helper, which fetches the package once, checks the checksum you approved, installs that copy and leaves a receipt your piercloud re-checks on every update. If the helper is not on this piercloud yet, or its permission is missing, the card tells you which of the two it is instead of failing silently.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Pi packages: an approved card installs through the root helper, over stdin, with no arguments — and the three refusals (no helper, sudo refusing, the helper's own reason) each answer with their own sentence (closes #99)
+
+## [0.2.18] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your agent can now ask you to install a pi package, one exact version at a time. Before anything happens you see what it would install: the package, its version, its checksum and its size, on a card with Install and Decline, and the agent cannot install anything by itself. This release is the asking half only: no package is installed yet, and an approved card tells you so.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Pi packages: the install card resolves the exact version, shows its checksum and stages the bytes; nothing installs yet (closes #96)
+
+## [0.2.17] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates page tells you the update happened only when your piercloud can prove it: if two releases carry the same boot code, nothing inside the machine can tell which one started, and the page now says which version you run instead of claiming an update it cannot see. When your piercloud records the version an update came from, the page also says it: "Updated to 0.3.147001 today at 21:02, from 0.3.145001", including after the restart that finished it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: Updated to is claimed only for the chain the updater could prove, and the release it came from rides the record the restart leaves (closes #93)
+
+## [0.2.16] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates page now opens with the update that happened. After your piercloud moves to a new version the page says so in one line, in your own words and your own time: today at 21:02, or the day it happened, followed by the version it came from when your piercloud recorded one. Under that line is a single sentence about the release you run, where the same version used to be printed twice. And the bottom of the page no longer quotes an internal note from your piercloud's updater, so a restart it recorded once is not drawn as if one were waiting now.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the update that happened is said first, the release is named once, and the updater's log line leaves the card (closes #90)
+
+## [0.2.15] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+The download icon below your thread list is drawn only while your piercloud really has an update to get; with nothing to get there is no icon. The Updates page no longer asks a separate question about restarting: your window is when, and the restart inside it follows, so the sentence about a restart that can leave your piercloud locked stays and the switch is gone. And when the page cannot read your piercloud's update record, it now says which of the four things went wrong instead of telling you to reload a page that will never be allowed to read it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the door is drawn only when an update is there, no restart switch, and a record the card could not read says why (closes #87)
+
+## [0.2.14] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+The card that stages a release now says who signed it, and that signature decides which door the card offers: your own build is installed here, everything else keeps its passkey approval. The Sites page of your piercloud now tells you when this piercloud has no model key set, with one link to the page that sets it, instead of leaving you to ask an agent that cannot answer. The key form answers Save where you pressed it, and a failure looks different from a save. Side chats open again on this bb. And the card no longer promises a restart that has not started: a tap that did not land says so, and a landed one is drawn from the document rather than from the tap.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- updates card: who signed a staged release decides its door, and the card names the signer (closes #76)
+- Sites: the page names a missing model key, and the key form answers Save where the press was (closes #78)
+- the side chat opens through bb's plugin SDK, and claims no sender bb refuses (closes #80)
+
+## [0.2.13] - 2026-12-18
+
+<!-- USER-EDITABLE SECTION START -->
+If your piercloud runs on your own machine and you hand it a release you built yourself, the update card now offers the button that can actually install it. Before this, the card offered one action for every update — a link to your piercloud's own update page — and that page has nothing to approve for a release the platform never offers you, so the tap ended on a sentence. Now your own build is installed from the card itself: press **Update now**, your piercloud applies the release it already verified, and it restarts to finish. Updates the platform sends you are unchanged and still go through your passkey on your piercloud's own page.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Updates: the owner's own build is tapped here, because the console never offers it (closes #70)
+
+
 ## [0.2.12] - 2026-12-18
 
 <!-- USER-EDITABLE SECTION START -->

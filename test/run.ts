@@ -268,7 +268,13 @@ cases.protocol = async () => {
     // the bridge sends it instead of holding the text for the turn's boundary.
     // bb-cli-result is the bridge's answer to a bb command the agent asked for
     // through pc-agentd's bb_command tool (pc-tenant #1787).
-    ["abort", "bb-cli-result", "create", "fork", "hello", "list", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // browser is the bb Browser panel's one op (pc-tenant #1788), and
+    // pi-package-result is t875's answer to the pi_package tool; both came with
+    // the copy vendored from pc-tenant protocol/pc-agent-1.json at 2b55ca929.
+    // model-route-result is the lane classifier-models' answer to the model_route
+    // tool, and the copy vendored from pc-tenant c8c476fe carries it (with the
+    // model.route-request event beside it).
+    ["abort", "bb-cli-result", "browser", "create", "fork", "hello", "list", "model-route-result", "pi-package-result", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -863,6 +869,136 @@ cases.refuseOversize = async () => {
   }
 };
 
+const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
+
+/** A bb whose API root is the one bb 0.51.1 really hands a plugin's factory:
+ * pluginId, log, storage, http, rpc, providers, ui, hosts (the CONTROL PLANE:
+ * declareSharedPorts, no list), and sdk — NO `projects`, NO `threads`, and no
+ * `hosts.list` at the root. The side chat used to read those absent fields and
+ * every open answered HTTP 500 "Cannot read properties of undefined (reading
+ * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
+ * root a `projects` can never catch that. */
+function bbLikeBundledSdk(params: any = {}) {
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0 };
+  const sdk: any = {
+    projects: {
+      list: async (args: any) => { registered.projectLists += 1; registered.projectListArgs = args; return params.projects ?? []; },
+      create: async (args: any) => { registered.creates.push(args); return { id: "proj_new", ...args }; },
+    },
+    hosts: { list: async () => { registered.hostLists += 1; return params.hosts ?? [{ id: "host_1" }]; } },
+    threads: {
+      list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
+      spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
+    },
+  };
+  const bb: any = {
+    providers: { register: (declaration: any) => { registered.provider = declaration; return { dispose: () => {} }; } },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
+    // The control plane, exactly as bb 0.51.1 declares it: no list.
+    hosts: { declareSharedPorts: () => {}, ensureSharedPortTunnel: async () => ({ label: "x", baseDomain: "x" }), experimental_client: () => ({}) },
+    sdk: params.noSdk === true ? undefined : sdk,
+  };
+  if (params.sdkOverrides) Object.assign(sdk, params.sdkOverrides);
+  return { bb, registered };
+}
+
+// The side chat (dev-zone-home ADR, Decision 2): the op bb's plugin SDK is what
+// opens a thread in another folder, and bb 0.51.1's API root has no projects or
+// threads on it. Measured live on 0.51.1-nightly.48446888482.1 (lane sidechat-500,
+// 2026-12-18): the pre-fix handler answered "handler_error: HTTP 500: Cannot read
+// properties of undefined (reading 'list')" for EVERY folder, empty or not.
+cases.sidechat = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const folder = "/home/pc/projects/corner-dino";
+
+  // 1. A folder an existing project already sources opens in THAT project, and
+  // the thread carries the source thread's title as its link back.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      projects: [{ id: "proj_dino", sources: [{ hostId: "host_9", path: folder, type: "local_path" }] }],
+      threads: [{ id: "thr_src", title: "Porco dio?" }],
+    });
+    server.default(bb);
+    const answer = await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "corner-dino revert", brief: "Take the swearing out." });
+    eq("the open answers the new thread's id", answer, { thread: "thr_side" });
+    eq("the folder already has a project, so none is created", registered.creates.length, 0);
+    eq("one project read", registered.projectLists, 1);
+    eq("the spawn lands in that project", registered.spawns[0].projectId, "proj_dino");
+    eq("the spawn runs on this plugin's provider", registered.spawns[0].providerId, "pi-durable");
+    eq("the spawn reuses the project's own environment", registered.spawns[0].environment, { type: "project-default" });
+    eq("the spawn carries the title", registered.spawns[0].title, "corner-dino revert");
+    eq("the first message is the fixed prefix, the source title and the brief",
+      registered.spawns[0].input[0].text, SIDE_CHAT_PREFIX_FIXTURE + "Porco dio?:\n\nTake the swearing out.");
+    eq("the mention is the link back to the source thread",
+      registered.spawns[0].input[0].mentions,
+      [{ start: SIDE_CHAT_PREFIX_FIXTURE.length, end: SIDE_CHAT_PREFIX_FIXTURE.length + "Porco dio?".length, resource: { kind: "thread", threadId: "thr_src", label: "Porco dio?" } }]);
+    // bb 0.51.1 answers any spawn that sets this 400 "startedOnBehalfOf requires
+    // a sourceThreadId or parentThreadId", and when it does not, 400 "must match
+    // sourceThreadId": a side chat's source thread is in ANOTHER project.
+    check("the spawn claims no startedOnBehalfOf bb would refuse", registered.spawns[0].startedOnBehalfOf === undefined);
+    check("the message is a text part", registered.spawns[0].input.length === 1 && registered.spawns[0].input[0].type === "text");
+  }
+
+  // 2. A folder no project sources gets one, named for the folder, on the host
+  // the existing projects already use (a slice's bb has one host).
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      projects: [{ id: "proj_other", sources: [{ hostId: "host_7", path: "/home/pc/personal/github/x", type: "local_path" }] }],
+    });
+    server.default(bb);
+    await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder: "/home/pc/open-source/github/bb-plugin-pc-agentd", title: "t", brief: "b" });
+    eq("the folder's project is created on the projects' own host",
+      registered.creates, [{ name: "bb-plugin-pc-agentd", source: { hostId: "host_7", type: "local_path", path: "/home/pc/open-source/github/bb-plugin-pc-agentd" } }]);
+    eq("the spawn lands in the created project", registered.spawns[0].projectId, "proj_new");
+    eq("no host list is read when a project already names one", registered.hostLists, 0);
+    check("a source thread with no readable title falls back to a plain label",
+      registered.spawns[0].input[0].text.startsWith(SIDE_CHAT_PREFIX_FIXTURE + "your other conversation:"),
+      JSON.stringify(registered.spawns[0].input[0].text));
+  }
+
+  // 3. No project names a host: the first host bb lists places the folder.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ projects: [], hosts: [{ id: "host_1" }] });
+    server.default(bb);
+    await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder: "/home/pc/.bb", title: "t", brief: "b" });
+    eq("the folder is created on the first host bb lists", registered.creates[0].source.hostId, "host_1");
+    eq("the project is named for the folder's last segment", registered.creates[0].name, ".bb");
+  }
+
+  // 4. A bb that binds no SDK is a sentence a person can read, never a
+  // TypeError wearing a 500.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ noSdk: true });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "t", brief: "b" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no plugin SDK is refused", refused !== null);
+    check("the refusal is a sentence about bb.sdk", /does not bind its plugin SDK/.test(String(refused && refused.message)));
+    check("no TypeError escapes", !/Cannot read properties/.test(String(refused && refused.message)));
+  }
+
+  // 5. A host list that has no host at all is a sentence too.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ projects: [], hosts: [] });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["sidechat.open"]({ sourceThreadId: "thr_src", folder, title: "t", brief: "b" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no host refuses", refused !== null);
+    check("and says which fact is missing", /no host to place the folder on/.test(String(refused && refused.message)));
+  }
+};
+
 cases.server = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
@@ -892,12 +1028,21 @@ cases.server = async () => {
   // one read, the updates surface's four verbs, and the side chat's opener.
   // Re-derived from the file on day/bb-section: this list had not gained
   // updates.* when those landed, and the pin was red on dev before this branch.
+  // Five since the model route (lane classifier-models): the agent's card's two
+  // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
-      "model.delete", "model.set", "model.status", "plugin.approval",
-      "provider.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
+      "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
+      "pi.package.approval", "pi.package.approvalState", "plugin.approval",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "seen.status", "sidechat.open",
+      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setWindow",
       "updates.status"]);
+  // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
+  // updates by itself" on the page). An rpc with no door is a surface nobody
+  // chose, so it is not in the contract at all.
+  check("the restart-setting verb is gone, not merely unused",
+    !Object.keys(registered.contract).includes("updates.setReleaseRestart")
+    && !Object.keys(registered.handlers).includes("updates.setReleaseRestart"));
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
   eq("the composer picker's label names who sets the level",
@@ -915,15 +1060,26 @@ cases.server = async () => {
   eq("status key_set", status.key_set, true);
   eq("status provider", status.provider, "mistral");
   eq("status providers carries the offered ids",
-    status.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
+    status.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
   check("a key field in the relay status is not passed through", !JSON.stringify(status).includes("leak-value"));
   check("status has no key field", !Object.keys(status).includes("key"));
   check("status value carries no key", !JSON.stringify(status).includes(secret));
   const listed = await registered.handlers["provider.list"]({});
-  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
+  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
+  // Two additions since the lane classifier-models: account_required (the key
+  // form draws the account id for exactly these rows) and role (a classifier is
+  // shown as one). A PRESET still carries no editable row: only the tenant's own
+  // rows are theirs to edit.
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", role: "" });
+  // The confidential block's whole input (pc-tenant #3039): the helper name the
+  // release serves the row through, and nothing else about it. A row whose
+  // helper field is not a name is read as a row with no helper rather than
+  // passed through — it reaches a page, and a page prints what it is given.
+  eq("a row the release serves through its own helper says so", listed.providers[2].managed_proxy, "maple");
+  eq("a row with no helper says that", listed.providers[0].managed_proxy, "");
+  eq("a helper that is an address, not a name, is read as no helper", listed.providers[1].managed_proxy, "");
   eq("a relay that predates the display name lists it as empty", listed.providers[1].default_model_name, "");
   eq("provider.list names only the sign-ins this plugin knows", listed.logins, ["anthropic", "openai-codex", "github-copilot"]);
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
@@ -1200,20 +1356,97 @@ cases.app = async () => {
     // back.
     // Six since #1778: the setup guide's "Which AI do you already use?"
     // section, the same component as the Model settings section.
-    eq("the app registers six slots", app.slots.length, 6);
+    // Seven since t875: the pi package card, its own renderer id beside the
+    // plugin approval card's.
+    // Eight since the model route card (lane classifier-models): the agent's
+    // request to add or edit one of the person's model provider rows.
+    eq("the app registers eight slots", app.slots.length, 8);
     const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
     eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
     check("the guide section has a component", typeof guide?.component === "function");
-    eq("the cards are the six choices, in order",
+    eq("the cards are the seven choices, in order",
       loaded.CONNECT_CARDS.map((card: any) => card.title).concat(["Not now"]),
-      ["Claude", "ChatGPT", "GitHub Copilot", "Google Gemini", "I have an API key", "Not now"]);
+      ["Claude", "ChatGPT", "GitHub Copilot", "Mistral", "Google Gemini", "I have an API key", "Not now"]);
     eq("each sign-in card names a relay sign-in row",
       loaded.CONNECT_CARDS.filter((card: any) => card.kind !== "key").map((card: any) => [card.provider, card.kind]),
       [["anthropic", "paste"], ["openai-codex", "device"], ["github-copilot", "device"]]);
     eq("a sign-in card is offered only when the relay can run it",
-      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, ["anthropic"])), [true, false, false, true, true]);
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, ["anthropic"])), [true, false, false, true, true, true]);
     eq("an older relay offers the key cards only",
-      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, undefined)), [false, false, false, true, true]);
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, undefined)), [false, false, false, true, true, true]);
+    // The owner's two sections (2026-12-20): "It should be two sections, api
+    // pricing and sub pricing." A card belongs to exactly one, and the split is
+    // the wallet: a plan they already pay for, or a key billed per use.
+    //
+    // These read cardsInSection(), which is the function the render asks for
+    // each section's cards: a grouping the page does not use would pass a test
+    // about CONNECT_CARDS alone (a reviewer's finding, 2026-12-20), so the
+    // grouping is a named function and this is where it is held.
+    eq("there are two sections, subscription and API", loaded.CONNECT_SECTIONS.map((section: any) => section.title),
+      ["Subscription", "API, pay per use"]);
+    eq("every card belongs to one of the two sections",
+      loaded.CONNECT_CARDS.filter((card: any) => !loaded.CONNECT_SECTIONS.some((section: any) => section.id === card.section)).length, 0);
+    eq("the page draws the plans under Subscription, nothing else",
+      loaded.cardsInSection("subscription").map((card: any) => card.title),
+      ["Claude", "ChatGPT", "GitHub Copilot"]);
+    eq("the page draws the keys under API, pay per use, and the picker last",
+      loaded.cardsInSection("api").map((card: any) => card.title),
+      ["Mistral", "Google Gemini", "I have an API key"]);
+    eq("no card is drawn twice and no card is drawn nowhere",
+      loaded.CONNECT_SECTIONS.flatMap((section: any) => loaded.cardsInSection(section.id)).length, loaded.CONNECT_CARDS.length);
+    eq("a section nothing is filed under draws no card", loaded.cardsInSection("nonsense"), []);
+    eq("every subscription card is a sign-in, and no sign-in is in the API section",
+      loaded.CONNECT_CARDS.filter((card: any) => (card.section === "subscription") !== (card.kind !== "key")).length, 0);
+    eq("the Mistral card is the relay's own row, on the API side", [
+      loaded.CONNECT_CARDS.find((card: any) => card.id === "mistral").provider,
+      loaded.CONNECT_CARDS.find((card: any) => card.id === "mistral").kind,
+    ], ["mistral", "key"]);
+    // The Helium shape (owner, 2026-12-19): the confidential rows are featured
+    // by the row's OWN fact — the helper the release serves it through — and a
+    // row without one is never featured, whatever its label says.
+    eq("a row the release serves through its helper is featured",
+      loaded.featuredRows([
+        { id: "mistral" },
+        { id: "maple", label: "Maple (confidential inference, attested by the local proxy)", managed_proxy: "maple" },
+        // A row whose LABEL says confidential and which nothing here can check
+        // (Tinfoil's own wording): it stays in the plain list, because the
+        // featured block is for what this slice attests, not for a claim.
+        { id: "tinfoil", label: "Tinfoil (confidential inference, attestation not checked here)" },
+      ]).map((row: any) => row.id), ["maple"]);
+    eq("no relay, no featured rows", loaded.featuredRows(undefined), []);
+    eq("a label with a note is read as a name and a note, the note on its own line",
+      loaded.featuredLabel({ id: "maple", label: "Maple (confidential inference, attested by the local proxy)" }),
+      { name: "Maple", note: "Confidential inference, attested by the local proxy" });
+    eq("a label with no note stays whole",
+      loaded.featuredLabel({ id: "x", label: "Tinfoil" }), { name: "Tinfoil", note: "" });
+    // The key form's description line, on the two shapes: an ordinary row names
+    // the host the key goes to, and a row served through the release's helper
+    // names the helper — the address on this machine is not something a person
+    // reads, and it is not a destination they chose.
+    eq("an ordinary row's line names the host its key goes to",
+      loaded.describeRow([{ id: "google", label: "Google", default_model: "gemini-4-argon", thinking_level: "high", host: "generativelanguage.googleapis.com" }], "google"),
+      "Google serves model gemini-4-argon (thinking high). Your key will be sent to generativelanguage.googleapis.com.");
+    // The shipped shape of the row, parenthetical and all: a short name here
+    // would leave the sentence the page really prints untested.
+    eq("a helper-served row's line names the helper, never the address",
+      loaded.describeRow([{ id: "maple", label: "Maple (confidential inference, attested by the local proxy)", default_model: "deepseek-v4-1-flash", thinking_level: "max", host: "127.0.0.1:8080", managed_proxy: "maple" }], "maple"),
+      "Maple (confidential inference, attested by the local proxy) serves model deepseek-v4-1-flash (thinking max). The maple proxy this piercloud installs serves it: it checks the enclave, then sends your prompt, encrypted.");
+    check("a helper-served row's line never prints the helper's address",
+      !loaded.describeRow([{ id: "maple", label: "Maple", default_model: "m", thinking_level: "max", host: "127.0.0.1:8080", managed_proxy: "maple" }], "maple").includes("127.0.0.1"));
+    // The block's one line, two ways: the claim it must not make (the enclave
+    // reads the prompt, so "the provider cannot read it" is a promise this
+    // slice cannot keep), and the pin that says the sentence is this one.
+    check("the block's line never says the provider cannot read the prompt",
+      !/cannot read/i.test(loaded.CONFIDENTIAL_LINE) && /only that enclave can read it/i.test(loaded.CONFIDENTIAL_LINE));
+    eq("the block's line is the one sentence (a pin: rewording it is a copy decision)",
+      loaded.CONFIDENTIAL_LINE,
+      "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.");
+    // The block's own condition: a relay with no helper-served row draws no box
+    // at all, never a box with a claim and nothing in it.
+    eq("no helper-served row, no block", [loaded.hasFeatured(undefined), loaded.hasFeatured([]),
+      loaded.hasFeatured([{ id: "mistral" }, { id: "tinfoil", label: "Tinfoil (confidential inference, attestation not checked here)" }])],
+      [false, false, false]);
+    eq("one helper-served row, the block", loaded.hasFeatured([{ id: "maple", managed_proxy: "maple" }]), true);
     eq("a sign-in reads as connected with its account",
       loaded.connectedLine({ key_set: true, provider: "openai-codex", auth: "subscription", account: "pier@example.com", providers: [{ id: "openai-codex", label: "ChatGPT" }] },
         [{ id: "openai-codex", default_model: "gpt-5.5" }]),
@@ -1245,11 +1478,128 @@ cases.app = async () => {
     const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
     eq("the section title", section?.title, "Model");
+    // U4 (owner report 2026-12-18): after a reinstall took the model key with
+    // it, the agent said so in a thread while the Sites page, whose advice is
+    // "ask your agent", said nothing. The page names the missing key, links the
+    // door that sets it, and states it only when the status really says so.
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the Sites page carries the missing-key sentence",
+      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site."'));
+    check("the Sites page's link is the one door",
+      appSource.includes('sitesNoKeyLink: "Open Providers"'));
+    check("the Sites page reads the key state from its own status",
+      appSource.includes('rpc.call("model.status")') && appSource.includes("key_set === true"));
+    check("the notice is drawn only when the key is really absent",
+      appSource.includes("keySet === false")
+      && appSource.includes("copy.sitesNoKey") && appSource.includes("copy.sitesNoKeyLink")
+      && appSource.includes("setKeySet(null)"));
+    check("the notice links this plugin's own settings page",
+      appSource.includes('return "/settings/plugins/provider-pi-durable";'));
+    // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+    // confirmation is a status under the buttons it answers, a failure is an
+    // alert, and the two no longer share the standing helper's muted style.
+    // Both halves of U6 are the KEY FORM's claim, so they are read from the key
+    // form's own source. The provider editor and the rows list came later (#102)
+    // and draw their own confirmations, so a file-wide search stayed green with
+    // the key form's line mutated back to a plain one (main's mutants run, #103).
+    const keyFormSource = appSource.slice(appSource.indexOf("function KeyForm("), appSource.indexOf("export function connectedLine("));
+    check("the claims below read the key form and nothing else",
+      keyFormSource.includes('placeholder: "Model provider key"') && !keyFormSource.includes("Save provider"));
+    check("the key form confirms a save where the press was",
+      keyFormSource.includes('setTone("ok")') && keyFormSource.includes('setTone("error")'));
+    check("a confirmation is a status and a failure is an alert",
+      keyFormSource.includes('role: "status"') && keyFormSource.includes('role: "alert"')
+      && keyFormSource.includes("text-sm text-destructive"));
+    check("the confirmation is no longer the helper line's muted style",
+      !appSource.includes('className: "text-xs text-muted-foreground" }, message'));
+    // THE SIDEBAR DOOR (owner, 2026-12-18, twice: "And why does the test slice
+    // show the download icon for the updates to your piercloud? And if I click on
+    // it, it shows no update. That icon should not show ... only show when the
+    // update is there"). bb draws that icon below the thread list and a slice
+    // patches it to open this piercloud's Updates page; the flag it reads is
+    // published from the badge hook, which is the only place that reads this
+    // piercloud's document. The claim is the direction: no offer, no icon.
+    for (const [what, view, want] of [
+      ["no document at all", undefined, false],
+      ["a document this build cannot read", { state: "unreadable" }, false],
+      ["a piercloud that has checked nothing", { state: "never_checked" }, false],
+      ["a piercloud with nothing to get", { state: "current", offers: [] }, false],
+      ["a release offered", { state: "staged", offers: [{ version: "0.3.146", kind: "release" }] }, true],
+      ["a boot image offered", { state: "staged", offers: [{ version: "0.3.146", kind: "boot-image" }] }, true],
+      ["an install already running", { state: "applying", offers: [] }, false],
+      ["a failed attempt", { state: "failed", offers: [], last_result: { version: "0.3.146", outcome: "failed" } }, false],
+      ["a restart that is owed", { state: "current", offers: [], restart_owed: true }, false],
+      ["a restart counting down", { state: "current", offers: [], restart: { version: "0.3.146", remaining_seconds: 42 } }, false],
+    ]) {
+      eq("the sidebar door, " + what, loaded.updateDoorOffered(view), want);
+    }
+    check("the door is one page flag and one page event, and nothing else",
+      loaded.UPDATE_DOOR_FLAG === "__pcPiercloudUpdateOffered"
+      && loaded.UPDATE_DOOR_EVENT === "pc-piercloud-update-offered");
+    check("the badge hook publishes the door answer from the same read as its dot",
+      appSource.includes("publishUpdateDoor(updateDoorOffered(view))"));
+    check("a read that failed publishes no door",
+      appSource.includes("publishUpdateDoor(false)"));
+    check("the door is re-read on a clock, so it is true at load and still true later",
+      appSource.includes("setInterval(read, UPDATE_DOOR_POLL_MS)")
+      && /const UPDATE_DOOR_POLL_MS = \d+;/.test(appSource));
+    // ... AND NO RESTART SWITCH UNDER THE WINDOW (owner, 2026-12-18: "I don't
+    // think that Apple has this checkbox to restart for updates by itself"). The
+    // window is when, and what happens inside it is not a second question.
+    check("the Updates page draws no restart checkbox",
+      !appSource.includes("restartToggle") && !appSource.includes('type: "checkbox"'));
+    check("the page still names the restart the window carries",
+      appSource.includes('restartOn: "Your piercloud then restarts by itself to finish it."'));
+    check("the page still names the lock a restart can cost",
+      appSource.includes('restartDesc: "A restart can leave your piercloud locked until you unlock it."'));
+    check("the restart sentence is drawn only with a window, and the lock line always",
+      appSource.includes("window === null ? null : h(\"p\", { className: \"text-muted-foreground\" }, UPDATE_COPY.restartOn)"));
+    check("the window setting itself is untouched", appSource.includes('tap("updates.setWindow"'));
+    check("no rpc writes a restart setting any more",
+      !readFileSync(join(pluginDir, "src", "server.ts"), "utf8").includes("setReleaseRestart"));
+    // THE CARD SAYS WHY IT COULD NOT READ THE RECORD (2026-12-18: the console's own
+    // card on tutto said "We cannot show your piercloud's updates right now. Reload
+    // this page in a minute." every time, and reload is advice that can never work
+    // for a file this page is not allowed to open). The reason is the server's own
+    // closed word, and it decides the sentence.
+    const said = [
+      ["denied", "not readable by this page"],
+      ["not-a-file", "is not a file this page can read"],
+      ["too-big", "is bigger than this page can read"],
+      ["not-json", "is rewriting its update record"],
+    ];
+    for (const [reason, line] of said) {
+      check("the card names the reason " + reason + " in its own words",
+        loaded.unreadableSays({ state: "unreadable", unreadable_reason: reason }).includes(line));
+    }
+    eq("a reason this build does not know falls back to the standing sentence",
+      loaded.unreadableSays({ state: "unreadable", unreadable_reason: "something-new" }),
+      loaded.UPDATE_COPY.unreadable);
+    eq("an older server artifact's answer keeps the standing sentence too",
+      loaded.unreadableSays({ state: "unreadable" }), loaded.UPDATE_COPY.unreadable);
+    const serverText = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
+    for (const reason of ["denied", "not-a-file", "too-big", "not-json"]) {
+      check("the reader can report " + reason,
+        serverText.includes('"' + reason + '"') && serverText.includes("UPDATE_READ_REASONS"));
+    }
+    // ... and the classes that make it a denial are named, not just the word the
+    // answer carries: a mutant that emptied this line left the ternary intact and
+    // survived the first cut of this check.
+    check("a denied open is told apart from a missing record",
+      serverText.includes('error.code === "ENOENT"')
+      && serverText.includes('const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";')
+      && serverText.includes('problem: denied ? "denied" : "unreadable"'));
+    check("the reader measures the record before parsing it",
+      serverText.includes("info.size > UPDATE_STATUS_MAX") && serverText.includes('problem: "too-big"'));
     check("the section has a component", typeof section?.component === "function");
     // The approval card: bb renders a pending interaction only when a slot's id
     // equals the backend request's rendererId, so the two sources must agree.
     const card = app.slots.find((slot: any) => slot.id === "plugin-approval");
     check("the other slot is the plugin approval card", card !== undefined);
+    // The pi package card (t875): same rule, its own slot and renderer id.
+    const packageCard = app.slots.find((slot: any) => slot.id === "pi-package-approval");
+    check("the pi package card has a slot", packageCard !== undefined);
+    check("the pi package card has a component", typeof packageCard?.component === "function");
     check("the card has a component", typeof card?.component === "function");
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const renderer = /const APPROVAL_RENDERER = "([^"]+)"/.exec(serverSource);
@@ -1305,10 +1655,35 @@ cases.app = async () => {
       "approve");
     eq("a platform release is never this page's tap", loaded.tapHere({ ...ownOffer, version: "0.3.143" }), false);
     eq("an offer that is not an object is never this page's tap", loaded.tapHere(null), false);
+    // WHO SIGNED IT decides when the document says (owner ruling 2026-12-18: a BYOH
+    // piercloud trusts both keys). A platform-signed release is the console's offer
+    // even at a build-numbered version, and an own-signed one is this page's tap even
+    // at a platform-shaped number -- the source build cut with no --local.
+    const platformSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...ownOffer, signer: "platform" }], restart_owed: false });
+    eq("a platform-signed release is the console's approval, whatever its number", platformSigned?.action?.kind, "approve");
+    eq("and the answer names its signer", platformSigned?.signed, "Signed by piercloud.");
+    const ownSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false });
+    eq("an own-signed release is this page's tap, whatever its number", ownSigned?.action?.kind, "apply");
+    eq("and the answer names its signer", ownSigned?.signed, "Signed with your own key.");
+    eq("an own-signed boot-image move is still the passkey page's",
+      loaded.tapHere({ ...releaseOffer, kind: "boot-image", signer: "own" }), false);
+    eq("a document that does not name the signer says nothing about it", loaded.signedLine({ ...releaseOffer, signer: "" }), "");
+    const ownFailed = loaded.updateAnswer({ state: "failed", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false,
+      last_result: { version: "0.3.143", detail: "x" } });
+    eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
     check("the tap's own copy promises no passkey page",
       !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
-    check("and it does not promise a restart the person has to find",
-      /restarts itself/.test(String(loaded.UPDATE_COPY.installBody)));
+    // F3, LANE canary-ux (2026-12-19, the BYOH canary slice-45925eed85f5, release
+    // 0.3.168002 updated from 0.3.167002 off an attached disk image): the offer said
+    // "Your piercloud installs it here, then restarts itself to finish." NOTHING
+    // restarted itself. PCREL-UPDATE-END rc=0 came 224 s after the press, the card
+    // then drew "The update is installed. Restart your piercloud to finish it." with
+    // a Restart now button, and the restart was that press (21:07:15Z, the machine
+    // rebooted 37 s later). The sentence the offer may carry is this card's own
+    // Restart now, and never a self-restart.
+    check("and it promises the restart this card performs, never a self-restart",
+      /Restart now/.test(String(loaded.UPDATE_COPY.installBody))
+      && !/restarts itself/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
     // Installing is claimed from a running attempt only, timed from that
     // attempt's own start, never from the document's generated_at.
@@ -1381,6 +1756,110 @@ cases.app = async () => {
     eq("... and its label says when", owedRestart?.action?.label, "Restart now");
     eq("a slice that owes nothing is offered no restart",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: false })?.action, null);
+    // (8b) ONE CARD, ONE NEXT STEP (owner report 2026-12-19 18:47Z, the standing
+    // BYOH canary): "Update available: 0.3.166002 -> 0.3.167002 [Update now]" stood
+    // over "The update is installed. Restart your piercloud to finish it.", and the
+    // restart was the ask that could finish nothing: its chain
+    // (PCREL-BOOT-INSTALL outcome=fault reason=efivar-default) had not installed, so
+    // a restart boots the chain the slice already starts from.
+    const chainFaulted = { version: "0.3.166002", outcome: "fault",
+      detail: "The new boot chain could not be installed this time. Your piercloud keeps starting the current one." };
+    const chainCard = (fields: any) => ({ state: "up_to_date", running: "0.3.166002", offers: [], restart_owed: false, ...fields });
+    eq("a card with nothing to ask asks nothing", loaded.updateNextStep(chainCard({})), "");
+    eq("an owed restart is the next step", loaded.updateNextStep(chainCard({ restart_owed: true })), "restart");
+    eq("an offer outranks an owed restart: applying it converges again and owes its own",
+      loaded.updateNextStep({ state: "staged", running: "0.3.166002", offers: [releaseOffer], restart_owed: true }), "offer");
+    eq("a restart already counting down draws its own clock, with nothing beside it",
+      loaded.updateNextStep({ ...chainCard({ restart_owed: true }),
+        restart: { version: "0.3.166002", remaining_seconds: 42 } }), "countdown");
+    eq("an install running asks nothing",
+      loaded.updateNextStep({ state: "applying", running: "0.3.166002", offers: [], restart_owed: false }), "");
+    eq("a chain that faulted is the card's next step", loaded.updateNextStep(chainCard({ boot_chain: chainFaulted })), "chain");
+    eq("... and it takes the restart away from a document that still owes one",
+      loaded.updateNextStep(chainCard({ boot_chain: chainFaulted, restart_owed: true })), "chain");
+    eq("... a refused chain is the same rule",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "refused" } })), "chain");
+    // ... AND THE CHAIN THAT WAITS FOR THE PERSON IS ITS OWN STEP, WITH A LINK
+    // (lane byoh-canary-h's finding, 2026-12-19; lane canary-ux). It is not one that did
+    // not take, and it is not the restart either: the restart offered here would boot
+    // the chain no arm has been made for. Its one act is the passkey ceremony on the
+    // piercloud's own page, so the card says so and links there.
+    eq("... a chain waiting for the person's approval is its own step, not a restart",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true })),
+      "approve-chain");
+    const waitingAnswer = loaded.updateAnswer(chainCard({ boot_chain: { ...chainFaulted, outcome: "awaiting-consent" }, restart_owed: true }));
+    eq("... whose one action is a link to the piercloud's own approval page",
+      [waitingAnswer.action.kind, /\/pc-update\/$/.test(String(waitingAnswer.action.href))], ["approve", true]);
+    check("... and the card's sentence says the chain waits for the person",
+      /waiting for your approval/.test(String(waitingAnswer.headline)), String(waitingAnswer.headline));
+    // SUPERSEDED BY THE BOOT'S OWN VERDICT (lane card-chain-live, 2026-12-19): an
+    // arm on a view that cannot name the boot it was recorded on is not THIS boot's
+    // arm, so the card asks nothing for it. The armOn block below carries the whole
+    // rule; before it, this line asked for the restart that booted the old chain.
+    eq("... and an armed chain with no verdict is not this boot's arm: nothing is asked",
+      loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "armed" }, restart_owed: true })), "");
+    eq("... and a card that cannot read a chain claims nothing",
+      loaded.updateNextStep(chainCard({ boot_chain: { outcome: "melted" }, restart_owed: true })), "restart");
+    check("the card's own words under a chain that did not take are its two, and the tool's sentence between them",
+      loaded.UPDATE_COPY.chainInPlace === "The update is in place."
+      && loaded.UPDATE_COPY.chainRetries === "The next update tries the new boot chain again.",
+      [loaded.UPDATE_COPY.chainInPlace, loaded.UPDATE_COPY.chainRetries]);
+
+    // THE VERDICT THE BOOT WROTE, DRAWN ONLY FOR THE BOOT IT IS ABOUT (lane
+    // card-chain-live, 2026-12-19; the standing BYOH canary slice-45925eed85f5,
+    // release 0.3.167002, 18:46Z). The updater armed 0.3.167002's chain and said
+    // it was "tried the next time your piercloud restarts"; the machine restarted
+    // and came up on the OLD chain (PCBOOT-CHAIN 0.3.161), and this card drew
+    // "The update is installed. Restart your piercloud to finish it. [Restart now]"
+    // over a restart that boots the chain the slice already starts from. The arm
+    // cannot answer for the boot, so the boot's own verdict rides under it
+    // (boot_chain.live), and the one rule every reader of it obeys is that it is
+    // drawn ONLY when live.boot_id is THIS boot's id
+    // (/proc/sys/kernel/random/boot_id, carried on the view). A verdict from
+    // another boot -- or an arm with no verdict at all, which is the window between
+    // a restart and the tick ~3 minutes into it -- is not this boot's, and the only
+    // honest answer there is that the card asks for nothing: no chain line, and no
+    // restart over a chain this build cannot vouch for.
+    const thisBoot = "6f7c1f1e-9a54-4b1f-8d1f-2f6a0f2f9c11";
+    const otherBoot = "0a1b2c3d-0000-4000-8000-000000000000";
+    const armedChain = { ...chainFaulted, outcome: "armed",
+      detail: "The new boot chain is ready. It is tried the next time your piercloud restarts, and put back if it does not start." };
+    const armOn = (live: any, fields: any = {}) => chainCard({ boot_id: thisBoot, restart_owed: true,
+      boot_chain: live === undefined ? armedChain : { ...armedChain, live }, ...fields });
+    eq("an arm recorded on this boot keeps the restart that tries it",
+      loaded.updateNextStep(armOn({ state: "armed-this-boot", boot_id: thisBoot })), "restart");
+    eq("a chain this boot is already running is no new step of its own",
+      loaded.updateNextStep(armOn({ state: "running", boot_id: thisBoot })), "restart");
+    eq("a boot that came up on the old chain is said, and no restart is offered for it",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: thisBoot })), "chain");
+    eq("... with no restart owed: the same sentence and still no control",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: thisBoot }, { restart_owed: false })), "chain");
+    eq("a verdict computed on another boot is no verdict: no chain line and no restart",
+      loaded.updateNextStep(armOn({ state: "did-not-start", boot_id: otherBoot })), "");
+    eq("... and an arm with no verdict at all is the same window: nothing is asked",
+      loaded.updateNextStep(armOn(undefined)), "");
+    eq("... an armed-this-boot verdict from another boot is not this boot's either",
+      loaded.updateNextStep(armOn({ state: "armed-this-boot", boot_id: otherBoot })), "");
+    eq("a fault needs no verdict and keeps its chain step",
+      loaded.updateNextStep(chainCard({ boot_id: thisBoot, restart_owed: true, boot_chain: chainFaulted })), "chain");
+    eq("... and a verdict from another boot does not take it away",
+      loaded.updateNextStep(chainCard({ boot_id: thisBoot, restart_owed: true,
+        boot_chain: { ...chainFaulted, live: { state: "did-not-start", boot_id: otherBoot } } })), "chain");
+    eq("a boot id this reader could not read matches no verdict, so the arm asks nothing",
+      loaded.updateNextStep(chainCard({ boot_id: "", restart_owed: true,
+        boot_chain: { ...armedChain, live: { state: "armed-this-boot", boot_id: "" } } })), "");
+    eq("... and it makes no did-not-start claim either",
+      loaded.updateChainDidNotTake({ boot_id: "",
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: "" } } }), false);
+    eq("the chain step is this boot's own did-not-start",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: thisBoot } } }), true);
+    eq("... never one computed on another boot",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "did-not-start", boot_id: otherBoot } } }), false);
+    eq("... and an arm that is this boot's did not fail to take",
+      loaded.updateChainDidNotTake({ boot_id: thisBoot,
+        boot_chain: { ...armedChain, live: { state: "armed-this-boot", boot_id: thisBoot } } }), false);
     // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
     // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
     // document went "applying" -> "failed" and the home card drew the install
@@ -1399,8 +1878,16 @@ cases.app = async () => {
     check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
     eq("the reason is the root tool's own sentence", failedAnswer?.detail, failedRecord.detail);
-    eq("its one action is the approval every offer has", [failedAnswer?.action?.kind, failedAnswer?.action?.label],
-      ["approve", loaded.UPDATE_COPY.bootApprove]);
+    // THE SAME DOOR, SAID FOR WHAT IT IS (2026-12-19, #110). The failed arm's action
+    // is the same press a first offer's is -- the passkey approval on the
+    // piercloud's own page -- and the label is the only thing that says which of the
+    // two a person is looking at. It carried bootApprove, byte for byte a first
+    // offer's button, under a sentence that had just said the attempt did not
+    // finish; it now carries the retry's own words, which are pc-tenant's page's.
+    eq("its one action is the same approval, said as the retry it is",
+      [failedAnswer?.action?.kind, failedAnswer?.action?.label], ["approve", loaded.UPDATE_COPY.retryApprove]);
+    check("... and never the first offer's own word",
+      failedAnswer?.action?.label !== loaded.UPDATE_COPY.bootApprove, failedAnswer?.action?.label);
     eq("a failure the document cannot name still says it did not finish",
       loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
       loaded.UPDATE_COPY.failed("", "", "0.3.95"));
@@ -1411,13 +1898,66 @@ cases.app = async () => {
     eq("a tap's promise stands on the document it was made against",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: tapSaid.stamp }),
       "Your piercloud is installing the update.");
-    eq("... and is gone the moment a newer one arrives",
-      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, { generated_at: "2026-12-17T23:32:04Z" }), "");
+    // ... AND WHAT TAKES ITS PLACE IS THE TAP'S OWN VERDICT (pier, 2026-12-18
+    // 17:02:59Z): the press wrote its request and nothing restarted, and the card
+    // dropped its promise in silence and drew the same button again.
+    eq("... and a newer document that still offers the same release says the press did not land",
+      loaded.tapMessageStands("Your piercloud is installing the update.",
+        { method: "updates.apply", stamp: "2026-12-17T23:31:00Z", input: { version: "0.3.96" } },
+        { generated_at: "2026-12-17T23:32:04Z", offers: [{ version: "0.3.96", kind: "release" }] }),
+      loaded.UPDATE_COPY.applyNotStarted);
+    eq("... and a document that applied it says nothing",
+      loaded.tapMessageStands("Your piercloud is installing the update.",
+        { method: "updates.apply", stamp: "2026-12-17T23:31:00Z", input: { version: "0.3.96" } },
+        { generated_at: "2026-12-17T23:32:04Z", offers: [], last_result: { action: "apply", version: "0.3.96" } }), "");
+    eq("... and an update the document has moved on from says nothing",
+      loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid,
+        { generated_at: "2026-12-17T23:32:04Z", state: "applying", offers: [] }), "");
     eq("... and is gone when the document cannot answer at all",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
+    const restartSaid = { method: "updates.restart", stamp: "2026-12-18T17:02:50Z", input: { version: "0.3.144001" } };
+    eq("a restart the document does not show says the press did not land",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:03:20Z", restart_owed: true, last_result: { action: "apply", version: "0.3.144001" } }),
+      loaded.UPDATE_COPY.restartNotStarted);
+    eq("a restart the tool recorded is drawn from the document, not from the tap",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:10:20Z", restart_owed: true, last_result: { action: "restart", version: "0.3.144001" } }), "");
+    eq("a restart the piercloud no longer owes is silent too",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
+        { generated_at: "2026-12-18T17:10:20Z", restart_owed: false }), "");
     eq("a saved window is a fact about the tap itself and stays",
       loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
         { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
+    // THE PAGE THAT CARRIES THE BUTTON DRAWS ITS TAP LINE BY THE SAME RULE
+    // (owner report 2026-12-19, the standing BYOH canary slice-45925eed85f5 on
+    // 0.3.164002): the home card dropped a spent promise, and the piercloud's own
+    // Updates page -- where "Update now" is and where the person watches the run
+    // -- kept "Starting the update…" under "The update to version 0.3.164002 did
+    // not install". One rule, and one surface that never called it.
+    const sectionSource = appSource.slice(appSource.indexOf("function UpdatesSection("),
+      appSource.indexOf("// tapMessageStands: what a tap says"));
+    check("the Updates page draws its tap line through tapMessageStands",
+      sectionSource.includes("tapMessageStands(message, promise, view)"), sectionSource.length);
+    check("... and it records the document the promise was made against",
+      sectionSource.includes("setPromise({ method, stamp: before, input })"), sectionSource.length);
+    check("... so the tap's message is never printed raw",
+      !sectionSource.includes("}, message)"), sectionSource.length);
+    // ... AND A PRESS IS NOT THE PREVIOUS PRESS'S PROMISE: a tap whose call is
+    // REFUSED sets its own sentence in the catch, and it has to survive, so the
+    // frame it would be measured against is cleared before the call.
+    check("... and a new press clears the frame the last one was measured against",
+      sectionSource.includes("setPromise(null)"), sectionSource.length);
+    // AND THE DOCUMENT OF THE REPORT IS SILENT: the failed attempt IS the card's
+    // verdict (updateFailure draws it from the document), so there is nothing to
+    // add underneath it -- and above all not "your piercloud has not started the
+    // update yet" over an attempt that ran and failed.
+    eq("a failed attempt's verdict carries no line of its own",
+      loaded.tapMessageStands(loaded.UPDATE_COPY.startInstall,
+        { method: "updates.apply", stamp: "2026-12-19T09:11:20Z", input: { version: "0.3.164002" } },
+        { generated_at: "2026-12-19T09:12:04Z", state: "failed", running: "0.3.163002",
+          offers: [{ version: "0.3.164002", kind: "release" }],
+          last_result: { action: "apply", outcome: "failed", version: "0.3.164002", at: "2026-12-19T09:11:40Z" } }), "");
     eq("the card's empty line is the owner-approved one", loaded.CARD_COPY.empty, "No blocked requests in the last 30 days.");
     eq("the sampled line names no cause", loaded.CARD_COPY.sampled, "This list may not be complete.");
     eq("the unavailable line", loaded.CARD_COPY.unavailable, "These records are unavailable right now.");
@@ -1613,6 +2153,42 @@ cases.app = async () => {
   eq("a read that answers clears the class",
     loaded.updatesAfterRead(agentDown, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }).failure, "");
 
+  // A FAILED READ IS A SHORT WINDOW, NOT A STATE (F6, lane canary-ux, 2026-12-19,
+  // the same BYOH canary, release 0.3.168002). At t+96 s of the install the card
+  // replaced its content with "Still reading your piercloud's updates..." (shot
+  // 05-progress-120.png) and the next successful read put the same frozen sentence
+  // back: the sentence is drawn while every read FAILS, and it stood for as long as
+  // they did -- a page admitting it is guessing, for ever. The card's own retry is
+  // APPLY_POLL_MS, so the first few failures are a few seconds of a converge that
+  // restarted bb; after them the honest thing is said, in one closed state, and the
+  // last view that was read still stands.
+  let gap = { view: installing, known: installing, reading: false, failure: "" };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    gap = loaded.updatesAfterRead(gap, null, new Error("Command thread.start failed: pc-agentd connection failed"));
+    eq("a read that failed says the card is reading again (" + attempt + " of 3)",
+      loaded.updatesReadingLine(gap), loaded.UPDATE_COPY.stillReading);
+  }
+  gap = loaded.updatesAfterRead(gap, null, new Error("Command thread.start failed: pc-agentd connection failed"));
+  eq("a read that keeps failing stops saying it is still reading, and says the wait",
+    loaded.updatesReadingLine(gap), loaded.UPDATE_COPY.readStalled);
+  check("... and the sentence names the failing read, not the piercloud's updates",
+    /not answered for a while/.test(loaded.UPDATE_COPY.readStalled)
+    && loaded.UPDATE_COPY.readStalled !== loaded.UPDATE_COPY.stillReading
+    && loaded.UPDATE_COPY.readStalled !== loaded.UPDATE_COPY.unreadable, loaded.UPDATE_COPY.readStalled);
+  eq("... while the last view that was read still stands", gap.view, installing);
+  const gapEmpty = loaded.updatesAfterRead(loaded.updatesAfterRead(gap, null, new Error("x")), null, new Error("x"));
+  eq("the same wait is said by a card that has never read anything",
+    loaded.updatesLead({ ...gapEmpty, view: null }), loaded.UPDATE_COPY.readStalled);
+  eq("... and an answer clears it, so the next failure starts the window again",
+    [loaded.updatesAfterRead(gap, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }).fails,
+      loaded.updatesReadingLine(loaded.updatesAfterRead(gap, { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false }))],
+    [0, ""]);
+  eq("the wait is bounded whatever the card is told",
+    loaded.updatesAfterRead({ view: installing, known: installing, reading: false, fails: 999 }, null, new Error("x")).fails,
+    loaded.READ_GAP_READINGS + 1);
+  eq("an agent that is not running is still named first, however long it is gone",
+    loaded.updatesReadingLine(loaded.updatesAfterRead(gap, null, { code: "agent-unreachable" })), loaded.UPDATE_COPY.agentNotRunning);
+
   // COPY ITEM (owner report 2026-12-18): "It is up to date." sat beside a count of
   // waiting updates on two pierclouds in two different vocabularies. The release
   // sentence is about the RELEASE, and the count says which count it is.
@@ -1630,6 +2206,121 @@ cases.app = async () => {
     "1 other update is waiting. It is an operating system package that is not a security fix.");
   eq("with automatic updates off the count promises nothing",
     loaded.UPDATE_COPY.patchWaiting(121, true, false), "121 security updates are waiting.");
+
+  // THE UPDATE THAT HAPPENED IS SAID FIRST, IN WORDS (owner report 2026-12-18
+  // 20:17Z). Pier opened this page fifteen minutes after his piercloud went
+  // 0.3.145001 -> 0.3.147001 and read "Your piercloud runs version 0.3.147001."
+  // twice: nothing on the page said an update had happened at all. The clock is
+  // pinned to a local 21:02 so the sentence can be compared word for word, and
+  // the instant it names rides the paragraph's title as the ISO the document
+  // wrote.
+  const at = new Date(2026, 11, 18, 21, 2, 0);
+  const atISO = at.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const justAfter = at.getTime() + 15 * 60_000;
+  const newsView = (fields: any) => ({ state: "up_to_date", running: "0.3.147001", offers: [], restart_owed: false, ...fields });
+  const finished = { version: "0.3.147001", at: atISO, summary: "", chain: "confirmed" };
+  eq("a finished update is the card's first sentence, with its own instant",
+    loaded.updateNews(newsView({ updated: finished }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // "UPDATED TO" IS A CLAIM ABOUT THE BOOT (ruling 2026-12-17), and pc-tenant's
+  // own page makes it for one word only: chain "confirmed" (the chain this
+  // piercloud came from carried a different carrier). A record that cannot prove
+  // it, and a record an older updater wrote with no word at all, say what RUNS.
+  eq("a chain the updater could not prove is not called an update",
+    loaded.updateNews(newsView({ updated: { ...finished, chain: "unknown" } }), justAfter), null);
+  eq("... nor is a record an older updater wrote with no word at all",
+    loaded.updateNews(newsView({ updated: { version: "0.3.147001", at: atISO, summary: "" } }), justAfter), null);
+  // THE RELEASE IT CAME FROM RIDES THE FINISHED UPDATE'S OWN RECORD once the
+  // restart is done (the countdown that carried it is deleted in the same step),
+  // so that record's name wins over a countdown that is still standing.
+  eq("the finished update names the release it came from",
+    loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  eq("... and its own name wins over the countdown's",
+    loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" },
+      restart: { version: "0.3.147001", from_version: "0.3.144001", due_at: atISO, set_by: "default",
+        unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  // The attempt as a release the platform installed leaves it: an APPLY that
+  // converged, before any restart, and no "updated" record (only the consent
+  // path writes one).
+  const applied = { action: "apply", version: "0.3.147001", at: atISO, outcome: "applied",
+    detail: "updated to 0.3.147001; a restart finishes it" };
+  eq("a weaker record does not step in to claim an update the chain could not prove",
+    loaded.updateNews(newsView({ updated: { ...finished, chain: "unknown" }, last_result: applied }), justAfter), null);
+  eq("an apply that converged is the same sentence, and its log line is not",
+    loaded.updateNews(newsView({ last_result: applied }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // Pier's own document: the restart he asked for (or the window took) is the
+  // record left standing, and it names the release this piercloud now runs.
+  const restarted = { action: "restart", version: "0.3.147001", at: atISO, outcome: "restarting",
+    detail: "restarting to finish the update" };
+  eq("the restart that finished the update is the update, said",
+    loaded.updateNews(newsView({ last_result: restarted }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // A countdown record that names the release it came from has its name used;
+  // one that names none claims none (the updater's own rule for the version it
+  // could not name).
+  eq("the release the update came from is named when the document names it",
+    loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "0.3.145001",
+      due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  eq("... and an unnamed one is not invented",
+    loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "",
+      due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
+    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+  // HISTORY IS NOT NEWS: a record about a release this piercloud does not run,
+  // a document that is not up to date, and an update older than the updater
+  // keeps its own record (72 h, pc-tenant's updateUpdatedKeep).
+  eq("a record about another release is history",
+    loaded.updateNews(newsView({ last_result: { ...applied, version: "0.3.145001" } }), justAfter), null);
+  eq("an install under way is not news about the last one",
+    loaded.updateNews(newsView({ state: "applying", last_result: applied }), justAfter), null);
+  eq("an offer that waits for the person is not news either",
+    loaded.updateNews({ ...newsView({ last_result: applied }), state: "staged" }, justAfter), null);
+  eq("an update from the day before says so",
+    loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 26 * 3600_000),
+    { text: "Updated to 0.3.147001 yesterday at 21:02.", at: atISO, summary: "" });
+  eq("an update the updater no longer keeps is not news",
+    loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 4 * 86400_000), null);
+
+  // ONE SENTENCE ABOUT THE RELEASE THE PIERCLOUD RUNS (the same report): the
+  // up-to-date sentence already names the version, so the plain "runs version"
+  // line above it said the same thing twice.
+  const upToDate = newsView({ updated: null });
+  eq("the release the piercloud runs is said once",
+    loaded.updateVersionLines(upToDate, justAfter).map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("... and the news comes before it",
+    loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.text),
+    ["Updated to 0.3.147001 today at 21:02.",
+      "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("with an update waiting the version it runs is still its own line",
+    loaded.updateVersionLines({ ...upToDate, offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter)
+      .map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001."]);
+  eq("the instant is the paragraph's title, and the up-to-date line has none",
+    loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.at),
+    [atISO, ""]);
+
+  // THE UPDATER'S LOG LINE IS NOT A SENTENCE ABOUT THE PIERCLOUD (the same
+  // report, defect 3): "restarting to finish the update" sat under the restart
+  // toggle because the reader dropped the document's own outcome word
+  // ("restarting") and the card fell through to last_result.detail.
+  eq("a restart with nothing owed is history, not a line under the toggle",
+    loaded.updateLastLine(newsView({ last_result: restarted })), "");
+  eq("... and while a restart IS owed it says when it was asked for",
+    loaded.updateLastLine(newsView({ restart_owed: true, last_result: restarted })),
+    "Last restart requested " + new Date(atISO).toLocaleString() + ".");
+  eq("an outcome this build cannot name draws no log line either",
+    loaded.updateLastLine(newsView({ last_result: { action: "restart", version: "0.3.147001", at: atISO,
+      outcome: "hmm", detail: "restarting to finish the update" } })), "");
+  eq("the sentence a FAILED attempt wrote is still drawn",
+    loaded.updateLastLine({ ...newsView({}), state: "failed", last_result: { action: "apply", version: "",
+      at: atISO, outcome: "failed", detail: "The new version could not be set up on your piercloud." } }),
+    "The new version could not be set up on your piercloud.");
+  eq("the update that just happened is not also drawn as the LAST update",
+    loaded.updateLastLine(newsView({ last_result: applied }), justAfter), "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1655,9 +2346,9 @@ cases.app = async () => {
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
-  eq("the app calls only the eleven pinned rpc methods",
+  eq("the app calls only the fourteen pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.list"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -2397,6 +3088,77 @@ function manifestOf(root: any = undefined) {
   return lines.map((line: any) => line + "\n").join("");
 }
 
+/** The pi package card's one answer shape, as the server artifact answers it:
+ * a pending card carries its expiry, a closed one carries the reason. */
+function packageCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = { requestId, state: card.state, expiresAt: Number.isInteger(card.expiresAt) ? card.expiresAt : 0 };
+  if (card.state === "submitted") answer.decision = card.decision === "install" ? "install" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") answer.reason = String(card.reason ?? "interrupted");
+  return answer;
+}
+
+// The model route card's own answer (lane classifier-models), modelled the way
+// the server artifact answers it: the same four states, and one word for the
+// owner's click.
+function modelRouteCardAnswer(requestId: any = undefined, card: any = undefined) {
+  const answer: any = { requestId, state: card.state, expiresAt: Number.isInteger(card.expiresAt) ? card.expiresAt : 0 };
+  if (card.state === "submitted") answer.decision = card.decision === "approve" ? "approve" : "decline";
+  if (card.state === "cancelled" || card.state === "refused") answer.reason = String(card.reason ?? "interrupted");
+  return answer;
+}
+
+// A fake npm registry (t875): the document endpoint for one exact version and
+// the tarball itself. publish() computes the tarball's real sha512 and advertises
+// it; the options exist for the refusals that matter — a document whose integrity
+// is not the bytes it serves, and a document that points its tarball at another
+// origin (pc-bb can reach this slice's loopback, so the resolve must refuse one).
+// hits counts every request, so a case can prove that a source refused before the
+// resolve never reached the network at all.
+function fakeRegistry() {
+  const state: any = { documents: new Map(), tarballs: new Map(), hits: [], url: null };
+  const server = createHttpServer((req: any, res: any) => {
+    const key = String(req.url ?? "");
+    state.hits.push(key);
+    if (state.tarballs.has(key)) {
+      const body = state.tarballs.get(key);
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(body.length) });
+      res.end(body);
+      return;
+    }
+    if (state.documents.has(key)) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(state.documents.get(key)));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  });
+  const api: any = {
+    state,
+    url: null,
+    // publish writes one version of one package: the bytes, the digest the
+    // document advertises, and the tarball's URL.
+    publish: (name: any, version: any, body: any, options: any = {}) => {
+      const digest = "sha512-" + createHash("sha512").update(body).digest("base64");
+      const file = "/-/tarballs/" + String(name).split("/").join("-") + "-" + String(version) + ".tgz";
+      state.tarballs.set(file, body);
+      const key = "/" + String(name).replace("/", "%2F") + "/" + encodeURIComponent(String(version));
+      state.documents.set(key, {
+        name,
+        version,
+        dist: { integrity: options.integrity ?? digest, tarball: options.tarball ?? api.url + file },
+      });
+      return { key, file, digest, bytes: body.length };
+    },
+    listen: () => new Promise<any>((resolve) => server.listen(0, "127.0.0.1", () => {
+      api.url = "http://127.0.0.1:" + String((server.address() as any).port);
+      resolve(null);
+    })),
+    close: () => new Promise<any>((resolve) => server.close(() => resolve(null))),
+  };
+  return api;
+}
+
 // A fake bb HTTP API: the surface execute() drives after the owner answers —
 // POST /api/v1/plugins/install {source:"path:<dir>"}, POST <id>/enable,
 // POST <id>/disable, DELETE <id> — the verbs the CLI silently no-ops for in
@@ -2418,6 +3180,16 @@ function fakeBbApi(logPath: any = undefined) {
   const state: any = {
     failNext: false,
     plugins: [{ id: "dino", enabled: true }, { id: "scoped", enabled: true }],
+    // The pi package cards this fake bb has raised, by requestId (t875): the
+    // raise returns the card's state at once (raise-and-return) and every poll
+    // reads this record, exactly as the real server artifact answers.
+    packageCards: new Map(),
+    // The model route cards, by requestId: the same raise-and-return shape, one
+    // room over, so a bridge that waited on one held request would hang here too.
+    modelRouteCards: new Map(),
+    // Every model route raise this bb received, in order, with the facts the
+    // bridge sent it: the case reads what the owner would have been shown.
+    modelRouteRaises: [] as any[],
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -2475,7 +3247,96 @@ function fakeBbApi(logPath: any = undefined) {
         ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
         : null;
       if (rpcRoute !== null) {
+        const method = decodeURIComponent(rpcRoute[2]);
+        // What the agent showed the owner, recorded BEFORE the call is logged:
+        // the staged tarball the card names, and the bytes it holds right now. A
+        // case reads this to prove the digest on the card is the bytes on the
+        // disk (logging first wrote a record without it).
+        if (method === "pi.package.approval") {
+          const tarballPath = String(body?.tarball ?? "");
+          record.api.stagedTarball = tarballPath === "" || !existsSync(tarballPath) ? null : {
+            path: tarballPath,
+            sha256: createHash("sha256").update(readFileSync(tarballPath)).digest("hex"),
+            bytes: statSync(tarballPath).size,
+          };
+        }
         appendFileSync(logPath, JSON.stringify(record) + "\n");
+        // THE PI PACKAGE CARD (t875). Two methods, never one held request:
+        // "pi.package.approval" raises and returns the card's state, and
+        // "pi.package.approvalState" reads it. This fake models the real server
+        // artifact, so a bridge that waited on one call would hang here.
+        if (method === "pi.package.approval") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.packageCards.get(requestId);
+          if (known !== undefined) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: packageCardAnswer(requestId, known) }));
+            return;
+          }
+          const card: any = { state: "pending", decision: "", reason: "", expiresAt: Date.now() + 600000 };
+          state.packageCards.set(requestId, card);
+          void answerApprovalCard(body).then((result) => {
+            if (result !== null && typeof result === "object" && result.outcome === "submitted") {
+              card.state = "submitted";
+              card.decision = result.decision === "install" ? "install" : "decline";
+            } else {
+              // The server artifact's own normalization (bb says "timeout" for an
+              // expired card; the host reads "expired"), modelled here so the
+              // case's words are the words the real card answers.
+              const raw = String(result?.reason ?? "cancelled");
+              card.state = "cancelled";
+              card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+            }
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: packageCardAnswer(requestId, card) }));
+          return;
+        }
+        if (method === "pi.package.approvalState") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.packageCards.get(requestId);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: known === undefined
+            ? { requestId, state: "unknown-request", expiresAt: 0 }
+            : packageCardAnswer(requestId, known) }));
+          return;
+        }
+        // THE MODEL ROUTE CARD (lane classifier-models): the same two methods,
+        // the same hold, and the owner's click read from FAKE_BB_DECISION.
+        if (method === "model.route.approval") {
+          const requestId = String(body?.requestId ?? "");
+          state.modelRouteRaises.push({ requestId, body });
+          const known = state.modelRouteCards.get(requestId);
+          if (known !== undefined) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ ok: true, result: modelRouteCardAnswer(requestId, known) }));
+            return;
+          }
+          const card: any = { state: "pending", decision: "", reason: "", expiresAt: Date.now() + 600000 };
+          state.modelRouteCards.set(requestId, card);
+          void answerApprovalCard(body).then((result) => {
+            if (result !== null && typeof result === "object" && result.outcome === "submitted") {
+              card.state = "submitted";
+              card.decision = result.decision === "approve" ? "approve" : "decline";
+            } else {
+              const raw = String(result?.reason ?? "cancelled");
+              card.state = "cancelled";
+              card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+            }
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: modelRouteCardAnswer(requestId, card) }));
+          return;
+        }
+        if (method === "model.route.approvalState") {
+          const requestId = String(body?.requestId ?? "");
+          const known = state.modelRouteCards.get(requestId);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, result: known === undefined
+            ? { requestId, state: "unknown-request", expiresAt: 0 }
+            : modelRouteCardAnswer(requestId, known) }));
+          return;
+        }
         void answerApprovalCard(body).then((result) => {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ok: true, result }));
@@ -2537,10 +3398,468 @@ function fakeBbApi(logPath: any = undefined) {
   return api;
 }
 
+// cases.piPackageCard: the pi package card is raised by the SERVER artifact and
+// answered only by bb's UI, in the two calls an owner's answer can survive —
+// "pi.package.approval" raises and returns, "pi.package.approvalState" answers
+// what it did. Nothing holds one request open for a card's ten minutes (#54,
+// the plugin card's own failure), and a card raised by a server generation that
+// is gone is answered as interrupted instead of being asked a second time.
+cases.piPackageCard = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  // The plugin's own store (bb.storage.kv): shared by both loads below, because
+  // a restart is the same plugin reading its own record back.
+  const store = new Map();
+  const kv: any = { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } };
+  const asked: any = [];
+  let answer: any = { outcome: "submitted", value: { decision: "install" } };
+  // register loads the server artifact the way bb does, against one plugin
+  // context: one load is one server generation (its own card epoch).
+  const register = async () => {
+    const server = await loadServer(relay.socketPath);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+      storage: { kv },
+      ui: {
+        requestInput: (request: any) => {
+          asked.push(request);
+          if (typeof answer === "function") return (answer as any)(request);
+          return Promise.resolve(answer);
+        },
+      },
+    });
+    return registered;
+  };
+  const registered = await register();
+  const integrity = "sha512-" + createHash("sha512").update("the tarball's bytes").digest("base64");
+  const input = {
+    threadId: "thr_1",
+    requestId: "pp_1",
+    name: "@scope/thing",
+    version: "1.2.3",
+    integrity,
+    tarball_sha256: "b".repeat(64),
+    bytes: 4096,
+    tarball: "/var/lib/pc-bb/staged-packages/pp_1/@scope-thing-1.2.3.tgz",
+  };
+  const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+  // The digest IS the approval: a card without one is a card about a name.
+  eq("the card's input refuses an integrity that is not sha512", validate("pi.package.approval", { ...input, integrity: "md5-abc" }), 1);
+  eq("the card's input refuses a tarball digest that is not 64 hex digits", validate("pi.package.approval", { ...input, tarball_sha256: "abc" }), 1);
+  eq("the card's input refuses a byte count of zero", validate("pi.package.approval", { ...input, bytes: 0 }), 1);
+  eq("the card's input refuses an unknown field", validate("pi.package.approval", { ...input, extra: 1 }), 1);
+  eq("the card's input takes the resolved package", validate("pi.package.approval", input), 0);
+  eq("the poll's input is the requestId alone", validate("pi.package.approvalState", { requestId: "pp_1" }), 0);
+  eq("the poll's input refuses a second field", validate("pi.package.approvalState", { requestId: "pp_1", name: "x" }), 1);
+
+  // --- the raise returns, and the card is drawn from the resolved bytes -----
+  // The card is HELD here (a UI that has not answered yet): the raise has to
+  // return its state anyway, which is the whole point of raise-and-return.
+  answer = () => new Promise(() => undefined);
+  const raised = await registered.handlers["pi.package.approval"](input);
+  eq("the raise answers the card's state at once", raised.state, "pending");
+  check("the pending card states its own expiry", Number.isInteger(raised.expiresAt) && raised.expiresAt > Date.now());
+  eq("one raise is one card", asked.length, 1);
+  eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_1");
+  eq("the card names a renderer the app registers", asked[0]?.rendererId, "pi-package-approval");
+  eq("the headline names the package and the exact version",
+    asked[0]?.payload?.headline, 'Your agent wants to install the pi package "@scope/thing" 1.2.3 into your own pi.');
+  eq("the card carries the whole digest the receipt will pin", asked[0]?.payload?.integrity, integrity);
+  check("the body repeats the digest whole, so a receipt can be compared with it",
+    String(asked[0]?.payload?.body ?? "").includes(integrity));
+  check("the body names the size the card is about", String(asked[0]?.payload?.body ?? "").includes("4096 bytes"));
+  eq("the card's buttons are the owner's words", [asked[0]?.payload?.install, asked[0]?.payload?.decline], ["Install", "Decline"]);
+  check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
+  eq("the description names the approval", asked[0].describeSubmission({ decision: "install" }).title, 'Approved "@scope/thing" 1.2.3');
+
+  // A second raise for the same request is the SAME question: the host retries
+  // after a transport failure, and two cards for one request is a second tap
+  // for bytes the owner already decided about.
+  eq("a repeated raise answers the card already up", (await registered.handlers["pi.package.approval"](input)).state, "pending");
+  eq("and raises no second card", asked.length, 1);
+  eq("a request this artifact never raised is its own answer",
+    await registered.handlers["pi.package.approvalState"]({ requestId: "pp_never" }),
+    { requestId: "pp_never", state: "unknown-request", expiresAt: 0 });
+
+  // --- the owner's answer, read through the poll ---------------------------
+  answer = { outcome: "submitted", value: { decision: "install" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_approve" });
+  await waitFor("the approved card's state", () => store.get("pi-package-card/pp_approve")?.state === "submitted");
+  const approvedState = await registered.handlers["pi.package.approvalState"]({ requestId: "pp_approve" });
+  eq("an Install tap is an approval", [approvedState.state, approvedState.decision], ["submitted", "install"]);
+  check("a settled card still states its own expiry", Number.isInteger(approvedState.expiresAt));
+  answer = { outcome: "submitted", value: { decision: "decline" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_decline" });
+  await waitFor("the declined card's state", () => store.get("pi-package-card/pp_decline")?.state === "submitted");
+  eq("a Decline tap is a decline", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_decline" })).decision, "decline");
+  // A value that is not one of the two buttons is a decline, never an approval.
+  answer = { outcome: "submitted", value: { decision: "approve" } };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_odd" });
+  await waitFor("the odd card's state", () => store.get("pi-package-card/pp_odd")?.state === "submitted");
+  eq("an unknown value is a decline", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_odd" })).decision, "decline");
+  // bb's own word for an expired card is "timeout"; the answer says "expired".
+  answer = { outcome: "cancelled", reason: "timeout" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_expired" });
+  await waitFor("the expired card's state", () => store.get("pi-package-card/pp_expired")?.state === "cancelled");
+  eq("an expired card names its reason", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_expired" })).reason, "expired");
+  answer = { outcome: "cancelled", reason: "dismiss" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_dismissed" });
+  await waitFor("the dismissed card's state", () => store.get("pi-package-card/pp_dismissed")?.state === "cancelled");
+  eq("a dismissed card names its reason", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_dismissed" })).reason, "dismissed");
+  answer = { outcome: "cancelled", reason: "request-aborted" };
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_interrupted" });
+  await waitFor("the interrupted card's state", () => store.get("pi-package-card/pp_interrupted")?.state === "cancelled");
+  eq("a closed card with no known reason is an interruption", (await registered.handlers["pi.package.approvalState"]({ requestId: "pp_interrupted" })).reason, "interrupted");
+
+  // --- no card is the ONE refusal the host may report as such --------------
+  answer = () => { throw new Error("no such thread"); };
+  eq("a card that cannot be raised answers refused, as a state",
+    await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_refused" }),
+    { requestId: "pp_refused", state: "refused", expiresAt: 0, reason: "refused" });
+
+  // --- a card raised by a generation that is gone ------------------------
+  // The held card is still pending when a new server generation loads: the
+  // record says it was up, so it is answered as interrupted — never raised a
+  // second time for the owner to tap twice.
+  answer = () => new Promise(() => undefined);
+  await registered.handlers["pi.package.approval"]({ ...input, requestId: "pp_restart" });
+  asked.length = 0;
+  const restarted = await register();
+  eq("a restart answers the card it did not raise as interrupted",
+    (await restarted.handlers["pi.package.approvalState"]({ requestId: "pp_restart" })).reason, "interrupted");
+  eq("and the restart raises nothing", asked.length, 0);
+  await relay.close();
+};
+
 // cases.pluginRequest: the whole W3 path on the host side — stage, ask, execute,
 // respond — with a fake bb CLI (the card's rpc), a fake bb HTTP API (the verbs,
 // #450) and a fake pc-agentd. Every claim the design makes about this half is
 // asserted here, and mutants.ts breaks one at a time.
+// cases.piPackage: the whole t875 path on the host side — validate again,
+// resolve the exact version, stage the tarball, ask on the card (raise and
+// return, then poll), and answer with the pi-package-result op. Nothing installs:
+// the install is the root helper's, and a piercloud without it says so.
+cases.piPackage = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-pipkg-"));
+  const registry = fakeRegistry();
+  await registry.listen();
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  const stagedRoot = join(dir, "staged-packages");
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_BB_STAGED_PACKAGES = stagedRoot;
+  process.env.PC_PI_REGISTRY = registry.url;
+  // The helper is NOT on this test's piercloud: the approved card answers with
+  // the sentence that says so, which is piece 2's whole answer to a click.
+  process.env.PC_PI_PACKAGE_HELPER = join(dir, "no-such-helper");
+  process.env.FAKE_BB_LOG = cli.log;
+  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
+  const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
+  approve();
+  const raiseCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approval$/.test(String(call.api?.path ?? "")));
+  const pollCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
+    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approvalState$/.test(String(call.api?.path ?? "")));
+  const stagedEntries = () => (existsSync(stagedRoot) ? readdirSync(stagedRoot) : []);
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    let nextTurn = 6000;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_pkg", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    // ask drives one pi.package-request to its pi-package-result answer.
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.packages.length;
+      agent.state.piPackageRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.packagesAtLeast(before + 1);
+      return agent.state.packages[before];
+    };
+    const bytes = Buffer.from("a pi package's tarball bytes\n");
+    const published = registry.publish("dino-pkg", "1.2.3", bytes);
+
+    // --- approved, and the helper is not there ------------------------------
+    const installed = await ask({ requestId: "pp_install", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p1");
+    eq("the answer is the pi-package-result op's outcome", installed.outcome, "refused");
+    eq("the answer names the package", installed.name, "dino-pkg");
+    eq("the answer names the exact version", installed.version, "1.2.3");
+    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
+    check("an approved card with no helper says so, in the helper's own words",
+      /the install helper .* is not on this piercloud yet, so nothing was installed/.test(String(installed.reason)));
+    eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
+    // The card was raised over bb's own loopback route, with the resolved
+    // digest, the tarball's own sha256 and its size — never a name alone.
+    const raised = raiseCalls()[0]?.api?.body;
+    eq("the card names the package", [raised?.name, raised?.version], ["dino-pkg", "1.2.3"]);
+    eq("the card names the registry's integrity", raised?.integrity, published.digest);
+    eq("the card names the tarball's own sha256", raised?.tarball_sha256, createHash("sha256").update(bytes).digest("hex"));
+    eq("the card names the bytes it is about", raised?.bytes, bytes.length);
+    // The staged tarball existed WHEN THE CARD WAS RAISED and held those bytes:
+    // the digest the owner saw is the bytes on the disk, not a string from a
+    // document.
+    const stagedAtRaise = raiseCalls()[0]?.api?.stagedTarball;
+    check("a tarball was staged before the card", stagedAtRaise !== null && stagedAtRaise !== undefined);
+    eq("the staged tarball is the resolved bytes", stagedAtRaise?.sha256, createHash("sha256").update(bytes).digest("hex"));
+    eq("the staged tarball's size is the card's size", stagedAtRaise?.bytes, bytes.length);
+    // Nothing installs, so no verb was driven at all.
+    eq("an approved card installed nothing", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
+    // Nothing after the answer can read the bytes, so the copy is dropped once
+    // the result is committed (the answer reaches the fake before this process
+    // has finished its own cleanup, so the wait is on the directory).
+    await waitFor("the answered request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    eq("an answered request leaves no staged tarball behind", stagedEntries().length, 0);
+
+    // --- the source rules, refused before anything is fetched --------------
+    const hitsBefore = registry.state.hits.length;
+    const raisesBefore = raiseCalls().length;
+    const ranged = await ask({ requestId: "pp_range", source: "dino-pkg@^1.2.3", name: "dino-pkg", version: "^1.2.3" }, "p2");
+    eq("a range is refused", ranged.outcome, "refused");
+    check("the refusal says the version has to be exact", /never a range, a tag or 'latest'/.test(String(ranged.reason)));
+    eq("a refused source is never fetched", registry.state.hits.length, hitsBefore);
+    eq("a refused source shows no card", raiseCalls().length, raisesBefore);
+    const platform = await ask({ requestId: "pp_platform", source: "@cad0p/pi-napkin@1.2.3", name: "@cad0p/pi-napkin", version: "1.2.3" }, "p3");
+    eq("a package the release installs is refused", platform.outcome, "refused");
+    check("and the refusal says where it comes from instead",
+      /piercloud itself installs from its signed release/.test(String(platform.reason)));
+    eq("the release's own package is never fetched either", registry.state.hits.length, hitsBefore);
+    const upper = await ask({ requestId: "pp_upper", source: "Dino-Pkg@1.2.3", name: "Dino-Pkg", version: "1.2.3" }, "p4");
+    eq("an upper-case name is refused", upper.outcome, "refused");
+    check("and the refusal names npm's grammar", /is not an npm package name/.test(String(upper.reason)));
+
+    // --- the resolve's own refusals ----------------------------------------
+    // A document whose advertised integrity is not the bytes it serves: the
+    // registry and its tarball disagree, so nothing is staged and no card is shown.
+    const wrong = registry.publish("liar-pkg", "2.0.0", Buffer.from("real bytes\n"), { integrity: "sha512-" + Buffer.alloc(64, 7).toString("base64") });
+    const raisesBeforeLiar = raiseCalls().length;
+    const liar = await ask({ requestId: "pp_liar", source: "liar-pkg@2.0.0", name: "liar-pkg", version: "2.0.0" }, "p5");
+    eq("a document that does not match its bytes is refused", liar.outcome, "refused");
+    check("the refusal says the bytes are not the declared ones",
+      /is not the bytes the registry's document declares/.test(String(liar.reason)));
+    eq("nothing was staged for a digest that did not match", stagedEntries().length, 0);
+    eq("and no card was shown", raiseCalls().length, raisesBeforeLiar);
+    const missing = await ask({ requestId: "pp_missing", source: "ghost-pkg@9.9.9", name: "ghost-pkg", version: "9.9.9" }, "p6");
+    eq("a version the registry does not have is refused", missing.outcome, "refused");
+    check("the refusal names the registry's own answer", /answered 404/.test(String(missing.reason)));
+    // pc-bb can reach this slice's loopback: a document that points the tarball
+    // anywhere but the registry's own origin is refused, never fetched.
+    registry.publish("elsewhere-pkg", "1.0.0", Buffer.from("bytes\n"), { tarball: "http://127.0.0.1:38886/api/v1/plugins" });
+    const elsewhere = await ask({ requestId: "pp_elsewhere", source: "elsewhere-pkg@1.0.0", name: "elsewhere-pkg", version: "1.0.0" }, "p7");
+    eq("a tarball on another origin is refused", elsewhere.outcome, "refused");
+    check("the refusal names the origin rule", /names a tarball this piercloud will not fetch/.test(String(elsewhere.reason)));
+    eq("and it was never fetched", registry.state.hits.filter((hit: any) => /plugins/.test(hit)).length, 0);
+
+    // --- declined ---------------------------------------------------------
+    decline();
+    const declined = await ask({ requestId: "pp_declined", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p8");
+    eq("a declined card declines", declined.outcome, "declined");
+    eq("a decline still names the bytes that were resolved", declined.integrity, published.digest);
+    check("the decline is the owner's answer, in words", /they chose Decline on the card/.test(String(declined.reason)));
+    await waitFor("the declined request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    approve();
+
+    // --- a cancelled card stands for no answer -----------------------------
+    process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled", reason: "timeout" });
+    const expired = await ask({ requestId: "pp_expired", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p9");
+    eq("an expired card installs nothing", expired.outcome, "declined");
+    check("and the answer says the card closed unanswered", /the card was closed unanswered: expired/.test(String(expired.reason)));
+    approve();
+
+    // --- one request is one answer, however many times it is replayed ------
+    const replaysBefore = agent.state.packages.length;
+    const raisesBeforeReplay = raiseCalls().length;
+    agent.state.piPackageRequest = { requestId: "pp_replay", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p10", input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.packagesAtLeast(replaysBefore + 1);
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p11", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("the replay's turn to end", () => out.messages.filter((message: any) => message.method === "thread/delta").length > 0);
+    await new Promise((resolve: any) => setTimeout(resolve, 300));
+    eq("a replayed request raises no second card", raiseCalls().length, raisesBeforeReplay + 1);
+    eq("and answers once", agent.state.packages.filter((frame: any) => frame.requestId === "pp_replay").length, 1);
+
+    // --- the card is RAISED AND RETURNED, then polled ----------------------
+    // A held card proves the shape the plugin card had to be rebuilt for
+    // (#54): the raise answers at once, and the wait is a series of short polls,
+    // never one request held open for ten minutes.
+    const hold = join(dir, "hold");
+    mkdirSync(hold, { recursive: true });
+    process.env.FAKE_BB_HOLD = hold;
+    const pollsBefore = pollCalls().length;
+    const requestId = "pp_held";
+    const heldRaise = raiseCalls().length;
+    const heldTurn = agent.state.packages.length;
+    agent.state.piPackageRequest = { requestId, source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p12", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the held card's ask file", () => existsSync(join(hold, requestId + ".asked")));
+    eq("the raise did not wait for the owner: the answer is not in yet", agent.state.packages.length, heldTurn);
+    await waitFor("the first poll of the held card", () => pollCalls().length > pollsBefore, 8000);
+    eq("the raise happened once, before the polls", raiseCalls().length, heldRaise + 1);
+    // Answer it: the poll that finds the tap is what settles the request.
+    const answerPath = join(hold, requestId + ".answer");
+    const written = answerPath + ".being-written";
+    writeFileSync(written, JSON.stringify({ outcome: "submitted", decision: "install" }) + "\n");
+    renameSync(written, answerPath);
+    await agent.packagesAtLeast(heldTurn + 1);
+    eq("the held card's answer arrives through the poll", agent.state.packages[heldTurn].integrity, published.digest);
+    delete process.env.FAKE_BB_HOLD;
+    await waitFor("the held request's staged tarball to be dropped", () => stagedEntries().length === 0);
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_BB_STAGED_PACKAGES;
+    delete process.env.PC_PI_REGISTRY;
+    delete process.env.PC_PI_PACKAGE_HELPER;
+    delete process.env.FAKE_BB_HOLD;
+    delete process.env.FAKE_BB_DECISION;
+    delete process.env.PC_BB_MAX_PACKAGE_BYTES;
+    await agent.close();
+    await api.close();
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.piPackageExec: the execute leg (plan piece 4). The owner approved the
+// bytes; the install is the root helper's, reached through sudo with NO argv and
+// handed the card's five fields on stdin. This case runs a real fake helper and a
+// real fake sudo — both scripts, both spawned — because the three refusal paths
+// are about what those two processes say, and a stubbed spawn would prove
+// nothing about the contract either of them is held to.
+cases.piPackageExec = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-pipexec-"));
+  const registry = fakeRegistry();
+  await registry.listen();
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_BB_STAGED_PACKAGES = join(dir, "staged-packages");
+  process.env.PC_PI_REGISTRY = registry.url;
+  process.env.FAKE_BB_LOG = cli.log;
+  // The two processes the plugin actually runs. The helper records the document
+  // it was handed and its own argv; the fake sudo records its argv and then
+  // execs what it was told to, exactly as sudo's NOPASSWD path does.
+  const helperPath = join(dir, "fake-helper");
+  const helperStdin = join(dir, "helper-stdin.json");
+  const helperArgv = join(dir, "helper-argv.txt");
+  const sudoArgv = join(dir, "sudo-argv.txt");
+  writeFileSync(helperPath, [
+    "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > " + JSON.stringify(helperArgv),
+    "cat > " + JSON.stringify(helperStdin),
+    'case "$FAKE_HELPER_SAYS" in',
+    '  refuse) echo "refused: the tarball of dino-pkg@1.2.3 is not the approved bytes" >&2; exit 2 ;;',
+    '  *) echo "installed dino-pkg@1.2.3; receipt /var/lib/pc-pi/approved/pp_exec.json"; exit 0 ;;',
+    "esac",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const sudoPath = join(dir, "fake-sudo");
+  writeFileSync(sudoPath, [
+    "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > " + JSON.stringify(sudoArgv),
+    'if [ "$FAKE_SUDO_SAYS" = "refuse" ]; then echo "sudo: a password is required" >&2; exit 1; fi',
+    "shift",
+    'exec "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  process.env.PC_PI_PACKAGE_HELPER = helperPath;
+  process.env.PC_PI_PACKAGE_SUDO = sudoPath;
+  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
+  approve();
+  delete process.env.FAKE_HELPER_SAYS;
+  delete process.env.FAKE_SUDO_SAYS;
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  let nextTurn = 9000;
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_exec", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.packages.length;
+      agent.state.piPackageRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_exec", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.packagesAtLeast(before + 1);
+      return agent.state.packages[before];
+    };
+    const bytes = Buffer.from("a pi package's tarball bytes\n");
+    const published = registry.publish("dino-pkg", "1.2.3", bytes);
+
+    // --- approved, the helper is there, the install runs --------------------
+    const installed = await ask({ requestId: "pp_exec", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e1");
+    eq("an approved card installs through the helper", installed.outcome, "installed");
+    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
+    check("the answer is the helper's own line", /installed dino-pkg@1\.2\.3/.test(String(installed.reason)), installed.reason);
+    eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
+    // The document is the card's five fields and nothing else: no path, no URL,
+    // no environment, no argv — the helper trusts none of those, so this side
+    // never sends them.
+    const handed = JSON.parse(readFileSync(helperStdin, "utf8"));
+    eq("the helper is handed the card's five fields", handed,
+      { v: "1", name: "dino-pkg", version: "1.2.3", integrity: published.digest, requestId: "pp_exec" });
+    eq("the helper is handed no path to the staged bytes", Object.keys(handed).sort(), ["integrity", "name", "requestId", "v", "version"]);
+    // sudo is told -n (never prompt) and the helper's path, and NOTHING else: the
+    // slice's grant names the command with "" and an argv would be refused there.
+    eq("sudo is given no argument beyond -n and the helper", readFileSync(sudoArgv, "utf8").trim().split("\n"), ["-n", helperPath]);
+    eq("the helper itself is given no arguments", readFileSync(helperArgv, "utf8").trim(), "");
+    // Nothing installs through bb's own verb: the install was the helper's.
+    eq("an approved card drove no bb install verb", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
+
+    // --- the helper's own refusal is the answer ----------------------------
+    process.env.FAKE_HELPER_SAYS = "refuse";
+    const refused = await ask({ requestId: "pp_exec_refuse", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e2");
+    eq("a helper that refuses answers refused", refused.outcome, "refused");
+    eq("the refusals sentence is the helper's own, passed through",
+      String(refused.reason), "the tarball of dino-pkg@1.2.3 is not the approved bytes");
+    delete process.env.FAKE_HELPER_SAYS;
+
+    // --- sudo's refusal is named as sudo's --------------------------------
+    process.env.FAKE_SUDO_SAYS = "refuse";
+    const notRoot = await ask({ requestId: "pp_exec_sudo", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e3");
+    eq("a sudo that refuses answers refused", notRoot.outcome, "refused");
+    check("and the answer says the helper was not run as root, in sudo's words",
+      /the install helper was not run as root: sudo: a password is required/.test(String(notRoot.reason)), notRoot.reason);
+    delete process.env.FAKE_SUDO_SAYS;
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_BB_STAGED_PACKAGES;
+    delete process.env.PC_PI_REGISTRY;
+    delete process.env.PC_PI_PACKAGE_HELPER;
+    delete process.env.PC_PI_PACKAGE_SUDO;
+    delete process.env.FAKE_HELPER_SAYS;
+    delete process.env.FAKE_SUDO_SAYS;
+    delete process.env.FAKE_BB_DECISION;
+    await agent.close();
+    await api.close();
+    await registry.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.pluginRequest = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   const { validate } = await import("./schema.ts");
@@ -3700,6 +5019,128 @@ cases.updatesRestart = async () => {
     view = await registered.handlers["updates.status"]({});
     eq("after the restart the phase is updated", [view.phase, view.updated?.version, view.updated?.summary],
       ["updated", "0.3.107", "Updates finish in one approval."]);
+    // THE CHAIN AND THE RELEASE IT CAME FROM RIDE THE SAME RECORD (2026-12-18).
+    // The chain is pc-tenant's own closed set, and "Updated to" is drawn for
+    // "confirmed" only; the from is the release the update came FROM, which the
+    // updater writes here because the countdown that carried it is deleted in the
+    // same step. A word outside either set is no claim and no release.
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "confirmed", from_version: "0.3.106" });
+    view = await registered.handlers["updates.status"]({});
+    eq("the finished update keeps the chain and the release it came from",
+      [view.updated?.chain, view.updated?.from_version], ["confirmed", "0.3.106"]);
+    doc(null, { version: "0.3.107", at: stamp(Date.now() - 3600_000), summary: "", chain: "maybe", from_version: "../../etc" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain or a from this build cannot read is neither claim",
+      [view.updated?.chain, view.updated?.from_version], ["", ""]);
+    // THE RELEASE'S OWN BOOT CHAIN RIDES THE DOCUMENT (lane card-restart-truth,
+    // 2026-12-19). Until this field the card could not tell a restart that boots a
+    // new chain from one that boots the chain already running, and it drew "Restart
+    // your piercloud to finish it" over PCREL-BOOT-INSTALL outcome=fault while
+    // /pc-update/ said the truth beside it.
+    const withChain = (extra: any) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()),
+      running: { version: "0.3.166002" }, ...extra }));
+    const chainDetail = "The new boot chain could not be installed this time. Your piercloud keeps starting the current one.";
+    withChain({ restart_owed: false, boot_chain: { version: "0.3.166002", outcome: "fault", at: stamp(Date.now()), detail: chainDetail } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain that faulted rides the document, in the tool's own sentence",
+      [view.boot_chain?.version, view.boot_chain?.outcome, view.boot_chain?.detail],
+      ["0.3.166002", "fault", chainDetail]);
+    withChain({ boot_chain: { version: "0.3.166002", outcome: "melted", detail: "x" } });
+    view = await registered.handlers["updates.status"]({});
+    eq("an outcome this build does not know is no record at all", view.boot_chain, null);
+    withChain({ boot_chain: "fault" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a chain that is not an object is no record at all", view.boot_chain, null);
+    withChain({});
+    view = await registered.handlers["updates.status"]({});
+    eq("a document with no chain claims none", view.boot_chain, null);
+    // THIS BOOT'S OWN IDENTITY, AND THE BOOT'S VERDICT UNDER THE CHAIN (lane
+    // card-chain-live, 2026-12-19). The arm records the boot it was made on
+    // (boot_chain.boot_id) and a tick ~3 minutes after a boot writes what became of
+    // it (boot_chain.live). The card may draw that verdict ONLY for the boot it was
+    // computed on, so this reader exposes this boot's own id on the view (read from
+    // /proc/sys/kernel/random/boot_id, trimmed) and carries the verdict's two words
+    // through. A verdict this build cannot read is no verdict, and the chain record
+    // it sat under still rides: the arm itself is a fact either way.
+    const thisBootNow = readFileSync(process.env.PC_BOOT_ID_FILE || "/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const otherBootNow = "0a1b2c3d-0000-4000-8000-000000000000";
+    const armedDetail = "The new boot chain is ready. It is tried the next time your piercloud restarts, and put back if it does not start.";
+    const armedDoc = { version: "0.3.166002", outcome: "armed", at: stamp(Date.now()), detail: armedDetail, boot_id: thisBootNow };
+    // The record's shape is pinned whole, live key and all: an absent verdict is
+    // null (this reader's one shape for "no record") and never a dropped key a
+    // reader could mistake for "does not apply".
+    const chainShape = (live: any) => ({ version: "0.3.166002", outcome: "armed", detail: armedDetail, live });
+    withChain({ restart_owed: true, boot_chain: armedDoc });
+    view = await registered.handlers["updates.status"]({});
+    eq("the view carries this boot's own id, trimmed", view.boot_id, thisBootNow);
+    eq("an arm with no verdict yet rides with none", view.boot_chain, chainShape(null));
+    withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: thisBootNow } } });
+    view = await registered.handlers["updates.status"]({});
+    eq("the boot's verdict rides the chain record, in its two words",
+      view.boot_chain, chainShape({ state: "did-not-start", boot_id: thisBootNow }));
+    // The verdict is carried, never judged, here: which boot it is about is the
+    // card's to decide, and this reader's job is only to hand it on intact.
+    withChain({ boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: otherBootNow } } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a verdict computed on another boot rides as it was written, and the card is what refuses it",
+      view.boot_chain, chainShape({ state: "did-not-start", boot_id: otherBootNow }));
+    // A VERDICT THIS BUILD CANNOT READ IS NO VERDICT, and the arm under it still
+    // rides: a word outside the three, a boot id that is not a non-empty string,
+    // and a live that is not a plain object at all.
+    const noVerdicts = [
+      ["a state this build does not know", { state: "armed", boot_id: thisBootNow }],
+      ["a state that is not a string", { state: 1, boot_id: thisBootNow }],
+      ["an empty boot id", { state: "running", boot_id: "" }],
+      ["no boot id", { state: "running" }],
+      ["a boot id that is not a string", { state: "running", boot_id: 42 }],
+      ["a live that is not an object", "armed-this-boot"],
+      ["a live that is an array", [{ state: "running", boot_id: thisBootNow }]],
+      ["a live that is null", null],
+    ];
+    for (const [why, live] of noVerdicts) {
+      withChain({ boot_chain: { ...armedDoc, live } });
+      view = await registered.handlers["updates.status"]({});
+      eq("a verdict with " + why + " is no verdict", view.boot_chain, chainShape(null));
+    }
+    const chainApp = await loadAppInTemp("pc-updates-chain-");
+    try {
+      // A FIXED "NOW" FOR THE CARD (2026-12-19). The record is an hour old so the
+      // server's own news window keeps it, but the card is drawn at the record's
+      // own instant: drawn at the real clock, "an hour ago" is YESTERDAY for the
+      // first hour of every local day, and this case went red from 00:00 to 01:00
+      // and blocked every merge in that hour. updateVersionLines takes its now.
+      const chainAt = Date.now() - 3600_000;
+      doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "unknown", from_version: "0.3.106" });
+      const unproved = await registered.handlers["updates.status"]({});
+      eq("a chain the slice could not prove leaves the card saying what runs",
+        chainApp.loaded.updateVersionLines(unproved, chainAt).map((line: any) => line.text),
+        ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
+      doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
+      const proved = await registered.handlers["updates.status"]({});
+      check("a proved chain says the update, with the release it came from",
+        /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text ?? ""),
+        chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text);
+      // THE WHOLE PATH, on documents the server artifact really parsed (lane
+      // card-chain-live): a release that armed its chain and a restart that came up
+      // on the OLD one is the card's "chain" step with no restart under it; the same
+      // arm read a few seconds after a restart, before the tick wrote its verdict, is
+      // the one case where the card asks for nothing at all.
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "did-not-start", boot_id: thisBootNow } } });
+      const bootedOld = await registered.handlers["updates.status"]({});
+      eq("a boot that came up on the old chain is said, and nothing is offered for it",
+        chainApp.loaded.updateNextStep(bootedOld), "chain");
+      withChain({ restart_owed: true, boot_chain: armedDoc });
+      const beforeTheTick = await registered.handlers["updates.status"]({});
+      eq("an arm with no verdict yet asks for nothing, and offers no restart",
+        chainApp.loaded.updateNextStep(beforeTheTick), "");
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, live: { state: "armed-this-boot", boot_id: thisBootNow } } });
+      const stillOwed = await registered.handlers["updates.status"]({});
+      eq("... and an arm recorded on this boot keeps the restart that tries it",
+        chainApp.loaded.updateNextStep(stillOwed), "restart");
+    } finally {
+      rmSync(chainApp.dir, { recursive: true, force: true });
+    }
     doc(null, { version: "0.3.107", at: stamp(Date.now() - 4 * 86400_000), summary: "" });
     view = await registered.handlers["updates.status"]({});
     eq("an update four days old is no longer news", view.updated, null);
@@ -3791,6 +5232,84 @@ cases.updatesRestart = async () => {
       eq("... with the step its converge named", answer?.detail, "The update stopped at one step: converge.");
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
+    }
+
+    // THE RESTART THAT FINISHED THE UPDATE IS A RECORD THIS READER KEEPS (owner
+    // report 2026-12-18 20:17Z, pier-laptop). pc-release-update's do_restart
+    // writes {"action":"restart","outcome":"restarting",
+    // "detail":"restarting to finish the update"}; "restarting" was outside this
+    // reader's closed list, so the outcome became "" and the card fell through to
+    // that detail and drew the updater's log line under the restart toggle.
+    // The same fixed now as the chain case above: fifteen minutes ago is
+    // yesterday for the first fifteen minutes of a local day.
+    const restartedMs = Date.now() - 15 * 60_000;
+    const restartedAt = stamp(restartedMs);
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart_owed: false,
+      last_result: { action: "restart", version: "0.3.147001", at: restartedAt, outcome: "restarting",
+        detail: "restarting to finish the update" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("the document's own word for a restart under way is kept", view.last_result?.outcome, "restarting");
+    const restartApp = await loadAppInTemp("pc-updates-just-updated-");
+    try {
+      const lines = restartApp.loaded.updateVersionLines(view, restartedMs).map((line: any) => line.text);
+      eq("the card says the update happened, first, before the version it runs", lines, [
+        "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
+          + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
+        "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing.",
+      ]);
+      eq("... and the updater's log line is no longer the card's last sentence",
+        restartApp.loaded.updateLastLine(view), "");
+    } finally {
+      rmSync(restartApp.dir, { recursive: true, force: true });
+    }
+    // A countdown that names the release the update came from has its name used,
+    // and a word this build cannot read is no release: the same closed shape the
+    // document's own version fields are read with.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart: { version: "0.3.147001", from_version: "0.3.145001", due_at: stamp(Date.now() + 42_000),
+        set_by: "default", unlock: "auto", summary: "" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("the release an update came from rides the countdown", view.restart?.from_version, "0.3.145001");
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+      restart: { version: "0.3.147001", from_version: "../../etc/shadow", due_at: stamp(Date.now() + 42_000),
+        set_by: "default", unlock: "auto", summary: "" },
+    }));
+    view = await registered.handlers["updates.status"]({});
+    eq("a from that is not a version is no from", view.restart?.from_version, "");
+    // A BOOT ID THIS READER CANNOT READ IS "", NEVER A GUESS (lane card-chain-live,
+    // 2026-12-19). The verdict is drawn only when it names THIS boot, so a read that
+    // failed must not be able to match one: "" is what an unreadable file answers,
+    // and no verdict can carry an empty boot id (the chain validator drops it). The
+    // read is pointed at a file that is not there, and the whole path is walked
+    // again on the view that comes back.
+    const beforeBoot = process.env.PC_BOOT_ID_FILE;
+    process.env.PC_BOOT_ID_FILE = join(dir, "no-such-boot-id");
+    try {
+      const blind = await loadServer(undefined);
+      let blindRegistered: any;
+      blind.default({
+        providers: { register: () => ({ dispose: () => {} }) },
+        onDispose: () => {},
+        rpc: { register: (contract: any, handlers: any) => { blindRegistered = { contract, handlers }; } },
+      });
+      withChain({ restart_owed: true, boot_chain: { ...armedDoc, boot_id: thisBootNow, live: { state: "armed-this-boot", boot_id: thisBootNow } } });
+      const blindView = await blindRegistered.handlers["updates.status"]({});
+      eq("a boot id this reader cannot read is empty, never a guess", blindView.boot_id, "");
+      const blindApp = await loadAppInTemp("pc-updates-blind-boot-");
+      try {
+        eq("an arm no boot can vouch for asks for nothing, not even the restart",
+          blindApp.loaded.updateNextStep(blindView), "");
+      } finally {
+        rmSync(blindApp.dir, { recursive: true, force: true });
+      }
+    } finally {
+      if (beforeBoot === undefined) delete process.env.PC_BOOT_ID_FILE; else process.env.PC_BOOT_ID_FILE = beforeBoot;
     }
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
@@ -3895,6 +5414,331 @@ cases.agentGone = async () => {
     }
   } finally {
     out.restore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+
+// cases.updatesOfferStale: a converge that failed hours ago is not a fresh offer,
+// and a converge that is RUNNING may not be drawn as a failure with a retry under
+// it (measured on Pier's own BYOH slice, home.pier.piercloud.net, 2026-12-19
+// 10:00-10:05Z: the card said "did not finish ... approve it again" with a live
+// "Approve the update" under it, while the slice's own page read "Installing
+// 0.3.154001: step 16 of 32" of a converge the EXECUTOR had started -- a path that
+// writes no updater document at all, so the document still said "failed" from the
+// attempt before it).
+//
+// Every record here carries a SELF-BUILT release, 0.3.154001: image/byoh-build.sh
+// numbers a piercloud's own build X.Y.(base*1000+local), and a reader whose version
+// grammar stops at four digits cannot read the verdict, cannot tie it to the
+// release on offer, and never sees a run under way (pc-tenant widened the same
+// grammar for the same reason).
+cases.updatesOfferStale = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-stale-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    running: process.env.PC_CONVERGE_RUNNING_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeFailed = join(dir, "converge.failed");
+  const convergeReason = join(dir, "converge.reason");
+  const convergeRunning = join(dir, "converge-running");
+  process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
+  process.env.PC_CONVERGE_REASON_FILE = convergeReason;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const failedAt = Date.now() - 9 * 3600_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const app = await loadAppInTemp("pc-updates-stale-app-");
+    try {
+      writeFileSync(statusPath, JSON.stringify({
+        v: 1, state: "failed", generated_at: stamp(Date.now()), running: { version: "0.3.147001" },
+        staged: { version: "0.3.154001", severity: "medium", security: false, summary: "An update.", signer: "platform",
+          arrived_at: stamp(failedAt - 600_000) },
+        last_result: { action: "apply", version: "0.3.154001", at: stamp(failedAt), outcome: "failed",
+          detail: "We could not set the new version up on your piercloud." },
+      }));
+      // A VERDICT ABOUT ANOTHER RELEASE IS HISTORY, and the guard that says so can
+      // only run on a record it could read: this one names 0.3.147001, so the step
+      // it carries is not this attempt's.
+      writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.147001\n");
+      writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=task-failed role=slice_bb\n");
+      let view = await registered.handlers["updates.status"]({});
+      eq("a failure record about another release draws no step", view.converge, null);
+      // ... and the record about THIS release does, six-digit patch and all.
+      writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.154001\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("the verdict for the release on offer names its step", view.converge, { task: "task-failed", role: "slice_bb" });
+      // THE SECOND PRESS IS NOT A FIRST ONE: the same door, said as the retry it is.
+      const answer = app.loaded.updateAnswer(view);
+      check("a failed attempt's headline says it did not finish",
+        /did not finish/.test(answer?.headline ?? ""), answer?.headline);
+      eq("... and its one action is a retry, not the first offer's button",
+        answer?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
+      check("... which is not the fresh offer's own word",
+        app.loaded.UPDATE_COPY.retryApprove !== app.loaded.UPDATE_COPY.bootApprove
+        && app.loaded.UPDATE_COPY.retryApprove !== app.loaded.UPDATE_COPY.install);
+      // The owner's OWN build takes its press here rather than on the console's
+      // page, and its retry says the same thing: tried before, tried again.
+      const doc = JSON.parse(readFileSync(statusPath, "utf8"));
+      writeFileSync(statusPath, JSON.stringify({ ...doc, staged: { ...doc.staged, signer: "own" } }));
+      const ownAnswer = app.loaded.updateAnswer(await registered.handlers["updates.status"]({}));
+      eq("a self-built release retries here, in the retry's own words", ownAnswer?.action?.kind, "apply");
+      eq("... and that press is not the first offer's either", ownAnswer?.action?.label, app.loaded.UPDATE_COPY.retryInstall);
+      check("... the two doors say one thing", app.loaded.UPDATE_COPY.retryInstall !== app.loaded.UPDATE_COPY.install,
+        app.loaded.UPDATE_COPY.retryInstall);
+      writeFileSync(statusPath, JSON.stringify(doc));
+      // A RUN UNDER WAY IS NOT A FAILURE TO RETRY.
+      writeFileSync(convergeRunning, "release=0.3.154001 started=" + stamp(Date.now() - 3 * 60_000) + "\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("the converge's own record says a run is under way", view.converge_running?.version, "0.3.154001");
+      const live = app.loaded.updateAnswer(view);
+      check("the card says it is installing, not that it failed",
+        /^Installing 0\.3\.154001/.test(live?.headline ?? ""), live?.headline);
+      eq("... and offers nothing to press over it", live?.action, null);
+      // A MARKER LEFT BY A KILLED RUN IS NOT A RUN: the ceiling is pc-tenant's own
+      // (29 minutes, pc-host's ReleaseConvergeBound).
+      writeFileSync(convergeRunning, "release=0.3.154001 started=" + stamp(Date.now() - 40 * 60_000) + "\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("a marker older than the host's own converge bound is no run", view.converge_running, null);
+      eq("... so the card is back to the failure, with its retry",
+        app.loaded.updateAnswer(view)?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_FAILED_FILE: before.failed, PC_CONVERGE_REASON_FILE: before.reason,
+      PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.updatesProgress: THE CONVERGE COUNTS TWO PASSES AND THE CARD READ NONE OF
+// IT (F5, lane canary-ux, 2026-12-19, the standing BYOH canary slice-45925eed85f5,
+// arm64, release 0.3.168002 updated from 0.3.167002 off an attached disk image).
+// For 222 s the card was frozen on "Preparing 0.3.168002 / Your piercloud keeps
+// working while it installs" -- no step, no bar value, no ETA -- while the console
+// printed PCBOOT-PROGRESS converge step=10 of=32 pass=1 passes=2 s=30, then 15/32
+// and 32/32, then 11/32, 16/32 and 23/32 on the SECOND pass (console-segments.log,
+// shots 05-progress-010.png to -180.png, timeline.jsonl).
+//
+// The cause is one line. The converge writes the pass pair onto the progress line
+// (pc-tenant appended it, and widened its own reader for it: update_serve.go's
+// updateConvergeProgressRE), and this reader's whole-line match still wanted
+// "step=N of=M" alone, so every line the converge wrote was no progress at all:
+// view.progress null, updateFigures' "preparing / 0%", and UPDATE_COPY.installing
+// with no step in it. The grammar below is pc-install's, line for line: the pair is
+// optional and all-or-nothing, pass is 1..passes and passes >= 1 or the pass is
+// dropped (never invented) while the step still counts, and anything else on the
+// line is no progress at all and never an error.
+cases.updatesProgress = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-progress-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeProgress = join(dir, "converge-progress");
+  const convergeRunning = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // The canary's own instant: the converge had been running 93 s when the card was
+  // read, and the progress line was written as that read happened.
+  const startedAt = Date.now() - 93_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    // The document an install in flight writes: applying, the release being
+    // installed staged over the one that runs, and the attempt's own start.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.167002" },
+      staged: { version: "0.3.168002", severity: "medium", security: false, summary: "An update.", signer: "own",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: { version: "0.3.168002", started_at: stamp(startedAt), outcome: "running" },
+    }));
+    writeFileSync(convergeRunning, "release=0.3.168002 started=" + stamp(startedAt) + "\n");
+    const progress = async (line: any) => {
+      writeFileSync(convergeProgress, line);
+      return await registered.handlers["updates.status"]({});
+    };
+    let view = await progress("step=10 of=32 pass=1 passes=2\n");
+    eq("the line the converge wrote on the canary is read whole, pass pair and all",
+      view.progress, { step: 10, of: 32, pass: 1, passes: 2 });
+    eq("... and the bar counts the finished roles, so it is not stuck at nothing",
+      [view.phase, view.percent], ["installing", 14]);
+    // THE BAR DOES NOT RUN BACKWARDS ACROSS THE PASS BOUNDARY. The converge finished
+    // its first pass at 32 of 32 and started the second at 11 of 32: read as one
+    // pass, that is 31 finished roles and then 10, and the bar loses two thirds.
+    view = await progress("step=32 of=32 pass=1 passes=2\n");
+    const firstPassEnd = view.percent;
+    eq("... at the end of the first pass it is still under way", [view.phase, view.percent], ["installing", 48]);
+    // THE ETA IS THE SAME WIDENED COUNT: measured from the run's own start (93 s for
+    // 31 finished roles) there is a pass and a half to go, not one role, so the card
+    // cannot say "about 0 minutes left" at 32 of 32 of the first of two passes.
+    check("... and the time left is measured on the whole run, not one role",
+      view.eta_seconds > 30, String(view.eta_seconds));
+    view = await progress("step=11 of=32 pass=2 passes=2\n");
+    eq("... and the second pass carries the count on instead of restarting it",
+      [view.progress, view.percent], [{ step: 11, of: 32, pass: 2, passes: 2 }, 65]);
+    check("... which is forward of where the first pass ended", view.percent > firstPassEnd,
+      String(view.percent) + " after " + String(firstPassEnd));
+    const app = await loadAppInTemp("pc-updates-progress-app-");
+    try {
+      // THE CARD'S OWN WORDS, on the view the server artifact just built. The step
+      // count goes BACKWARDS at the boundary (32 of 32, then 11 of 32), and a person
+      // who watched it do that read it as a failure: the sentence says which pass,
+      // and only when there is more than one (a single-pass run is one number).
+      eq("the card says which pass, because the step count goes backwards at the boundary",
+        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        "Installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
+      check("... and the headline the card draws is that sentence",
+        /^Installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
+        app.loaded.updateAnswer(view)?.headline);
+      // A CONVERGE THAT WRITES NO PASS PAIR IS READ EXACTLY AS BEFORE: the pair is
+      // optional on the line, and the card promised nothing it cannot read.
+      view = await progress("step=3 of=24\n");
+      eq("a line with no pass pair is read as it always was",
+        [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0 }, "installing", 8]);
+      eq("... and the card's sentence is the one it has always said",
+        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        "Installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
+      // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
+      view = await progress("step=3 of=24 pass=1 passes=1\n");
+      eq("a single-pass line carries no pass word in the card", view.progress, { step: 3, of: 24, pass: 1, passes: 1 });
+      eq("... and its sentence is the same one", app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, ""),
+        "Installing 0.3.168002: step 3 of 24. Your piercloud keeps working while it runs.");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // THE MALFORMED SHAPES, from pc-install's own table: the pass pair is
+    // ALL-OR-NOTHING, and a pair that is not a coherent count loses the pass and
+    // never the step. Anything else on the line is no progress at all (the card
+    // then draws "Preparing", as it did on the canary) and never an error.
+    for (const [why, line, want] of [
+      ["only half of the pass pair", "step=10 of=32 pass=1\n", null],
+      ["only the other half", "step=10 of=32 passes=2\n", null],
+      ["a pass beyond its own bound", "step=10 of=32 pass=3 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["a pass below one", "step=10 of=32 pass=0 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["no passes at all", "step=10 of=32 pass=1 passes=0\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["an unknown key on the line", "step=10 of=32 pass=1 passes=2 s=30\n", null],
+      ["two lines", "step=10 of=32 pass=1 passes=2\nstep=11 of=32 pass=1 passes=2\n", null],
+      ["a step of zero", "step=0 of=32\n", null],
+      ["a step past its total", "step=33 of=32 pass=1 passes=2\n", null],
+    ] as any) {
+      view = await progress(line);
+      eq("a progress line with " + why + " reads as " + (want === null ? "no progress at all" : "a count with no pass"),
+        view.progress, want);
+    }
+    view = await progress("step=10 of=32 pass=1 passes=2 s=30\n");
+    eq("... and a line the card cannot read is the state the canary was frozen in",
+      [view.phase, view.percent], ["preparing", 0]);
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+cases.updatesConvergeEnded = async () => {
+  // THE CONVERGE'S OWN END OUTRANKS THE DOCUMENT'S STALE "applying" (BYOH canary,
+  // 2026-12-19, lane canary-ux, and measured again the same evening by lane
+  // byoh-canary-h on 0.3.169002): after PCCONVERGE-OK the card still said "Preparing
+  // 0.3.169002" over a piercloud whose converge had finished, and it said so until the
+  // tab was reloaded. pc-first-boot --update writes /var/lib/pc-slice/release.current
+  // inside the block that runs only after 002-converge returned zero, so a
+  // release.current naming the release the document says it is applying is that
+  // apply's converge ending green -- the same read pc-install's own page makes
+  // (updateApplyEnded). The card then says what the reload said: installed, restart to
+  // finish it.
+  const dir = mkdtempSync(join(tmpdir(), "j4c-ended-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const current = join(dir, "release.current");
+  const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    current: process.env.PC_RELEASE_CURRENT_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_RELEASE_CURRENT_FILE = current;
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = join(dir, "converge-progress");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.168002" },
+      staged: { version: "0.3.169002", severity: "medium", security: false, summary: "An update.", signer: "own",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: { version: "0.3.169002", started_at: stamp(Date.now() - 119_000), outcome: "running" },
+    }));
+    writeFileSync(process.env.PC_CONVERGE_PROGRESS_FILE as string, "step=32 of=32 pass=1 passes=1\n");
+    // THE CONVERGE IS STILL RUNNING: the document's word stands, and so does the count.
+    let view = await registered.handlers["updates.status"]({});
+    eq("a converge that is still running is drawn from the document", view.state, "applying");
+    // ... AND NOW IT HAS ENDED, and the document has not been rewritten yet.
+    writeFileSync(current, "0.3.169002\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("the document's stale applying is not what the card draws once the converge ended",
+      [view.state, view.running, view.restart_owed], ["up_to_date", "0.3.169002", true]);
+    eq("... and no offer is raised for the release that is already installed", view.offers, []);
+    const app = await loadAppInTemp("j4c-ended-app-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      eq("... the card asks for the one act left, the restart", answer?.action?.kind, "restart");
+      check("... in the words its own restart line uses", /installed/i.test(String(answer?.headline ?? "")),
+        String(answer?.headline));
+      check("... and it no longer says Preparing anything",
+        !/Preparing/i.test(String(answer?.headline ?? "")), String(answer?.headline));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // A RECORD NAMING ANOTHER RELEASE IS NOT THIS APPLY'S END, and neither is no record
+    // at all: the card keeps the document's word rather than claiming an install.
+    writeFileSync(current, "0.3.168002\n");
+    view = await registered.handlers["updates.status"]({});
+    eq("a converge of ANOTHER release is not this apply ending", view.state, "applying");
+    rmSync(current, { force: true });
+    view = await registered.handlers["updates.status"]({});
+    eq("... and no record at all is no answer either", view.state, "applying");
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
+      PC_CONVERGE_PROGRESS_FILE: before.progress };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 };
@@ -4133,6 +5977,631 @@ cases.attachments = async () => {
     delete process.env.PC_BB_MAX_ATTACHMENT_BYTES;
     rmSync(dir, { recursive: true, force: true });
   }
+};
+
+// --- the model route (lane classifier-models) ------------------------------
+
+// The canonical row JSON the fingerprint covers: every object's keys sorted, no
+// spaces (pc-agentd's canonicalJson, and the two artifacts' copies of it). The
+// suite spells it once so a case can hash a row the way the plugin does.
+function canonicalForTest(value: any = undefined): string {
+  if (value === null || typeof value !== "object") {
+    const text = JSON.stringify(value);
+    return text === undefined ? "null" : text;
+  }
+  if (Array.isArray(value)) return "[" + value.map((item: any) => canonicalForTest(item)).join(",") + "]";
+  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonicalForTest(value[key])).join(",") + "}";
+}
+
+function fingerprintForTest(action: any = undefined, rowText: any = undefined) {
+  return createHash("sha256").update(String(action) + "\n" + String(rowText), "utf8").digest("hex");
+}
+
+// The row every model route scenario asks about: the relay's own fields, a
+// custom id, and a public https origin.
+function routeRow(overrides: any = {}) {
+  return {
+    id: "custom-mine",
+    label: "My provider",
+    upstream: "https://api.example.com/v1",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "some-model",
+    thinking_level: "medium",
+    ...overrides,
+  };
+}
+
+// cases.modelRouteCard: the model route card is raised by the SERVER artifact and
+// answered only by bb's UI, in the two calls an owner's answer can survive — the
+// raise returns the card's state at once and every poll reads the record. Its
+// sentences are app.ts's providerSummaryLines, so this case loads the app module
+// as well and reads the SAME lines the card draws: one render function, both
+// surfaces (the agent's card, and the Models form's editor).
+cases.modelRouteCard = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  // The plugin's own store: shared by both loads, because a restart is the same
+  // plugin reading its own record back.
+  const store = new Map();
+  const kv: any = { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } };
+  const asked: any[] = [];
+  let answer: any = { outcome: "submitted", value: { decision: "approve" } };
+  const register = async () => {
+    const server = await loadServer(relay.socketPath);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+      storage: { kv },
+      ui: {
+        requestInput: (request: any) => {
+          asked.push(request);
+          if (typeof answer === "function") return (answer as any)(request);
+          return Promise.resolve(answer);
+        },
+      },
+    });
+    return registered;
+  };
+  const registered = await register();
+  const { dir, loaded } = await loadAppInTemp("j4c-model-route-");
+  try {
+    const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+    const row = routeRow();
+    const rowText = canonicalForTest(row);
+    const fingerprint = fingerprintForTest("add", rowText);
+    const input = {
+      threadId: "thr_row",
+      requestId: "mr_add",
+      action: "add",
+      row: rowText,
+      fingerprint,
+      host: "api.example.com",
+      previous_host: "",
+      exists: false,
+      holds_key: false,
+      clears_key: false,
+    };
+
+    // --- the input schema ---------------------------------------------------
+    eq("the card's input takes the request's own facts", validate("model.route.approval", input), 0);
+    eq("the card's input refuses a fingerprint that is not 64 hex digits", validate("model.route.approval", { ...input, fingerprint: "abc" }), 1);
+    eq("the card's input refuses an action that is not add or edit", validate("model.route.approval", { ...input, action: "delete" }), 1);
+    eq("the card's input refuses a row over the schema's cap", validate("model.route.approval", { ...input, row: "x".repeat(16385) }), 1);
+    eq("the card's input refuses an unknown field", validate("model.route.approval", { ...input, extra: 1 }), 1);
+    eq("the poll's input is the requestId alone", validate("model.route.approvalState", { requestId: "mr_add" }), 0);
+    eq("the poll's input refuses a second field", validate("model.route.approvalState", { requestId: "mr_add", row: "x" }), 1);
+
+    // --- the raise returns, and the card is drawn from the row --------------
+    answer = () => new Promise(() => undefined);
+    const raised = await registered.handlers["model.route.approval"](input);
+    eq("the raise answers the card's state at once", raised.state, "pending");
+    check("the pending card states its own expiry", Number.isInteger(raised.expiresAt) && raised.expiresAt > Date.now());
+    eq("one raise is one card", asked.length, 1);
+    eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_row");
+    eq("the card names the renderer the app registers", asked[0]?.rendererId, "model-route");
+    eq("the headline names the row's label and id", asked[0]?.payload?.headline, "Your agent asks to add the model provider My provider (custom-mine).");
+    eq("the card's buttons are the owner's words", [asked[0]?.payload?.approve, asked[0]?.payload?.decline], ["Approve", "Decline"]);
+    check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
+    eq("the description names the approval", asked[0].describeSubmission({ decision: "approve" }).title, "Approved My provider (custom-mine)");
+    // The lines the person reads are the app's own, from the same view.
+    const lines = loaded.providerSummaryLines(asked[0]?.payload);
+    eq("the card opens with the egress line", lines[0], "Your piercloud will start sending requests to api.example.com");
+    check("the card names the scheme, the host and the path", lines.includes("Upstream: https://api.example.com/v1"));
+    check("the card names the wire kind", lines.includes("Wire kind: openai-completions"));
+    check("the card names the role", lines.some((line: any) => /^Role: Chat/.test(line)));
+    check("the card names the key header and its prefix",
+      lines.includes('Key header: authorization, with the prefix "Bearer "'));
+    check("the card names the models", lines.includes("Models: some-model"));
+    check("the card names the key's name and whether one is held", lines.includes("Key name: custom-mine (no key is set)"));
+    check("a row with no account placeholder asks for no account id",
+      !lines.some((line: any) => /account id/.test(line)));
+    // NOTHING here can carry a key: the card's whole body is the row's public
+    // facts and one word of answer.
+    check("the card carries no key of any kind", !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(asked[0])));
+    // A second raise for the same request is the SAME question.
+    eq("a repeated raise answers the card already up", (await registered.handlers["model.route.approval"](input)).state, "pending");
+    eq("and raises no second card", asked.length, 1);
+    eq("a request this artifact never raised is its own answer",
+      await registered.handlers["model.route.approvalState"]({ requestId: "mr_never" }),
+      { requestId: "mr_never", state: "unknown-request", expiresAt: 0 });
+
+    // --- the facts a row really carries -------------------------------------
+    // A row whose upstream carries the account placeholder asks for the account
+    // id with the key; an edit that moves a keyed row's destination says the key
+    // will be cleared; a classifier says keying it does not move the chat model.
+    answer = () => new Promise(() => undefined);
+    const accountRow = routeRow({
+      id: "custom-clef",
+      label: "Workers AI",
+      upstream: "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run",
+      api: "openai-completions",
+      default_model: "clef-flash",
+      role: "classifier",
+    });
+    const accountText = canonicalForTest(accountRow);
+    await registered.handlers["model.route.approval"]({
+      ...input,
+      requestId: "mr_account",
+      action: "edit",
+      row: accountText,
+      fingerprint: fingerprintForTest("edit", accountText),
+      host: "api.cloudflare.com",
+      previous_host: "api.cloudflare.com",
+      exists: true,
+      holds_key: true,
+      clears_key: true,
+    });
+    const accountLines = loaded.providerSummaryLines(asked[asked.length - 1]?.payload ?? {});
+    eq("an edit that keeps the destination does not claim new egress",
+      accountLines[0], "Your piercloud already sends requests to api.cloudflare.com");
+    check("a classifier row says what it is and that the chat model does not move",
+      accountLines.some((line: any) => /^Role: Classifier/.test(line) && /does not change the chat model/.test(line)));
+    check("a keyed row says whether a key is held", accountLines.includes("Key name: custom-clef (a key is held)"));
+    check("an approval that clears a key says so, in the owner's words",
+      accountLines.includes("Your saved key for this provider will be removed, because it would now go somewhere else"));
+    check("a row with the account placeholder says the account id comes with the key",
+      accountLines.includes("You will enter its account id with the key"));
+
+    // --- the owner's answer, read through the poll --------------------------
+    answer = { outcome: "submitted", value: { decision: "approve" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_approve" });
+    await waitFor("the approved card's state", () => store.get("model-route-card/mr_approve")?.state === "submitted");
+    const approvedState = await registered.handlers["model.route.approvalState"]({ requestId: "mr_approve" });
+    eq("an Approve tap is an approval", [approvedState.state, approvedState.decision], ["submitted", "approve"]);
+    answer = { outcome: "submitted", value: { decision: "decline" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_decline" });
+    await waitFor("the declined card's state", () => store.get("model-route-card/mr_decline")?.state === "submitted");
+    eq("a Decline tap is a decline", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_decline" })).decision, "decline");
+    // A value that is not one of the two buttons is a decline, never an approval.
+    answer = { outcome: "submitted", value: { decision: "yes" } };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_odd" });
+    await waitFor("the odd card's state", () => store.get("model-route-card/mr_odd")?.state === "submitted");
+    eq("an unknown value is a decline", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_odd" })).decision, "decline");
+    answer = { outcome: "cancelled", reason: "timeout" };
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_expired" });
+    await waitFor("the expired card's state", () => store.get("model-route-card/mr_expired")?.state === "cancelled");
+    eq("an expired card names its reason", (await registered.handlers["model.route.approvalState"]({ requestId: "mr_expired" })).reason, "expired");
+
+    // --- the row is re-hashed here too --------------------------------------
+    // host.ts refused a mismatch before asking; this side refuses one as well,
+    // because these bytes become the sentences the owner acts on.
+    const cardsBefore = asked.length;
+    const mismatch = await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_mismatch", fingerprint: "a".repeat(64) });
+    eq("a row that is not its own bytes raises no card", [mismatch.state, mismatch.reason], ["refused", "refused"]);
+    eq("and shows the owner nothing", asked.length, cardsBefore);
+
+    // --- no card at all is the ONE refusal the host may report as such ------
+    answer = () => { throw new Error("no such thread"); };
+    eq("a card that cannot be raised answers refused, as a state",
+      await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_refused" }),
+      { requestId: "mr_refused", state: "refused", expiresAt: 0, reason: "refused" });
+
+    // --- a card raised by a generation that is gone ------------------------
+    answer = () => new Promise(() => undefined);
+    await registered.handlers["model.route.approval"]({ ...input, requestId: "mr_restart" });
+    asked.length = 0;
+    const restarted = await register();
+    eq("a restart answers the card it did not raise as interrupted",
+      (await restarted.handlers["model.route.approvalState"]({ requestId: "mr_restart" })).reason, "interrupted");
+    eq("and the restart raises nothing", asked.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
+  }
+};
+
+// cases.modelRoute: the whole lane-classifier-models path on the HOST side — the
+// committed event, the fingerprint re-hash, the relay's dry run, the table read,
+// the owner's card (raise and return, then poll) and the model-route-result
+// answer, with a fake pc-agentd, a fake relay admin socket and a fake bb that
+// raises the card. Every claim the design makes about this half is asserted here.
+cases.modelRoute = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const { validate } = await import("./schema.ts");
+  const dir = mkdtempSync(join(tmpdir(), "j4c-model-route-"));
+  // The relay's options are read per request, so one socket serves every refusal
+  // a scenario needs: the dry run's sentence, and the version clash.
+  const relayOptions: any = {};
+  const relay = fakeAdminRelay(relayOptions);
+  await relay.listen();
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.PC_MODEL_ADMIN_SOCKET = relay.socketPath;
+  process.env.FAKE_BB_LOG = join(dir, "bb.log");
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    await startThread(bridge, out, 1, "thr_mr");
+    let nextTurn = 7000;
+    const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "approve" }); };
+    const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
+    const raises = () => api.state.modelRouteRaises;
+    // ask drives one model.route-request to its model-route-result answer.
+    const ask = async (request: any, label: any) => {
+      const before = agent.state.modelRoutes.length;
+      agent.state.modelRouteRequest = request;
+      nextTurn += 1;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
+      await agent.modelRoutesAtLeast(before + 1);
+      return agent.state.modelRoutes[before];
+    };
+    // request builds one committed event: the canonical row and the fingerprint
+    // over it, exactly as pc-agentd's events.ts derives them.
+    const request = (overrides: any = {}) => {
+      const action = overrides.action ?? "add";
+      const row = overrides.row ?? routeRow();
+      const text = canonicalForTest(row);
+      return {
+        requestId: overrides.requestId ?? "mr_ok",
+        action,
+        row: text,
+        fingerprint: overrides.fingerprint ?? fingerprintForTest(action, text),
+      };
+    };
+
+    // --- approved: one dry run, one card, one write ------------------------
+    approve();
+    const added = await ask(request({ requestId: "mr_add" }), "r1");
+    eq("an approved add answers added", added.outcome, "added");
+    eq("the answer names the row", added.provider, "custom-mine");
+    eq("the answer names where its requests go", added.host, "api.example.com");
+    eq("the answer carries the table version after the write", added.rows_version, 2);
+    eq("the model-route-result frame matches the schema", validate(protocol.frames.request, added), []);
+    eq("one write reached the relay", relay.state.rowWrites.length, 1);
+    check("the write is a compare-and-set on the version the card was raised at",
+      /[?&]rows_version=1$/.test(String(relay.state.rowWrites[0]?.path)));
+    eq("the write carries exactly the bytes the card fingerprinted",
+      relay.state.rowWrites[0]?.body, canonicalForTest(routeRow()));
+    eq("the dry run was asked with the same bytes",
+      relay.state.requests.find((entry: any) => String(entry.path ?? "").startsWith("/v1/providers?dry_run"))?.body,
+      canonicalForTest(routeRow()));
+    eq("the card was raised once, for the row that was written", raises().length, 1);
+    eq("the card knows the row is not there yet", raises()[0]?.body?.exists, false);
+    eq("the card carries the host the dry run answered", raises()[0]?.body?.host, "api.example.com");
+
+    // --- the fingerprint, re-hashed ----------------------------------------
+    const writesBefore = relay.state.rowWrites.length;
+    const raisesBefore = raises().length;
+    const mismatched = await ask(request({ requestId: "mr_mismatch", fingerprint: "a".repeat(64) }), "r2");
+    eq("a row that is not its own bytes is refused", mismatched.outcome, "refused");
+    check("the refusal says which check failed", /does not hash to the fingerprint/.test(String(mismatched.reason)));
+    eq("no card was raised for it", raises().length, raisesBefore);
+    eq("and nothing was written", relay.state.rowWrites.length, writesBefore);
+
+    // A local row is one the AGENT may never ask for (pc-agentd's tool refuses
+    // it, and this side refuses it again): a destination inside the tenant's own
+    // network is theirs to add in the Models form.
+    const localRow = await ask(request({ requestId: "mr_local", row: routeRow({ local: true }) }), "r2b");
+    eq("a local row is refused, even though the relay would take one", localRow.outcome, "refused");
+    check("with the sentence that says whose row it is", /they can add one in the Models form themselves/.test(String(localRow.reason)));
+    eq("and no card was raised", raises().length, raisesBefore);
+
+    // --- a row the relay refuses -------------------------------------------
+    relayOptions.dryRunRefusal = "pc-model-relay: provider \"custom-http\" upstream \"http://api.example.com/v1\" is not https: the key is only ever sent over TLS";
+    const refusedByRelay = await ask(request({ requestId: "mr_dry", row: routeRow({ id: "custom-http" }) }), "r3");
+    eq("a row the relay refuses is refused", refusedByRelay.outcome, "refused");
+    eq("the refusal is the relay's own sentence", refusedByRelay.reason, relayOptions.dryRunRefusal);
+    eq("no card was raised for a row the relay would not take", raises().length, raisesBefore);
+    eq("and nothing was written", relay.state.rowWrites.length, writesBefore);
+    delete relayOptions.dryRunRefusal;
+
+    // --- the action against the table it names -----------------------------
+    const addExisting = await ask(request({ requestId: "mr_exists" }), "r4");
+    eq("an add of a row that is already there is refused", addExisting.outcome, "refused");
+    check("the refusal says to edit it instead", /already in your model table/.test(String(addExisting.reason)));
+    eq("and raises no card", raises().length, raisesBefore);
+    const editMissing = await ask(request({ requestId: "mr_missing", action: "edit", row: routeRow({ id: "custom-ghost" }) }), "r5");
+    eq("an edit of a row that is not there is refused", editMissing.outcome, "refused");
+    check("the refusal says to add it instead", /not in your model table yet/.test(String(editMissing.reason)));
+    eq("and raises no card either", raises().length, raisesBefore);
+
+    // --- an edit that keeps the destination --------------------------------
+    const edited = await ask(request({ requestId: "mr_edit", action: "edit", row: routeRow({ label: "My provider, renamed" }) }), "r6");
+    eq("an approved edit answers updated", edited.outcome, "updated");
+    check("the write names the version it was raised at", /[?&]rows_version=2$/.test(String(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.path)));
+    eq("the write carries the renamed row unchanged otherwise",
+      relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body, canonicalForTest(routeRow({ label: "My provider, renamed" })));
+    eq("the card knew the row was already there", raises()[raises().length - 1]?.body?.exists, true);
+    eq("and knew where its key goes today", raises()[raises().length - 1]?.body?.previous_host, "api.example.com");
+
+    // --- the row's own fields, checked structurally ------------------------
+    // A regex over every key refused max_tokens as a credential (main's finding,
+    // 2026-12-19), so the checks are field lists plus a headers name/value rule.
+    // A rich row goes through whole — its tokens, its context window, its
+    // models[] counts, a compat choice and two ordinary headers — and the write
+    // carries every one of them.
+    const richRow = routeRow({
+      id: "custom-rich",
+      max_tokens: 32768,
+      context_window: 262144,
+      models: [{ id: "some-model", name: "Some Model", reasoning: true, context_window: 262144, max_tokens: 32768 }],
+      compat: { maxTokensField: "max_completion_tokens", supportsTemperature: false },
+      headers: { "x-title": "piercloud", "http-referer": "https://pcad.it" },
+    });
+    const rich = await ask(request({ requestId: "mr_rich", row: richRow }), "r6b");
+    eq("a row with max_tokens, a context window, models[] counts and compat passes", rich.outcome, "added");
+    eq("and the write carries every one of them",
+      relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body, canonicalForTest(richRow));
+    // The refusals, each in its own words.
+    const writesBeforeRefusals = relay.state.rowWrites.length;
+    const raisesBeforeRefusals = raises().length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say token", { headers: { "x-auth-token": "x" } }, /names a credential/],
+      ["a header value that opens with Bearer", { headers: { "x-title": "Bearer abc" } }, /looks like a key/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["a compat choice that is not a string", { compat: { maxTokensField: 1 } }, /'compat\.maxTokensField' must be a string/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [index, entry] of refusedRows.entries()) {
+      // One clientRequestId per ask: pc-agentd deduplicates a submit by it, so a
+      // repeated id would answer "duplicate" and never start a turn.
+      const answer = await ask(request({ requestId: "mr_refuse_" + String(index), row: routeRow({ id: "custom-refused", ...entry[1] }) }), "r6c-" + String(index));
+      eq("refused: " + String(entry[0]), answer.outcome, "refused");
+      check("the refusal says why: " + String(entry[0]), entry[2].test(String(answer.reason)), String(answer.reason));
+    }
+    eq("no field refusal raised a card", raises().length, raisesBeforeRefusals);
+    eq("and none of them wrote", relay.state.rowWrites.length, writesBeforeRefusals);
+
+    // --- the table moved under the card ------------------------------------
+    relay.state.conflictOnWrite = true;
+    const conflict = await ask(request({ requestId: "mr_conflict", action: "edit" }), "r7");
+    eq("a table that moved refuses the write", conflict.outcome, "refused");
+    eq("in the owner's own sentence", conflict.reason, "the provider rows changed while you were asked; ask again");
+    relay.state.conflictOnWrite = false;
+
+    // --- declined, and expired: NOTHING is written -------------------------
+    decline();
+    const writesBeforeDecline = relay.state.rowWrites.length;
+    const declined = await ask(request({ requestId: "mr_declined", action: "edit" }), "r8");
+    eq("a decline declines", declined.outcome, "declined");
+    eq("in the owner's own words", declined.reason, "they chose Decline on the card");
+    eq("a decline writes nothing", relay.state.rowWrites.length, writesBeforeDecline);
+    process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled", reason: "timeout" });
+    const expired = await ask(request({ requestId: "mr_expired", action: "edit" }), "r9");
+    eq("an expired card declines", expired.outcome, "declined");
+    eq("with the sentence pc-agentd commits for the same expiry", expired.reason, "the card expired unanswered");
+    eq("an expired card writes nothing", relay.state.rowWrites.length, writesBeforeDecline);
+    approve();
+
+    // --- one request is one answer, however many times it is replayed ------
+    const routesBeforeReplay = agent.state.modelRoutes.length;
+    const raisesBeforeReplay = raises().length;
+    agent.state.modelRouteRequest = request({ requestId: "mr_replay", action: "edit" });
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-r10", input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.modelRoutesAtLeast(routesBeforeReplay + 1);
+    nextTurn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_mr", clientRequestId: "turn-r11", input: [{ type: "text", text: "again" }], options: {} } }));
+    await waitFor("the replay's turn to end", () => out.messages.filter((message: any) => message.method === "thread/delta").length > 0);
+    await new Promise((resolve: any) => setTimeout(resolve, 300));
+    eq("a replayed request raises no second card", raises().length, raisesBeforeReplay + 1);
+    eq("and answers once", agent.state.modelRoutes.filter((frame: any) => frame.requestId === "mr_replay").length, 1);
+
+    // --- no key, anywhere --------------------------------------------------
+    // This half never handles one: the request has no field for it, the card's
+    // answer is one word, and the key is typed in the Models form.
+    check("no answer carries a key of any kind",
+      !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(agent.state.modelRoutes)));
+    check("no raise carried one either",
+      !/"(key|token|secret|password|api_key)"\s*:/.test(JSON.stringify(raises())));
+    eq("and the key path was never used",
+      relay.state.requests.filter((entry: any) => String(entry.path ?? "").startsWith("/v1/model")).length, 0);
+  } finally {
+    out.restore();
+    delete process.env.PC_BB_SERVER_URL;
+    delete process.env.PC_BB_DATA_DIR;
+    delete process.env.PC_MODEL_ADMIN_SOCKET;
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    await agent.close();
+    await relay.close();
+    await api.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.providerForm: the Models form's own half (pc-tenant #2815 item 7). The
+// three row verbs go to the relay's own row endpoints, the review writes nothing,
+// the save is a compare-and-set on the version the review named, a delete is
+// refused with the relay's sentence while the row still holds a key, and the key
+// form asks for the provider's account id exactly where the relay says a row
+// carries one. The summary the editor shows is app.ts's, the same lines the
+// agent's card draws.
+cases.providerForm = async () => {
+  const relayOptions: any = {
+    custom: [routeRow()],
+    rowsVersion: 3,
+  };
+  const relay = fakeAdminRelay(relayOptions);
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    storage: { kv: { get: async () => undefined, set: async () => undefined } },
+    ui: { requestInput: () => Promise.resolve({ outcome: "cancelled", reason: "interrupted" }) },
+  });
+  const { dir, loaded } = await loadAppInTemp("j4c-provider-form-");
+  try {
+    const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+
+    // --- the table the form renders ----------------------------------------
+    const listed: any = await registered.handlers["provider.list"]();
+    eq("the form lists the tenant's own rows", listed.providers.filter((entry: any) => entry.custom).map((entry: any) => entry.id), ["custom-mine"]);
+    const own = listed.providers.find((entry: any) => entry.id === "custom-mine");
+    eq("a row of the tenant's own travels whole, so an edit cannot drop what the form does not show",
+      [own.row.upstream, own.row.auth_header, own.row.api, own.row.default_model],
+      ["https://api.example.com/v1", "authorization", "openai-completions", "some-model"]);
+    eq("a shipped preset carries no editable row", listed.providers.filter((entry: any) => entry.custom === false).every((entry: any) => entry.row === undefined), true);
+    eq("and no preset leaks a key through the form", /row-leak-value/.test(JSON.stringify(listed)), false);
+    eq("the table's version comes with it", listed.rows_version, 3);
+
+    // --- the review writes nothing -----------------------------------------
+    const fresh = routeRow({ id: "custom-new", label: "New provider" });
+    const writesBefore = relay.state.rowWrites.length;
+    const plan: any = await registered.handlers["provider.dryrun"]({ row: fresh });
+    eq("the review writes nothing", relay.state.rowWrites.length, writesBefore);
+    eq("the review answers the version the save is a compare-and-set on", plan.rows_version, 3);
+    eq("the review knows the row is new", plan.view.exists, false);
+    eq("the review names the destination the relay would use", plan.view.host, "api.example.com");
+    eq("the review line the editor shows is the card's own",
+      loaded.providerSummaryLines(plan.view)[0], "Your piercloud will start sending requests to api.example.com");
+    // A row this form may not write is refused before anything is asked.
+    let refused: any = null;
+    try { await registered.handlers["provider.dryrun"]({ row: routeRow({ id: "mistral" }) }); } catch (error: any) { refused = error; }
+    check("a shipped preset's id is refused in the form's own words", /custom-/.test(String(refused?.message)));
+    refused = null;
+    try { await registered.handlers["provider.dryrun"]({ row: routeRow({ api: "" }) }); } catch (error: any) { refused = error; }
+    check("a row missing a field is refused before the relay is asked", /api must be a non-empty string/.test(String(refused?.message)));
+    eq("no row write was attempted for either refusal", relay.state.rowWrites.length, writesBefore);
+
+    // --- the same rules on the form's side --------------------------------
+    // The tenant's editor carries the check the agent's path carries, because a
+    // row a person types must be refused in the same words: the field lists plus
+    // the headers name/value rule, never a regex over every key.
+    const richPlan: any = await registered.handlers["provider.dryrun"]({
+      row: routeRow({
+        id: "custom-rich",
+        max_tokens: 32768,
+        context_window: 262144,
+        models: [{ id: "some-model", context_window: 262144, max_tokens: 32768 }],
+        compat: { maxTokensField: "max_completion_tokens" },
+        headers: { "x-title": "piercloud" },
+      }),
+    });
+    eq("a row with max_tokens and a compat choice is reviewed, not refused", richPlan.view.id, "custom-rich");
+    const writesBeforeFieldRefusals = relay.state.rowWrites.length;
+    const refusedRows: any[] = [
+      ["a header named Authorization", { headers: { Authorization: "x" } }, /'headers\.Authorization' is where a key goes/],
+      ["a header named x-api-key", { headers: { "x-api-key": "x" } }, /'headers\.x-api-key' is where a key goes/],
+      ["a header whose tokens say apikey", { headers: { api_key: "x" } }, /names a credential/],
+      ["a header value that opens with sk-", { headers: { "x-title": "sk-live-123" } }, /looks like a key/],
+      ["an unknown top-level field", { mystery: 1 }, /'mystery' is not a field of a provider row/],
+      ["an unknown models[] field", { models: [{ id: "some-model", contextWindow: 1 }] }, /'models\[0\]' carries 'contextWindow'/],
+      ["an unknown compat field", { compat: { makesUpFlags: true } }, /'compat\.makesUpFlags' is not one of the compatibility flags/],
+    ];
+    for (const [label, override, pattern] of refusedRows) {
+      let refusal: any = null;
+      try {
+        await registered.handlers["provider.dryrun"]({ row: routeRow({ id: "custom-bad", ...override }) });
+      } catch (error: any) {
+        refusal = error;
+      }
+      check("the form refuses " + String(label), pattern.test(String(refusal?.message)), String(refusal?.message));
+    }
+    eq("no field refusal wrote a row", relay.state.rowWrites.length, writesBeforeFieldRefusals);
+
+    // --- the save -----------------------------------------------------------
+    const saved: any = await registered.handlers["provider.put"]({ row: fresh, rows_version: 3 });
+    eq("the save answers the table's new version", saved.rows_version, 4);
+    eq("the save sends exactly the row the form held",
+      JSON.parse(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.body), fresh);
+    check("and it is the compare-and-set the review named",
+      /[?&]rows_version=3$/.test(String(relay.state.rowWrites[relay.state.rowWrites.length - 1]?.path)));
+    refused = null;
+    try { await registered.handlers["provider.put"]({ row: fresh, rows_version: 1 }); } catch (error: any) { refused = error; }
+    check("a table that moved refuses the save with the relay's own sentence", /the provider rows changed/.test(String(refused?.message)));
+    eq("the save's input must name a version", validate("provider.put", { row: fresh }), 1);
+    eq("and the row is checked like every other row", validate("provider.put", { row: { ...fresh, id: "custom-ok", api: "" }, rows_version: 3 }), 1);
+
+    // --- the delete ---------------------------------------------------------
+    relay.state.holdsKey = true;
+    refused = null;
+    try { await registered.handlers["provider.delete"]({ id: "custom-mine" }); } catch (error: any) { refused = error; }
+    check("a row that still holds a key is not removed, and the relay says which", /still holds a key/.test(String(refused?.message)));
+    eq("the table still holds it", relay.state.custom.some((entry: any) => entry.id === "custom-mine"), true);
+    relay.state.holdsKey = false;
+    const gone: any = await registered.handlers["provider.delete"]({ id: "custom-mine" });
+    eq("a row of the tenant's own is removed", [gone.ok, gone.provider], [true, "custom-mine"]);
+    eq("the delete's input is a row of the tenant's own", validate("provider.delete", { id: "mistral" }), 1);
+    eq("the delete's input takes a custom row", validate("provider.delete", { id: "custom-mine" }), 0);
+
+    // --- the key form's account id -----------------------------------------
+    eq("a row with no account placeholder takes the key alone", loaded.keyFields({ account_required: false }), ["key"]);
+    eq("a row that carries one takes the account id too", loaded.keyFields({ account_required: true }), ["key", "account_id"]);
+    eq("the key form refuses an account id that is not 32 hex digits",
+      validate("model.set", { provider: "mistral", key: "sk-abcdefgh", account_id: "nope" }), 1);
+    eq("and takes one that is", validate("model.set", { provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) }), 0);
+    eq("a key without an account id is still the key alone", validate("model.set", { provider: "mistral", key: "sk-abcdefgh" }), 0);
+    await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) });
+    const keyPut = relay.state.requests.filter((entry: any) => entry.path === "/v1/model").pop();
+    eq("the key travels WITH the account id, in one act",
+      JSON.parse(keyPut?.body), { provider: "mistral", key: "sk-abcdefgh", account_id: "a".repeat(32) });
+    await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh" });
+    const secondPut = relay.state.requests.filter((entry: any) => entry.path === "/v1/model").pop();
+    eq("a row with no place for one sends the key alone, so an older relay still keys it",
+      JSON.parse(secondPut?.body), { provider: "mistral", key: "sk-abcdefgh" });
+    // The refusal text of a KEY request is still the plugin's own: the relay's
+    // body could echo the key it was sent, so it is never forwarded.
+    relayOptions.refusePut = true;
+    refused = null;
+    try { await registered.handlers["model.set"]({ provider: "mistral", key: "sk-abcdefgh" }); } catch (error: any) { refused = error; }
+    check("a refused key answers the plugin's own sentence, never the relay's text",
+      /the relay refused the request with status 400/.test(String(refused?.message)) && !/sk-abcdefgh/.test(String(refused?.message)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
+  }
+};
+
+// cases.failedTurnWords: what a failed turn SAYS. The turn in thr_7qja3jhpgn on
+// the test slice (2026-12-20, the lane probe "zz test please ignore") ended
+// model_error while the relay's own status said key_set true and
+// last_upstream_status 200 — and the page told the owner to go and check a key
+// that was set. The status document is slice-wide and says what happened on an
+// earlier call, so these are the two rules the words must obey: never send a
+// person to the key page over a status that says a key is set and the provider
+// answered, and always hand back a next move.
+cases.failedTurnWords = async () => {
+  const host = await loadHost();
+  const words = (reason: any = undefined, status: any = undefined) => host.failedTurnWords(reason, status);
+  // The slice's own document, redacted to the three fields the words read.
+  const sliceStatus = { key_set: true, provider: "mistral", last_upstream_status: 200, auth: "key" };
+  const sliceWords = words("model_error", sliceStatus);
+  check("a set key with a 200 upstream never points at the key page",
+    !/Model key|model key is|Add one in/.test(sliceWords), sliceWords);
+  check("and says the answer could not be used, with the next move",
+    /could not use its answer/.test(sliceWords) && /send your message again/i.test(sliceWords), sliceWords);
+  eq("the same words for the empty-answer repair's own code",
+    words("empty_answer", sliceStatus), "The agent stopped without answering. Ask it what happened.");
+  // A status nobody could read: no sentence about the key may be drawn from it.
+  const unread = words("model_error", null);
+  check("an unread status never says a key is missing",
+    !/No model key is set/.test(unread) && /send your message again/i.test(unread), unread);
+  // A key that really is not set still gets the address: that is the one case
+  // where the key page IS the next move.
+  check("no key set still names the key page",
+    /No model key is set/.test(words("model_error", { key_set: false })), words("model_error", { key_set: false }));
+  // A refused key and a rate limit keep their own sentences, and the provider id
+  // is a table row, never free text from the relay.
+  check("a 401 names the provider and the key page",
+    /refused the key \(HTTP 401\)/.test(words("model_error", { ...sliceStatus, last_upstream_status: 401 })),
+    words("model_error", { ...sliceStatus, last_upstream_status: 401 }));
+  check("a 429 is a wait, not a key",
+    /rate-limiting/.test(words("model_error", { ...sliceStatus, last_upstream_status: 429 })) &&
+      !/Model key/.test(words("model_error", { ...sliceStatus, last_upstream_status: 429 })));
+  check("a 5xx is the provider failing, never the key",
+    /failed \(HTTP 502\)/.test(words("model_error", { ...sliceStatus, last_upstream_status: 502 })) &&
+      !/Model key/.test(words("model_error", { ...sliceStatus, last_upstream_status: 502 })));
+  check("an upstream id that is not a row id is not echoed",
+    !/evil/.test(words("model_error", { ...sliceStatus, provider: "evil<script>" })),
+    words("model_error", { ...sliceStatus, provider: "evil<script>" }));
 };
 
 let instrumented = 0;

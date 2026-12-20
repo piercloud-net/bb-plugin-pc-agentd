@@ -85,6 +85,10 @@ const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on t
 // reading as an unreadable document.
 const NODE_SENTENCE_CLAIM = "the CAA sentence is the node's own (the unlock page takes two accounts, an edge name is unpinned and nothing is wrong)";
 const FAILED_UPDATE_CLAIM = "a failed update is the root tool's own state, and the card says what failed and what follows";
+// 2026-12-19, the standing BYOH canary slice-45925eed85f5: the home card obeyed
+// the tap-line rule and the Updates page -- the surface with the button -- did
+// not, so "Starting the update…" outlived the run and sat under its verdict.
+const UPDATES_PAGE_TAP_LINE_CLAIM = "the Updates page draws its tap line by the same rule the home card does, so no press line outlives the document it was made against";
 const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 // The two defects of 2026-12-18 (piercloud release 0.3.134 with 0.3.135
 // installing, home.pier.piercloud.net): a read that failed drew "We cannot show
@@ -93,6 +97,39 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
 const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is";
+// Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
+// after 0.3.145001 -> 0.3.147001 never said the update had happened.
+const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
+const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the news comes before it";
+const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a sentence about the piercloud";
+// Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
+// needs the chain the update came up on, and the updater's own word for it.
+const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
+// Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
+// the updater armed the release's boot chain, the machine restarted and came up on
+// the OLD one, and the card drew "Restart your piercloud to finish it" over the
+// chain it already starts from. The chain says what the ARM did; the boot's own
+// answer rides under it, and it may be drawn only when it names THIS boot.
+const BOOT_CHAIN_CLAIM = "a boot chain's verdict is drawn only for the boot it was computed on, and an arm this boot cannot answer for asks for nothing";
+// Lane canary-ux, 2026-12-19 (the standing BYOH canary slice-45925eed85f5, release
+// 0.3.168002): the converge writes its pass pair onto the progress line, the reader
+// wanted "step=N of=M" alone, and the card showed no progress at all for 222 s while
+// 384 tasks ran. The grammar is pc-tenant's own, and a pair that is not a coherent
+// count is dropped rather than invented.
+const CONVERGE_PROGRESS_CLAIM = "the converge's whole progress line is read, pass pair and all, and a pair that is not a coherent count is dropped rather than invented";
+// The same walk's other half: one pass's count drawn as the whole run's loses two
+// thirds of the bar at the boundary (32 of 32, then 11 of 32), says "about 0 minutes
+// left" over the roles a second pass still has to run, and leaves the reader with a
+// number that goes backwards and no word for why.
+const CONVERGE_PASS_CLAIM = "the bar and the time left count finished roles across the whole run, and the card says which pass it is in";
+// F6 on the same canary: "Still reading your piercloud's updates…" stood for as long
+// as the reads kept failing, so the page admitted it was guessing and went on
+// guessing. The sentence is a bounded window now, and an answer clears it.
+const READ_WINDOW_CLAIM = "a failed read is a short window that ends in the wait said out loud, and a read that answers clears it";
+// F3 on the same canary: the own-build offer promised a self-restart this path does
+// not perform, and the restart that finished the update was the owner's own press of
+// the card's Restart now.
+const INSTALL_RESTART_CLAIM = "the offer's own sentence promises the restart this card performs, never a self-restart";
 // The same walk's second half (2026-12-18): with pc-agentd down the card claimed
 // the piercloud's updates could not be shown, and the chat printed the
 // transport's own words. An agent that is not running is named, in plain words.
@@ -114,8 +151,173 @@ const PROGRESS_CLAIM = "a running tool call's output reaches bb as a snapshot on
 // model begins it, not when the entry that carries its text commits.
 const THOUGHT_CLAIM = "a thinking block is opened when the model begins it and closed when its text commits";
 const ABANDONED_THOUGHT_CLAIM = "a thinking block whose text never commits is closed by the bridge, with no text";
+// dev-zone-home Decision 2: the side chat is opened through bb's plugin SDK
+// (bb.sdk) in a project for that folder, and claims nothing bb refuses.
+const SIDE_CHAT_CLAIM = "a side chat opens through bb's plugin SDK, in a project for its folder, claiming no startedOnBehalfOf bb refuses";
 
+// U4 and U6 (owner report 2026-12-18): the Sites page names a missing model
+// key, and the key form confirms a save where the press was. Both were silent
+// on the owner's own run, so both are claims with a mutant each.
+const SITES_NO_KEY_CLAIM = "the Sites page names a missing model key, so its own advice is not a dead end";
+const SAVE_CONFIRM_CLAIM = "the key form's answer to Save sits under the buttons as a status and to a failure as an alert";
+// Owner, 2026-12-18 (twice): the download icon below bb's thread list is drawn
+// only while this piercloud really has an update to get, and nothing a person
+// can read is a second switch for restarts.
+const UPDATE_DOOR_CLAIM = "the sidebar's download icon is drawn only while the piercloud has an update to get";
+// 2026-12-18, the console's own card on tutto: one sentence for five different
+// failures, and advice (reload) that is only true of one of them.
+const UPDATE_READ_CLAIM = "a record the card could not read says which failure it was";
+const WINDOW_IS_THE_RESTART_CLAIM = "the window is when, the restart inside it follows, and the page offers no restart switch of its own";
+
+// t875 (owner ruling 2026-12-18): the pi install approval card. Four claims,
+// one for each way this half can lie to the person who clicked.
+const PI_RESOLVE_CLAIM = "the card shows the bytes this process read: the digest is computed from the tarball and must equal the registry's document";
+const PI_SOURCE_CLAIM = "a pi package source is one registry package at one exact version, refused before anything is fetched";
+const PI_HELPER_CLAIM = "an approved pi package installs through the root helper or installs nothing, and the answer says which";
+const PI_CARD_CLAIM = "the pi package card is raised and returned, then polled in short calls, and one request is one card";
+const PI_EXECUTE_CLAIM = "the install helper is invoked the way the slice's grant is written: no argv, the card's five fields on stdin, and its own refusals passed through as they stand";
+// The model page's two sections (owner, 2026-12-20): the split is the wallet, so
+// a key billed per use is never filed under the plan a person already pays for.
+const CONNECT_SECTIONS_CLAIM = "the model page has two sections, and a card is under the wallet it spends from";
+// The Helium shape (pc-tenant #3039): a confidential row is featured by the
+// release's own fact — the helper it is served through — and never by its label.
+const CONFIDENTIAL_CLAIM = "a confidential row is featured by the helper this release serves it through, never by what its label says";
+// #3039 item 3: the sentence says who checks the enclave, and it is this machine.
+const CONFIDENTIAL_WHERE_CLAIM = "the featured block says the proxy on this machine checks the enclave";
+// The view hands the page a NAME (the release's helper), never an address.
+const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, never an address";
 const mutants = [
+  {
+    // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
+    // has no projects/threads, so EVERY open answered HTTP 500 "Cannot read
+    // properties of undefined (reading 'list')" (thr_h5xjmgcbjy, 2026-12-18).
+    claim: SIDE_CHAT_CLAIM,
+    name: "the side chat reads the API root, not bb.sdk",
+    file: "src/server.ts",
+    from: "  const sdk = pluginSdk(bb);\n  const projects = await sdk.projects.list({});",
+    to: "  const sdk = bb;\n  const projects = await sdk.projects.list({});",
+    case: "sidechat",
+  },
+  {
+    // The spawn claims the source thread as its sender, which bb 0.51.1 refuses
+    // 400 for whenever that thread is in another project — every side chat.
+    claim: SIDE_CHAT_CLAIM,
+    name: "the spawn claims startedOnBehalfOf bb refuses",
+    file: "src/server.ts",
+    from: "        input: [await sideChatMessage(bb, input)],\n      });",
+    to: "        input: [await sideChatMessage(bb, input)],\n        startedOnBehalfOf: { initiator: \"agent\", senderThreadId: input.sourceThreadId },\n      });",
+    case: "sidechat",
+  },
+  {
+    // The guard is what turns "this bb binds no SDK" into a sentence; without it
+    // the same TypeError comes back wearing the refusal's clothes.
+    claim: SIDE_CHAT_CLAIM,
+    name: "a bb with no plugin SDK gets the TypeError, not the sentence",
+    file: "src/server.ts",
+    from: '    throw new Error("this bb does not bind its plugin SDK (bb.sdk), so a side chat cannot open here");',
+    to: "    return sdk;",
+    case: "sidechat",
+  },
+  {
+    // The notice is drawn whether or not a key is set: a page that always says
+    // the key is missing is as useless as one that never does.
+    claim: SITES_NO_KEY_CLAIM,
+    name: "the missing-key notice is drawn with a key set too",
+    file: "src/app.ts",
+    from: "    keySet === false",
+    to: "    keySet !== undefined",
+    case: "app",
+  },
+  {
+    // The confirmation loses its own semantics and goes back to being a plain
+    // line like the standing helper, which is what the owner read as silence.
+    claim: SAVE_CONFIRM_CLAIM,
+    name: "the confirmation is drawn as a plain line, not a status",
+    file: "src/app.ts",
+    from: '          : h("p", { className: "text-sm", role: "status" }, message),',
+    to: '          : h("p", { className: "text-sm", role: "note" }, message),',
+    case: "app",
+  },
+  {
+    // Every reason is drawn as the standing sentence again: the very collapse the
+    // claim exists to end.
+    claim: UPDATE_READ_CLAIM,
+    name: "every unreadable reason says the same sentence",
+    file: "src/app.ts",
+    from: "  const said = Object.prototype.hasOwnProperty.call(UPDATE_COPY.unreadableReasons, reason)",
+    to: "  const said = false",
+    case: "app",
+  },
+  {
+    // A file this page may not open is reported as a record that is not there:
+    // the failure disappears into "your piercloud has not checked yet".
+    claim: UPDATE_READ_CLAIM,
+    name: "a denied open is not told apart",
+    file: "src/server.ts",
+    from: '    const denied = code === "EACCES" || code === "EPERM" || code === "ELOOP";',
+    to: "    const denied = false;",
+    case: "app",
+  },
+  {
+    // The flag is published for any document at all: the icon comes back on a
+    // piercloud with nothing to get, which is the report this claim exists for.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the door is drawn for any document, offer or not",
+    file: "src/app.ts",
+    from: "  return primaryOffer(view) !== null;",
+    to: "  return view !== null && view !== undefined;",
+    case: "app",
+  },
+  {
+    // A document this build cannot read answers "yes": an icon invented from a
+    // document nobody read is the same lie in the other direction.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "an unreadable document still opens the door",
+    file: "src/app.ts",
+    from: "  if (view.state === \"unreadable\" || view.state === \"never_checked\") return null;",
+    to: "  if (view.state === \"never_checked\") return null;",
+    case: "app",
+  },
+  {
+    // The badge hook stops publishing: the door is back to the patched chunk's
+    // unconditional icon, which is what the owner saw.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the badge hook never publishes the door",
+    file: "src/app.ts",
+    from: "        publishUpdateDoor(updateDoorOffered(view));",
+    to: "        void publishUpdateDoor;",
+    case: "app",
+  },
+  {
+    // The door is read once and never again: an update staged while the page is
+    // open draws no icon, and one that is taken keeps drawing it.
+    claim: UPDATE_DOOR_CLAIM,
+    name: "the door is read once and never re-read",
+    file: "src/app.ts",
+    from: "    const clock = setInterval(read, UPDATE_DOOR_POLL_MS);",
+    to: "    const clock = 0;",
+    case: "app",
+  },
+  {
+    // The checkbox comes back under the window: a second question about a
+    // window that already answers it.
+    claim: WINDOW_IS_THE_RESTART_CLAIM,
+    name: "the restart switch is drawn again under the window",
+    file: "src/app.ts",
+    from: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),",
+    to: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),\n      h(\"label\", { className: \"flex items-center gap-2 text-sm\" }, h(\"input\", { type: \"checkbox\", checked: restarts, disabled: busy, onChange: () => {} }), h(\"span\", null, \"restartToggle\")),",
+    case: "app",
+  },
+  {
+    // The rpc is back in the contract: a verb with no door is a setting a
+    // script can write and no person chose.
+    claim: WINDOW_IS_THE_RESTART_CLAIM,
+    name: "the restart-setting verb is back in the contract",
+    file: "src/server.ts",
+    from: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },",
+    to: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },\n  \"updates.setReleaseRestart\": { input: windowInput, output: tapOutput },",
+    case: "server",
+  },
   {
     // The steer never reaches the daemon: a bridge that answers bb "ok" and
     // drops the text is the queue's first half, and cases.steer reads the
@@ -545,15 +747,42 @@ const mutants = [
     claim: FAILED_UPDATE_CLAIM,
     name: "a tap's promise about the piercloud outlives the document it was made against",
     file: "src/app.ts",
-    from: '  if (stamp === "" || stamp !== promise.stamp) return "";',
-    to: '  if (stamp === "") return "";',
+    from: '  if (stamp !== "" && stamp === promise.stamp) return message;',
+    to: '  if (stamp !== "") return message;',
+    case: "app",
+  },
+  {
+    claim: UPDATES_PAGE_TAP_LINE_CLAIM,
+    name: "the Updates page draws the tap's own words, so they outlive the run they were made against",
+    file: "src/app.ts",
+    from: "  const tapLine = tapMessageStands(message, promise, view);",
+    to: "  const tapLine = message;",
+    case: "app",
+  },
+  {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a tap the piercloud did not carry out goes back to silence",
+    file: "src/app.ts",
+    from: "  return tapFollowUp(promise, view);",
+    to: '  return "";',
+    case: "app",
+  },
+  {
+    claim: FAILED_UPDATE_CLAIM,
+    name: "a restart the document never recorded reads as carried out",
+    file: "src/app.ts",
+    from: '    if (last !== null && last.action === "restart") return "";',
+    to: '    if (last !== null) return "";',
     case: "app",
   },
   {
     claim: READ_GAP_CLAIM,
     name: "a rejected read replaces the card with the unreadable sentence",
     file: "src/app.ts",
-    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error) };\n  }',
+    // THE ANCHOR MOVED WITH THE READ'S OWN WINDOW (lane canary-ux, 2026-12-19): the
+    // rejected-read arm now carries the failed-read count that ends "still reading",
+    // so the bytes this mutant rewrites are the same arm, one field longer.
+    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error),',
     to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
     case: "app",
   },
@@ -609,8 +838,8 @@ const mutants = [
     claim: FAILED_STEP_CLAIM,
     name: "the document's own word for a killed run is dropped, so the card cannot say it",
     file: "src/server.ts",
-    from: '      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
-    to: '      outcome: ["applied", "failed", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    from: '      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    to: '      outcome: ["applied", "failed", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
     case: "updatesRestart",
   },
   {
@@ -644,6 +873,158 @@ const mutants = [
     from: '    if (!security) {\n      return head + (one\n        ? " It is an operating system package that is not a security fix."\n        : " They are operating system packages that are not security fixes.");\n    }',
     to: '    if (!security) {\n      return head;\n    }',
     case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "only the restart's own record counts as an update that happened",
+    file: "src/app.ts",
+    from: '  } else if (last !== null && last.version === running && last.outcome === "applied") {\n    at = last.at;',
+    to: '  } else if (last !== null && last.version === running && last.outcome === "applied" && false) {\n    at = last.at;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the restart that finished the update is never said",
+    file: "src/app.ts",
+    from: '    && (last.outcome === "restarting" || last.outcome === "restarted") && view.restart_owed !== true) {',
+    to: '    && (last.outcome === "restarting" || last.outcome === "restarted") && false) {',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "a record about another release reads as news about the one that runs",
+    file: "src/app.ts",
+    from: '  } else if (last !== null && last.version === running && last.outcome === "applied") {',
+    to: '  } else if (last !== null && last.outcome === "applied") {',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "an install under way is news about the one before it",
+    file: "src/app.ts",
+    from: '  if (view.state !== "up_to_date") return null;',
+    to: '  if (view.state === "unreadable") return null;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "an update the updater no longer keeps is still news",
+    file: "src/app.ts",
+    from: 'const UPDATE_NEWS_KEEP_MS = 72 * 3600 * 1000;',
+    to: 'const UPDATE_NEWS_KEEP_MS = 72 * 86400 * 1000;',
+    case: "app",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the instant loses the record's own zone and says the browser's",
+    file: "src/app.ts",
+    from: '  if (days === 0) return "today at " + clock;',
+    to: '  if (days === 0) return "today at " + when.toLocaleTimeString();',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "the release line and the up-to-date sentence are drawn together again",
+    file: "src/app.ts",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0\n    ? UPDATE_COPY.upToDate(running)\n    : UPDATE_COPY.running(running);\n  lines.push({ text, at: "", summary: "" });',
+    to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "an update that waits for the person is not the current release",
+    file: "src/app.ts",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0',
+    to: '  const text = view.state === "up_to_date"',
+    case: "app",
+  },
+  {
+    claim: RELEASE_LINE_CLAIM,
+    name: "the news goes under the release line instead of first",
+    file: "src/app.ts",
+    from: '  const news = updateNews(view, now);\n  if (news !== null) lines.push(news);',
+    to: '  const news = updateNews(view, now);',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "an outcome this build cannot name falls through to the updater's log line",
+    file: "src/app.ts",
+    from: '  if (last.outcome === "failed" || last.outcome === "interrupted") {\n    return typeof last.detail === "string" ? last.detail : "";\n  }\n  return "";',
+    to: '  return typeof last.detail === "string" ? last.detail : "";',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "a restart that is not owed still says when it was asked for",
+    file: "src/app.ts",
+    from: '    return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";',
+    to: '    return UPDATE_COPY.lastRestarted(when);',
+    case: "app",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "the update that just happened is also drawn as the last one",
+    file: "src/app.ts",
+    from: '    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";',
+    to: '    return UPDATE_COPY.lastApplied(last.version, when);',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "a chain the updater could not prove reads as an update",
+    file: "src/app.ts",
+    from: '    if (updated.chain !== "confirmed") return null;',
+    to: '    if (false) return null;',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "a weaker record claims the update the proven chain refused",
+    file: "src/app.ts",
+    from: '    if (updated.chain !== "confirmed") return null;',
+    to: '    if (updated.chain !== "confirmed") { at = updated.at; } else {',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the finished update's own from is ignored in favour of nothing",
+    file: "src/app.ts",
+    from: '  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""\n    ? updated.from_version\n    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
+    to: '  const namedFrom = restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
+    case: "app",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the chain is passed through unread, so a word nobody knows reads as proof",
+    file: "src/server.ts",
+    from: '    chain: UPDATED_CHAINS.includes(updated.chain) ? updated.chain : "",',
+    to: '    chain: updated.chain,',
+    case: "updatesRestart",
+  },
+  {
+    claim: CHAIN_CLAIM,
+    name: "the release an update came from is passed through unread",
+    file: "src/server.ts",
+    from: '    from_version: updateVersion(updated.from_version),',
+    to: '    from_version: updated.from_version,',
+    case: "updatesRestart",
+  },
+  {
+    claim: UPDATE_LOG_LINE_CLAIM,
+    name: "the document's own word for a restart under way is dropped again",
+    file: "src/server.ts",
+    from: '      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    to: '      outcome: ["applied", "failed", "interrupted", "restarted"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
+    case: "updatesRestart",
+  },
+  {
+    claim: UPDATE_NEWS_CLAIM,
+    name: "the release an update came from is passed through unread",
+    file: "src/server.ts",
+    from: '  const fromVersion = updateVersion(restart.from_version);',
+    to: '  const fromVersion = restart.from_version;',
+    case: "updatesRestart",
   },
   {
     claim: AGENT_ABSENT_CLAIM,
@@ -713,8 +1094,11 @@ const mutants = [
     claim: KEY_CLAIM,
     name: "a relay refusal carries the key",
     file: "src/server.ts",
-    from: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key }));",
-    to: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify({ provider: input.provider, key: input.key })).catch((error) => { throw new Error(error.message + \" (key \" + input.key + \")\"); });",
+    // The key travels on the body object model.set builds (account_id joins it
+    // only for the rows the relay marks account_required), so the anchor is the
+    // call on that body, not the whole expression it used to be spelled as.
+    from: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify(body));",
+    to: "const answer: any = await adminRequest(\"PUT\", \"/v1/model\", JSON.stringify(body)).catch((error) => { throw new Error(error.message + \" (key \" + input.key + \")\"); });",
     case: "serverRefusal",
   },
   {
@@ -1085,6 +1469,389 @@ const mutants = [
     from: "      state.threads.set(threadId, record);\n      sendThreadIdentity(threadId, record.providerThreadId);\n    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
     to: "    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
     case: "forkChoice",
+  },
+  // --- t875: the pi install approval card ---------------------------------
+  {
+    // The document's advertised digest is trusted instead of checked against the
+    // bytes: the owner would approve a string, not a tarball.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the tarball is not checked against the digest the document declares",
+    file: "src/host.ts",
+    from: "  if (digest !== integrity) {",
+    to: "  if (false) {",
+    case: "piPackage",
+  },
+  {
+    // An exact version is what the whole flow pins; without the rule a range
+    // reaches the registry, which resolves to other bytes tomorrow.
+    claim: PI_SOURCE_CLAIM,
+    name: "the version rule is weakened to a length check",
+    file: "src/host.ts",
+    from: "  if (version.length > 64 || !PI_VERSION.test(version)) {",
+    to: "  if (version.length > 64) {",
+    case: "piPackage",
+  },
+  {
+    // The three packages the release installs are refused so a second, unpinned
+    // copy cannot exist; dropping the rule lets the card offer one.
+    claim: PI_SOURCE_CLAIM,
+    name: "the release's own packages are not refused",
+    file: "src/host.ts",
+    from: "  if (PI_PLATFORM_PACKAGES.includes(name)) {",
+    to: "  if (false) {",
+    case: "piPackage",
+  },
+  {
+    // A missing helper is the sentence the agent acts on. Without it an approved
+    // card answers a sentence about this build, which is not the same fact.
+    claim: PI_HELPER_CLAIM,
+    name: "a missing install helper is not named",
+    file: "src/host.ts",
+    from: "function piHelperProblem() {",
+    to: "function piHelperProblem() {\n  return null;",
+    case: "piPackage",
+  },
+  {
+    // The document IS the request: five fields, no path, no URL. Dropping the
+    // id makes the helper's own answer unanswerable -- it refuses an id it
+    // cannot name -- so the row that compares the document catches it.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper is handed a document with no request id",
+    file: "src/host.ts",
+    from: "    integrity,\n    requestId: request.requestId,\n  });",
+    to: "    integrity,\n    requestId: \"\",\n  });",
+    case: "piPackageExec",
+  },
+  {
+    // The grant names the command with "": an argv is refused by sudo before the
+    // helper ever runs, so this side must never add one.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper is handed an argument",
+    file: "src/host.ts",
+    from: '      child = spawn(PI_SUDO, ["-n", PI_HELPER], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
+    to: '      child = spawn(PI_SUDO, ["-n", PI_HELPER, request.version], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
+    case: "piPackageExec",
+  },
+  {
+    // The helper's refusal names the rule that fired. Paraphrased by this side,
+    // the person reads a sentence nobody wrote and the rule stops being visible.
+    claim: PI_EXECUTE_CLAIM,
+    name: "the helper's own refusal is re-worded by this side",
+    file: "src/host.ts",
+    from: '      if (refusal !== undefined) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
+    to: '      if (refusal !== undefined && false) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
+    case: "piPackageExec",
+  },
+  {
+    // "The helper was not run as root" is a different sentence from "the helper
+    // ran and refused": without sudo's branch, a missing grant reads as a
+    // package problem and the person edits the wrong thing.
+    claim: PI_EXECUTE_CLAIM,
+    name: "sudo's refusal is answered as the helper's",
+    file: "src/host.ts",
+    from: '      if (/^sudo:/m.test(String(stderr)) || /a (?:terminal )?password is required|is not allowed to execute|no tty present/i.test(String(stderr))) {',
+    to: "      if (false) {",
+    case: "piPackageExec",
+  },
+  {
+    // The staged tarball IS the record of what the owner saw: staged empty, the
+    // bytes on the card and the bytes on the disk are different objects.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the staged tarball is not the resolved bytes",
+    file: "src/host.ts",
+    from: "    writeFileSync(file, resolved.body, { mode: 0o600 });",
+    to: "    writeFileSync(file, Buffer.alloc(0), { mode: 0o600 });",
+    case: "piPackage",
+  },
+  {
+    // The poll is what makes a card's ten minutes survivable: re-raising instead
+    // is the shape whose answer dies with the client.
+    claim: PI_CARD_CLAIM,
+    name: "the poll re-raises the card instead of reading it",
+    file: "src/host.ts",
+    from: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId: request.requestId }, PI_CARD_POLL_TIMEOUT_MS)',
+    to: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approval", input, PI_CARD_POLL_TIMEOUT_MS)',
+    case: "piPackage",
+  },
+  {
+    // One request is one card: without the record, the host's retry after a lost
+    // answer would raise a second question about bytes the owner already saw.
+    claim: PI_CARD_CLAIM,
+    name: "a repeated raise draws a second card",
+    file: "src/server.ts",
+    from: "      const known = await piPackageCardFor(bb, input.requestId);\n      if (known !== null) return piPackageCardAnswer(input.requestId, known);",
+    to: "      const known: any = null;\n      if (known !== null) return piPackageCardAnswer(input.requestId, known);",
+    case: "piPackageCard",
+  },
+  {
+    // "No card was shown" is the one thing the host may report as such, and it
+    // is answered BEFORE a transport can fail. Without it a refusal reads as a
+    // pending card and the host waits out the window.
+    claim: PI_CARD_CLAIM,
+    name: "a card that cannot be raised answers pending",
+    file: "src/server.ts",
+    from: "      if (pending === null) {",
+    to: "      if (pending === null) {\n        return piPackageCardAnswer(input.requestId, card);",
+    case: "piPackageCard",
+  },
+  {
+    // A card raised by a server generation that is gone is answered as
+    // interrupted, never re-raised: the owner would be asked the same question
+    // twice and could tap both.
+    claim: PI_CARD_CLAIM,
+    name: "a card from a gone generation is read as this one's",
+    file: "src/server.ts",
+    from: '  if (card.state === "pending" && card.epoch !== PI_PACKAGE_EPOCH) {',
+    to: "  if (false) {",
+    case: "piPackageCard",
+  },
+  {
+    // bb says "timeout" for an expired card; the host and the daemon read
+    // "expired". A card that closed with no answer must never read as an answer.
+    claim: PI_CARD_CLAIM,
+    name: "an expired card is not normalized to expired",
+    file: "src/server.ts",
+    from: 'card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
+    to: 'card.reason = raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
+    case: "piPackageCard",
+  },
+  {
+    // The digest IS the approval: a card about a name is the thing this flow
+    // exists not to be.
+    claim: PI_RESOLVE_CLAIM,
+    name: "the card takes any integrity string",
+    file: "src/server.ts",
+    from: '  if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {',
+    to: '  if (typeof value.integrity !== "string") {',
+    case: "piPackageCard",
+  },
+  {
+    // THE VERDICT IS DRAWN ONLY FOR THE BOOT IT IS ABOUT (lane card-chain-live).
+    // The document is written by a tick that runs minutes after a boot, so the
+    // verdict under the chain may be the boot before this one's -- and a card that
+    // draws it offers the restart that boots what the slice already runs.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict from another boot is drawn",
+    file: "src/app.ts",
+    from: "  if (boot === \"\" || live.boot_id !== boot) return null;",
+    to: "  if (boot === \"\") return null;",
+    case: "app",
+  },
+  {
+    // ... AND AN ARM WITH NO VERDICT YET IS NOT AN ARM THIS BOOT CAN ANSWER FOR:
+    // nowhere on the card, and above all no restart over a chain nobody has tried.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "an arm with no verdict for this boot asks for a restart",
+    file: "src/app.ts",
+    from: "  return updateBootChainLive(view) === null;\n}",
+    to: "  return false;\n}",
+    case: "app",
+  },
+  {
+    // The reader carries what the updater wrote and nothing it inferred: a word
+    // outside the three is no verdict, and the arm under it is still a fact.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict in a state this build does not know is carried",
+    file: "src/server.ts",
+    from: "  if (!UPDATE_CHAIN_LIVE.includes(raw.state)) return null;",
+    to: "  if (false) return null;",
+    case: "updatesRestart",
+  },
+  {
+    // The one rule's other half: a verdict that names no boot could only ever
+    // match another empty one, so it is no verdict at all.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a verdict that names no boot is carried",
+    file: "src/server.ts",
+    from: "  if (typeof raw.boot_id !== \"string\" || raw.boot_id === \"\") return null;",
+    to: "  if (typeof raw.boot_id !== \"string\") return null;",
+    case: "updatesRestart",
+  },
+  {
+    // This boot's id is READ, on every answer, from /proc: without it the card has
+    // nothing to compare a verdict against and every verdict is somebody else's.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "the view carries no boot id",
+    file: "src/server.ts",
+    from: "  const boot_id = readBootId();",
+    to: "  const boot_id = \"\";",
+    case: "updatesRestart",
+  },
+  {
+    // THE CHAIN THAT WAITS FOR THE PERSON IS ITS OWN STEP (lane byoh-canary-h's
+    // finding, 2026-12-19; lane canary-ux): without this arm the card offers the
+    // restart that boots a chain no arm has been made for, which is the dead end the
+    // product's own door led to.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "a chain waiting for the person's approval is drawn as a restart",
+    file: "src/app.ts",
+    from: '  if (updateChainAwaitingApproval(view) !== null) return "approve-chain";',
+    to: '  if (false) return "approve-chain";',
+    case: "app",
+  },
+  {
+    // ... AND ITS ONE ACTION IS THE PIERCLOUD'S OWN APPROVAL PAGE: a link anywhere
+    // else is a page that cannot take the ceremony.
+    claim: BOOT_CHAIN_CLAIM,
+    name: "the approval link points somewhere other than the piercloud's own page",
+    file: "src/app.ts",
+    from: '      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: waitingChain.version },',
+    to: '      action: { kind: "approve", href: consoleURL, label: UPDATE_COPY.bootApprove, version: waitingChain.version },',
+    case: "app",
+  },
+  {
+    // AND THE READER CARRIES THE CONVERGE'S OWN END (lane byoh-canary-h, 0.3.169002):
+    // a document that still says "applying" over a release.current that names the
+    // release it is applying is an install that finished, and without this the card
+    // says Preparing until the tab is reloaded.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "a converge that has ended is drawn as still applying",
+    file: "src/server.ts",
+    from: '      const ended = view.state === "applying" ? convergeEnded((view as any).applying) : "";',
+    to: '      const ended = "";',
+    case: "updatesConvergeEnded",
+  },
+  {
+    // THE LINE THE CONVERGE WROTE ON THE CANARY, read by the reader that was there
+    // before this release: "step=N of=M" alone, so every line with the pass pair on
+    // it was no progress at all.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "the progress line is matched without its pass pair, so a two-pass converge draws nothing",
+    file: "src/server.ts",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\\n?$/;",
+    to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})\\n?$/;",
+    case: "updatesProgress",
+  },
+  {
+    // A PAIR OUTSIDE ITS OWN BOUND IS DROPPED, NEVER REPAIRED: the count above it is
+    // a fact whether or not the pass is, so a broken pair loses the word only.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "a pass beyond its own total is carried as if the converge had written it",
+    file: "src/server.ts",
+    from: "      if (seen >= 1 && total >= 1 && seen <= total) {",
+    to: "      if (true) {",
+    case: "updatesProgress",
+  },
+  {
+    // ONE PASS'S COUNT IS NOT THE RUN'S: read on its own, the bar loses two thirds at
+    // the boundary and never comes back.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the bar counts one pass, so it runs backwards when the second one starts",
+    file: "src/server.ts",
+    from: "    const done = paired ? (progress.pass - 1) * progress.of + progress.step - 1 : progress.step - 1;",
+    to: "    const done = progress.step - 1;",
+    case: "updatesProgress",
+  },
+  {
+    // ... AND THE CLOCK IS THE SAME COUNT: at 32 of 32 of the first of two passes,
+    // one role left in a pass is "about 0 minutes left" over a whole pass to go.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the time left is measured on one pass, so the first pass's end reads as the end",
+    file: "src/server.ts",
+    from: "      eta = Math.max(0, Math.round((per * (total - done) - (now - times.stepAt)) / 1000));",
+    to: "      eta = Math.max(0, Math.round((per * (progress.of - progress.step + 1) - (now - times.stepAt)) / 1000));",
+    case: "updatesProgress",
+  },
+  {
+    // THE WORD THE READER NEEDS, because the step count goes backwards across the
+    // boundary and a person who watched it do that read it as a failure.
+    claim: CONVERGE_PASS_CLAIM,
+    name: "the card says the step with no word for which pass it is in",
+    file: "src/app.ts",
+    from: '      ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";',
+    to: '      ? "" : "";',
+    case: "updatesProgress",
+  },
+  {
+    // A PAGE THAT ADMITS IT IS GUESSING, FOR EVER (F6): the sentence never changes,
+    // however long the reads have been failing.
+    claim: READ_WINDOW_CLAIM,
+    name: "a read that keeps failing goes on saying it is still reading",
+    file: "src/app.ts",
+    from: "  return readGapOver(state) ? UPDATE_COPY.readStalled : UPDATE_COPY.stillReading;",
+    to: "  return UPDATE_COPY.stillReading;",
+    case: "app",
+  },
+  {
+    // ... AND AN ANSWER ENDS THE WINDOW: a card whose failures carried over into the
+    // next run would say the wait over a read that had just worked.
+    claim: READ_WINDOW_CLAIM,
+    name: "a read that answers keeps the failures it inherited",
+    file: "src/app.ts",
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: had.fails };',
+    case: "app",
+  },
+  {
+    // THE SENTENCE THE OFFER CARRIES (F3): nothing restarts itself on this path, and
+    // the restart that finishes the update is the press of the card's own Restart now.
+    claim: INSTALL_RESTART_CLAIM,
+    name: "the offer promises a restart the piercloud performs itself",
+    file: "src/app.ts",
+    from: '  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",',
+    to: '  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",',
+    case: "app",
+  },
+  {
+    // THE TWO SECTIONS ARE THE WALLET: a key billed per use filed under the plan
+    // would tell a person their Mistral key spends a plan it does not spend.
+    claim: CONNECT_SECTIONS_CLAIM,
+    name: "a per-use key is filed under the subscription section",
+    file: "src/app.ts",
+    from: '  { id: "mistral", section: "api", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",',
+    to: '  { id: "mistral", section: "subscription", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",',
+    case: "app",
+  },
+  {
+    // THE FEATURED ROW IS THE ROW'S OWN FACT: matching on the label would feature
+    // a provider whose attestation this slice never checks (Tinfoil's own label
+    // says so), which is the one claim #3039 forbids.
+    claim: CONFIDENTIAL_CLAIM,
+    name: "a confidential row is featured by its label",
+    file: "src/app.ts",
+    from: '    .filter((row: any) => row !== null && typeof row === "object" && typeof row.managed_proxy === "string" && row.managed_proxy !== "");',
+    to: '    .filter((row: any) => row !== null && typeof row === "object" && /confidential/i.test(String(row.label)));',
+    case: "app",
+  },
+  {
+    // WHO CHECKS: the sentence may not move the check to the provider's word.
+    claim: CONFIDENTIAL_WHERE_CLAIM,
+    name: "the featured block lets the provider vouch for itself",
+    file: "src/app.ts",
+    from: '  "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.";',
+    to: '  "Your prompt is encrypted, and the provider checks its own enclave before it goes. Your prompt cannot be read by anyone.";',
+    case: "app",
+  },
+  {
+    // THE PAGE'S GROUPING IS A FUNCTION THE RENDER ASKS (a reviewer's finding):
+    // a filter that ignores the section would draw every card under both
+    // headings while every claim about CONNECT_CARDS stayed true.
+    claim: CONNECT_SECTIONS_CLAIM,
+    name: "the page draws every card under each section",
+    file: "src/app.ts",
+    from: '  return CONNECT_CARDS.filter((card: any) => card.section === section);',
+    to: '  return CONNECT_CARDS.filter((card: any) => card.section !== section || card.section === section);',
+    case: "app",
+  },
+  {
+    // AND THE BLOCK IS DRAWN ONLY WHEN A ROW CAN FILL IT: an empty box with a
+    // claim in it is what an older relay would get.
+    claim: CONFIDENTIAL_CLAIM,
+    name: "the block is drawn with no featured row to put in it",
+    file: "src/app.ts",
+    from: '  return featuredRows(rows).length > 0;',
+    to: '  return featuredRows(rows).length >= 0;',
+    case: "app",
+  },
+  {
+    // A NAME, NOT AN ADDRESS: the relay's view is an allowlist, and a helper
+    // field carrying an address would put the slice's own socket on a page.
+    claim: HELPER_NAME_CLAIM,
+    name: "the provider view passes whatever the row says its helper is",
+    file: "src/server.ts",
+    from: '      managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",',
+    to: '      managed_proxy: typeof row.managed_proxy === "string" ? row.managed_proxy : "",',
+    case: "server",
   },
 ];
 

@@ -35,6 +35,8 @@ the two cannot drift silently.
 | \`watch\` | stream a conversation's committed events from a \`seq\`; one watch per THREAD, reused across turns |
 | \`abort\` | interrupt the turn in flight |
 | \`respond\` | answer an approval the daemon raised (its plugin-request path) |
+| \`pi-package-result\` | answer a pi package request (t875): whether the exact version was installed, declined, refused or failed, and the registry integrity the card showed (empty when nothing was resolved) |
+| \`model-route-result\` | answer a model route request (lane classifier-models, 2026-12-18): the owner approved or declined one add or edit of a `custom-*` provider row — `added`, `updated`, `declined`, `refused` or `failed` — with the row id, its host and the model table's version after the write (0 when nothing was written). The row itself is committed by the agent's `model_route` tool, dry-run and carded by bb, and written only on the owner's tap |
 | \`list\` / \`site-result\` | the read verbs: what the daemon knows, and the sites registry's answer |
 
 ## Rules a client must not break

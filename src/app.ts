@@ -55,15 +55,93 @@ export function modelName(row: any = undefined) {
   return row.default_model_name || row.default_model || "";
 }
 
-function describeRow(rows: any = undefined, provider: any = undefined) {
+export function describeRow(rows: any = undefined, provider: any = undefined) {
   const row = rows.find((entry: any) => entry.id === provider);
   if (!row) return "";
   // Said as "<provider> serves model X": a bare "Model X … sent to <host>"
   // read as a mismatch when a row's default model carries another vendor's
   // name (Mistral serves deepseek-v4-1-flash-1017, the owner's 2026-11-16
   // ruling).
+  // A classifier row is named as what it is: the person keying it must not
+  // expect the chat model to move (it never does: the relay's MakesDefault
+  // refuses a classifier row).
+  const role = row.role === "classifier"
+    ? " Classifier: it only answers classification, and keying it does not change the chat model your conversations run on."
+    : "";
+  const account = row.account_required === true ? " Its requests go to an account URL, so enter its account id with the key." : "";
+  // A row the release serves through its own helper (managed_proxy) sends the
+  // key to the helper on THIS machine, not to the provider's host: the helper
+  // attests the enclave and encrypts the request before it goes. "Your key will
+  // be sent to 127.0.0.1:8080" would be true and unreadable.
+  const where = typeof row.managed_proxy === "string" && row.managed_proxy !== ""
+    ? " The " + row.managed_proxy + " proxy this piercloud installs serves it: it checks the enclave, then sends your prompt, encrypted."
+    : " Your key will be sent to " + row.host + ".";
   return (row.label || row.id) + " serves model " + modelName(row) + " (thinking " + row.thinking_level
-    + "). Your key will be sent to " + row.host + ".";
+    + ")." + where + role + account;
+}
+
+// --- a provider row, in the owner's words (lane classifier-models, 2026-12-18)
+//
+// One row means a handful of facts to a person, and the sentences below are THE
+// place they are spelled: the agent's card (ModelRouteCard, below) and the Models
+// form's editor both render them, from the same view object (server.ts's
+// providerRowView), so the tenant reads exactly the same words whether an agent
+// asked or they did. Nothing here can carry a key: the view has no field for one.
+//
+// The egress line is first and it is the point of the card: approving a row adds
+// a destination this piercloud sends the person's key to.
+const MODEL_SETTINGS_PLACE = "Settings → Pi (durable) → Model";
+
+export function providerSummaryLines(view: any = undefined) {
+  if (view === null || typeof view !== "object") return [];
+  const host = typeof view.host === "string" ? view.host : "";
+  const upstream = typeof view.upstream === "string" ? view.upstream : "";
+  const scheme = typeof view.scheme === "string" ? view.scheme : "";
+  const path = typeof view.path === "string" ? view.path : "";
+  const lines = [];
+  // Verbatim, and the reason the card exists. An edit that keeps the destination
+  // is not new egress, and says so.
+  lines.push(view.starts_sending === false
+    ? "Your piercloud already sends requests to " + host
+    : "Your piercloud will start sending requests to " + host);
+  lines.push("Upstream: " + (scheme === "" ? upstream : scheme + "://" + host + path));
+  if (scheme !== "" && scheme !== "https") {
+    lines.push("This row is local to your piercloud, so it may speak plain " + scheme + ".");
+  }
+  if (typeof view.api === "string" && view.api !== "") lines.push("Wire kind: " + view.api);
+  lines.push(view.role === "classifier"
+    ? "Role: Classifier: a row that only answers classification. Keying it does not change the chat model your conversations run on."
+    : "Role: Chat: the row your conversations run on.");
+  const header = typeof view.auth_header === "string" ? view.auth_header : "";
+  const prefix = typeof view.auth_prefix === "string" ? view.auth_prefix : "";
+  lines.push("Key header: " + (header === ""
+    ? "none: this row takes no key"
+    : header + (prefix === "" ? ", with no prefix" : ", with the prefix " + JSON.stringify(prefix))));
+  const models = Array.isArray(view.models) ? view.models.filter((id: any) => typeof id === "string") : [];
+  if (models.length > 0) lines.push("Models: " + models.join(", "));
+  const headers = Array.isArray(view.headers) ? view.headers : [];
+  if (headers.length > 0) {
+    lines.push("Extra headers: " + headers
+      .filter((entry: any) => entry !== null && typeof entry === "object")
+      .map((entry: any) => String(entry.name) + ": " + String(entry.value))
+      .join(", "));
+  }
+  lines.push("Key name: " + String(view.key_name ?? "") + (view.holds_key === true ? " (a key is held)" : " (no key is set)"));
+  if (view.clears_key === true) {
+    lines.push("Your saved key for this provider will be removed, because it would now go somewhere else");
+  }
+  if (view.account_required === true) {
+    lines.push("You will enter its account id with the key");
+  }
+  return lines;
+}
+
+// keyFields names the inputs the key form shows for a row. A row whose upstream
+// carries the provider's account placeholder takes the account id WITH the key —
+// the relay requires one exactly there and refuses one everywhere else — and every
+// other row takes the key alone.
+export function keyFields(row: any = undefined) {
+  return row !== null && typeof row === "object" && row.account_required === true ? ["key", "account_id"] : ["key"];
 }
 
 function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
@@ -72,7 +150,17 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   const [rows, setRows] = useState([]);
   const [picked, setPicked] = useState(initialProvider);
   const [key, setKey] = useState("");
+  // The provider's own account id, for a row whose upstream carries the account
+  // placeholder (Cloudflare's Workers AI origin): it is typed WITH the key and
+  // travels with it, and every other row never shows the field at all.
+  const [accountId, setAccountId] = useState("");
   const [message, setMessage] = useState("");
+  // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
+  // confirmation existed and was a muted `text-xs` line under the standing
+  // helper sentence, indistinguishable from it; a failure and a success were
+  // the same grey paragraph. The tone is what tells them apart, and the
+  // sentence now sits directly under the buttons it answers.
+  const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -93,20 +181,25 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
   // The preselection is the active provider, else the first offered row; a
   // pick the tenant already made always wins over a refresh.
   const provider = picked ?? (status?.provider || options[0]?.id || "");
+  const chosen = rows.find((entry: any) => entry.id === provider);
+  const needsAccount = keyFields(chosen).includes("account_id");
 
   const submit = async (event: any) => {
     event.preventDefault();
-    if (busy || key.length === 0 || provider === "") return;
+    if (busy || key.length === 0 || provider === "" || (needsAccount && accountId.trim().length === 0)) return;
     setBusy(true);
     setMessage("");
     try {
-      const answer = await rpc.call("model.set", { provider, key });
+      const answer = await rpc.call("model.set", { provider, key, account_id: needsAccount ? accountId.trim() : "" });
       setKey("");
+      setAccountId("");
       setMessage("Key saved.");
+      setTone("ok");
       await refresh();
       if (typeof onSaved === "function") onSaved(provider);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -116,12 +209,15 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    setTone("");
     try {
       await rpc.call("model.delete");
       setMessage("Key deleted.");
+      setTone("ok");
       await refresh();
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
     } finally {
       setBusy(false);
     }
@@ -136,8 +232,25 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         disabled: busy || options.length === 0,
         onChange: (event: any) => setPicked(event.target.value),
         className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
-      }, options.map((option: any) => h("option", { key: option.id, value: option.id }, option.label + " (" + option.id + ")"))),
+      }, options.map((option: any) => h("option", { key: option.id, value: option.id },
+        option.label + (option.role === "classifier" ? " (Classifier)" : "")))),
       h("p", { className: "text-xs text-muted-foreground" }, describeRow(rows, provider)),
+      // The account id, only where the relay says the row's upstream carries one
+      // (rowJSON's account_required): 32 lower-case hex digits, and the relay
+      // refuses a key for such a row without it.
+      needsAccount
+        ? h("input", {
+          type: "text",
+          value: accountId,
+          autoComplete: "off",
+          spellCheck: false,
+          placeholder: "The provider's account id",
+          disabled: busy,
+          onChange: (event: any) => setAccountId(event.target.value),
+          "aria-label": "The provider's account id",
+          className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+        })
+        : null,
       h("div", { className: "flex flex-col gap-2 sm:flex-row" },
         h("input", {
           type: "password",
@@ -149,11 +262,18 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
           onChange: (event: any) => setKey(event.target.value),
           className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
         }),
-        h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "", className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
+        h("button", { type: "submit", disabled: busy || key.length === 0 || provider === "" || (needsAccount && accountId.trim().length === 0), className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save"),
         h("button", { type: "button", disabled: busy, onClick: remove, className: "rounded-md border border-border px-3 py-2 text-sm" }, "Delete key"),
       ),
+      // The answer to the press, where the press was: one line under the
+      // buttons it belongs to. A confirmation is a status, a failure is an
+      // alert, and the two do not share a style any more (U6).
+      message === ""
+        ? null
+        : tone === "error"
+          ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+          : h("p", { className: "text-sm", role: "status" }, message),
     ),
-    message === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, message),
     h("p", { className: "text-xs text-muted-foreground" },
       "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
   );
@@ -167,19 +287,98 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
 // person already pays for, or takes an API key. The relay runs every sign-in:
 // this component holds a sign-in id, a link, a short user code and the code
 // the person pastes, and never a token.
+//
+// TWO SECTIONS (owner, 2026-12-20: "It should be two sections, api pricing and
+// sub pricing"). The first question a person answers is which of their two
+// wallets this spends, so a card belongs to exactly one section: the plan they
+// already pay for, or a key the provider bills per use. Mistral sells both and
+// is the owner's example; today its one row takes a key and is billed as an API
+// call, so it sits in the API section and no card claims a plan the relay
+// cannot bill (pc-tenant #3039's rule: a row the relay cannot carry is a fake).
+export const CONNECT_SECTIONS = [
+  { id: "subscription", title: "Subscription",
+    line: "A plan you already pay for. Sign in once and your agent runs on it." },
+  { id: "api", title: "API, pay per use",
+    // The pricing MODEL, which is what the section is: not a promise of a bill.
+    // Gemini's card is the reason (its own hint says the key is free), so this
+    // line must not read as "you will be charged".
+    line: "A key you paste. Pay for what you use, not a plan." },
+];
+
 export const CONNECT_CARDS = [
-  { id: "claude", provider: "anthropic", kind: "paste", title: "Claude", plan: "Pro or Max",
+  { id: "claude", section: "subscription", provider: "anthropic", kind: "paste", title: "Claude", plan: "Pro or Max",
     hint: "Sign in with Claude. Claude shows a code; paste it here." },
-  { id: "chatgpt", provider: "openai-codex", kind: "device", title: "ChatGPT", plan: "Plus or Pro",
+  { id: "chatgpt", section: "subscription", provider: "openai-codex", kind: "device", title: "ChatGPT", plan: "Plus or Pro",
     hint: "Sign in with ChatGPT and type the code we show." },
-  { id: "copilot", provider: "github-copilot", kind: "device", title: "GitHub Copilot", plan: "Any Copilot plan",
+  { id: "copilot", section: "subscription", provider: "github-copilot", kind: "device", title: "GitHub Copilot", plan: "Any Copilot plan",
     hint: "Sign in with GitHub and type the code we show." },
-  { id: "gemini", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
+  { id: "mistral", section: "api", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",
+    hint: "Create a key in the Mistral console and paste it here." },
+  { id: "gemini", section: "api", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
     hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it.",
     link: "https://aistudio.google.com/apikey", linkText: "Get a key in Google AI Studio" },
-  { id: "key", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
+  { id: "key", section: "api", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
     hint: "Pick the provider and paste its key." },
 ];
+
+// --- confidential inference, FEATURED (pc-tenant #3039) --------------------
+//
+// The owner's shape (2026-12-19): "we can feature for example maple.ai in a
+// similar way to how helium features good search engines in their welcome page
+// when selecting a search engine". Helium does not bury the good engines in a
+// help page: it puts them inside the choice, each with one line saying why.
+//
+// Which rows are featured is the ROW's own fact, never a list here. The relay
+// names the helper this release installs and serves a row through
+// (managed_proxy, pc-tenant #3087), and that helper is what checks the enclave
+// on this machine and encrypts the request before it leaves. A row without one
+// is not featured, whatever its label says: #3039's other rule is that the
+// sentence printed beside a confidential row says only what this slice can
+// stand behind, and "we cannot check this one" belongs in the row's own label
+// (Tinfoil carries exactly that) rather than in a badge here.
+//
+// The sentence names WHO checks, and it stops there. It cannot say the provider
+// never reads the prompt: the enclave decrypts it to answer the turn, and that
+// enclave is the provider's own code. What this slice can stand behind is that
+// the request is encrypted HERE, that the proxy here checks the enclave before
+// it goes, and that nothing outside that enclave can read it (#3039 item 3; a
+// reviewer's finding, 2026-12-20).
+export const CONFIDENTIAL_LINE =
+  "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.";
+
+export function featuredRows(rows: any = undefined) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row: any) => row !== null && typeof row === "object" && typeof row.managed_proxy === "string" && row.managed_proxy !== "");
+}
+
+// hasFeatured is the block's own condition, named so a test can hold it: a relay
+// that offers no helper-served row draws NO block (an older relay, a slice whose
+// release predates #3087), rather than an empty box with a claim in it.
+export function hasFeatured(rows: any = undefined) {
+  return featuredRows(rows).length > 0;
+}
+
+// cardsInSection is the page's grouping, named so a test can hold it: the render
+// asks this for each section, so a card whose section nobody declared cannot be
+// drawn at all, and a section cannot grow a card that belongs to the other one.
+export function cardsInSection(section: any = undefined) {
+  return CONNECT_CARDS.filter((card: any) => card.section === section);
+}
+
+// featuredLabel splits the relay's own name for a row into what it is called and
+// the note the table wrote beside it ("Maple (confidential inference, attested
+// by the local proxy)"): the note is the honest half and it belongs under the
+// name, not swallowed inside it. A label with no note stays whole.
+export function featuredLabel(row: any = undefined) {
+  const label = typeof row?.label === "string" && row.label !== "" ? row.label : (typeof row?.id === "string" ? row.id : "");
+  const at = label.indexOf(" (");
+  if (at <= 0 || !label.endsWith(")")) return { name: label, note: "" };
+  // The note is printed on a line of its own, so it starts with a capital: the
+  // table writes these inside parentheses ("confidential inference, attested by
+  // the local proxy") and a fragment under a name reads as a typo.
+  const note = label.slice(at + 2, -1);
+  return { name: label.slice(0, at), note: note.charAt(0).toUpperCase() + note.slice(1) };
+}
 
 const LOGIN_POLL_MS = 3000;
 
@@ -344,17 +543,51 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       h("button", { type: "button", onClick: () => setOpen(null), className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
     );
   } else {
-    content = h("div", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-      CONNECT_CARDS.map((card) => {
-        const available = cardAvailable(card, logins);
-        return h("button", {
-          key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
-          "data-connect-card": card.id,
-          className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
-        },
-        h("span", { className: "font-medium" }, card.title),
-        h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
-      }),
+    // One card, one button. The wrapped card and the featured card share this
+    // shape so a person reads the same thing whether they came through a
+    // section or the confidential block.
+    const cardButton = (card: any) => {
+      const available = cardAvailable(card, logins);
+      return h("button", {
+        key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
+        "data-connect-card": card.id,
+        className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
+      },
+      h("span", { className: "font-medium" }, card.title),
+      h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
+    };
+    const featured = featuredRows(rows).map((row: any) => {
+      const { name, note } = featuredLabel(row);
+      return h("button", {
+        key: "featured-" + row.id, type: "button", "data-connect-featured": row.id,
+        // The panel it opens is the key form, on the row the block names: the
+        // relay only ever takes a key for it, and the person signs in nowhere.
+        onClick: () => choose({ id: "featured-" + row.id, provider: row.id, kind: "key", title: name, plan: "API key", hint: note }),
+        className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised",
+      },
+      h("span", { className: "font-medium" }, name),
+      note === "" ? null : h("span", { className: "text-xs text-muted-foreground" }, note),
+      // One featured row per line, and the action reads as one: the block is
+      // the feature (owner's Helium shape), so what it offers is a full-width
+      // choice above the plain list, not another cell in a grid.
+      h("span", { className: "text-xs underline" }, "Choose " + name));
+    });
+    content = h("div", { className: "flex flex-col gap-4" },
+      CONNECT_SECTIONS.map((section: any) => h("div", {
+        key: section.id, "data-connect-section": section.id, className: "flex flex-col gap-2",
+      },
+      // The heading names the wallet, the line says how it is paid.
+      h("div", { className: "flex flex-col gap-1" },
+        h("h4", { className: "text-sm font-medium" }, section.title),
+        h("p", { className: "text-xs text-muted-foreground" }, section.line)),
+      h("div", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+        cardsInSection(section.id).map(cardButton)))),
+      !hasFeatured(rows) ? null : h("div", {
+        "data-connect-section": "confidential", className: "flex flex-col gap-2 rounded-lg border border-border bg-surface-raised p-3",
+      },
+      h("h4", { className: "text-sm font-medium" }, "Confidential inference"),
+      h("p", { className: "text-xs text-muted-foreground" }, CONFIDENTIAL_LINE),
+      h("div", { className: "flex flex-col gap-2" }, featured)),
       inGuide ? h("button", {
         type: "button", onClick: () => setLater(true), "data-connect-card": "later",
         className: "flex flex-col items-start gap-1 rounded-lg border border-dashed border-border p-3 text-left text-sm",
@@ -365,10 +598,269 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     inGuide ? h("div", { className: "flex flex-col gap-1" },
       h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
       h("p", { className: "text-sm text-muted-foreground" },
-        "Connect the subscription you already pay for, and your agent runs on it. Your sign-in stays encrypted in your piercloud.")) : null,
+        "Connect whichever you already have. Both kinds stay encrypted in your piercloud.")) : null,
     line === "" ? null : h("p", { className: "text-sm", "data-connect-status": "connected" }, line),
     content,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
+  );
+}
+
+// --- the tenant's own provider rows (pc-tenant #2815 item 7) ---------------
+//
+// The Models form can now do by hand what an agent can only ASK for: add a
+// provider of the person's own (custom-*), edit it, or remove it. The editor is
+// the agent's card, in reverse: fill the row in, REVIEW it (the relay's own dry
+// run, which writes nothing) and read back the same summary the card shows, then
+// save it against the rows version that review named.
+//
+// A row is the relay's own document, so the fields are the relay's: the id, the
+// label, the upstream, the header the key goes in and its prefix, the wire kind,
+// the models it offers, the role, and the thinking level those turns run at. The
+// relay decides whether the row can be served (its ValidateRow, behind the dry
+// run) and this form shows its sentence when it cannot.
+const PROVIDER_API_KINDS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai", "mistral-conversations", "pi-messages"];
+const PROVIDER_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const INPUT_CLASS = "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground";
+const LABEL_CLASS = "text-xs text-muted-foreground";
+
+function blankProviderRow() {
+  return {
+    id: "custom-",
+    label: "",
+    upstream: "",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "",
+    thinking_level: "medium",
+    models: [],
+    role: "",
+  };
+}
+
+function modelIdsText(row: any = undefined) {
+  return (Array.isArray(row?.models) ? row.models : [])
+    .map((entry: any) => String(entry !== null && typeof entry === "object" ? entry.id ?? "" : ""))
+    .filter((id: string) => id !== "")
+    .join("\n");
+}
+
+/** The row the editor sends: every field the person changed, and every field they
+ * cannot see (the extra headers, the compatibility flags, a model entry's name
+ * and context window) travelling back unchanged, so an edit of a label cannot
+ * silently drop them. A model id typed in new is a model the person states; one
+ * that was already there keeps everything the relay gave it. */
+function editorDraftRow(draft: any = undefined, modelsText: any = undefined) {
+  const known = new Map((Array.isArray(draft?.models) ? draft.models : [])
+    .filter((entry: any) => entry !== null && typeof entry === "object")
+    .map((entry: any): [string, any] => [String(entry.id ?? ""), entry]));
+  const models = String(modelsText ?? "").split("\n").map((line: string) => line.trim()).filter((line: string) => line !== "");
+  return { ...draft, models: models.map((id: string) => known.get(id) ?? { id }) };
+}
+
+function ProviderEditor({ row, rowsVersion, title, editing, onCancel, onSaved }: any = undefined) {
+  const rpc = useRpc();
+  const initial = row !== null && typeof row === "object" ? row : blankProviderRow();
+  const [draft, setDraft] = useState(initial);
+  const [modelsText, setModelsText] = useState(modelIdsText(initial));
+  const [view, setView] = useState(null as any);
+  const [version, setVersion] = useState(Number.isInteger(rowsVersion) ? rowsVersion : 0);
+  const [message, setMessage] = useState("");
+  const [tone, setTone] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const set = (name: any) => (event: any) => {
+    setDraft({ ...draft, [name]: event.target.value });
+    // A changed row is a different question: the review below belongs to the row
+    // the person read it for.
+    setView(null);
+  };
+
+  const review = async () => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      const answer: any = await rpc.call("provider.dryrun", { row: editorDraftRow(draft, modelsText) });
+      setView(answer.view ?? null);
+      setVersion(answer.rows_version ?? 0);
+    } catch (error: any) {
+      setView(null);
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (busy || view === null) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      const answer: any = await rpc.call("provider.put", { row: editorDraftRow(draft, modelsText), rows_version: version });
+      setMessage("Provider saved.");
+      setTone("ok");
+      if (typeof onSaved === "function") onSaved(answer);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const textField = (label: string, name: string, placeholder: string, fixed: boolean) => h("label", { className: "flex flex-col gap-1" },
+    h("span", { className: LABEL_CLASS }, label),
+    h("input", {
+      type: "text",
+      value: String(draft[name] ?? ""),
+      placeholder,
+      disabled: busy || fixed,
+      onChange: set(name),
+      className: INPUT_CLASS,
+    }));
+
+  const selectField = (label: string, name: string, options: any[]) => h("label", { className: "flex flex-col gap-1" },
+    h("span", { className: LABEL_CLASS }, label),
+    h("select", {
+      value: String(draft[name] ?? ""),
+      disabled: busy,
+      onChange: set(name),
+      className: INPUT_CLASS,
+    }, options.map((option: any) => h("option", { key: option.value, value: option.value }, option.label))));
+
+  const lines = view === null ? [] : providerSummaryLines(view);
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+    h("p", { className: "font-medium" }, title),
+    h("p", { className: LABEL_CLASS },
+      "A provider you add is your own row: it leaves your piercloud only on the upstream you name, over TLS, and only through your model relay."),
+    textField("Id", "id", "custom-mine", editing === true),
+    textField("Name", "label", "My provider", false),
+    textField("Upstream", "upstream", "https://api.example.com/v1", false),
+    textField("Key header", "auth_header", "authorization", false),
+    textField("Key prefix", "auth_prefix", "Bearer ", false),
+    selectField("Wire kind", "api", PROVIDER_API_KINDS.map((kind: string) => ({ value: kind, label: kind }))),
+    textField("Default model", "default_model", "some-model", false),
+    h("label", { className: "flex flex-col gap-1" },
+      h("span", { className: LABEL_CLASS }, "Models, one id per line"),
+      h("textarea", {
+        value: modelsText,
+        rows: 3,
+        disabled: busy,
+        onChange: (event: any) => { setModelsText(event.target.value); setView(null); },
+        className: INPUT_CLASS,
+      })),
+    selectField("Thinking level", "thinking_level", PROVIDER_THINKING_LEVELS.map((level: string) => ({ value: level, label: level }))),
+    selectField("Role", "role", [
+      { value: "", label: "Chat: your conversations can run on it" },
+      { value: "classifier", label: "Classifier: only answers classification" },
+    ]),
+    draft.role === "classifier"
+      ? h("p", { className: LABEL_CLASS }, "A classifier row is shown as Classifier, and keying it does not change the chat model your conversations run on.")
+      : null,
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", { type: "button", disabled: busy, onClick: review, className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Checking…" : view === null ? "Review" : "Review again"),
+      view === null ? null : h("button", { type: "button", disabled: busy, onClick: save, className: "rounded-md border border-border px-3 py-2 text-sm" }, busy ? "Saving…" : "Save provider"),
+      h("button", { type: "button", disabled: busy, onClick: onCancel, className: "rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
+    ),
+    lines.length === 0 ? null : h("div", { className: "flex flex-col gap-1 rounded-md border border-border p-3" },
+      h("p", { className: LABEL_CLASS }, "What saving this provider changes"),
+      h("ul", { className: "flex flex-col gap-1" }, lines.map((line: any, index: any) => h("li", { key: index }, line)))),
+    message === ""
+      ? null
+      : tone === "error"
+        ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+        : h("p", { className: "text-sm", role: "status" }, message),
+  );
+}
+
+function ProviderRows() {
+  const rpc = useRpc();
+  const [rows, setRows] = useState([] as any[]);
+  const [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState(null as any);
+  const [message, setMessage] = useState("");
+  const [tone, setTone] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const listed: any = await rpc.call("provider.list");
+      setRows((listed.providers ?? []).filter((entry: any) => entry.custom === true));
+      setVersion(Number.isInteger(listed.rows_version) ? listed.rows_version : 0);
+    } catch (error: any) {
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    }
+  }, [rpc]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const remove = async (id: any) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    setTone("");
+    try {
+      await rpc.call("provider.delete", { id });
+      setMessage("Provider removed.");
+      setTone("ok");
+      await refresh();
+    } catch (error: any) {
+      // The relay refuses a row that still holds a key or that new conversations
+      // start on, with its own sentence: it says which of the two it is.
+      setMessage(error instanceof Error ? error.message : String(error));
+      setTone("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (editing !== null) {
+    return h(ProviderEditor, {
+      row: editing.row,
+      rowsVersion: version,
+      title: editing.title,
+      editing: editing.editing,
+      onCancel: () => setEditing(null),
+      onSaved: () => { setEditing(null); void refresh(); },
+    });
+  }
+
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
+    h("p", { className: "font-medium" }, "Your own providers"),
+    h("p", { className: LABEL_CLASS },
+      "A provider you add yourself is a row of your own model relay. You set its key afterwards, in this page."),
+    rows.length === 0
+      ? h("p", { className: LABEL_CLASS }, "You have not added a provider of your own yet.")
+      : h("ul", { className: "flex flex-col gap-2" }, rows.map((entry: any) => h("li", { key: entry.id, className: "flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between" },
+        h("span", null, (entry.label || entry.id) + " (" + entry.id + ")" + (entry.role === "classifier" ? " (Classifier)" : "")),
+        h("span", { className: "flex gap-2" },
+          h("button", {
+            type: "button",
+            disabled: busy,
+            onClick: () => setEditing({ row: entry.row ?? entry, title: "Edit this provider", editing: true }),
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+          }, "Edit"),
+          h("button", {
+            type: "button",
+            disabled: busy,
+            onClick: () => remove(entry.id),
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+          }, "Remove"))))),
+    h("button", {
+      type: "button",
+      disabled: busy,
+      onClick: () => setEditing({ row: blankProviderRow(), title: "Add a provider", editing: false }),
+      className: "self-start rounded-md border border-border px-3 py-2 text-sm",
+    }, "Add provider"),
+    message === ""
+      ? null
+      : tone === "error"
+        ? h("p", { className: "text-sm text-destructive", role: "alert" }, message)
+        : h("p", { className: "text-sm", role: "status" }, message),
   );
 }
 
@@ -377,7 +869,13 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
-  return h(ConnectAI, { inGuide: false });
+  // The Models section is the person's whole model page: what they connect, and
+  // the provider rows of their own (pc-tenant #2815 item 7) — the same rows an
+  // agent can only ASK for, on the card above.
+  return h("div", { className: "flex flex-col gap-4" },
+    h(ConnectAI, { inGuide: false }),
+    h(ProviderRows, {}),
+  );
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -426,6 +924,107 @@ function ApprovalCard({ interaction, submit, cancel }: any = undefined) {
   );
 }
 
+
+// The pi package card (t875, owner ruling 2026-12-18). One question, two
+// buttons, and the digest: the owner approves BYTES, so the card shows the
+// sha512 the receipt will pin, short on the line and whole in the body the
+// server artifact already composed. Nothing here decides anything — a submit is
+// the owner's click and the backend reads it.
+function PiPackageCard({ interaction, submit, cancel }: any = undefined) {
+  const payload = (interaction && interaction.payload) || {};
+  const [busy, setBusy] = useState(false);
+  const answer = (decision: any) => {
+    if (busy) return;
+    setBusy(true);
+    submit({ decision });
+  };
+  const headline = typeof payload.headline === "string" && payload.headline !== ""
+    ? payload.headline
+    : "Your agent asks to install a pi package.";
+  const body = typeof payload.body === "string" ? payload.body : "";
+  const yes = typeof payload.install === "string" && payload.install !== "" ? payload.install : "Install";
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
+  const digest = typeof payload.integrity_short === "string" && payload.integrity_short !== ""
+    ? "sha512-" + payload.integrity_short + "…"
+    : "";
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "font-medium" }, headline),
+    body === "" ? null : h("p", { className: "text-muted-foreground" }, body),
+    digest === "" ? null : h("p", { className: "font-mono text-xs text-muted-foreground" }, digest),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("install"),
+      }, yes),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("decline"),
+      }, no),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => { if (!busy) cancel(); },
+      }, "Not now"),
+    ),
+  );
+}
+
+
+// The model route card (lane classifier-models). Your agent asked to add or
+// change one of your model provider rows; the harness dry-ran it against the
+// relay, so what is drawn here is a row the relay would accept. The owner
+// approves with one button, and nothing is written until they do. Every sentence
+// is providerSummaryLines' (above), which is the SAME function the Models form's
+// editor renders, so the two surfaces cannot drift.
+//
+// The key is never part of an answer here: this card's whole reply is one word,
+// and the key is typed afterwards in the Models form, straight to the relay.
+function ModelRouteCard({ interaction, submit, cancel }: any = undefined) {
+  const payload = (interaction && interaction.payload) || {};
+  const [busy, setBusy] = useState(false);
+  const answer = (decision: any) => {
+    if (busy) return;
+    setBusy(true);
+    submit({ decision });
+  };
+  const headline = typeof payload.headline === "string" && payload.headline !== ""
+    ? payload.headline
+    : "Your agent asks to change a model provider.";
+  const lines = providerSummaryLines(payload);
+  const yes = typeof payload.approve === "string" && payload.approve !== "" ? payload.approve : "Approve";
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
+  return h("div", { className: "flex flex-col gap-3 text-sm" },
+    h("p", { className: "font-medium" }, headline),
+    h("ul", { className: "flex flex-col gap-1 text-muted-foreground" }, lines.map((line: any, index: any) => h("li", { key: index }, line))),
+    h("p", { className: "text-xs text-muted-foreground" },
+      "Nothing is written until you approve. You can set its key in " + MODEL_SETTINGS_PLACE + " afterwards."),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("approve"),
+      }, yes),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md border border-border px-3 py-2 text-sm",
+        onClick: () => answer("decline"),
+      }, no),
+      h("button", {
+        type: "button",
+        disabled: busy,
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        onClick: () => { if (!busy) cancel(); },
+      }, "Not now"),
+    ),
+  );
+}
 
 // The V14 rate-limit card : the tenant's own blocked requests,
 // read from the snapshot pc-seen.service writes. Read-only: no control here
@@ -789,6 +1388,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // muted register as loading, that the card is reading again rather than that
   // the piercloud has nothing to show.
   stillReading: "Still reading your piercloud's updates…",
+  // AND THAT SENTENCE IS A WINDOW, NOT A STATE (F6, lane canary-ux, 2026-12-19, the
+  // same BYOH canary, 0.3.168002): at t+96 s of the install the card was frozen on
+  // "Still reading your piercloud's updates…" (shot 05-progress-120.png), and the
+  // next successful read put the same frozen sentence back -- a page admitting it is
+  // guessing, for as long as the reads kept failing. The card retries every
+  // APPLY_POLL_MS, so READ_GAP_READINGS failed reads are a few seconds of a converge
+  // restarting bb; past them the card says this instead, in the same muted register
+  // and with the one act a person has, and the last view that was read stays drawn
+  // above it. It is NOT UPDATE_COPY.unreadable: that sentence is about an answer this
+  // build cannot read, and this one is about no answer at all.
+  readStalled: "Your piercloud's updates have not answered for a while. Reload this page in a minute.",
   // AND WHEN THE READ FAILED BECAUSE THE AGENT IS NOT THERE (2026-12-18, the same
   // walk: with pc-agentd down the card still drew "We cannot show your piercloud's
   // updates right now", which is a claim about the piercloud's updates and not
@@ -798,6 +1408,17 @@ export const UPDATE_COPY: Record<string, any> = {
   agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
+  // ... AND WHY, IN ITS OWN WORDS (2026-12-18: the console's own card on tutto said
+  // the sentence above every time, and its advice -- reload -- is only true of one
+  // of the five reasons. A record this page is not allowed to open will never be
+  // readable by reloading it, and a lane reading a screenshot had no way to tell
+  // "denied" from "being rewritten"). One sentence per reason the server names.
+  unreadableReasons: {
+    denied: "Your piercloud's update record is not readable by this page. It is a file only your piercloud's own tools may open.",
+    "not-a-file": "Your piercloud's update record is not a file this page can read.",
+    "too-big": "Your piercloud's update record is bigger than this page can read.",
+    "not-json": "Your piercloud is rewriting its update record. This page reads it again in a minute.",
+  },
   // THE RELEASE IS WHAT IS CURRENT (owner report 2026-12-18: "It is up to date."
   // sat beside "39 other updates are waiting.", and on another piercloud beside
   // "121 security updates are waiting."). Two different things were drawn in one
@@ -829,10 +1450,36 @@ export const UPDATE_COPY: Record<string, any> = {
   // cannot take. The slice's own updater is the door that exists
   // (scripts/pc-release-update reads the request tap; docs/byoh-own-machine.md
   // section 10 tells the owner to press exactly this), and the copy promises only
-  // what that door does: install here, then restart.
+  // what that door does: install here while the piercloud keeps working, and then
+  // the restart THIS CARD performs -- never one the piercloud takes by itself
+  // (installBody, and the measurement under it).
   install: "Update now",
+  // WHO SIGNED what is offered (owner ruling 2026-12-18: a BYOH piercloud trusts the
+  // platform's key and the owner's own, and the card says which one this release is
+  // signed with). The words are the verifier's record, never a guess from the number.
+  signedPlatform: "Signed by piercloud.",
+  signedOwn: "Signed with your own key.",
   startInstall: "Starting the update…",
-  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",
+  // A SECOND PRESS IS NOT A FIRST ONE (2026-12-19, home.pier.piercloud.net). The
+  // failed arm drew its action with bootApprove/install -- "Approve the update" and
+  // "Update now", byte for byte what a FRESH offer's button says -- under a sentence
+  // that had just said the attempt did not finish. One control, two meanings. These
+  // are the words pc-tenant's own page uses for the same press on the same state
+  // ("Try again with your passkey", walk.py's approve target), so the two surfaces a
+  // tenant reads describe one retry in one vocabulary.
+  retryApprove: "Try again with your passkey",
+  retryInstall: "Try again",
+  // NOTHING RESTARTS ITSELF ON THIS PATH (F3, lane canary-ux, 2026-12-19, the BYOH
+  // canary slice-45925eed85f5, release 0.3.168002 updated from 0.3.167002 off an
+  // attached disk image). This sentence said "then restarts itself to finish", and
+  // the install ended with no restart at all: PCREL-UPDATE-END rc=0 came 224 s
+  // after the press (21:05:43Z), the card then drew "The update is installed.
+  // Restart your piercloud to finish it." with a Restart now button, and the
+  // restart was that press -- the owner pressed it at 21:07:15Z and the machine
+  // rebooted 37 s later (shots 03-updates-card.png before the press,
+  // 06-card-after-install.png after the install). The offer promises the press the
+  // card then asks for, and no act of the piercloud's own.
+  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
   // piercloud's own update page stages, installs, restarts and checks it. This
@@ -842,11 +1489,24 @@ export const UPDATE_COPY: Record<string, any> = {
   approveWindow: "If you do not approve it, it installs by itself in your window.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
+  // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
+  // canary slice-45925eed85f5, 0.3.168002): the converge runs the play twice when
+  // the first pass dies in a queued handler, and every pass starts its own count at
+  // 1, so the card's number goes BACKWARDS -- 32 of 32, then 11 of 32 -- and a
+  // person who watched it do that read it as a failure (the canary's console:
+  // step=10 of=32, 15/32, 32/32, then 11/32, 16/32, 23/32). It says which pass, and
+  // only when there is more than one: a single pass is one number, and a line with
+  // no pair at all is said exactly as it was before.
   installing: (version: any, progress: any, since: any) => {
     const started = Date.parse(typeof since === "string" ? since : "");
     const minutes = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 60000)) : -1;
+    const pass = progress !== null && typeof progress === "object"
+      && Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
+      && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
+      ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";
     return "Installing " + (version === "" ? "the update" : version)
       + (progress !== null && typeof progress === "object" ? ": step " + String(progress.step) + " of " + String(progress.of) : "")
+      + pass
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
       + ". Your piercloud keeps working while it runs.";
   },
@@ -854,6 +1514,15 @@ export const UPDATE_COPY: Record<string, any> = {
   restarting: "Restarting…",
   restarted: "Your piercloud is restarting. This page comes back when it does.",
   restartFailed: "We could not restart your piercloud. Try again.",
+  // THE TAP THAT DID NOT LAND (pier, 2026-12-18 17:02:59Z): the press wrote its
+  // request and the piercloud did not restart, because the run that answers the
+  // spool was already active and systemd does not queue a second start for it.
+  // The card used to drop its promise in silence at the next document and draw
+  // the same button again, so the owner could not tell a lost tap from a dead
+  // one. These two lines are that silence said out loud, with the one thing a
+  // person can do about it.
+  restartNotStarted: "Your piercloud has not restarted yet. Press Restart now again if nothing happens within a minute.",
+  applyNotStarted: "Your piercloud has not started the update yet. Press Update now again if nothing happens within a minute.",
   // The progress bar and the restart countdown (apple-update, ADR 2026-12-17
   // amendment): one approval, then the install while the piercloud keeps
   // working, then a countdown the piercloud owns, then "Updated to".
@@ -876,6 +1545,13 @@ export const UPDATE_COPY: Record<string, any> = {
   restartHourSaid: "Your piercloud restarts in an hour.",
   restartWindowSaid: "Your piercloud restarts in your window.",
   updatedTo: (version: any) => "Updated to " + version + ".",
+  // THE UPDATE THAT HAPPENED, IN WORDS (owner report 2026-12-18 20:17Z): pier-laptop
+  // went 0.3.145001 -> 0.3.147001 and its Updates page never said so. "today" /
+  // "yesterday" and the clock are the reader's own, and the ISO the document wrote
+  // rides the paragraph's title (V10: the instant is the record's, the words are
+  // the person's).
+  updatedNews: (to: any, when: any, from: any) => "Updated to " + to + " " + when
+    + (from === "" ? "" : ", from " + from) + ".",
   windowTitle: "When updates install by themselves",
   windowNone: "No window is set, so an update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
@@ -889,19 +1565,22 @@ export const UPDATE_COPY: Record<string, any> = {
   windowSaved: "Your window is saved. An update installs inside it.",
   windowFailed: "We could not save your window. Try again.",
   minutesOption: (minutes: any) => (minutes % 60 === 0 ? String(minutes / 60) + " h" : String(minutes) + " min"),
-  // The owner's own switch : the
-  // window says WHEN, this says WHETHER. It is the slice's own answer and the
-  // only surface that sets it: the console can read it and cannot sign it.
-  restartTitle: "Restart for piercloud updates in my window",
-  restartOn: "Updates restart your piercloud automatically, inside your window.",
-  restartOff: "Updates wait for your approval before restarting your piercloud.",
+  // NO SEPARATE RESTART SWITCH (owner, 2026-12-18, twice: "I don't think that
+  // Apple has this checkbox to restart for updates by itself ... the user gets a
+  // notification to restart, a warning before the restart, and if the user
+  // doesn't cancel it, it restarts automatically"). The window is the whole
+  // answer: it says when, and inside it the piercloud installs and then restarts
+  // by itself, exactly as it already installs. There was a toggle here ("Restart
+  // for updates by itself") and it is gone: a piercloud with a window restarts
+  // inside it, and the countdown's own Not now is what postpones one (the slice
+  // starts it after an approved install, and the card's owed sentence names the
+  // window while a restart waits).
+  restartOn: "Your piercloud then restarts by itself to finish it.",
   // The sentence the owner asked for, in the tenant's own words: a restart the
   // platform runs can leave the disk locked, and only the owner can unlock it.
+  // It stays, and it stays next to the window, because that is the promise the
+  // window makes.
   restartDesc: "A restart can leave your piercloud locked until you unlock it.",
-  restartToggle: "Restart for updates by itself",
-  restartSettingSaving: "Saving your restart setting…",
-  restartSettingSaved: "Your restart setting is saved.",
-  restartSettingFailed: "We could not save your restart setting. Try again.",
   lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
   lastFailed: (version: any, when: any) => "The update to version " + version + " did not install (" + when + ").",
   // The root tool's "failed": an attempt ran and nothing was switched, and the
@@ -1007,6 +1686,30 @@ export const UPDATE_COPY: Record<string, any> = {
   // takes it; off, so nothing will, and the card says so rather than promising).
   restartOwedWindow: "If you do not, your piercloud restarts for it inside your window.",
   restartOwedNoWindow: "If you do not, nothing restarts it: no window is set, and updates wait for you.",
+  // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
+  // card-restart-truth, the standing BYOH canary slice-45925eed85f5, release
+  // 0.3.166002, 18:27Z: the converge went green, PCREL-BOOT-INSTALL faulted at
+  // reason=efivar-default, and the card went on promising "Restart your piercloud
+  // to finish it" over a chain that was not installed). The update IS in place --
+  // the converge installed it against the live root -- and this piercloud keeps
+  // starting the chain it is on, so there is nothing to press. The chain's own
+  // sentence between these two lines is the updater's (boot_chain.detail, drawn
+  // verbatim), because it is written where the fact is recorded and a second
+  // author here would be a second thing this card and /pc-update/ could disagree
+  // about.
+  chainInPlace: "The update is in place.",
+  // THE ONE ACT THE CARD HAS NO TAP FOR (BYOH canary, 2026-12-19, lane canary-ux,
+  // measured by lane byoh-canary-h on 0.3.169002). A release's own boot chain is armed
+  // only after the tenant approves it with their passkey, and that ceremony lives on
+  // the piercloud's own page (approvalPageURL, https://id.<alias>.piercloud.net/
+  // pc-update/). This card drew the chain's states it has a button for -- fault,
+  // refused, did-not-take -- and said NOTHING about the one that waits for the person,
+  // so the product's own door led to a page that showed no approval and no link to it.
+  // The approval is a link, never a button here, for the same reason every offer is:
+  // the passkey is the piercloud's own ceremony (ADR 2026-12-17).
+  chainAwaiting: "The update is installed, and its new boot chain is waiting for your approval.",
+  chainAwaitingNext: "Your piercloud does not put new boot files in place behind your back: approve them with the passkey that unlocks it, on its own page, and the next restart starts them.",
+  chainRetries: "The next update tries the new boot chain again.",
   // The skipped hop, under Details: an earlier attempt at the SAME release that
   // did not install, while a later one runs. It is history, so it is not the
   // card's subject and not a headline the reader can mistake for the current one.
@@ -1048,6 +1751,147 @@ function updateWhen(value: any = undefined, now: any = undefined) {
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
   return new Date(parsed).toLocaleString();
+}
+
+// --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
+//
+// Pier opened this page fifteen minutes after his piercloud went 0.3.145001 ->
+// 0.3.147001 and read "Your piercloud runs version 0.3.147001." twice: nothing on
+// the page said an update had happened. The document holds three records of one,
+// and updateNews reads all three, in the order the slice keeps them:
+//   - updated, the restart's own record of the boot that closed its countdown
+//     (written only when the update was approved on the piercloud's own page);
+//   - last_result.outcome "applied", the apply that converged, before any restart
+//     (a release the platform installs writes no updated record at all);
+//   - last_result.action "restart" for a release this piercloud runs now, with no
+//     restart owed: the restart that finished it, which is the shape pier-laptop
+//     had.
+// A record naming another release is history (the slice does not run it), and an
+// update older than the updater keeps its own record (pc-tenant's 72 h) is not
+// news. The "from" release is named only when the document names one: the
+// countdown carries it, and the record a finished update leaves does not.
+const UPDATE_NEWS_KEEP_MS = 72 * 3600 * 1000;
+
+// updateClock is 24-hour local time, the way the owner's own example reads
+// ("today at 21:02"), never the browser's locale guess.
+function updateClock(at: any) {
+  if (at === null || typeof at !== "object") return "";
+  return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
+}
+
+function dayStart(ms: any) {
+  const at = new Date(ms);
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+}
+
+// updateNewsWhen names the instant the way a person says it: "today at 21:02",
+// "yesterday at 21:02", and the day itself once it is older than that.
+export function updateNewsWhen(at: any, now: any = Date.now()) {
+  const when = new Date(at);
+  if (!Number.isFinite(when.getTime())) return "";
+  const days = Math.round((dayStart(now) - dayStart(at)) / 86400_000);
+  const clock = updateClock(when);
+  if (days === 0) return "today at " + clock;
+  if (days === 1) return "yesterday at " + clock;
+  return "on " + when.toLocaleDateString() + " at " + clock;
+}
+
+export function updateNews(view: any = undefined, now: any = Date.now()) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  // An install under way, an offer that waits, a failure and a document this
+  // build could not read are each their own subject: none of them is news about
+  // the update before this one.
+  if (view.state !== "up_to_date") return null;
+  const running = typeof view.running === "string" ? view.running : "";
+  if (running === "") return null;
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const updated = view.updated !== null && view.updated !== undefined && typeof view.updated === "object"
+    ? view.updated : null;
+  let at = "";
+  let summary = "";
+  if (updated !== null && updated.version === running) {
+    // "UPDATED TO" IS A CLAIM ABOUT THE BOOT, and pc-tenant's own page makes it
+    // for one word only: chain "confirmed" (the chain this piercloud came from
+    // carried a different carrier, so the equal digest is the proof). A record
+    // that cannot prove it, and a record an older updater wrote with no word at
+    // all, say what RUNS instead -- and no weaker record steps in to claim the
+    // update those two records are about.
+    if (updated.chain !== "confirmed") return null;
+    at = updated.at;
+    summary = typeof updated.summary === "string" ? updated.summary : "";
+  } else if (last !== null && last.version === running && last.outcome === "applied") {
+    at = last.at;
+  } else if (last !== null && last.version === running && last.action === "restart"
+    && (last.outcome === "restarting" || last.outcome === "restarted") && view.restart_owed !== true) {
+    at = last.at;
+  }
+  const then = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(then)) return null;
+  const age = now - then;
+  if (age < -60_000 || age > UPDATE_NEWS_KEEP_MS) return null;
+  const restart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
+    ? view.restart : null;
+  // The release it came from: the finished update's own record first (it is the
+  // one a restart leaves behind), the countdown's while that still stands.
+  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""
+    ? updated.from_version
+    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";
+  const from = namedFrom;
+  return { text: UPDATE_COPY.updatedNews(running, updateNewsWhen(then, now), from), at, summary };
+}
+
+// updateVersionLines is every sentence the card opens with about the release it
+// runs: the news first, then exactly ONE line naming that release. It used to
+// draw both UPDATE_COPY.running and UPDATE_COPY.upToDate for an up-to-date
+// piercloud with no offer, so "Your piercloud runs version 0.3.147001." was
+// printed twice (the same report).
+export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
+  const lines = [];
+  const news = updateNews(view, now);
+  if (news !== null) lines.push(news);
+  const running = view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
+    ? view.running : "";
+  if (running === "") return lines;
+  const offers = Array.isArray(view.offers) ? view.offers : [];
+  const text = view.state === "up_to_date" && offers.length === 0
+    ? UPDATE_COPY.upToDate(running)
+    : UPDATE_COPY.running(running);
+  lines.push({ text, at: "", summary: "" });
+  return lines;
+}
+
+// updateLastLine is the muted sentence at the foot of the card: what became of
+// the last attempt the document records. It is drawn from the document's own
+// closed vocabulary and never as a fallback:
+//   - an attempt a later one superseded is under Details, not here;
+//   - the update that just happened is the card's FIRST line, so it is not also
+//     its last;
+//   - a restart the updater records is history unless one is owed now, and then
+//     it says when it was asked for;
+//   - last_result.detail is drawn only for an attempt the document says FAILED
+//     or was interrupted: that field is the updater's tenant-facing sentence for
+//     a failed attempt, and for every other outcome it is the tool's log line.
+//     "restarting to finish the update" (pc-release-update's do_restart) sat
+//     under the restart toggle for exactly this reason (owner report 2026-12-18).
+export function updateLastLine(view: any = undefined, now: any = Date.now()) {
+  const last = view !== null && view !== undefined && typeof view === "object"
+    && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (last === null) return "";
+  if (supersededFailure(last, updateInFlight(view))) return "";
+  const when = updateWhen(last.at);
+  if (last.outcome === "applied" && typeof last.version === "string" && last.version !== "") {
+    return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
+  }
+  if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
+    return UPDATE_COPY.lastFailed(last.version, when);
+  }
+  if (last.outcome === "restarting" || last.outcome === "restarted") {
+    return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
+  }
+  if (last.outcome === "failed" || last.outcome === "interrupted") {
+    return typeof last.detail === "string" ? last.detail : "";
+  }
+  return "";
 }
 
 // EVERY_DAY is the seven-day window the form offers as "Every day"; the line above
@@ -1105,8 +1949,27 @@ export function ownBuild(version: any = undefined) {
 // chain's and stays the passkey page's, and so does every platform release: on
 // that slice the executor's op is the other half of the update, so the page's tap
 // is the only action that finishes it (ADR 2026-12-17).
+//
+// WHO SIGNED IT decides, when the document says (staged.signer, the slice's own
+// verifier's record): a release signed with the owner's own key is one the platform
+// never offers, whatever its number -- a source build cut at a platform-shaped
+// version is the case the number alone misread -- and a platform-signed release is
+// the console's offer, whatever its number. Only a document that does not name the
+// signer falls back to the number (ownBuild).
 export function tapHere(offer: any = undefined) {
-  return offer !== null && typeof offer === "object" && offer.kind !== "boot-image" && ownBuild(offer.version);
+  if (offer === null || typeof offer !== "object" || offer.kind === "boot-image") return false;
+  if (offer.signer === "own") return true;
+  if (offer.signer === "platform") return false;
+  return ownBuild(offer.version);
+}
+
+// signedLine is the card's sentence naming the key a staged release verified under,
+// or "" when the document does not say.
+export function signedLine(offer: any = undefined) {
+  if (offer === null || typeof offer !== "object") return "";
+  if (offer.signer === "platform") return UPDATE_COPY.signedPlatform;
+  if (offer.signer === "own") return UPDATE_COPY.signedOwn;
+  return "";
 }
 
 function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefined) {
@@ -1120,6 +1983,7 @@ function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefin
       UPDATE_COPY.severity(UPDATE_COPY.severityWord[offer.severity] || UPDATE_COPY.severityWord.low) +
       (offer.security ? " " + UPDATE_COPY.security : "")),
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
+    signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
       here
         ? UPDATE_COPY.installBody
@@ -1177,6 +2041,16 @@ function UpdatesSection() {
   const failure = read.failure;
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // The document a tap's sentence was set against, so a promise about the
+  // piercloud — the apply's "Starting the update…" — stops the moment a newer
+  // document arrives (tapMessageStands). This page is where the Update now
+  // button is and where the person watches the run, and it was the ONE surface
+  // that drew the tap's own words raw: on the standing BYOH canary
+  // slice-45925eed85f5 (2026-12-19, 0.3.164002) the card said "The update to
+  // version 0.3.164002 did not install … Nothing changed" and "Starting the
+  // update…" sat under it for the life of the page. The home card, wired to the
+  // same rule, had already gone quiet.
+  const [promise, setPromise] = useState(null);
   // The form starts at the piercloud's REAL window (owner report 2026-12-13: the
   // line said "Monday … Sunday at 03:00 for 1 h" while the form said Sunday and
   // 2 h, i.e. this file's old defaults). "every" is the seven-day slot the root
@@ -1254,10 +2128,17 @@ function UpdatesSection() {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    // A press is not the previous press's promise: the sentence the catch below
+    // sets (a refusal) is a verdict of its own and must survive, and the frame
+    // it would be measured against belongs to a tap that is over.
+    setPromise(null);
     try {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
+      // The same record the home card keeps: which tap this sentence is, and
+      // the document it was made against (tapMessageStands reads it).
+      setPromise({ method, stamp: before, input });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved
@@ -1287,13 +2168,29 @@ function UpdatesSection() {
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
   const step = updateStep(view);
+  const nextStep = updateNextStep(view);
+  // ONE clock for both readers (the news and the last line): they ask the same
+  // record whether it is news, and two calls to Date.now() across a midnight (or
+  // across a slice's own skew) could draw the same update twice.
+  const drawnAt = Date.now();
+  // The last attempt, in the document's own words (updateLastLine): a failed
+  // attempt's sentence, a restart asked for while one is owed, or nothing.
+  const lastLine = updateLastLine(view, drawnAt);
+  // THE TAP LINE IS A PROMISE ABOUT THE NEXT DOCUMENT, and this page obeys the
+  // one rule for it (tapMessageStands): while the document is the one the tap
+  // was made against it says what was pressed; once a newer document arrives it
+  // is gone — or carries tapFollowUp's own word when the piercloud never
+  // answered the press — because the document is the authority on what the
+  // piercloud is doing, and the verdict (a failure, an install under way, the
+  // new version) is drawn from it.
+  const tapLine = tapMessageStands(message, promise, view);
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)
       : null,
     view.state === "unreadable"
-      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)
+      ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))
       : null,
     // The one line a read that FAILED leaves: the view above is the last one the
     // piercloud gave, and this says either the class the read named (the agent is
@@ -1301,9 +2198,16 @@ function UpdatesSection() {
     // again (defect A: the sentence used to replace the view, and the card then
     // stopped reading).
     reading
-      ? h("p", { className: "text-muted-foreground" }, failure === "agent" ? UPDATE_COPY.agentNotRunning : UPDATE_COPY.stillReading)
+      ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
       : null,
-    running === "" ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)),
+    // The news first, then exactly one line naming the release it runs
+    // (updateVersionLines): the plain "runs version" line and the up-to-date
+    // sentence said the same thing twice (owner report 2026-12-18, on the same
+    // page as the update nobody could see).
+    updateVersionLines(view, drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
+      h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
+        title: line.at === "" ? undefined : line.at }, line.text),
+      line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
     // (updateFailure), and the step the converge's own record names when the
     // slice has one the server artifact could vouch for (updateStep). Absent,
@@ -1314,16 +2218,8 @@ function UpdatesSection() {
         h("p", { className: "font-medium" }, updateFailure(view)),
         step === "" ? null : h("p", { className: "text-muted-foreground" }, step))
       : null,
-    view.state === "up_to_date" && offers.length === 0 && running !== ""
-      ? h("p", null, UPDATE_COPY.upToDate(running))
-      : null,
     h(UpdateProgress, { view }),
     (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
-    (view as any).phase === "updated" && (view as any).updated
-      ? h("div", { className: "flex flex-col gap-1" },
-        h("p", { className: "font-medium" }, UPDATE_COPY.updatedTo((view as any).updated.version)),
-        (view as any).updated.summary ? h("p", { className: "text-muted-foreground" }, (view as any).updated.summary) : null)
-      : null,
     (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
@@ -1347,7 +2243,9 @@ function UpdatesSection() {
     // the window, so a reader who ignores it knows what waits for them.
     // ... AND NOT WHILE AN INSTALL RUNS: a restart in the middle of a converge is
     // the one tap this card must not offer, so the sentence says it comes after.
-    view.restart_owed === true && !(view as any).restart && !inFlight
+    // ... AND NOT BESIDE AN OFFER, AND NEVER OVER A CHAIN THAT DID NOT TAKE: both
+    // are updateNextStep's, which names the ONE thing this card asks for.
+    nextStep === "restart"
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
         h("div", { className: "flex flex-wrap gap-2" },
@@ -1360,6 +2258,38 @@ function UpdatesSection() {
         h("p", { className: "text-xs text-muted-foreground" },
           restarts ? UPDATE_COPY.restartOwedWindow : UPDATE_COPY.restartOwedNoWindow))
       : null,
+    // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
+    // card-restart-truth, 2026-12-19). No button, because the one act a restart
+    // could still have taken -- booting the release's own chain -- is not there: the
+    // release is applied, so nothing re-arms it, and the next update carries a new
+    // chain. What the chain did is the updater's sentence, drawn verbatim.
+    // THE APPROVAL THIS PAGE HAS NO TAP FOR, AND THE LINK TO THE PAGE THAT DOES
+    // (lane byoh-canary-h's finding, 2026-12-19; lane canary-ux). Until this block
+    // existed the card said nothing at all about a chain waiting for the person -- the
+    // one chain state whose act is the passkey on the piercloud's own page -- and the
+    // product's own door led to this page, which cannot take it.
+    nextStep === "approve-chain"
+      ? h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainAwaiting),
+        typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
+          ? h("p", { className: "text-muted-foreground" }, (view as any).boot_chain.detail)
+          : null,
+        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainAwaitingNext),
+        h("p", null,
+          h("a", {
+            href: approvalPageURL(),
+            rel: "noreferrer",
+            className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
+          }, UPDATE_COPY.bootApprove)))
+      : null,
+    nextStep === "chain"
+      ? h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainInPlace),
+        typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
+          ? h("p", { className: "text-muted-foreground" }, (view as any).boot_chain.detail)
+          : null,
+        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainRetries))
+      : null,
     switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
     h(PatchLines, { patch: view.patch, inFlight, window }),
     h("div", { className: "flex flex-col gap-2" },
@@ -1367,6 +2297,11 @@ function UpdatesSection() {
       window === null
         ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone)
         : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(window))),
+      // The restart the window carries, in one sentence, and only when there is a
+      // window to carry it: with no window the line above already says an update
+      // waits for the owner's approval, and nothing restarts by itself.
+      window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
+      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
       h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
         h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
           h("select", {
@@ -1411,23 +2346,16 @@ function UpdatesSection() {
           }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave)),
       ),
     ),
-    // The restart setting: one toggle, one sentence about what it does, and the
-    // warning the owner asked for. It sits after the window because the window
-    // is when, and this is whether.
-    h("div", { className: "flex flex-col gap-2" },
-      h("p", { className: "font-medium" }, UPDATE_COPY.restartTitle),
-      h("p", { className: "text-muted-foreground" }, restarts ? UPDATE_COPY.restartOn : UPDATE_COPY.restartOff),
-      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
-      h("label", { className: "flex items-center gap-2 text-sm" },
-        h("input", {
-          type: "checkbox",
-          checked: restarts,
-          disabled: busy,
-          onChange: (event: any) => {
-            void tap("updates.setReleaseRestart", { enabled: event.target.checked }, UPDATE_COPY.restartSettingSaved);
-          },
-        }),
-        h("span", null, UPDATE_COPY.restartToggle))),
+    // NO SWITCH UNDER THE WINDOW (owner, 2026-12-18). The window is when, and
+    // what happens inside it is not a second question: the piercloud installs
+    // the update there and restarts itself to finish it. (That self-restart is the
+    // WINDOW's, and the window is the one thing that schedules one; the offer
+    // pressed with Update now owes the restart this card's own Restart now performs
+    // instead, which is installBody's sentence and not this one -- measured 2026-12-19
+    // on the BYOH canary, where the install ended and nothing restarted.) The two
+    // sentences that
+    // follow the window say exactly that and the one cost a person has to know
+    // about it, and neither of them is a checkbox.
     last === null || typeof last !== "object" ? null : supersededFailure(last, inFlight)
       // A FAILED HOP A LATER ATTEMPT SUPERSEDED IS NOT THE CARD'S SUBJECT (owner
       // report 2026-12-17 14:11:47Z: "The update to version 0.3.115001 did not
@@ -1438,12 +2366,8 @@ function UpdatesSection() {
       ? h("details", { className: "text-xs text-muted-foreground" },
         h("summary", null, UPDATE_COPY.lastFailedSuperseded),
         h("p", { className: "mt-1" }, UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))))
-      : h("p", { className: "text-xs text-muted-foreground" },
-        last.outcome === "applied" && last.version !== "" ? UPDATE_COPY.lastApplied(last.version, updateWhen(last.at))
-          : last.outcome === "failed" && last.version !== "" ? UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))
-            : last.outcome === "restarting" || last.outcome === "restarted" ? UPDATE_COPY.lastRestarted(updateWhen(last.at))
-              : last.detail),
-    message === "" ? null : h("p", { className: "text-muted-foreground" }, message),
+      : lastLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, lastLine),
+    tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
   );
 }
 
@@ -1576,6 +2500,13 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   sitesTitle: "Sites",
   sitesDescription: "Your websites, and what the last check saw of each one.",
   sitesOpen: "Open your sites",
+  // U4 (owner report 2026-12-18): after a reinstall took the model key with it,
+  // the agent said so in a thread while this page (the one whose advice is "ask
+  // your agent") said nothing. The Sites page is where a person goes when their
+  // websites look wrong, and it is the page whose only door is the agent, so it
+  // is the page that has to name the dead door.
+  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site.",
+  sitesNoKeyLink: "Open Providers",
   badgeLabel: "An update waits for your piercloud",
 };
 
@@ -1594,6 +2525,13 @@ function sitesPanelHref() {
   // sites.rollback), and bb renders a plugin panel from the plugin that
   // registered it, so the Sites panel keeps its own page.
   return "/plugins/sites/sites";
+}
+
+/** This plugin's own settings page, where the key is entered: the Sites page
+ * names the missing key and links the door that sets it (U4). The id is this
+ * artifact's own, so the link cannot point at another plugin's page. */
+function providersHref() {
+  return "/settings/plugins/provider-pi-durable";
 }
 
 // PIERCLOUD_EXTRA_PANELS is the seam a panel registered by ANOTHER plugin joins
@@ -1650,9 +2588,34 @@ function piercloudPanels() {
 // The Sites row hands off instead of drawing a second copy of the sites panel:
 // one reader for that snapshot, in the plugin that owns it (V9: a card that
 // renders what a file says must be the file's own reader).
+//
+// U4 (owner report 2026-12-18): it also names the fact that makes its own
+// advice unusable. The panel it opens tells the person to ask their agent, and
+// the agent answers nothing without a model key (a reinstall took the key with
+// it, and the thread said so while this page did not). The read is this
+// plugin's own rpc, model.status, so the page states only what the piercloud
+// already knows; a status that cannot be read renders no notice rather than a
+// guess (V9: nothing is rounded up).
 function SitesRow() {
-  return h("p", { className: "text-sm" },
-    h("a", { href: sitesPanelHref(), className: "underline" }, PIERCLOUD_COPY.sitesOpen));
+  const rpc = useRpc();
+  const copy = PIERCLOUD_COPY;
+  const [keySet, setKeySet] = useState(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("model.status").then((next: any) => {
+      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+    }).catch(() => {
+      if (live) setKeySet(null);
+    });
+    return () => { live = false; };
+  }, [rpc]);
+  return h("div", { className: "flex flex-col gap-2 text-sm" },
+    keySet === false
+      ? h("div", { className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, copy.sitesNoKey),
+        h("p", null, h("a", { href: providersHref(), className: "underline" }, copy.sitesNoKeyLink)))
+      : null,
+    h("p", null, h("a", { href: sitesPanelHref(), className: "underline" }, copy.sitesOpen)));
 }
 
 // The section's page body. bb gives a navPanel the full-bleed body below its own
@@ -1752,6 +2715,19 @@ export function updateAnswer(view: any = undefined) {
   if (view.restart !== null && view.restart !== undefined && typeof view.restart === "object") {
     return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
   }
+  // ... AND THE ONE CHAIN STATE WHOSE ACT IS ON ANOTHER PAGE (lane byoh-canary-h's
+  // finding, 2026-12-19; lane canary-ux): a release's boot chain waits for the tenant's
+  // own passkey on the piercloud's own page, and this card said nothing about it. Its
+  // one action is that page -- a link, like every approval -- and never a restart,
+  // which would boot the chain no arm has been made for.
+  const waitingChain = updateChainAwaitingApproval(view);
+  if (waitingChain !== null) {
+    return {
+      headline: UPDATE_COPY.chainAwaiting,
+      detail: typeof waitingChain.detail === "string" ? waitingChain.detail : "",
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: waitingChain.version },
+    };
+  }
   // An apply is running (the root tool wrote "applying" and an attempt whose
   // outcome is still "running"): say so, with the converge's own position and
   // the time since THAT attempt began (never the document's generated_at, which
@@ -1774,6 +2750,24 @@ export function updateAnswer(view: any = undefined) {
   // UPDATE_COPY.failed (what did not finish, when, that nothing changed and what
   // still runs), the detail is the root tool's own one-line sentence, and the
   // one action is the same approval every offer has.
+  // A CONVERGE IS RUNNING RIGHT NOW, so there is nothing to approve and nothing to
+  // retry: the slice's own run record says so, and it is drawn before the failure
+  // the document still carries from the attempt before it (2026-12-19, measured on
+  // home.pier.piercloud.net: the executor's converge at step 16 of 32 while this
+  // card said "did not finish ... approve it again" over a LIVE "Approve the update"
+  // -- a press that could only start a second attempt on a run already moving).
+  const runningNow = view.converge_running !== null && typeof view.converge_running === "object"
+    ? view.converge_running : null;
+  if (runningNow !== null) {
+    const installingVersion = typeof runningNow.version === "string" && runningNow.version !== ""
+      ? runningNow.version : primary === null ? "" : primary.version;
+    return {
+      headline: UPDATE_COPY.installing(installingVersion,
+        view.progress !== null && typeof view.progress === "object" ? view.progress : null,
+        typeof runningNow.started === "string" ? runningNow.started : ""),
+      action: null,
+    };
+  }
   if (view.state === "failed") {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
@@ -1784,10 +2778,17 @@ export function updateAnswer(view: any = undefined) {
     // card's.
     const step = updateStep(view);
     const detail = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
+    // A retry of the owner's own build is this page's tap too: the approval link
+    // would lead to a console that never offers that release.
+    const retryHere = primary !== null && primary.version === attempted && tapHere(primary);
     return {
       headline: updateFailure(view),
       detail,
-      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: attempted },
+      // The action says it is a RETRY, never the fresh offer's own label: the same
+      // press, said for what it is (retryApprove/retryInstall).
+      action: retryHere
+        ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.retryApprove, version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work
@@ -1809,6 +2810,7 @@ export function updateAnswer(view: any = undefined) {
       headline: primary.kind === "boot-image"
         ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, primary.version)
         : running === "" ? UPDATE_COPY.availableNoRunning(primary.version) : UPDATE_COPY.available(running, primary.version),
+      signed: signedLine(primary),
       action: tapHere(primary)
         ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
@@ -1972,13 +2974,45 @@ export function readFailure(error: any = undefined) {
 //
 // It returns the whole read state, so one function decides what the card draws
 // and the components only carry it.
+//
+// AND A READ THAT FAILS IS A SHORT WINDOW, NOT A STATE (F6, lane canary-ux,
+// 2026-12-19, the same BYOH canary, release 0.3.168002): the "still reading" sentence
+// stood for as long as the reads kept failing, so a page admitted it was guessing and
+// then went on guessing (t+96 s of the install, shot 05-progress-120.png, and the
+// same sentence again under the next document). The card retries every APPLY_POLL_MS
+// (5 s), so READ_GAP_READINGS reads is about fifteen seconds -- the converge that
+// restarts bb, which is the gap this whole rule is for -- and past it the card says
+// the wait out loud (updatesReadingLine, UPDATE_COPY.readStalled) with the last view
+// that was read still standing above it. The count is SATURATED at the window plus
+// one: the state stays small, the sentence settles, and a card that failed a
+// thousand reads reads exactly like one that failed four.
+export const READ_GAP_READINGS = 3;
 export function updatesAfterRead(before: any = undefined, doc: any = undefined, error: any = undefined) {
   const had = before !== null && before !== undefined && typeof before === "object"
     ? before : { view: null, known: null, reading: false, failure: "" };
   if (doc === null || doc === undefined || typeof doc !== "object") {
-    return { ...had, reading: true, failure: readFailure(error) };
+    return { ...had, reading: true, failure: readFailure(error),
+      fails: Math.min(READ_GAP_READINGS + 1, (Number.isInteger(had.fails) ? had.fails : 0) + 1) };
   }
-  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "" };
+  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };
+}
+
+// updatesReadingLine is the ONE line a read that failed draws, and it is closed:
+// the failure class this build can name first (the agent is not running), then a
+// bounded window of "still reading", then the wait said out loud. Nothing here can
+// be "still reading" for ever, which is what F6 measured on the canary.
+export function updatesReadingLine(read: any = undefined) {
+  const state = read !== null && read !== undefined && typeof read === "object" ? read : {};
+  if (state.reading !== true) return "";
+  if (state.failure === "agent") return UPDATE_COPY.agentNotRunning;
+  return readGapOver(state) ? UPDATE_COPY.readStalled : UPDATE_COPY.stillReading;
+}
+
+// readGapOver: has this card's reading gone on past its window? The count is
+// saturated by updatesAfterRead, so the answer settles and the sentence with it.
+function readGapOver(read: any = undefined) {
+  const fails = read !== null && read !== undefined && typeof read === "object" && Number.isInteger(read.fails) ? read.fails : 0;
+  return fails > READ_GAP_READINGS;
 }
 
 // updateMoving: how long until the next read, 0 for none. A surface polls while
@@ -2010,7 +3044,12 @@ export function updateMoving(state: any = undefined) {
 export function updatesLead(state: any = undefined) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   if (read.reading === true && read.failure === "agent") return UPDATE_COPY.agentNotRunning;
-  return UPDATE_COPY.loading;
+  // A card with nothing read yet says "Checking for updates…" while the first reads
+  // are still coming (that is not the same claim as "still reading", which stands
+  // OVER a view), and says the wait once they have been failing for the whole
+  // window: a spinner under no sentence at all turns for ever, which is F6 again in
+  // the one state that has no view to draw the other line over.
+  return readGapOver(read) ? UPDATE_COPY.readStalled : UPDATE_COPY.loading;
 }
 
 
@@ -2032,6 +3071,134 @@ export function primaryOffer(view: any = undefined) {
   return offers.find((offer: any) => offer.kind === "boot-image")
     || offers.find((offer: any) => offer.kind === "release")
     || null;
+}
+
+// updateNextStep is THE ONE THING THE CARD ASKS FOR, in the order it asks it.
+// One card, one next step (owner report 2026-12-19 18:47Z, the standing BYOH
+// canary): the Updates card drew "Update available: 0.3.166002 → 0.3.167002
+// [Update now]" and, under it, "The update is installed. Restart your piercloud to
+// finish it. [Restart now]" -- two asks, and the restart was the one that could not
+// finish anything worth while, because the chain it would have booted is the chain
+// the slice already starts from. The offer outranks it: applying an offer converges
+// again and owes its own restart.
+//
+// The order, and each line's own reason:
+//   offer      what would install something is always the next step;
+//   countdown  a restart already scheduled (PCREL-RESTART-DUE) restarts the slice
+//              and draws its own clock, so nothing is stood beside it;
+//   (nothing)  an install running, or a card with nothing to ask;
+//   chain      a boot chain that faulted or was refused, or an arm whose boot says
+//              it did not start: the update is in place and the chain it came to
+//              replace is the one that keeps starting, so there is no control at
+//              all and the card says which chain this piercloud starts (the
+//              updater's own boot_chain.detail, verbatim);
+//   (nothing)  an armed chain whose boot's verdict is not this boot's -- no verdict
+//              yet is the window right after a restart -- so nothing is asked: see
+//              updateChainArmNotThisBoot;
+//   restart    a restart is owed and it is the next step.
+// updateChainAwaitingApproval: the release is applied and its boot chain is waiting
+// for the tenant's own passkey. It is the one chain state whose act is on ANOTHER page,
+// and the card must say so rather than leave the door to a page that cannot take it.
+export function updateChainAwaitingApproval(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return null;
+  if (chain.outcome !== "awaiting-consent") return null;
+  if (typeof chain.version !== "string" || chain.version === "") return null;
+  return chain;
+}
+
+export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  if (primaryOffer(view) !== null) return "offer";
+  // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO: the restart
+  // offered here would boot the chain the arm has not been made for yet.
+  if (updateChainAwaitingApproval(view) !== null) return "approve-chain";
+  const countdown = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
+  if (countdown) return "countdown";
+  if (updateInFlight(view)) return "";
+  // A CHAIN THAT DID NOT TAKE OUTRANKS AN OWED RESTART, whatever the document's
+  // restart_owed says: an updater that predates the arm writes restart_owed and no
+  // boot_chain, but one that wrote a faulted chain and a restart together is the
+  // shape this rule exists for, and the restart cannot finish it.
+  if (updateChainDidNotTake(view)) return "chain";
+  // AN ARM THIS BOOT CANNOT ANSWER FOR ASKS FOR NOTHING: no chain line (the chain
+  // has not been tried and may well be fine) and no restart (the restart it would
+  // take is the one the arm already took). This is the canary's other half: the
+  // arm's own sentence -- "It is tried the next time your piercloud restarts" -- is
+  // true only while no boot has happened yet, and the document that says which boot
+  // it is talking about is written minutes into that boot. Where the card cannot
+  // tell, it says nothing rather than offering the restart that boots what it
+  // already runs.
+  if (view.restart_owed === true) return updateChainArmNotThisBoot(view) ? "" : "restart";
+  return "";
+}
+
+// THE BOOT'S OWN VERDICT, AND THE ONE RULE EVERY READER OF IT OBEYS (lane
+// card-chain-live, 2026-12-19; the standing BYOH canary slice-45925eed85f5,
+// release 0.3.167002, 18:46Z): boot_chain says what the ARM did, and the boot's
+// answer rides under it as boot_chain.live. That verdict may be drawn ONLY when it
+// is about THIS boot -- live.boot_id must be the id this machine booted with, which
+// the server reads from /proc/sys/kernel/random/boot_id and hands over on the view
+// -- because the document is written by a tick that runs some minutes after a boot,
+// so for that while, and for ever after a document from another boot, the verdict
+// under the chain is somebody else's. A verdict from another boot is not this
+// boot's, and neither is no verdict at all: both answer null here, and every reader
+// below asks this one function rather than the field.
+//
+// The three words are src/server.ts's UPDATE_CHAIN_LIVE (the updater's own set),
+// repeated here because this bundle never trusts a view it did not build; a word
+// outside them is no verdict, and a boot id that is not a non-empty string could
+// only ever match another empty one, so it is no verdict either.
+const UPDATE_CHAIN_LIVE = ["armed-this-boot", "running", "did-not-start"];
+
+export function updateBootChainLive(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return null;
+  const live = chain.live;
+  if (live === null || live === undefined || typeof live !== "object" || Array.isArray(live)) return null;
+  if (!UPDATE_CHAIN_LIVE.includes(live.state)) return null;
+  if (typeof live.boot_id !== "string" || live.boot_id === "") return null;
+  const boot = typeof view.boot_id === "string" ? view.boot_id : "";
+  if (boot === "" || live.boot_id !== boot) return null;
+  return live;
+}
+
+// updateChainDidNotTake: the release's own boot chain was TRIED and did not
+// happen. The two outcomes are pc-release-update's BOOT_CHAIN_NO_RESTART, and this
+// build names them by the same rule the tool applies, so the card and the document
+// answer one question one way. A chain waiting for the tenant's approval is NOT
+// one of them: that approval is the person's next act, and the arm it leads to is
+// the restart's.
+//
+// ... AND A BOOT THAT CAME UP ON THE OLD CHAIN IS THE SAME VERDICT, said by the
+// boot instead of by the install: the arm recorded outcome "armed" and its live
+// verdict for THIS boot is "did-not-start", which is the canary's 18:46Z -- the
+// update in place, PCBOOT-CHAIN still 0.3.161, and a restart that boots the chain
+// the slice already starts from. fault and refused keep working exactly as they
+// did and need no verdict: an updater that predates the boot's own answer still
+// says a chain did not take, and this card still says so about it.
+export function updateChainDidNotTake(view: any = undefined) {
+  const chain = view !== null && view !== undefined && typeof view === "object" ? view.boot_chain : undefined;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return false;
+  if (chain.outcome === "fault" || chain.outcome === "refused") return true;
+  const live = updateBootChainLive(view);
+  return live !== null && live.state === "did-not-start";
+}
+
+// updateChainArmNotThisBoot: an ARMED chain whose boot's verdict is not this
+// boot's -- including an arm with no verdict at all, which is the few minutes
+// after every restart. Only an arm has a boot to answer for (pc-release-update
+// writes live under "armed" and nowhere else), so nothing else is in this rule: a
+// document with no chain, and one whose chain is awaiting consent, are exactly
+// what they were.
+function updateChainArmNotThisBoot(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return false;
+  if (chain.outcome !== "armed") return false;
+  return updateBootChainLive(view) === null;
 }
 
 // UpdateAction is the answer's one action. A boot-image move, and every platform
@@ -2084,8 +3251,43 @@ export function tapMessageStands(message: any = "", promise: any = null, view: a
   // No stamp to compare (an unreadable document, a root tool that wrote none) is
   // not evidence that the tap's promise still holds: the promise is about a
   // document, and a document that cannot answer it does not.
-  if (stamp === "" || stamp !== promise.stamp) return "";
-  return message;
+  if (stamp !== "" && stamp === promise.stamp) return message;
+  // THE PROMISE IS SPENT. Whether that leaves the card silent is now a QUESTION
+  // ABOUT THE TAP, not about the sentence: a tap the piercloud has carried out is
+  // drawn from the document (its own "restarting", its own "Updated to"), and a
+  // tap it has NOT carried out is the one case the owner must be told about,
+  // because the card draws that button again and nothing else would say so.
+  return tapFollowUp(promise, view);
+}
+
+// tapFollowUp: the line a state-claiming tap earns once its own promise is spent
+// and the document does not show the piercloud doing what the tap asked for. An
+// unanswered tap is pier's 2026-12-18 17:02:59Z: the request was written into the
+// spool while the run that answers it was already active, so nothing restarted,
+// and the card repeated the same "Restart now" a second later with no word about
+// the press. It is the tap's own door in the copy: press again.
+export function tapFollowUp(promise: any = null, view: any = undefined) {
+  if (promise === null || typeof promise !== "object") return "";
+  const doc = view !== null && typeof view === "object" ? view : null;
+  const last = doc !== null && doc.last_result !== null && typeof doc.last_result === "object" ? doc.last_result : null;
+  if (promise.method === "updates.restart") {
+    // Answered: the tool recorded the restart (do_restart writes last_result
+    // before systemctl reboot), or the piercloud no longer owes one at all.
+    if (last !== null && last.action === "restart") return "";
+    if (doc !== null && doc.restart_owed !== true) return "";
+    return UPDATE_COPY.restartNotStarted;
+  }
+  if (promise.method === "updates.apply") {
+    const version = promise.input !== null && typeof promise.input === "object" && typeof promise.input.version === "string"
+      ? promise.input.version : "";
+    // Answered: the document no longer offers that version (it is staged, it is
+    // applying, or the piercloud is on it), or it records the apply.
+    if (last !== null && last.action === "apply" && (version === "" || last.version === version)) return "";
+    const offers = doc !== null && Array.isArray(doc.offers) ? doc.offers : [];
+    if (version === "" || !offers.some((offer: any) => offer !== null && typeof offer === "object" && offer.version === version)) return "";
+    return UPDATE_COPY.applyNotStarted;
+  }
+  return "";
 }
 
 // The home's one card: is anything waiting, its one action, and the link into
@@ -2132,11 +3334,15 @@ function PiercloudHome() {
     if (busy) return;
     setBusy(true);
     setMessage("");
+    // A press is not the previous press's promise: the sentence the catch below
+    // sets (a refusal) is a verdict of its own and must survive, and the frame
+    // it would be measured against belongs to a tap that is over.
+    setPromise(null);
     try {
       const before = await settledStamp(rpc);
       await rpc.call(method, input);
       setMessage(done);
-      setPromise({ method, stamp: before });
+      setPromise({ method, stamp: before, input });
       await refresh();
       // The tap only writes a spool file; the root tool answers it a moment
       // later, so the first read above still shows the old document (a saved
@@ -2173,22 +3379,84 @@ function PiercloudHome() {
     said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 
+// THE DOOR IN BB'S SIDEBAR FOOTER (owner, 2026-12-18, twice: "only show when
+// the update is there"). bb draws a download icon below the thread list; a slice
+// points that one icon at this piercloud's Updates page (pc-tenant's slice_bb
+// "sidebar" table replaces bb's own update badge, which a slice also switched
+// off, cad0p/pc-tenant #2215). The chunk can see bb's updates and cannot see
+// THIS piercloud's, and the first cut of that patch therefore drew the icon
+// always: the owner saw an update door on a piercloud with nothing to get, and
+// tapping it opened a page that said "Everything is up to date".
+//
+// This plugin is the only thing that knows, and the badge hook below is where it
+// knows it: bb calls it in the sidebar, for the registered panel, next to the
+// icon. So the fact is published on the page as one flag and one event, and the
+// patched icon is drawn from it. The directions are the part that matters:
+// absent or false means no icon, a document that could not be read publishes
+// false, and only an update that is really OFFERED (primaryOffer) publishes
+// true. A restart that is owed, an install that is running, a failure and an
+// "Updated to" are all not an offer: there is nothing there for a person to get.
+export const UPDATE_DOOR_FLAG = "__pcPiercloudUpdateOffered";
+export const UPDATE_DOOR_EVENT = "pc-piercloud-update-offered";
+
+/** updateDoorOffered is the one question the sidebar icon stands for: does this
+ * piercloud have an update the person can get? */
+export function updateDoorOffered(view: any = undefined) {
+  return primaryOffer(view) !== null;
+}
+
+/** publishUpdateDoor writes the answer where the patched sidebar chunk reads it
+ * and wakes it. Outside a browser (the server artifact's own tests) it does
+ * nothing, so nothing here depends on a page existing. */
+export function publishUpdateDoor(offered: any = undefined) {
+  if (typeof window !== "object" || window === null || typeof window.dispatchEvent !== "function") return;
+  (window as any)[UPDATE_DOOR_FLAG] = offered === true;
+  window.dispatchEvent(new Event(UPDATE_DOOR_EVENT));
+}
+
+// The badge hook's clock. An update can be offered while the page is open (the
+// slice stages one) and can be taken while it is open (the countdown ends), so a
+// door that only tells the truth at load time is the lie this whole change is
+// about. A minute is the card's own pace on the Updates page.
+const UPDATE_DOOR_POLL_MS = 60000;
+
+/** unreadableSays is the card's sentence for a record this page could not read: the
+ * reason's own words where the server named one, and the standing sentence where
+ * it did not (an older server artifact, or a shape this build does not know). */
+export function unreadableSays(view: any = undefined) {
+  const reason = view !== null && view !== undefined && typeof view.unreadable_reason === "string"
+    ? view.unreadable_reason : "";
+  const said = Object.prototype.hasOwnProperty.call(UPDATE_COPY.unreadableReasons, reason)
+    ? UPDATE_COPY.unreadableReasons[reason] : "";
+  return said === "" ? UPDATE_COPY.unreadable : said;
+}
+
 // useWaitingBadge is the section's badge: a dot on "Your piercloud" in bb's
 // navigation while an update waits for the tenant. bb calls it once in this
 // plugin's scope for the registered panel, and a hook that throws draws no
-// badge, so an unreadable document never becomes a claim.
+// badge, so an unreadable document never becomes a claim. It is also the reader
+// behind the sidebar door (UPDATE_DOOR_FLAG above): one read, two surfaces, and
+// they cannot disagree about whether an update is there.
 function useWaitingBadge() {
   const rpc = useRpc();
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
     let live = true;
-    rpc.call("updates.status").then((view: any) => {
-      const answer = updateAnswer(view);
-      if (live) setWaiting(answer !== null && answer.action !== null);
-    }).catch(() => {
-      if (live) setWaiting(false);
-    });
-    return () => { live = false; };
+    const read = () => {
+      rpc.call("updates.status").then((view: any) => {
+        if (!live) return;
+        const answer = updateAnswer(view);
+        setWaiting(answer !== null && answer.action !== null);
+        publishUpdateDoor(updateDoorOffered(view));
+      }).catch(() => {
+        if (!live) return;
+        setWaiting(false);
+        publishUpdateDoor(false);
+      });
+    };
+    read();
+    const clock = setInterval(read, UPDATE_DOOR_POLL_MS);
+    return () => { live = false; clearInterval(clock); publishUpdateDoor(false); };
   }, [rpc]);
   return waiting ? { count: 1, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
 }
@@ -2628,4 +3896,11 @@ export default definePluginApp((app: any) => {
   // uses bb's own icons.
   app.slots.pendingInteraction({ id: "plugin-approval", component: ApprovalCard });
   app.slots.pendingInteraction({ id: "branch-choice", component: BranchChoiceCard });
+  // The pi package card (t875): its id is the server artifact's
+  // PI_PACKAGE_RENDERER, and bb draws it only where the two agree.
+  app.slots.pendingInteraction({ id: "pi-package-approval", component: PiPackageCard });
+  // The model route card (lane classifier-models): its id is the server
+  // artifact's MODEL_ROUTE_RENDERER. The person's own rows are edited in the
+  // Model settings section, which renders the same summary this card does.
+  app.slots.pendingInteraction({ id: "model-route", component: ModelRouteCard });
 });
