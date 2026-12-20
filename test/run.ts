@@ -1079,9 +1079,11 @@ cases.server = async () => {
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
-      "model.delete", "model.set", "model.status", "plugin.approval",
-      "provider.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
+      "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
+      "pi.package.approval", "pi.package.approvalState", "plugin.approval",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "seen.status", "sidechat.open",
+      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
+      "updates.setWindow",
       "updates.status"]);
   // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
   // updates by itself" on the page). An rpc with no door is a surface nobody

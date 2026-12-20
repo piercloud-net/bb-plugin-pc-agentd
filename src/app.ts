@@ -2331,6 +2331,11 @@ function UpdatesSection() {
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
           (saved ? UPDATE_COPY.windowPendingSave : ""));
       })(),
+      // The restart the window carries, in one sentence, and only when there is a
+      // window to carry it: with no window the line above already says an update
+      // waits for the owner's approval, and nothing restarts by itself.
+      window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
+      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
       h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
         h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
           h("select", {
