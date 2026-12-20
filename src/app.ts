@@ -2196,7 +2196,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // timer's own tick is what a stuck check would stop -- so the two numbers a reader
   // can compare are named for what they are: system patches (daily) here, the
   // piercloud's version check there.
-  releaseCheck: (when: any) => "Checked for a new piercloud version " + when + ".",
+  // ... AND HOW LONG AGO IT WAS (user-walk run 67, NEW-67-A, 2026-12-20, tutto): the stamp was
+  // "12:00:01 AM" and nothing around it said whether that was a minute or an hour before the
+  // person opened the card, so a check the slice had stopped running read as a fresh one. The
+  // instant stays whole and the age rides beside it in brackets, drawn from the same rule
+  // (updateAge) and never invented: an unreadable instant, or one under a minute old, adds
+  // nothing.
+  releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
+    + (age === "" ? "" : " (" + age + ")") + ".",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
   pageRead: (when: any) => "This page last read your piercloud's updates at " + when + ".",
@@ -2475,11 +2482,27 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
 // (updateWhen), so a stamp no clock can vouch for (the wrapped apt clock, a document
 // from an older tool) draws NO check rather than a date, and a document that carries no
 // stamp invents none.
-export function releaseCheckLine(view: any = undefined) {
+export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   const stamp = view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
     ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
-  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);
+  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+}
+
+// updateAge is how long ago an instant was, in the words a person uses for it: "" when the
+// instant cannot be read, and "" under a minute, where the clock beside it is the whole fact.
+// It is drawn only beside an instant the card already prints, so a page that keeps itself
+// fresh (updateMoving's minute, which any offer holds open) keeps the age honest with it.
+export function updateAge(at: any, now: any = Date.now()) {
+  const then = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(then) || !Number.isFinite(now)) return "";
+  const minutes = Math.floor((now - then) / 60_000);
+  if (minutes < 1) return "";
+  if (minutes < 60) return minutes === 1 ? "1 minute ago" : minutes + " minutes ago";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? "1 hour ago" : hours + " hours ago";
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "1 day ago" : days + " days ago";
 }
 
 // updateLastLine is the muted sentence at the foot of the card: what became of
@@ -3140,8 +3163,8 @@ function UpdatesSection() {
     // "approve an update, or set the window in which it installs by itself", and it drew
     // "Your piercloud runs version 0.3.170. It is up to date." twice while the door, one
     // click away, held 0.3.175 behind a live approval.
-    primary !== null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart
-      || platformOffer(view) === "" ? null : h("div", {
+    (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart
+      || platformOffer(view) === "" || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {
       className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
     },
     h("p", { className: "font-medium" },
@@ -3162,7 +3185,8 @@ function UpdatesSection() {
       rel: "noreferrer",
       className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
     }, approveLabel(view))),
-    primary === null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
+    primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"
+      || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
       running,
@@ -3881,6 +3905,33 @@ export function platformSaysNoOffer(view: any = undefined) {
   return platform !== null && platform.state === "none";
 }
 
+// platformReplacesStaged is whether the PLATFORM's answer REPLACES the release the slice staged:
+// the one rule behind every offer a hosted piercloud's card draws, in one place (user-walk run 67,
+// NEW-67-A, tutto, 2026-12-20). The card offered "Update available: 0.3.175 -> 0.3.183"
+// with a live Approve while the console's intent said 0.3.184 was the release on offer -- 0.3.183
+// was the release whose own attempt had failed at 22:26Z and which the platform had already
+// replaced. The staged-offer arm sat BEFORE the platform's, so the slice's leftovers beat the
+// host's own answer, and the one thing the person could press was the release that no longer
+// existed on their piercloud.
+//
+// What it does NOT do is overrule the slice where the platform said nothing: "unknown" (a read
+// that did not happen) and "unavailable" (the executor could not be asked) are not answers, and
+// there the staged release stands -- the same rule NEW-58-B set for the press, from the same
+// direction: a platform that did not answer makes no claim. A machine of the person's own keeps
+// its own card throughout: the console never offers it a release (pc-tenant #3418).
+//
+// ... AND THE PLATFORM OFFERING THE VERY RELEASE THE SLICE STAGED REPLACES NOTHING: that block is
+// the richer one (it names the signer, and the press the attempt makes a retry), the press is the
+// same press, and two blocks about one release read as two offers.
+export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  if (view.own_machine === true) return false;
+  if (!platformAnswered(view)) return false;
+  const staged = primary !== null && primary !== undefined && typeof primary === "object"
+    && typeof primary.version === "string" ? primary.version : "";
+  return !(staged !== "" && platformOffer(view) === staged);
+}
+
 // platformAttempt is the attempt pc-control recorded for this piercloud, re-checked for shape
 // in this bundle (the same rule platformOffer follows: the page draws what it can vouch for).
 // It answers only a FAILED attempt; a "done" one is not news this card has ever drawn.
@@ -4337,7 +4388,7 @@ export function updateAnswer(view: any = undefined) {
   if (platformSaysNoOffer(view) && view.own_machine !== true) {
     return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };
   }
-  if (primary !== null) {
+  if (primary !== null && !platformReplacesStaged(view, primary)) {
     // The owner's own build takes its tap here (tapHere): the approval link
     // leads to a page whose console round trip has no offer for it.
     const here = tapHere(primary);

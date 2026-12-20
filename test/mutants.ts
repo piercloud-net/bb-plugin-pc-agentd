@@ -162,6 +162,16 @@ const FRESHNESS_CLAIM = "a pane dates its own last read in every state, keeps th
 const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of the update record keeps the last facts the card read, says it is reading again, and is never a verdict about the piercloud";
 
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
+
+// NEW-67-A (user-walk run 67, tutto, 2026-12-20 23:39-23:53Z): the card offered 0.3.183 with a live
+// Approve while the console's intent said 0.3.184 was the release on offer -- 0.3.183 was the release
+// whose own attempt had failed and which the platform had already replaced. The slice's staged tree is
+// the fallback, never the authority, and a platform that did not answer replaces nothing.
+const STAGED_OFFER_CLAIM = "a hosted piercloud's offer is the platform's: a staged release the platform replaced is not offered, and a platform that did not answer replaces nothing";
+
+// NEW-67-A's second half, and the same walk's NEW-67-B: the check line's stamp had no reference, so a
+// check the slice had stopped running an hour before read as a fresh one to the person who opened it.
+const CHECK_AGE_CLAIM = "the check line says how old the check is, and invents no age it cannot read";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
 // Run 57: one press had two names, one screen blamed a window that is not set, and the
@@ -2468,7 +2478,7 @@ const allMutants = [
     claim: RUN_NAMED_CLAIM,
     name: "the piercloud's own check is never dated, so nothing on the card shows the check is alive",
     file: "src/app.ts",
-    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
     to: '  return "";',
     case: "app",
   },
@@ -2476,8 +2486,8 @@ const allMutants = [
     claim: RUN_NAMED_CLAIM,
     name: "a document with no stamp invents a check",
     file: "src/app.ts",
-    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
-    to: '  return UPDATE_COPY.releaseCheck(checked);',
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
+    to: '  return UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
     case: "app",
   },
   {
@@ -2678,6 +2688,79 @@ const allMutants = [
     file: "src/app.ts",
     from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
     to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
+    case: "app",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "the staged-offer arm runs before the platform's, so a release the platform replaced is offered",
+    file: "src/app.ts",
+    from: "  if (primary !== null && !platformReplacesStaged(view, primary)) {",
+    to: "  if (primary !== null) {",
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "the page draws its staged block over a release the platform replaced",
+    file: "src/app.ts",
+    from: '    primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"',
+    to: '    primary === null || (view as any).state === "applying"',
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "the page's platform block is hidden while the slice still holds a staged release",
+    file: "src/app.ts",
+    from: '      || platformOffer(view) === "" || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {',
+    to: '      || platformOffer(view) === "" || primary !== null ? null : h("div", {',
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "a platform that did not answer overrules the release the slice staged",
+    file: "src/app.ts",
+    from: 'export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {\n'
+      + '  if (view === null || view === undefined || typeof view !== "object") return false;\n'
+      + '  if (view.own_machine === true) return false;\n'
+      + '  if (!platformAnswered(view)) return false;',
+    to: 'export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {\n'
+      + '  if (view === null || view === undefined || typeof view !== "object") return false;\n'
+      + '  if (view.own_machine === true) return false;\n'
+      + '  if (false) return false;',
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "the platform offering the release the slice staged replaces it, and the page draws two offers",
+    file: "src/app.ts",
+    from: '  return !(staged !== "" && platformOffer(view) === staged);',
+    to: "  return true;",
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "a machine of the person's own is handed the platform's offer",
+    file: "src/app.ts",
+    from: 'export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {\n'
+      + '  if (view === null || view === undefined || typeof view !== "object") return false;\n'
+      + '  if (view.own_machine === true) return false;',
+    to: 'export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {\n'
+      + '  if (view === null || view === undefined || typeof view !== "object") return false;',
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: CHECK_AGE_CLAIM,
+    name: "the check line dates the check and says nothing about how old it is",
+    file: "src/app.ts",
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
+    to: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
+    case: "app",
+  },
+  {
+    claim: CHECK_AGE_CLAIM,
+    name: "an instant no clock can read is given an age anyway",
+    file: "src/app.ts",
+    from: '  if (!Number.isFinite(then) || !Number.isFinite(now)) return "";',
+    to: '  if (!Number.isFinite(then) || !Number.isFinite(now)) return "just now";',
     case: "app",
   },
   {
