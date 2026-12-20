@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.29] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card stops promising things it cannot deliver. It no longer says the window will install the update by itself over a release your updater has given up relaunching, it no longer asks you to approve a failure your piercloud has already gone past, and when a pass does stop it names the pass that stopped rather than one that later passes replaced. The window it shows can be removed as well as saved, and the last run it prints is a time instead of a date four hundred years out. The update mark in your sidebar is the word, not a bare count, and the "Your piercloud" card names the release it runs. On a piercloud you run yourself, it says there is nothing to approve here instead of opening a page that can only refuse. Your agent now receives bb's own instructions, and your project's .bb/AGENTS.md with them.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- thread/start forwards bb's agent instructions to pc-agentd, so a slice's agent reads bb's guidance and the project's .bb/AGENTS.md (closes #142)
+- Updates card: the last apt run is printed as a time, and a stamp whose year is nonsense is not printed as a date (closes #145)
+- Updates card: a saved window has a Remove beside Save, and the window line agrees with the save the card just took (closes #147)
+- Updates card: no failure is drawn over a converge that is applying the same release, and one failure is said once (closes #149)
+- The bridge no longer refuses a plugin tree that carries its own node_modules, so an agent can install the plugin it just wrote (closes #150)
+- Updates card: a failure the slice has gone past stops asking the owner to approve it, and the card names the pass that actually stopped (closes #152)
+- Sidebar: the update mark is a word, not a bare count badge (closes #154)
+- Updates card: the window stops trying a release the updater has held (closes #156)
+- "Your piercloud" card: it names the release you run, own build patch suffix included (closes #158)
+- Updates card: on a piercloud you run yourself it says there is nothing to approve here, and draws no approval link (closes #160)
+- "Your piercloud" card: it says its update state before a view, reads the running apply's own count, and opens the approval while it applies (closes #162)
+- The last-run clock's two halves have a mutant each, so a partial break of the 2217 fix reds the case that proves it (closes #164)
+
 ## [0.2.28] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
