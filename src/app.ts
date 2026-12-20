@@ -2624,10 +2624,23 @@ function PatchLines({ patch, inFlight = false, window = undefined }: any = undef
 export const PIERCLOUD_COPY: Record<string, any> = {
   title: "Your piercloud",
   open: "Open your piercloud",
-  // The home's one line when nothing is waiting. "Everything" and not "your
-  // piercloud is up to date" under a card titled "Your piercloud": one subject
-  // per screen, and the title already carries it.
-  homeUpToDate: "Everything is up to date.",
+  // The home's one line when nothing is waiting, WITH THE RELEASE IT RUNS (U9,
+  // user-walk 2026-12-20, pier-laptop's own build 0.3.170002): the card read
+  // "Everything is up to date." and named nothing, while the two hosted slices read
+  // "Updated to 0.3.170." and the card one click away named 0.3.170002. It named
+  // nothing on EVERY slice, own builds included: the hosted pair only carried a
+  // version in the "Updated to" news, and that line goes away with the next
+  // document, so the card's own line is the one place the home page can say what
+  // the piercloud runs. The version is the slice's own, exactly as it reports it:
+  // an own build's patch suffix (0.3.170002) is part of it, never something to
+  // tidy away.
+  // A document that names no version keeps the plain sentence: no surface invents
+  // one (V9). "Everything" and not "your piercloud is up to date" under a card
+  // titled "Your piercloud": one subject per screen, and the title already carries
+  // it.
+  homeUpToDate: (version: any) => typeof version === "string" && version !== ""
+    ? "Everything is up to date. Version " + version + "."
+    : "Everything is up to date.",
   // The section's rows, in the owner's order (Updates, Certificates and names,
   // Access, Security records, Sites).
   updatesTitle: "Updates",
@@ -3014,7 +3027,9 @@ export function updateAnswer(view: any = undefined) {
       action: { kind: "restart", label: UPDATE_COPY.restartNow, version: running === "" ? "0.0.1" : running },
     };
   }
-  return { headline: PIERCLOUD_COPY.homeUpToDate, action: null };
+  // ... and it names the release it runs, which is the one fact the hosted
+  // cards' "Updated to" news carried only for as long as the record was news.
+  return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
 // restartWhen names an instant the way a person says it: "tonight at 21:00",

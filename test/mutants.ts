@@ -107,6 +107,14 @@ const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a wait
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
 const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the news comes before it";
+// U9 (user-walk, 2026-12-20, pier-laptop's own build 0.3.170002): the home card
+// read only "Everything is up to date." on every slice, own builds included, while
+// the two hosted slices read "Updated to 0.3.170." and the card one click away
+// named 0.3.170002. The hosted pair carried a version only in the "Updated to"
+// news, which the next document takes away, so the one line a person reads to know
+// what their piercloud runs named nothing at all. It names the release it runs now,
+// in the slice's own words, an own build's patch suffix included.
+const HOME_VERSION_CLAIM = "the home card names the release it runs when nothing is waiting, an own build's patch suffix included";
 const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a sentence about the piercloud";
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
@@ -958,6 +966,30 @@ const mutants = [
     file: "src/app.ts",
     from: '  const text = view.state === "up_to_date" && offers.length === 0',
     to: '  const text = view.state === "up_to_date"',
+    case: "app",
+  },
+  {
+    claim: HOME_VERSION_CLAIM,
+    name: "the home card says it is up to date without naming the release it runs",
+    file: "src/app.ts",
+    from: '  return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };',
+    to: '  return { headline: PIERCLOUD_COPY.homeUpToDate(""), action: null };',
+    case: "app",
+  },
+  {
+    claim: HOME_VERSION_CLAIM,
+    name: "an own build's patch suffix is tidied away, so the card names a release the piercloud does not run",
+    file: "src/app.ts",
+    from: '    ? "Everything is up to date. Version " + version + "."\n    : "Everything is up to date.",',
+    to: '    ? "Everything is up to date. Version " + version.replace(/\\d{3}$/, "") + "."\n    : "Everything is up to date.",',
+    case: "app",
+  },
+  {
+    claim: HOME_VERSION_CLAIM,
+    name: "a document that names no version gets one invented for it",
+    file: "src/app.ts",
+    from: '    : "Everything is up to date.",',
+    to: '    : "Everything is up to date. Version 0.0.1.",',
     case: "app",
   },
   {
