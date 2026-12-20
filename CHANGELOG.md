@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The page draws what it last drew before it reads and its read is bounded (closes #178); records speaks the owner's clock (closes #179)
+- The approval link is drawn only where the door draws an approval (closes #181)
 
 
 ## [0.2.30] - 2026-12-20
