@@ -2020,22 +2020,44 @@ export const UPDATE_COPY: Record<string, any> = {
   // in the detail: "It failed at ...", or "It started at ..." where that is all the slice
   // knows). The interrupted arm below keeps its parenthesis: there last.at is the instant
   // settle_applying found the run gone, which IS when the interruption was recorded.
-  failed: (version: any, running: any, recorded: any = false) => "The update to "
+  // The five sentences a failed attempt can be followed by, one per answer the platform can
+  // give: it answered with another release (nextOffer), with the same one (stillWaiting or
+  // nextNoRetry), with nothing (nextNothing), or it did not answer at all (stillWaiting, the
+  // document's own stance). They are constants so the card and its tests read one wording.
+  stillWaiting: "The update is still waiting: approve it again and your piercloud tries once more.",
+  nextWaiting: "The update is still waiting for your approval.",
+  nextNoRetry: "Approving it again would not change what happens.",
+  nextNothing: "No update is ready for your approval right now.",
+  nextOffer: (version: any) => "Version " + version + " is ready for your approval.",
+  // THE ATTEMPT ITSELF, where the slice's own record could not be read and the platform's could:
+  // no "Nothing changed" (that is the document's claim, and this card has no document), no
+  // instant (the platform dates the record, not the stop), and the next step from the same
+  // answer (updateNextAfterFailure).
+  failedFromPlatform: (version: any) => "The update to version " + version + " did not finish.",
+  // ... AND THE SENTENCE THAT SAYS WHAT HAPPENS NEXT IS THE PLATFORM'S ANSWER, NOT THE
+  // DOCUMENT'S HOPE (user-walk run 60, N60-1; and 0.3.179 was WITHDRAWN on the host the same
+  // night). This tail used to be hardcoded: "The update is still waiting: approve it again and
+  // your piercloud tries once more." A release the host has taken back is NOT still waiting --
+  // an offer stands only while nobody has withdrawn the release (pc-host's own invariant,
+  // release-keep-follows-an-op) -- and the platform's answer says which release stands instead.
+  // A failed attempt is therefore followed by the platform's own next step (updateNextAfterFailure),
+  // and by today's words only where the platform did not answer at all.
+  failed: (version: any, running: any, recorded: any = false, next: any = UPDATE_COPY.stillWaiting) => "The update to "
     + (version === "" ? "the new version" : "version " + version) + " did not finish"
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + (recorded === true
       ? ". A later try stopped inside your piercloud; what it said is below."
-      : ". The update is still waiting: approve it again and your piercloud tries once more."),
+      : ". " + next),
   // THE OTHER WAY AN ATTEMPT ENDS WITHOUT SWITCHING ANYTHING (pc-release-update's
   // settle_applying): the run that was applying was killed between "applying" and
   // its verdict, so nothing refused anything. The document says "interrupted",
   // and the card says that word rather than "did not finish" -- with the same
   // pledge in the same words: nothing changed, what still runs, the next press.
-  interrupted: (version: any, when: any, running: any) => "The update to "
+  interrupted: (version: any, when: any, running: any, next: any = UPDATE_COPY.stillWaiting) => "The update to "
     + (version === "" ? "the new version" : "version " + version) + " was interrupted before it finished"
     + (when === "" ? "" : " (" + when + ")")
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
-    + ". The update is still waiting: approve it again and your piercloud tries once more.",
+    + ". " + next,
   // THE STEP IT STOPPED AT, quoted from the converge's own record and never
   // invented (server.ts's convergeStep reads converge.stopped, converge.reason and
   // converge.failed): the TASK the pass stopped at, with the role it was reached in
@@ -2945,6 +2967,10 @@ function UpdatesSection() {
   const running = typeof view.running === "string" ? view.running : "";
   const switchedOff = Array.isArray(view.switched_off) && view.switched_off.length > 0;
   const step = updateStep(view);
+  // THE ATTEMPT A DOCUMENT THIS BUILD COULD NOT READ STILL OWED THE OWNER (run 60, N60-1):
+  // drawn from the platform's own answer, on the unreadable arm only, for the reason
+  // updateAnswer gives where the same fact is read.
+  const platformFailed = view.state === "unreadable" ? platformAttempt(view) : null;
   const nextStep = updateNextStep(view);
   // ONE clock for both readers (the news and the last line): they ask the same
   // record whether it is news, and two calls to Date.now() across a midnight (or
@@ -3003,9 +3029,9 @@ function UpdatesSection() {
     updateFellBack(view) !== null
       ? h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, updateFellBackLine(view)))
-      : attemptEnded(view)
+      : attemptEnded(view) || platformFailed !== null
         ? h("div", { className: "flex flex-col gap-1" },
-          h("p", { className: "font-medium" }, updateFailure(view)),
+          h("p", { className: "font-medium" }, attemptEnded(view) ? updateFailure(view) : updatePlatformFailure(view)),
           updateFailureDetail(view) === "" ? null
             : h("p", { className: "text-muted-foreground" }, updateFailureDetail(view)))
         : null,
@@ -3033,7 +3059,7 @@ function UpdatesSection() {
     // ... AND ONE NAME FOR ONE PRESS (run 57, NEW-57-2): the home card drew "Try again with
     // your passkey" over the attempt that had just failed while this block drew "Approve the
     // update" for the same release in the same minute. approveLabel is that one name.
-    (view as any).own_machine === true ? null : h("a", {
+    (view as any).own_machine === true || platformPressWithheld(view) ? null : h("a", {
       href: approvalPageURL(),
       rel: "noreferrer",
       className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
@@ -3634,13 +3660,20 @@ export function failureInstant(view: any = undefined) {
 export function updateFailureDetail(view: any = undefined) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  // THE ROOT TOOL'S OWN SENTENCE FIRST (user-walk run 60, N60-2's class on the owner's own
+  // card). It used to be the FALLBACK: where the converge's record named a step, the card drew
+  // "The update stopped at one step: Assert Pocket ID is up before the unlock client is touched
+  // (slice_pocketid)." as the whole reason, so the owner's plain answer -- the updater's own
+  // "The new version could not be set up on your piercloud, so it was not switched to it." --
+  // never appeared. The plain sentence is the reason a person can act on; the step is the
+  // detail under it, quoted, never interpreted.
+  const plain = last !== null && typeof last.detail === "string" ? last.detail : "";
   const step = updateStep(view);
-  const said = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
   const converge = view !== null && view !== undefined && typeof view === "object"
     && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
   const rc = converge !== null && Number.isInteger(converge.rc) && converge.rc >= 1 && converge.rc <= 255
     ? converge.rc : 0;
-  const parts = [said, failureInstant(view)].filter((part: any) => part !== "");
+  const parts = [plain, step, failureInstant(view)].filter((part: any) => part !== "");
   if (!convergeRecordedLater(view) || rc === 0) return parts.join(" ");
   return parts.concat([UPDATE_COPY.stoppedRc(rc)]).join(" ");
 }
@@ -3653,9 +3686,10 @@ export function updateFailure(view: any = undefined) {
     ? last.version : offers.length > 0 ? String(offers[0]?.version ?? "") : "";
   const running = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
   const when = last !== null && typeof last.at === "string" ? updateWhen(last.at) : "";
+  const next = updateNextAfterFailure(view, attempted);
   return last !== null && last.outcome === "interrupted"
-    ? UPDATE_COPY.interrupted(attempted, when, running)
-    : UPDATE_COPY.failed(attempted, running, convergeRecordedLater(view));
+    ? UPDATE_COPY.interrupted(attempted, when, running, next)
+    : UPDATE_COPY.failed(attempted, running, convergeRecordedLater(view), next);
 }
 
 // updateStep: the one step the converge's own record says the attempt stopped
@@ -3715,6 +3749,77 @@ export function platformOffer(view: any = undefined) {
   return /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(to) ? to : "";
 }
 
+// platformAnswered is whether the platform said ANYTHING about this piercloud's offer: the
+// three states that are about an offer (available, current, updating). "unavailable" is the
+// executor that could not be asked, and "unknown" is a read that did not happen -- neither is
+// an answer about a release, and the card makes no claim from either.
+export function platformAnswered(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null) return false;
+  const state = typeof platform.state === "string" ? platform.state : "";
+  return state === "available" || state === "current" || state === "updating";
+}
+
+// platformAttempt is the attempt pc-control recorded for this piercloud, re-checked for shape
+// in this bundle (the same rule platformOffer follows: the page draws what it can vouch for).
+// It answers only a FAILED attempt; a "done" one is not news this card has ever drawn.
+export function platformAttempt(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null) return null;
+  const attempt = platform.attempt !== null && typeof platform.attempt === "object" ? platform.attempt : null;
+  if (attempt === null || attempt.state !== "failed") return null;
+  const to = typeof attempt.to === "string" ? attempt.to : "";
+  if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(to)) return null;
+  const retry = attempt.retry === true ? true : attempt.retry === false ? false : null;
+  const at = typeof attempt.at === "string" && Number.isFinite(Date.parse(attempt.at)) ? attempt.at : "";
+  return { state: "failed", to, at, retry };
+}
+
+// updateNextAfterFailure is the ONE sentence that says what happens next after an attempt that
+// did not finish, and it is the platform's answer wherever the platform gave one (user-walk run
+// 60, N60-1, tutto 2026-12-20). The card used to promise "approve it again and your piercloud
+// tries once more" from the document alone. That promise is false the moment the release is
+// withdrawn -- a host fact, and an offer stands only while nobody has withdrawn the release
+// (pc-host's release-keep-follows-an-op) -- and on tutto the platform was already answering
+// with the next release (0.3.182) while the card said nothing at all. Four answers, one each:
+//   - the platform answers with a DIFFERENT release: that one is what is ready ("Version X is
+//     ready for your approval."), which is the console's own sentence about the same two facts;
+//   - the same release and the platform says a tap cannot change the outcome: no retry is
+//     promised (nextNoRetry) -- this is the withdrawn-build shape on a slice whose offer has
+//     not moved on yet;
+//   - the same release and the platform does not say: the update still waits, said without
+//     promising a retry (nextWaiting);
+//   - the platform answers that nothing is offered: no press is invited (nextNothing).
+// A machine of the person's own keeps the document's words: the console never offers a release
+// to it (pc-tenant #3418), so "nothing available" there is not about the build it staged.
+export function updateNextAfterFailure(view: any = undefined, attempted: any = "") {
+  if (view === null || view === undefined || typeof view !== "object") return UPDATE_COPY.stillWaiting;
+  if (view.own_machine === true) return UPDATE_COPY.stillWaiting;
+  if (!platformAnswered(view)) return UPDATE_COPY.stillWaiting;
+  const offer = platformOffer(view);
+  if (offer === "") return UPDATE_COPY.nextNothing;
+  if (offer !== attempted) return UPDATE_COPY.nextOffer(offer);
+  const attempt = platformAttempt(view);
+  // The platform's retry word is about ITS attempt: one recorded for another release says
+  // nothing about the attempt the card is drawing.
+  const about = attempt !== null && attempt.to === attempted ? attempt : null;
+  if (about !== null && about.retry === false) return UPDATE_COPY.nextNoRetry;
+  if (about !== null && about.retry === null) return UPDATE_COPY.nextWaiting;
+  return UPDATE_COPY.stillWaiting;
+}
+
+// updatePlatformFailure is the attempt itself, drawn where the slice's own document could not
+// name it: the release the platform recorded, and the next step from the same answer. No
+// "Nothing changed" -- that is the document's claim and this arm has no document -- and no
+// instant, because the platform dates when its own record moved, not when the converge stopped.
+export function updatePlatformFailure(view: any = undefined) {
+  const attempt = platformAttempt(view);
+  if (attempt === null) return "";
+  return UPDATE_COPY.failedFromPlatform(attempt.to) + " " + updateNextAfterFailure(view, attempt.to);
+}
+
 // platformUpdating is the MOVE the platform says is running for this piercloud: the intent's
 // own two release names, re-checked for shape, or null. It is the same read as
 // platformOffer's (server.ts's updatePlatformOnScreen, from the one cached intent read), and
@@ -3733,8 +3838,53 @@ export function platformOffer(view: any = undefined) {
 // said "Try again with your passkey" over run 57's failed 0.3.182 attempt while the card's own
 // offer block said "Approve the update" (user-walk run 57, NEW-57-2). A person reading both
 // cannot tell whether they approve a different build or repeat the one that failed.
+// retryOfOffered is the fact approveLabel draws: the attempt that ended is a retry when the
+// release the platform offers NOW is the release that attempt was for. A failed 0.3.179 over a
+// standing 0.3.182 is an approval of 0.3.182, never "try again" at the build that was withdrawn
+// (user-walk run 60, N60-1: the console draws the same pair, and the slice must not invite the
+// press the host has taken back).
+export function failedRelease(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (last !== null && (last.outcome === "failed" || last.outcome === "interrupted")
+    && typeof last.version === "string" && last.version !== "") return last.version;
+  const attempt = platformAttempt(view);
+  return attempt !== null ? attempt.to : "";
+}
+
+export function retryOfOffered(view: any = undefined) {
+  const release = failedRelease(view);
+  if (release === "") return false;
+  // THE PLATFORM'S OWN WORD ABOUT A TAP BEATS THIS CARD'S NAME FOR IT: "a new tap cannot change
+  // the outcome" is not a retry, whatever release it is chained to.
+  const attempt = platformAttempt(view);
+  if (attempt !== null && attempt.retry === false && attempt.to === release) return false;
+  // ONE FACT MAKES THE PRESS AN APPROVAL: a platform that answered with ANOTHER release, which
+  // is what its door will put in front of the person. Everywhere else the card's own sentence is
+  // "approve it again" (the document's stance, or the same release offered), so the word is the
+  // retry's -- and where the platform names nothing to approve, platformPressWithheld draws no
+  // press for this word to sit on.
+  const offered = platformOffer(view);
+  if (platformAnswered(view) && offered !== "" && offered !== release) return false;
+  return true;
+}
+
+// platformPressWithheld is the press this card does not draw: the platform says a tap on the
+// release it offers cannot change the outcome (an attempt it recorded for that same release,
+// retry:false). Drawing the link anyway is the loop pc-control's own attempt view exists to
+// stop -- a page that invites a retry which cannot work (its words: "a tenant left to loop
+// through a retry that could not work", owner ruling 2026-12-14).
+export function platformPressWithheld(view: any = undefined) {
+  const offer = platformOffer(view);
+  const attempt = platformAttempt(view);
+  if (attempt !== null && attempt.retry === false && offer !== "" && offer === attempt.to) return true;
+  // ... AND AN ANSWER THAT NAMES NO OFFER: there is nothing there to approve, and a press drawn
+  // under "No update is ready for your approval right now." is the contradiction this lane is for.
+  return platformAnswered(view) && offer === "";
+}
+
 export function approveLabel(view: any = undefined) {
-  return attemptEnded(view) ? UPDATE_COPY.retryApprove : UPDATE_COPY.bootApprove;
+  return retryOfOffered(view) ? UPDATE_COPY.retryApprove : UPDATE_COPY.bootApprove;
 }
 
 // windowFormReadable is whether the pane may OFFER the window's form: it is the same fact the
@@ -3935,10 +4085,16 @@ export function updateAnswer(view: any = undefined) {
   // piercloud, so its page's press is the owner's, on the owner's own page). The retry below
   // keeps the tap when the slice's own updater is the door (tapHere) and draws NO approval
   // link when it is not, because that page cannot approve anything here.
-  if (attemptEnded(view)) {
+  // THE ATTEMPT, FROM WHICHEVER HALF COULD NAME IT (user-walk run 60, N60-1, tutto, 2026-12-20):
+  // the slice's own document first, and where that document is one this build cannot read, the
+  // attempt the PLATFORM recorded (platformAttempt) -- a field of the same answer the offer is
+  // read from. Only on the unreadable arm: a readable document that says what it is doing is
+  // never overruled by an older attempt the platform remembers.
+  const platformFailed = view.state === "unreadable" ? platformAttempt(view) : null;
+  if (attemptEnded(view) || platformFailed !== null) {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
-      ? last.version : primary === null ? "" : primary.version;
+      ? last.version : platformFailed !== null ? platformFailed.to : primary === null ? "" : primary.version;
     // THE STEP THE CONVERGE NAMED comes first when the slice has one (it is the
     // more specific fact, and it is what the tenant can act on); the root tool's
     // own one-line sentence is the fallback, and it is the document's, never this
@@ -3946,17 +4102,22 @@ export function updateAnswer(view: any = undefined) {
     const detail = updateFailureDetail(view);
     // A retry of the owner's own build is this page's tap too: the approval link
     // would lead to a console that never offers that release.
-    const retryHere = primary !== null && primary.version === attempted && tapHere(primary);
+    // A slice-side tap needs the slice's own attempt: the platform arm links to the door, which
+    // re-reads the document itself, and never asks this page to apply over a record it could
+    // not read.
+    const retryHere = attemptEnded(view) && primary !== null && primary.version === attempted && tapHere(primary);
     return {
-      headline: updateFailure(view),
+      headline: attemptEnded(view) ? updateFailure(view) : updatePlatformFailure(view),
       detail,
-      // The action says it is a RETRY, never the fresh offer's own label: the same
-      // press, said for what it is (retryApprove/retryInstall).
-      action: retryHere
-        ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
-        : view.own_machine === true
-          ? null
-          : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.retryApprove, version: attempted },
+      // The action says what the press IS: a retry of the offered release, or the approval of a
+      // release that is not the one that failed (approveLabel, from retryOfOffered).
+      action: platformPressWithheld(view)
+        ? null
+        : retryHere
+          ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
+          : view.own_machine === true
+            ? null
+            : { kind: "approve", href: approvalPageURL(), label: approveLabel(view), version: attempted },
     };
   }
   // An approved update the root tool holds until the piercloud's start-up work

@@ -2549,15 +2549,63 @@ cases.app = async () => {
     "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
   // ... and the instant the record dates (none here: this fixture's converge names a step and
   // no instant, so the attempt's own start is the one moment there is, said as the start).
-  eq("the home card's failed line is the same sentence, with the step and the one instant as its detail",
+  // THE ROOT TOOL'S OWN SENTENCE IS THE REASON, THE STEP IS THE DETAIL UNDER IT (user-walk run
+  // 60, N60-2's class on the owner's own card): the step used to REPLACE the plain sentence, so
+  // a person read "The update stopped at one step: Assert Pocket ID is up before the unlock
+  // client is touched (slice_pocketid)." and never the updater's own "The new version could not
+  // be set up on your piercloud, so it was not switched to it."
+  eq("the home card's failed line is the same sentence, with the plain reason first and the step under it",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
     [loaded.updateFailure(failedView),
-      "The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
+      "the converge did not finish The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
   // The root tool's sentence is a whole one in the document (pc-release-update writes it with
   // its own full stop); this fixture's is a fragment, which is why the join reads as it does.
   eq("... and without a step it falls back to the root tool's own sentence",
     loaded.updateAnswer({ ...failedView, converge: null })?.detail,
     "the converge did not finish It started at " + failedWhen + ".");
+
+  // THE ATTEMPT THE PLATFORM RECORDED, OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run
+  // 60, N60-1, tutto 2026-12-20): the console knew the 0.3.179 attempt had failed while the
+  // owner's own card said one dead sentence, and 0.3.179 was withdrawn on the host that same
+  // night. The platform's answer is the second source, and the next step is ITS standing offer.
+  const platformCard = (attempt: any, to: any = "0.3.182") =>
+    ({ state: "available", from: "0.3.175", to, offer: to, reason: "", attempt });
+  const recorded = { state: "failed", to: "0.3.179", at: "2026-12-20T17:57:16Z", retry: true };
+  const unreadableCard = { state: "unreadable", unreadable_reason: "state", running: "", offers: [],
+    restart_owed: false, last_result: null, converge: null };
+  const platformFailedCard = loaded.updateAnswer({ ...unreadableCard, platform: platformCard(recorded) });
+  eq("the attempt the platform recorded is drawn over a document this build could not read",
+    platformFailedCard?.headline,
+    "The update to version 0.3.179 did not finish. Version 0.3.182 is ready for your approval.");
+  eq("... its one press approves the standing release, and is not named a retry of the failed one",
+    [platformFailedCard?.action?.kind, loaded.approveLabel({ ...unreadableCard, platform: platformCard(recorded) })],
+    ["approve", loaded.UPDATE_COPY.bootApprove]);
+  eq("... and the platform's own 'a tap cannot help' draws no press at all",
+    [loaded.platformPressWithheld({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") }),
+      loaded.updateAnswer({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") })?.action],
+    [true, null]);
+  const nothingOfferedCard = { ...unreadableCard,
+    platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: recorded } };
+  eq("... an answer that names no offer draws no press either",
+    [loaded.platformPressWithheld(nothingOfferedCard), loaded.updateAnswer(nothingOfferedCard)?.action], [true, null]);
+  eq("a readable failed attempt under a standing newer release names the one that stands",
+    loaded.updateNextAfterFailure({ ...failedView, platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
+    "Version 0.3.136 is ready for your approval.");
+  // THE CONSOLE NEVER OFFERS A RELEASE TO A MACHINE OF THE OWNER'S OWN (pc-tenant #3418), so its
+  // "another release is ready" there is not about the build the slice staged: the document's
+  // words stand. The mutant that lifts this guard must go red on this line.
+  eq("a machine of the person's own keeps the document's own words, whatever a console says",
+    loaded.updateNextAfterFailure({ ...failedView, own_machine: true,
+      platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
+    loaded.UPDATE_COPY.stillWaiting);
+  eq("... a platform that did not answer leaves the document's own words standing",
+    loaded.updateNextAfterFailure({ ...failedView,
+      platform: { state: "unknown", from: "", to: "", offer: "", reason: "", attempt: null } }, "0.3.135"),
+    loaded.UPDATE_COPY.stillWaiting);
+  eq("an attempt naming no release is no attempt, and the offer still reads",
+    [loaded.platformAttempt({ platform: platformCard({ ...recorded, to: "banana" }) }),
+      loaded.platformOffer({ platform: platformCard({ ...recorded, to: "banana" }) })],
+    [null, "0.3.182"]);
 
   // AND THE ONE CAUSE THE CARD CAN NAME (2026-12-18, the same walk): with the
   // agent down the read rejects with the bridge's own class, and the card says
@@ -5896,8 +5944,8 @@ cases.updatesRestart = async () => {
       // record was written after it. The instant between them is the verdict's own — the
       // moment converge.failed was written — and it is the one moment on this card that is
       // the failure's (2026-12-20, lane plugin-stopped).
-      eq("... with the step its converge named, the instant it was written, and the status it exited with",
-        answer?.detail, "The update stopped at one step: converge. It failed at "
+      eq("... with the plain reason first, then the step its converge named, the instant it was written, and the status it exited with",
+        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. The update stopped at one step: converge. It failed at "
           + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ". It exited 2.");
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
@@ -6290,6 +6338,25 @@ cases.updatesFellBackState = async () => {
       check("... never the chain's approve sentence", offered?.headline !== app.loaded.UPDATE_COPY.chainAwaiting,
         offered?.headline);
       eq("... and its detail is the offer's, not the chain's", offered?.detail, app.loaded.UPDATE_COPY.approveBody);
+      // ... AND THE ATTEMPT THE PLATFORM RECORDED RIDES ON THE SAME ANSWER (user-walk run 60,
+      // N60-1, tutto 2026-12-20): read here, drawn by the card, never invented by it.
+      const withAttempt = { ...consoleAnswer, last_attempt: { state: "failed", at: "2026-12-20T17:57:16Z", retry: true, to: "0.3.179" } };
+      consoleAnswer = withAttempt;
+      view = await read();
+      eq("the platform's recorded attempt is on the view", view.platform.attempt,
+        { state: "failed", to: "0.3.179", at: "2026-12-20T17:57:16Z", retry: true });
+      eq("... and the offer it came with is still read", view.platform.offer, "0.3.179");
+      consoleAnswer = { ...withAttempt, last_attempt: { state: "failed", to: "banana" } };
+      view = await read();
+      eq("an attempt this build cannot read makes no claim, and the offer still reads",
+        [view.platform.attempt, view.platform.offer], [null, "0.3.179"]);
+      // A RETRY THE PLATFORM DID NOT SAY YES OR NO TO CLAIMS NEITHER: the field is tri-state,
+      // and "a new tap cannot change the outcome" is a claim no body may put in this reader's
+      // mouth.
+      consoleAnswer = { ...withAttempt, last_attempt: { state: "failed", at: "2026-12-20T17:57:16Z", retry: "yes", to: "0.3.179" } };
+      view = await read();
+      eq("... and a retry word that is not a boolean claims neither yes nor no", view.platform.attempt?.retry, null);
+      consoleAnswer = { state: "available", from: "0.3.175", to: "0.3.179", generation: 6 };
       asNobody();
 
       // (2) THE RELEASE THIS BOOT CAME UP ON, when the document names no running release:
@@ -7913,6 +7980,10 @@ cases.updatesStoppedTask = async () => {
   const press = Date.now() - 8 * 60_000;
   const stopped = Date.now() - 20_000;
   const stoppedLine = "PCCONVERGE-STOPPED phase=full rc=2 task=" + CANARY_TASK + "\n";
+  // THE ROOT TOOL'S OWN SENTENCE LEADS THE DETAIL (run 60, N60-2's class on the owner's own
+  // card): every expectation below is the document's plain sentence, then the step, then the
+  // instant this case is about.
+  const PLAIN = "The new version could not be set up on your piercloud, so it was not switched to it. ";
   try {
     const server = await loadServer(undefined);
     let registered: any;
@@ -7947,7 +8018,7 @@ cases.updatesStoppedTask = async () => {
     try {
       eq("the card names the task that stopped, in the piercloud's own page's words",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
       check("... and never the moment the update started, dressed as the failure",
         !/It started at/.test(app.loaded.updateFailureDetail(view))
           && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
@@ -7963,7 +8034,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record keeps today's step sentence",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+        PLAIN + "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -7972,7 +8043,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names the step and says when it started",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
+        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -8007,7 +8078,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("an attempt this build cannot date is dated by nothing",
         [view.converge?.task, app.loaded.updateFailureDetail(view)],
-        [CANARY_NAME, "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
+        [CANARY_NAME, PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
