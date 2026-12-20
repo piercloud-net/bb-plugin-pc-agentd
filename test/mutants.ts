@@ -116,6 +116,12 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 // your piercloud's updates right now" and the card then stopped reading, and the
 // failure that followed did not say the step it stopped at.
 const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
+// user-walk run 52, NEW-1 (test and tutto, 2026-12-20 18:38Z): the home "Your piercloud" card
+// drew its title and its one link with NOTHING between them on both hosted slices, while pier's
+// card said "Everything is up to date."; the same window produced the live body both slices
+// answered with (state "unreadable", generated_at ""), which is a status the plugin could not
+// read at all.
+const HOME_STATE_LINE_CLAIM = "the home card always carries exactly one truthful state line, in every state of the read and of the document, and the live unreadable body never draws the 0.2.34 reload sentence";
 // user-walk run 51, NW51-2 (a hosted slice, 2026-12-20 18:18Z): the first open of the Updates
 // page drew ONE line over the whole pane -- "Checking for updates…", 189 characters of page --
 // with the window form, the restart sentence and the whole security section gone, still there
@@ -2252,8 +2258,11 @@ const allMutants = [
     claim: HOME_CARD_STATE_CLAIM,
     name: "the home card drops the no-view state line",
     file: "src/app.ts",
-    from: '      ? h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read))',
-    to: "      ? null",
+    // THE ANCHORS MOVED INTO homeStateLine (card-b, 2026-12-20): the card's first line is now
+    // the one function every read state answers through, so the same three claims are mutated
+    // there. Same sentences, same claim.
+    from: '  if (view === null || view === undefined || typeof view !== "object") return updatesLead(read);',
+    to: '  if (view === null || view === undefined || typeof view !== "object") return "";',
     case: "homeCard",
   },
   {
@@ -2331,8 +2340,8 @@ const allMutants = [
     claim: HOME_CARD_STATE_CLAIM,
     name: "the home card says checking over a record that has never been checked",
     file: "src/app.ts",
-    from: '        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)',
-    to: '        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.loading)',
+    from: '  if (view.state === "never_checked") return UPDATE_COPY.neverChecked;',
+    to: '  if (view.state === "never_checked") return UPDATE_COPY.loading;',
     case: "homeCard",
   },
   {
@@ -2341,8 +2350,8 @@ const allMutants = [
     claim: HOME_CARD_STATE_CLAIM,
     name: "the home card says the standing sentence over an unreadable record's reason",
     file: "src/app.ts",
-    from: '          ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))',
-    to: '          ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)',
+    from: '  if (view.state === "unreadable") return unreadableSays(view);\n  return "";',
+    to: '  if (view.state === "unreadable") return UPDATE_COPY.unreadable;\n  return "";',
     case: "homeCard",
   },
   {
@@ -2693,6 +2702,30 @@ const allMutants = [
     from: "  const windowFormOff = busy || !haveDoc;",
     to: "  const windowFormOff = busy;",
     case: "updatesPendingPage",
+  },
+  {
+    claim: HOME_STATE_LINE_CLAIM,
+    name: "the home card drops its own read-state line and falls back to an empty title",
+    file: "src/app.ts",
+    from: "  const stateLine = homeStateLine(read, view);",
+    to: '  const stateLine = "";',
+    case: "homeStateLine",
+  },
+  {
+    claim: HOME_STATE_LINE_CLAIM,
+    name: "the unreadable sentence is drawn twice, once by the read and once by the answer",
+    file: "src/app.ts",
+    from: '  const headline = answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""\n    ? answer.headline : "";',
+    to: "  const headline = answer !== null && !countdown && !barShown ? answer.headline : \"\";",
+    case: "homeStateLine",
+  },
+  {
+    claim: HOME_STATE_LINE_CLAIM,
+    name: "a document nobody could read is drawn as a check under way",
+    file: "src/app.ts",
+    from: '  if (view.state === "unreadable") return unreadableSays(view);\n  return "";',
+    to: '  return "";',
+    case: "homeStateLine",
   },
 ];
 

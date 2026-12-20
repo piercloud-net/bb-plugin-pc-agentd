@@ -560,7 +560,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
 
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
-      "No AI connected yet. You can connect one later in Settings, under Model key.");
+      "No AI connected yet. You can connect one later in Settings, under Pi (durable), Configuration, Model.");
   }
   let content: any;
   if (open && open.kind !== "key") {
@@ -3286,8 +3286,13 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   // said "Providers" until run 43: no surface in bb has ever been called that,
   // so the one page whose advice is "ask your agent" pointed at a page by a name
   // nobody could find.
-  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Model key, then ask it to change a site.",
-  sitesNoKeyLink: "Open Model key",
+  // THE ROWS A PERSON ACTUALLY SEES (user-walk run 52, NEW-3, tutto): the sentence sent them to
+  // "Settings, under Model key", and the page it opens renders "Configuration" and, under it,
+  // "Model" -- there is no row called Model key anywhere on that page (the slot this plugin
+  // registers is named that, and bb's plugin page draws its own labels). The advice now names
+  // the two words on the page, and the link's label says what it opens.
+  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Pi (durable), Configuration, Model, then ask it to change a site.",
+  sitesNoKeyLink: "Open the model settings",
   badgeLabel: "An update waits for your piercloud",
   // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
   // THE BADGE'S OWN WORD (2026-12-20, the 03:48Z user walk's W4: home pier's sidebar
@@ -4233,6 +4238,18 @@ export function updatesLead(state: any = undefined, waitedMs: any = 0) {
   return UPDATE_COPY.loading;
 }
 
+// homeStateLine is the home card's OWN line for a view that answers with a read state rather
+// than a state of the piercloud -- and it is the card's first line in EVERY state (user-walk run
+// 52, NEW-1). It answers only what the read state knows; every fact about the piercloud is
+// updateAnswer's, and the card draws this line INSTEAD of the answer when it is not empty, so no
+// sentence is ever printed twice.
+export function homeStateLine(read: any = undefined, view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return updatesLead(read);
+  if (view.state === "never_checked") return UPDATE_COPY.neverChecked;
+  if (view.state === "unreadable") return unreadableSays(view);
+  return "";
+}
+
 // updatesPendingLines is the three lines a page draws while it has NO document: the update
 // block's own wait, and the two blocks that need nothing from the document said in their own
 // words. One place decides them, so the page that is waiting and the reader that checks it
@@ -4578,20 +4595,32 @@ function PiercloudHome() {
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
+  // THE CARD'S ONE STATE LINE, AND IT IS ALWAYS DRAWN (user-walk run 52, NEW-1, test and tutto,
+  // 2026-12-20 18:38Z): both hosted cards read "Your piercloud" then "Open your piercloud" with
+  // NOTHING between them, while pier's full card said "Everything is up to date." -- so the
+  // finish of an update was invisible on the two slices that had just finished one, and the
+  // card's one click led to a page that could not answer either.
+  //
+  // WHAT 0.2.10 DREW NOTHING FOR, AND WHAT THIS BUILD SAID TWICE: the slices the walk measured
+  // were serving plugin 0.2.10 (GET /api/v1/plugins: the manifest row and the tree agree), whose
+  // home card has no read-state line at all -- so the live body (an "unreadable" status with
+  // nothing carried) drew its title and its one link and nothing between them, while the page
+  // one click away drew the sentence. From 0.2.30 the card has that line; what it did not have is
+  // the rule that the line is drawn INSTEAD of the answer: a document naming its release said the
+  // unreadable sentence twice, once from the line above and once from the answer.
+  const stateLine = homeStateLine(read, view);
+  const countdown = answer !== null && answer.action !== null && answer.action.kind === "countdown";
+  // The answer's own line goes where nothing above it already says the same thing, and never
+  // under a bar or a countdown, which carry their own words.
+  const headline = answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""
+    ? answer.headline : "";
+  const detail = answer !== null && typeof answer.detail === "string" ? answer.detail : "";
   return h("div", { className: "flex flex-col gap-2 text-sm" },
-    view === null
-      ? h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read))
-      : view.state === "never_checked"
-        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)
-        : view.state === "unreadable"
-          ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))
-          : null,
-    answer === null || answer.action?.kind === "countdown" || updateBarOnHome(view)
-      ? null : h("p", { className: "font-medium" }, answer.headline),
-    answer !== null && typeof answer.detail === "string" && answer.detail !== ""
-      ? h("p", { className: "text-muted-foreground" }, answer.detail) : null,
+    stateLine === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, stateLine),
+    headline === "" ? null : h("p", { className: "font-medium" }, headline),
+    detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
-    answer !== null && answer.action?.kind === "countdown"
+    countdown && answer !== null && answer.action !== null
       ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
