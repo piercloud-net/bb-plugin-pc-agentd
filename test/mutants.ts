@@ -211,6 +211,14 @@ const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, 
 const HOME_CARD_STATE_CLAIM = "the home card says when its update state has not answered yet";
 const HOME_CARD_PROGRESS_CLAIM = "the home card promotes only coherent applying progress and names its position";
 const HOME_CARD_LINK_CLAIM = "an applying home card links to its approval page";
+// THE LAST RUN'S CLOCK (2026-12-20, pc-tenant #3333 and the user walk's C2): pier's
+// own card read "Security updates install by themselves. Last run 4/3/2217, 9:05:30 AM"
+// — twice — because a guest kernel wrapped its clock and the apt stamp went with it.
+// The document may still carry the wrapped instant (a tool that predates the mark does),
+// so the two halves are the server's refusal to dress it as a date and the page's
+// sentence for a run whose instant is not printable. Either one alone re-opens the card
+// to a date in the year 2217.
+const LAST_RUN_CLAIM = "a last-run instant the slice's clock cannot vouch for is never dressed as a date, and the run still has its sentence";
 const allMutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -2052,6 +2060,28 @@ const allMutants = [
     from: "  return view.own_machine !== true;",
     to: "  return true;",
     case: "homeCard",
+  },
+  {
+    // The server's own refusal (src/server.ts updateRunStamp): without it the wrapped
+    // instant travels to the card as a date, which is exactly the string the walk read
+    // — "Last run 4/3/2217, 9:05:30 AM" — whether or not the document carried the mark.
+    claim: LAST_RUN_CLAIM,
+    name: "an instant 200 years ahead is dressed as a date again",
+    file: "src/server.ts",
+    from: "  return Date.parse(text) - Date.now() > LAST_RUN_AHEAD_MS ? \"\" : text;",
+    to: "  return text;",
+    case: "updatesClock",
+  },
+  {
+    // The page's half (src/app.ts patchLines): with the date gone, the run still needs a
+    // sentence. Without this arm the card says "Everything is up to date" over a run
+    // whose own stamp it could not read — the false green, not the impossible date.
+    claim: LAST_RUN_CLAIM,
+    name: "a run whose instant is not printable reads as up to date",
+    file: "src/app.ts",
+    from: "    else if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    to: "    else if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    case: "updatesClock",
   },
 ];
 
