@@ -4620,7 +4620,7 @@ function PiercloudHome() {
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
-    countdown
+    countdown && answer !== null && answer.action !== null
       ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
