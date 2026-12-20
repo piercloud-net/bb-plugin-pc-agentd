@@ -896,7 +896,7 @@ cases.server = async () => {
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.set", "model.status", "plugin.approval",
       "provider.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
+      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setReleaseRestart", "updates.setWindow",
       "updates.status"]);
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
@@ -3681,6 +3681,16 @@ cases.updatesRestart = async () => {
       { v: 1, action: "restart-later", version: "0.3.107", later: "window" },
       { v: 1, action: "restart-now", version: "0.3.107" },
     ]);
+    // THE WAY OUT OF A WINDOW (Pier's own BYOH slice, 2026-12-20). A saved window is a
+    // standing authorisation and the card had nothing that took it back; the clear tap
+    // names NO version, because a window is a schedule and the root tool's clear-window
+    // shape is exactly {"v":1,"action":"clear-window"} (scripts/pc-release-update,
+    // REQUEST_KEYS).
+    await registered.handlers["updates.clearWindow"]({});
+    const cleared = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
+      .filter((request: any) => request.action === "clear-window");
+    eq("the clear is the root tool's spool shape, with no version in it", cleared,
+      [{ v: 1, action: "clear-window" }]);
     let refused = "";
     try { await registered.handlers["updates.restartNow"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
     check("a choice for a release that is not counting down is refused", /not counting down/.test(refused), refused);
