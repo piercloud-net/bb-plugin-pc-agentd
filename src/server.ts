@@ -732,13 +732,13 @@ const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // after an approved update (apple-update, ADR 2026-12-17 amendment): the
 // approval already covers the restart, so these move its instant and nothing
 // else, and the root tool refuses one for a release that is not counting down.
-// NO "set-release-restart" (owner, 2026-12-18: the Updates page has no "Restart
-// for updates by itself" switch, so nothing writes the setting any more). The
-// slice still publishes patch.release_restart, and its answer is now the window:
-// a piercloud with a window restarts inside it (pc-tenant's pc-release-update).
-// This list stays an allowlist of the taps a person can make, and a setting
-// nobody can choose is not one of them.
-const UPDATE_ACTIONS = ["apply", "restart", "set-window", "restart-now", "restart-later"];
+// clear-window is set-window's inverse (Pier's own BYOH slice, 2026-12-20): a saved
+// maintenance window is a standing authorisation to install a staged release with nobody's
+// press, and the card had no way to take it back — the only route left was a hand edit on
+// the slice. It carries NO version: a window is a schedule, and the state it clears exists
+// whether or not a release is staged, so `version` is left out of the request entirely
+// (the root tool's clear-window shape is exactly {"v":1,"action":"clear-window"}).
+const UPDATE_ACTIONS = ["apply", "restart", "set-window", "clear-window", "restart-now", "restart-later"];
 const RESTART_LATER = ["hour", "window"];
 // WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
 // root tool would refuse is refused here first, so a tap that cannot land is a
@@ -1298,6 +1298,21 @@ function convergeEnded(applying: any) {
     return "";
   }
   return updateVersion(text.trim()) === version ? version : "";
+}
+
+// A RUN THAT IS ONLY THE REPLAY OF THE RELEASE THIS PIERCLOUD ALREADY RUNS IS NOT AN
+// INSTALL (pc-install's own updateRunOnScreen, update_serve.go). Every boot after an
+// update re-converges the release it booted and writes the same record, so a reader
+// that took the record at its word would draw "Installing 0.3.170002" about the
+// version the tenant is already on -- the same kind of lie as the wrong release, in
+// the other direction. An install is a converge of a release this slice does NOT run,
+// or one the updater's own document says it is applying; anything else keeps the
+// word the card had.
+function convergeRunOnScreen(run: any = undefined, running: any = undefined, state: any = undefined) {
+  if (run === null || typeof run !== "object") return null;
+  if (typeof run.version !== "string" || run.version === "") return null;
+  if (run.version === updateVersion(running) && state !== "applying") return null;
+  return run;
 }
 
 function convergeTimes() {
@@ -2813,6 +2828,7 @@ const contract = {
   "updates.apply": { input: tapInput, output: tapOutput },
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
+  "updates.clearWindow": { input: emptyInput, output: tapOutput },
   "updates.restartNow": { input: tapInput, output: tapOutput },
   "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
@@ -3091,6 +3107,30 @@ function handlers(bb: any = undefined) {
         (view as any).applying = "";
         (view as any).progress = null;
       }
+      // THE CONVERGE'S OWN RECORD OUTRANKS THE DOCUMENT'S FAILURE (U1, lane
+      // byoh-approve-b, measured 2026-12-20T03:22:58Z on pier's own BYOH card): the card
+      // said "The update to version 0.3.170002 did not finish … approve it again" and
+      // offered [Approve the update] while the door said "Installing 0.3.170002 … about
+      // 2 minutes left" and the progress line read step 18 of 32 pass 1 of 2. The
+      // document had not been rewritten since the attempt BEFORE it (03:00:52Z) — the
+      // 04:00 window's converge is the EXECUTOR's, and pc-release-update never ran — so
+      // the document's "failed" was a fact about a run that had ended while the slice
+      // was applying the same release again.
+      //
+      // THE ORDER IS pc-install's (update_serve.go's updateInstalling, then
+      // updateRunOnScreen, then "a run that says it is under way is not the run a failure
+      // record can be about"): the document answers first, the converge's own record is
+      // judged against THAT answer, and a run that survives the judgement is the newest
+      // fact either file carries. scripts/002-converge writes this record as its play
+      // starts and deletes it as the run exits, so nothing else on this slice knows
+      // better which release is being applied this minute — and a run in flight is never
+      // drawn as a failure.
+      const run = convergeRunOnScreen(convergeRun(), view.running, view.state);
+      if (run !== null) {
+        view.state = "applying";
+        (view as any).applying = run.version;
+        (view as any).progress = convergeProgress();
+      }
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       // THE RUN UNDER WAY IS A FACT OF THE SLICE, NOT OF THE DOCUMENT (2026-12-19).
       // scripts/002-converge writes it at the play's start and removes it on every
@@ -3113,6 +3153,10 @@ function handlers(bb: any = undefined) {
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
+    // No version, by construction: tapRequest drops an undefined version from the
+    // request, which is what makes the file the root tool reads exactly the shape its
+    // close-window action declares.
+    "updates.clearWindow": async () => tapRequest("clear-window"),
     "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
     "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No

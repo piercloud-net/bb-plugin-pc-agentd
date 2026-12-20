@@ -1082,7 +1082,8 @@ cases.server = async () => {
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "seen.status", "sidechat.open",
-      "updates.apply", "updates.restart", "updates.restartLater", "updates.restartNow", "updates.setWindow",
+      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
+      "updates.setWindow",
       "updates.status"]);
   // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
   // updates by itself" on the page). An rpc with no door is a surface nobody
@@ -5167,6 +5168,16 @@ cases.updatesRestart = async () => {
       { v: 1, action: "restart-later", version: "0.3.107", later: "window" },
       { v: 1, action: "restart-now", version: "0.3.107" },
     ]);
+    // THE WAY OUT OF A WINDOW (Pier's own BYOH slice, 2026-12-20). A saved window is a
+    // standing authorisation and the card had nothing that took it back; the clear tap
+    // names NO version, because a window is a schedule and the root tool's clear-window
+    // shape is exactly {"v":1,"action":"clear-window"} (scripts/pc-release-update,
+    // REQUEST_KEYS).
+    await registered.handlers["updates.clearWindow"]({});
+    const cleared = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
+      .filter((request: any) => request.action === "clear-window");
+    eq("the clear is the root tool's spool shape, with no version in it", cleared,
+      [{ v: 1, action: "clear-window" }]);
     let refused = "";
     try { await registered.handlers["updates.restartNow"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
     check("a choice for a release that is not counting down is refused", /not counting down/.test(refused), refused);
@@ -5899,6 +5910,109 @@ cases.updatesConvergeEnded = async () => {
     rmSync(current, { force: true });
     view = await registered.handlers["updates.status"]({});
     eq("... and no record at all is no answer either", view.state, "applying");
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
+      PC_CONVERGE_PROGRESS_FILE: before.progress };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+cases.updatesConvergeRunning = async () => {
+  // U1 (lane byoh-approve-b, measured 2026-12-20T03:22:58Z on pier's own BYOH card):
+  // home.pier said "The update to version 0.3.170002 did not finish (…). Nothing
+  // changed… approve it again" and offered [Approve the update], while in the same
+  // seconds id.pier's own door said "Installing 0.3.170002 … about 2 minutes left"
+  // and /pc-update/progress answered state=applying step 18 of 32 pass 1 of 2.
+  //
+  // THE TWO DOCUMENTS DISAGREED and this card believed the older one. The updater's
+  // document was written by the attempt BEFORE (03:00:52Z) and never again — the
+  // 04:00 window's converge is the EXECUTOR's, and pc-release-update never ran — while
+  // the converge's own record said a run of 0.3.170002 was under way. pc-install's own
+  // page reads the run FIRST for exactly that reason (updateInstalling/updateRunOnScreen
+  // in agent/cmd/pc-install/update_serve.go: "a run that says it is under way is not the
+  // run a failure record can be about"), and this server artifact now derives the same
+  // word from the same two files.
+  const dir = mkdtempSync(join(tmpdir(), "j4c-running-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const runningPath = join(dir, "converge-running");
+  const progressPath = join(dir, "converge-progress");
+  const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    current: process.env.PC_RELEASE_CURRENT_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_RELEASE_CURRENT_FILE = join(dir, "release.current");
+  process.env.PC_CONVERGE_RUNNING_FILE = runningPath;
+  process.env.PC_CONVERGE_PROGRESS_FILE = progressPath;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    // The attempt the document still records is the SUPERSEDED one: twenty-two minutes
+    // old, and the run in front of the reader began twelve minutes ago.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(Date.now() - 1_320_000), running: { version: "0.3.154001" },
+      staged: { version: "0.3.170002", severity: "medium", security: false, summary: "An update.", signer: "own",
+        arrived_at: stamp(Date.now() - 1_400_000) },
+      attempt: { version: "0.3.170002", started_at: stamp(Date.now() - 1_321_000), outcome: "failed" },
+      last_result: { version: "0.3.170002", action: "apply", at: stamp(Date.now() - 1_320_000),
+        outcome: "failed", detail: "the converge stopped at one step" },
+    }));
+    writeFileSync(runningPath, "release=0.3.170002 started=" + stamp(Date.now() - 720_000) + "\n");
+    writeFileSync(progressPath, "step=18 of=32 pass=1 passes=2\n");
+    let view = await registered.handlers["updates.status"]({});
+    eq("the converge's own record outranks a failure the document wrote before the run",
+      view.state, "applying");
+    eq("... and it names the release the converge says it is applying", view.applying, "0.3.170002");
+    eq("... with the count the converge wrote",
+      [view.progress?.step, view.progress?.of, view.progress?.pass, view.progress?.passes], [18, 32, 1, 2]);
+    eq("... drawn as installing, never as a failure", view.phase, "installing");
+    check("... and the bar has moved off zero", view.percent > 0 && view.percent < 100, String(view.percent));
+    const app = await loadAppInTemp("j4c-running-app-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      eq("... so the card offers nothing to press over a run that is moving", answer?.action, null);
+      check("... and it says it is installing", /installing/i.test(String(answer?.headline ?? "")),
+        String(answer?.headline));
+      eq("... and it does not say the superseded failure at the foot",
+        app.loaded.updateLastLine(view), "");
+      // A RUN THAT IS ONLY THE REPLAY OF THE RELEASE THIS SLICE ALREADY BOOTS IS NOT AN
+      // INSTALL (pc-install's updateRunOnScreen): every boot re-converges the release it
+      // booted and writes the same record, and drawing that as "Installing" would be the
+      // same kind of lie in the other direction.
+      writeFileSync(runningPath, "release=0.3.154001 started=" + stamp(Date.now() - 120_000) + "\n");
+      const replay = await registered.handlers["updates.status"]({});
+      eq("a converge of the release this slice already runs is not drawn as an install",
+        [replay.state, replay.progress ?? null], ["failed", null]);
+      // AND A FAILURE THAT REALLY IS THE LAST WORD IS SAID ONCE: the block above the bar
+      // draws the version, the instant, what did not change and the next press, so the
+      // foot does not repeat the same two facts in a second sentence (pier read both:
+      // "did not finish … tries once more" and "The update to version 0.3.170002 did not
+      // install (…)").
+      check("... and a settled failure is drawn by the block, in one sentence",
+        /did not finish/.test(String(app.loaded.updateFailure(replay)))
+          && app.loaded.updateLastLine(replay) === "",
+        String(app.loaded.updateLastLine(replay)));
+      // The foot still speaks for the attempt the block does NOT draw (an applied one).
+      const applied = { ...replay, state: "up_to_date", offers: [], restart_owed: true,
+        last_result: { ...replay.last_result, outcome: "applied" } };
+      check("... while the foot still names an attempt the block does not",
+        /installed/i.test(String(app.loaded.updateLastLine(applied))),
+        String(app.loaded.updateLastLine(applied)));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
   } finally {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
