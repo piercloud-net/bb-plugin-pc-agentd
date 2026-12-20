@@ -55,7 +55,7 @@ export function modelName(row: any = undefined) {
   return row.default_model_name || row.default_model || "";
 }
 
-function describeRow(rows: any = undefined, provider: any = undefined) {
+export function describeRow(rows: any = undefined, provider: any = undefined) {
   const row = rows.find((entry: any) => entry.id === provider);
   if (!row) return "";
   // Said as "<provider> serves model X": a bare "Model X … sent to <host>"
@@ -69,8 +69,15 @@ function describeRow(rows: any = undefined, provider: any = undefined) {
     ? " Classifier: it only answers classification, and keying it does not change the chat model your conversations run on."
     : "";
   const account = row.account_required === true ? " Its requests go to an account URL, so enter its account id with the key." : "";
+  // A row the release serves through its own helper (managed_proxy) sends the
+  // key to the helper on THIS machine, not to the provider's host: the helper
+  // attests the enclave and encrypts the request before it goes. "Your key will
+  // be sent to 127.0.0.1:8080" would be true and unreadable.
+  const where = typeof row.managed_proxy === "string" && row.managed_proxy !== ""
+    ? " The " + row.managed_proxy + " proxy this piercloud installs serves it: it checks the enclave, then sends your prompt, encrypted."
+    : " Your key will be sent to " + row.host + ".";
   return (row.label || row.id) + " serves model " + modelName(row) + " (thinking " + row.thinking_level
-    + "). Your key will be sent to " + row.host + "." + role + account;
+    + ")." + where + role + account;
 }
 
 // --- a provider row, in the owner's words (lane classifier-models, 2026-12-18)
@@ -280,19 +287,98 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
 // person already pays for, or takes an API key. The relay runs every sign-in:
 // this component holds a sign-in id, a link, a short user code and the code
 // the person pastes, and never a token.
+//
+// TWO SECTIONS (owner, 2026-12-20: "It should be two sections, api pricing and
+// sub pricing"). The first question a person answers is which of their two
+// wallets this spends, so a card belongs to exactly one section: the plan they
+// already pay for, or a key the provider bills per use. Mistral sells both and
+// is the owner's example; today its one row takes a key and is billed as an API
+// call, so it sits in the API section and no card claims a plan the relay
+// cannot bill (pc-tenant #3039's rule: a row the relay cannot carry is a fake).
+export const CONNECT_SECTIONS = [
+  { id: "subscription", title: "Subscription",
+    line: "A plan you already pay for. Sign in once and your agent runs on it." },
+  { id: "api", title: "API, pay per use",
+    // The pricing MODEL, which is what the section is: not a promise of a bill.
+    // Gemini's card is the reason (its own hint says the key is free), so this
+    // line must not read as "you will be charged".
+    line: "A key you paste. Pay for what you use, not a plan." },
+];
+
 export const CONNECT_CARDS = [
-  { id: "claude", provider: "anthropic", kind: "paste", title: "Claude", plan: "Pro or Max",
+  { id: "claude", section: "subscription", provider: "anthropic", kind: "paste", title: "Claude", plan: "Pro or Max",
     hint: "Sign in with Claude. Claude shows a code; paste it here." },
-  { id: "chatgpt", provider: "openai-codex", kind: "device", title: "ChatGPT", plan: "Plus or Pro",
+  { id: "chatgpt", section: "subscription", provider: "openai-codex", kind: "device", title: "ChatGPT", plan: "Plus or Pro",
     hint: "Sign in with ChatGPT and type the code we show." },
-  { id: "copilot", provider: "github-copilot", kind: "device", title: "GitHub Copilot", plan: "Any Copilot plan",
+  { id: "copilot", section: "subscription", provider: "github-copilot", kind: "device", title: "GitHub Copilot", plan: "Any Copilot plan",
     hint: "Sign in with GitHub and type the code we show." },
-  { id: "gemini", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
+  { id: "mistral", section: "api", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",
+    hint: "Create a key in the Mistral console and paste it here." },
+  { id: "gemini", section: "api", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
     hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it.",
     link: "https://aistudio.google.com/apikey", linkText: "Get a key in Google AI Studio" },
-  { id: "key", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
+  { id: "key", section: "api", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
     hint: "Pick the provider and paste its key." },
 ];
+
+// --- confidential inference, FEATURED (pc-tenant #3039) --------------------
+//
+// The owner's shape (2026-12-19): "we can feature for example maple.ai in a
+// similar way to how helium features good search engines in their welcome page
+// when selecting a search engine". Helium does not bury the good engines in a
+// help page: it puts them inside the choice, each with one line saying why.
+//
+// Which rows are featured is the ROW's own fact, never a list here. The relay
+// names the helper this release installs and serves a row through
+// (managed_proxy, pc-tenant #3087), and that helper is what checks the enclave
+// on this machine and encrypts the request before it leaves. A row without one
+// is not featured, whatever its label says: #3039's other rule is that the
+// sentence printed beside a confidential row says only what this slice can
+// stand behind, and "we cannot check this one" belongs in the row's own label
+// (Tinfoil carries exactly that) rather than in a badge here.
+//
+// The sentence names WHO checks, and it stops there. It cannot say the provider
+// never reads the prompt: the enclave decrypts it to answer the turn, and that
+// enclave is the provider's own code. What this slice can stand behind is that
+// the request is encrypted HERE, that the proxy here checks the enclave before
+// it goes, and that nothing outside that enclave can read it (#3039 item 3; a
+// reviewer's finding, 2026-12-20).
+export const CONFIDENTIAL_LINE =
+  "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.";
+
+export function featuredRows(rows: any = undefined) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row: any) => row !== null && typeof row === "object" && typeof row.managed_proxy === "string" && row.managed_proxy !== "");
+}
+
+// hasFeatured is the block's own condition, named so a test can hold it: a relay
+// that offers no helper-served row draws NO block (an older relay, a slice whose
+// release predates #3087), rather than an empty box with a claim in it.
+export function hasFeatured(rows: any = undefined) {
+  return featuredRows(rows).length > 0;
+}
+
+// cardsInSection is the page's grouping, named so a test can hold it: the render
+// asks this for each section, so a card whose section nobody declared cannot be
+// drawn at all, and a section cannot grow a card that belongs to the other one.
+export function cardsInSection(section: any = undefined) {
+  return CONNECT_CARDS.filter((card: any) => card.section === section);
+}
+
+// featuredLabel splits the relay's own name for a row into what it is called and
+// the note the table wrote beside it ("Maple (confidential inference, attested
+// by the local proxy)"): the note is the honest half and it belongs under the
+// name, not swallowed inside it. A label with no note stays whole.
+export function featuredLabel(row: any = undefined) {
+  const label = typeof row?.label === "string" && row.label !== "" ? row.label : (typeof row?.id === "string" ? row.id : "");
+  const at = label.indexOf(" (");
+  if (at <= 0 || !label.endsWith(")")) return { name: label, note: "" };
+  // The note is printed on a line of its own, so it starts with a capital: the
+  // table writes these inside parentheses ("confidential inference, attested by
+  // the local proxy") and a fragment under a name reads as a typo.
+  const note = label.slice(at + 2, -1);
+  return { name: label.slice(0, at), note: note.charAt(0).toUpperCase() + note.slice(1) };
+}
 
 const LOGIN_POLL_MS = 3000;
 
@@ -457,17 +543,51 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       h("button", { type: "button", onClick: () => setOpen(null), className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
     );
   } else {
-    content = h("div", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-      CONNECT_CARDS.map((card) => {
-        const available = cardAvailable(card, logins);
-        return h("button", {
-          key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
-          "data-connect-card": card.id,
-          className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
-        },
-        h("span", { className: "font-medium" }, card.title),
-        h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
-      }),
+    // One card, one button. The wrapped card and the featured card share this
+    // shape so a person reads the same thing whether they came through a
+    // section or the confidential block.
+    const cardButton = (card: any) => {
+      const available = cardAvailable(card, logins);
+      return h("button", {
+        key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
+        "data-connect-card": card.id,
+        className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
+      },
+      h("span", { className: "font-medium" }, card.title),
+      h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
+    };
+    const featured = featuredRows(rows).map((row: any) => {
+      const { name, note } = featuredLabel(row);
+      return h("button", {
+        key: "featured-" + row.id, type: "button", "data-connect-featured": row.id,
+        // The panel it opens is the key form, on the row the block names: the
+        // relay only ever takes a key for it, and the person signs in nowhere.
+        onClick: () => choose({ id: "featured-" + row.id, provider: row.id, kind: "key", title: name, plan: "API key", hint: note }),
+        className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised",
+      },
+      h("span", { className: "font-medium" }, name),
+      note === "" ? null : h("span", { className: "text-xs text-muted-foreground" }, note),
+      // One featured row per line, and the action reads as one: the block is
+      // the feature (owner's Helium shape), so what it offers is a full-width
+      // choice above the plain list, not another cell in a grid.
+      h("span", { className: "text-xs underline" }, "Choose " + name));
+    });
+    content = h("div", { className: "flex flex-col gap-4" },
+      CONNECT_SECTIONS.map((section: any) => h("div", {
+        key: section.id, "data-connect-section": section.id, className: "flex flex-col gap-2",
+      },
+      // The heading names the wallet, the line says how it is paid.
+      h("div", { className: "flex flex-col gap-1" },
+        h("h4", { className: "text-sm font-medium" }, section.title),
+        h("p", { className: "text-xs text-muted-foreground" }, section.line)),
+      h("div", { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
+        cardsInSection(section.id).map(cardButton)))),
+      !hasFeatured(rows) ? null : h("div", {
+        "data-connect-section": "confidential", className: "flex flex-col gap-2 rounded-lg border border-border bg-surface-raised p-3",
+      },
+      h("h4", { className: "text-sm font-medium" }, "Confidential inference"),
+      h("p", { className: "text-xs text-muted-foreground" }, CONFIDENTIAL_LINE),
+      h("div", { className: "flex flex-col gap-2" }, featured)),
       inGuide ? h("button", {
         type: "button", onClick: () => setLater(true), "data-connect-card": "later",
         className: "flex flex-col items-start gap-1 rounded-lg border border-dashed border-border p-3 text-left text-sm",
@@ -478,7 +598,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     inGuide ? h("div", { className: "flex flex-col gap-1" },
       h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
       h("p", { className: "text-sm text-muted-foreground" },
-        "Connect the subscription you already pay for, and your agent runs on it. Your sign-in stays encrypted in your piercloud.")) : null,
+        "Connect whichever you already have. Both kinds stay encrypted in your piercloud.")) : null,
     line === "" ? null : h("p", { className: "text-sm", "data-connect-status": "connected" }, line),
     content,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),

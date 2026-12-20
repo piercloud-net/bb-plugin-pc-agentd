@@ -28,6 +28,14 @@ const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/a
 // set request's provider is validated here before it is ever written to the
 // socket, and the relay validates it again against the offered table.
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+// A row's managed_proxy names a helper THIS RELEASE installs (the relay's own
+// table, config.go's managedProxies): a short lowercase name and nothing else.
+// The name is the whole fact the page needs, so it is all the field carries: an
+// ill-shaped value is read as "no helper" rather than passed on, and the
+// helper's ADDRESS never has this field to travel in (row.host still names the
+// row's destination, the local helper included, because that is where the
+// request goes and the relay's own view says so).
+const HELPER_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_ANSWER = 64 * 1024;
 const MAX_KEY = 512;
 const MIN_KEY = 8;
@@ -507,6 +515,12 @@ function providersView(answer: any = undefined) {
       // The relay's own fact (rowJSON marks every row whose upstream carries the
       // account placeholder), never a rule this side re-derives.
       account_required: row.account_required === true,
+      // The release's own fact too (pc-tenant #3087): the row is served through a
+      // helper this release installs on this machine, which checks the enclave
+      // before the request leaves. That is the whole confidentiality claim a
+      // tenant can be shown here, so the form carries it and the page draws its
+      // confidential block from it — never by matching on a label.
+      managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",
       role: row.role === "classifier" ? "classifier" : "",
       ...(custom ? { row: editorRow(row) } : {}),
     }))
