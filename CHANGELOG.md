@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A failed turn with a key set and a 200 upstream no longer names the key page (closes #140)
+
+
 ## [0.2.27] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
