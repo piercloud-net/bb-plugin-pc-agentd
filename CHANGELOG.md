@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Read the state the updater writes for a move that went back, the boot's own release, no passkey over a chain the piercloud left, and the facts of a document it cannot vouch for whole (closes #204)
+
+
 ## [0.2.34] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
