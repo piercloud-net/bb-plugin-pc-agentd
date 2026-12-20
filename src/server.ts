@@ -718,7 +718,15 @@ const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // the release stays staged). Without it here the whole document read
 // "unreadable", so tutto's Updates card hid a failed update behind "We cannot
 // show your piercloud's updates right now" (2026-12-17).
-const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];
+// THE UPDATER'S OWN VOCABULARY, and the one word this build was missing (pc-tenant
+// progress-state contract, 2026-12-20; user-walk run 49 on pier): "fell_back" is written
+// where a move was TRIED and did not take -- the chain armed, the restart came up on the
+// old one -- and it is NOT written for a chain only waiting for the tenant's passkey. A
+// word outside this list made the WHOLE document unreadable, so 0.2.34 failed closed
+// ("We cannot show your piercloud's updates right now") on the one slice whose truth was
+// in that document. The word is read as "nothing else is happening": the record below is
+// what says what happened, and the state never draws a sentence of its own.
+const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 // The key a staged release verified under, as the slice's one verifier recorded it
 // (pc-tenant scripts/pc-release-update scan, staged.signer): "platform" is the
@@ -800,12 +808,22 @@ function updateBootChain(raw: any = undefined) {
   if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
   const outcome = UPDATE_CHAIN_OUTCOMES.includes(raw.outcome) ? raw.outcome : "";
   if (outcome === "") return null;
-  return { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail),
+  const chain: any = { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail),
     // The boot's answer to the arm, or null when there is none to read. Only an
     // ARM has a boot to answer for (pc-release-update writes this under "armed"
     // and nowhere else), and this reader does not invent one for the outcomes that
     // have no boot behind them.
     live: updateBootChainLive(raw.live) };
+  // THE RELEASE WHOSE CHAIN THIS BOOT CAME UP ON (pc-tenant progress-state contract,
+  // 2026-12-20; the door's own JSON names it boot.booted). It is the only name the
+  // document has for what RUNS when "running" names none, so the fallback's sentence can
+  // say which version the piercloud is on instead of "the version it had". OPTIONAL, and
+  // omitted rather than emptied: a field every document from before this one does not
+  // carry would otherwise appear in every chain this build draws, and a value that is not
+  // a release is no release.
+  const booted = updateVersion(raw.booted);
+  if (booted !== "") chain.booted = booted;
+  return chain;
 }
 
 // THIS BOOT'S OWN IDENTITY, and the other half of the one rule above: a live
@@ -876,7 +894,12 @@ function updateRunStamp(value: any = undefined) {
 // that will never be allowed to read the file is being told to do something that
 // cannot work, and a lane reading a screenshot cannot tell which of the four it
 // was. So the reason travels with the answer as its own word.
-const UPDATE_READ_REASONS = ["denied", "not-a-file", "too-big", "not-json", "unreadable"];
+// ... AND THE TWO HALVES OF A DOCUMENT THAT WAS READ AND NOT FULLY VOUCHED FOR: a state
+// word this build does not know ("state") and a staged release it cannot raise as an offer
+// ("offer"). They are reasons, not verdicts: the document keeps every fact it carried
+// (user-walk run 50, tutto, 2026-12-20 18:00Z -- one bare sentence over a record whose
+// running release, last attempt and offer had all just been read).
+const UPDATE_READ_REASONS = ["denied", "not-a-file", "too-big", "not-json", "unreadable", "state", "offer"];
 
 async function updatesSnapshot() {
   // THIS BOOT'S ID IS READ BESIDE THE DOCUMENT, and every answer below carries it:
@@ -1557,7 +1580,13 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   if (problem !== undefined && problem !== "") return unreadable;
   if (doc === null) return { ...unreadable, state: "never_checked" };
   if (doc === undefined || typeof doc !== "object" || Array.isArray(doc) || doc.v !== 1) return unreadable;
-  if (!UPDATE_STATES.includes(doc.state)) return unreadable;
+  // A STATE WORD THIS BUILD DOES NOT KNOW IS NOT A REASON TO THROW THE DOCUMENT AWAY: the
+  // view is built from the facts the document carries and the word it could not read is
+  // named in unreadable_reason, so no surface claims anything the record does not say and
+  // none of them goes blank while the running release, the attempt and the offer are right
+  // there. "unreadable" is the one word the app knows means "nothing here is a claim about
+  // the move", and every up-to-date arm requires the document's own word.
+  const knownState = UPDATE_STATES.includes(doc.state) ? doc.state : "unreadable";
   const running = doc.running !== null && typeof doc.running === "object" && !Array.isArray(doc.running)
     ? updateVersion(doc.running.version) : "";
   // THE UPDATE THAT WENT BACK, read before the offers because it changes them: the
@@ -1578,7 +1607,12 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   const lastRaw = doc.last_result !== null && typeof doc.last_result === "object" && !Array.isArray(doc.last_result)
     ? doc.last_result : null;
   const view = {
-    state: doc.state,
+    state: knownState,
+    // Why this page could not vouch for the whole document, when it could not: a read that
+    // failed (the reasons above) or a half of the shape this build does not know. "" is a
+    // document it read whole.
+    unreadable_reason: knownState === "unreadable"
+      ? "state" : UPDATE_READ_REASONS.includes(problem) ? problem : "",
     running,
     // The release the document says it is APPLYING, which is the staged one for as
     // long as the apply runs (pc-release-update's apply_staged keeps it until
@@ -1669,7 +1703,15 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   // A staged state with no offer the card could show is not a state the root
   // tool writes; saying "up to date" about it would be the one lie this card
   // must never print.
-  if (view.state === "staged" && view.offers.length === 0) return unreadable;
+  // THE TWO HALVES A DOCUMENT CAN SAY AND THIS BUILD CANNOT VOUCH FOR KEEP THEIR FACTS AND
+  // LOSE THEIR CLAIMS: the view is the one just built, marked unreadable with the half that
+  // did not read. A blank shape here is what made tutto's card one bare sentence while its
+  // running release, its failed attempt and its offer had all been read (user-walk run 50).
+  if (view.state === "staged" && view.offers.length === 0) return { ...view, state: "unreadable", unreadable_reason: "offer" };
+  // ... AND THE OTHER STATE THAT NAMES A MOVE: "fell_back" with no record this build can
+  // vouch for is not a document the updater writes, and falling through would print "up to
+  // date" over a move that went back -- the one lie this card must never print.
+  if (view.state === "fell_back" && view.fell_back === null) return { ...view, state: "unreadable", unreadable_reason: "state" };
   return view;
 }
 

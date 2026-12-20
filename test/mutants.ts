@@ -156,6 +156,8 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
 const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, what runs, and that nothing was lost with nothing to press";
+const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
+const UNREADABLE_FACTS_CLAIM = "a document this build could not vouch for whole keeps the facts it read, says which half did not read, and never asks a person to reload";
 // Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
 // the updater armed the release's boot chain, the machine restarted and came up on
 // the OLD one, and the card drew "Restart your piercloud to finish it" over the
@@ -404,8 +406,8 @@ const allMutants = [
     claim: UPDATE_DOOR_CLAIM,
     name: "an unreadable document still opens the door",
     file: "src/app.ts",
-    from: "  if (view.state === \"unreadable\" || view.state === \"never_checked\") return null;",
-    to: "  if (view.state === \"never_checked\") return null;",
+    from: "  if (view.state === \"never_checked\") return null;",
+    to: "  if (false) return null;",
     case: "app",
   },
   {
@@ -921,16 +923,16 @@ const allMutants = [
     claim: FAILED_UPDATE_CLAIM,
     name: "a failed update is not a state this reader knows, so the document reads unreadable",
     file: "src/server.ts",
-    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
-    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying"];',
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "fell_back"];',
     case: "updatesRestart",
   },
   {
     claim: FAILED_UPDATE_CLAIM,
     name: "a failed update falls through to the offer it keeps staged",
     file: "src/app.ts",
-    from: '  if (view.state === "failed") {',
-    to: '  if (view.state === "failed" && view.running === "") {',
+    from: '  if (attemptEnded(view)) {',
+    to: '  if (attemptEnded(view) && view.running === "") {',
     case: "app",
   },
   {
@@ -2557,6 +2559,92 @@ const allMutants = [
     from: '    return { phase: "fellback", percent: 0, eta_seconds: 0 };',
     to: '    return { phase: "updated", percent: 100, eta_seconds: 0 };',
     case: "updatesFellBack",
+  },
+  // LANE pill-fellback, part 2 (pc-tenant progress-state contract, 2026-12-20; user-walk
+  // run 49 on pier): the state word, the boot's own release, and the press that must not
+  // be drawn over a chain the piercloud went back from.
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the updater's fell_back state is not a word this build reads, so the whole document fails closed",
+    file: "src/server.ts",
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "a fell_back with no record falls through to the up-to-date answer",
+    file: "src/server.ts",
+    from: '  if (view.state === "fell_back" && view.fell_back === null) return { ...view, state: "unreadable", unreadable_reason: "state" };',
+    to: '  if (false) return { ...view, state: "unreadable", unreadable_reason: "state" };',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the boot's own release is passed through unread, so a path reads as a version",
+    file: "src/server.ts",
+    from: '  const booted = updateVersion(raw.booted);',
+    to: '  const booted = raw.booted;',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the card names no release at all where the document names none, though the boot does",
+    file: "src/app.ts",
+    from: '  const runs = running !== "" ? running : booted;',
+    to: '  const runs = running;',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the chain a piercloud went back from still asks for a passkey, beside an offer the door draws",
+    file: "src/app.ts",
+    from: '  const waitingChain = fellBackLine === "" ? updateChainAwaitingApproval(view) : null;',
+    to: '  const waitingChain = updateChainAwaitingApproval(view);',
+    case: "updatesFellBackState",
+  },
+  // LANE pill-fellback, part 2 (user-walk run 50, tutto, 2026-12-20 18:00Z): the whole
+  // document used to be thrown away for one half it could not vouch for, and the sentence
+  // it drew told the person to reload.
+  {
+    claim: UNREADABLE_FACTS_CLAIM,
+    name: "a state word this build does not know throws the whole document away",
+    file: "src/server.ts",
+    from: '  const knownState = UPDATE_STATES.includes(doc.state) ? doc.state : "unreadable";',
+    to: '  const knownState = UPDATE_STATES.includes(doc.state) ? doc.state : "";',
+    case: "updatesUnreadableFacts",
+  },
+  {
+    claim: UNREADABLE_FACTS_CLAIM,
+    name: "a staged release with no offer above what runs throws the whole document away",
+    file: "src/server.ts",
+    from: '  if (view.state === "staged" && view.offers.length === 0) return { ...view, state: "unreadable", unreadable_reason: "offer" };',
+    to: '  if (view.state === "staged" && view.offers.length === 0) return unreadable;',
+    case: "updatesUnreadableFacts",
+  },
+  {
+    claim: UNREADABLE_FACTS_CLAIM,
+    name: "the attempt that ended is not read off a document this build could not vouch for",
+    file: "src/app.ts",
+    from: 'export function attemptEnded(view: any = undefined) {',
+    to: 'export function attemptEnded(view: any = undefined) {\n  if (true) return view !== null && view !== undefined && typeof view === "object" && view.state === "failed";',
+    case: "updatesUnreadableFacts",
+  },
+  {
+    claim: UNREADABLE_FACTS_CLAIM,
+    name: "a document this build could not vouch for claims everything is up to date",
+    file: "src/app.ts",
+    from: '  if (view.state === "unreadable") return carries ? { headline: unreadableSays(view), action: null } : null;',
+    to: '  if (view.state === "unreadable") return null;',
+    case: "updatesUnreadableFacts",
+  },
+  {
+    claim: UNREADABLE_FACTS_CLAIM,
+    name: "the page tells a person to reload instead of reading again by itself",
+    file: "src/app.ts",
+    from: "  unreadable: \"We cannot show all of your piercloud's updates right now. This page reads them again by itself in a minute.\",",
+    to: "  unreadable: \"We cannot show all of your piercloud's updates right now. Reload this page in a minute.\",",
+    case: "updatesUnreadableFacts",
   },
 ];
 

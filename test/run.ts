@@ -6163,6 +6163,277 @@ cases.updatesFellBack = async () => {
   }
 };
 
+// THE RECORD'S OWN STATE, AND THE PRESS THAT IS NOT THERE (pc-tenant progress-state
+// contract, 2026-12-20; user-walk run 49 on pier). Three facts this build did not read:
+//   (1) update-status.json now says state "fell_back" where a move was TRIED and did not
+//       take -- a word outside UPDATE_STATES made the WHOLE document unreadable on the one
+//       slice that had fallen back, so the card failed closed over the truth it needed;
+//   (2) boot_chain.booted: the release whose chain this boot came up on, which is the only
+//       name the document has for what runs when running names none;
+//   (3) a chain the piercloud went BACK from is not a chain waiting for a passkey: with a
+//       platform offer standing the fell-back arm yielded, and updateAnswer then drew the
+//       live approve link for the chain of the release that did not take (the door draws
+//       none: bootChainOwed answers "" when wentBack()).
+// pc-prefix-ok: PIERCLOUD_COPY is this suite's own name for the app's copy table.
+cases.updatesFellBackState = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-fell-state-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // The console the platform offer comes from: it answers one document, and it answers
+  // at the alias the slice is (updatesPlatform's own shape, one level simpler).
+  let consoleAnswer: any = { state: "available", from: "0.3.175", to: "0.3.179", generation: 6 };
+  const intent = createHttpServer((req, res) => {
+    void req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(consoleAnswer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const fell = { version: "0.3.178009", back_to: "0.3.175008", at: stamp(now - 15 * 60_000) };
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "fell_back", generated_at: stamp(now), running: { version: "0.3.175008" },
+    staged: null, boot: null, boot_chain: null, fell_back: fell, ...extra,
+  }));
+  // EVERY LOAD IS A FRESH MODULE (loadServer's own random query), so the console's own
+  // answer cache is fresh with it and one call is one shape.
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const asSlice = () => {
+    process.env.PC_TENANT_USER = "pier";
+    process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  };
+  const asNobody = () => {
+    delete process.env.PC_TENANT_USER;
+    delete process.env.PC_UPDATE_INTENT_URL;
+  };
+  try {
+    asNobody();
+    // (1) THE WORD IS READ, AND IT IS NOT A SENTENCE OF ITS OWN.
+    doc();
+    let view = await read();
+    eq("the state the updater writes is a state this build reads", view.state, "fell_back");
+    eq("... and the record rides with it", view.fell_back, fell);
+    eq("... saying which way the move went", view.phase, "fellback");
+    const app = await loadAppInTemp("pc-fellback-state-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      check("the card says what did not take", /The update to 0\.3\.178009 did not take/.test(String(answer?.headline)), answer?.headline);
+      eq("... with nothing to press", answer?.action, null);
+      eq("... and the state alone adds no sentence: the same document under up_to_date reads the same",
+        app.loaded.updateAnswer({ ...view, state: "up_to_date" })?.headline, answer?.headline);
+      // WHERE THE RECORD IS GONE, THE STATE IS NOT AN ANSWER EITHER. A "fell_back" with no
+      // record this build can vouch for is not a document the updater writes, and the one
+      // lie this card must never print is "up to date" over a move that went back -- the
+      // same rule the staged state already has.
+      doc({ fell_back: null });
+      view = await read();
+      eq("a fell_back with no record is not read as up to date", view.state, "unreadable");
+      check("... and it says which half it could not read, never that anything is current",
+        /cannot read/.test(String(app.loaded.updateAnswer(view)?.headline))
+        && !/current release|up to date/.test(String(app.loaded.updateAnswer(view)?.headline)),
+        app.loaded.updateAnswer(view)?.headline);
+      eq("... with nothing to press", app.loaded.updateAnswer(view)?.action, null);
+
+      // (3) THE CHAIN A PIERCLOUD WENT BACK FROM IS NOT WAITING FOR A PASSKEY.
+      doc({ boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "Approve the new boot chain." } });
+      view = await read();
+      eq("the chain record IS there", app.loaded.updateChainAwaitingApproval(view)?.version, "0.3.178009");
+      const noOffer = app.loaded.updateAnswer(view);
+      check("... and the card still says the fallback, never the chain's own sentence",
+        /did not take/.test(String(noOffer?.headline)) && noOffer?.headline !== app.loaded.UPDATE_COPY.chainAwaiting,
+        noOffer?.headline);
+      eq("... with no approve link over the release that did not take", noOffer?.action, null);
+      // ... AND THE SAME WITH AN OFFER STANDING: the offer is the page's one action, and the
+      // chain's approve link is never drawn beside it. (The release the chain wait is about
+      // is the one that did not take; pier's own numbers are 0.3.175008, an own build, and
+      // the platform's 0.3.179, and the reader's "above what runs" is the plain three-part
+      // comparison -- a different claim, filed separately, not measured here.)
+      doc({ running: { version: "0.3.170" },
+        boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "Approve the new boot chain." } });
+      asSlice();
+      view = await read();
+      eq("the console's offer is on the view", view.platform.offer, "0.3.179");
+      eq("... the chain record is still there", app.loaded.updateChainAwaitingApproval(view)?.version, "0.3.178009");
+      const offered = app.loaded.updateAnswer(view);
+      eq("the answer is the offer the door draws", offered?.headline,
+        app.loaded.UPDATE_COPY.available("0.3.170", "0.3.179"));
+      check("... never the chain's approve sentence", offered?.headline !== app.loaded.UPDATE_COPY.chainAwaiting,
+        offered?.headline);
+      eq("... and its detail is the offer's, not the chain's", offered?.detail, app.loaded.UPDATE_COPY.approveBody);
+      asNobody();
+
+      // (2) THE RELEASE THIS BOOT CAME UP ON, when the document names no running release:
+      // the record can still say what runs, and the door's own JSON carries the same fact
+      // as boot.booted.
+      doc({ running: { version: "" }, boot_chain: { version: "0.3.178009", outcome: "armed", booted: "0.3.175008" } });
+      view = await read();
+      eq("the boot's own release is read", view.boot_chain.booted, "0.3.175008");
+      check("... and it is what the card says runs when the document names no release",
+        /runs version 0\.3\.175008/.test(String(app.loaded.updateAnswer(view)?.headline)),
+        app.loaded.updateAnswer(view)?.headline);
+      doc({ running: { version: "" }, boot_chain: { version: "0.3.178009", outcome: "armed", booted: "../../etc/shadow" } });
+      view = await read();
+      eq("a booted that is not a release is no release", view.boot_chain.booted, undefined);
+      eq("... and a document that omits it carries no such field at all",
+        Object.keys((await (async () => {
+          doc({ boot_chain: { version: "0.3.178009", outcome: "armed" } });
+          return read();
+        })()).boot_chain ?? {}), ["version", "outcome", "detail", "live"]);
+      check("... and the card invents none: it says the version it had",
+        /runs the version it had/.test(String(app.loaded.updateAnswer(view)?.headline)),
+        app.loaded.updateAnswer(view)?.headline);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    intent.close();
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// A DOCUMENT THIS BUILD COULD NOT VOUCH FOR WHOLE (user-walk run 50, tutto, 2026-12-20
+// 18:00Z): the Updates page drew one bare sentence, "We cannot show your piercloud's
+// updates right now. Reload this page in a minute.", byte-identical on four loads over
+// 2.5 minutes, while the slice's own home section still drew "Preparing 0.3.179" and its
+// update had FAILED at 17:57:16Z (PCREL-UPDATE-FAILED release=0.3.179 running=0.3.175
+// partial=yes). Two whole-document collapses ran the record through the blank shape -- a
+// state word this build does not know, and a staged release it cannot raise as an offer --
+// and every fact the document did carry went with them. The sentence also told a person to
+// reload, which the owner has ruled out.
+// pc-prefix-ok: PIERCLOUD_COPY is this suite's own name for the app's copy table.
+cases.updatesUnreadableFacts = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-unreadable-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const failed = { action: "apply", version: "0.3.179", at: stamp(now - 600_000), outcome: "failed",
+    detail: "The pass stopped partway, so the release was not switched to." };
+  const offered = { version: "0.3.179", severity: "medium", security: false, summary: "An update.",
+    arrived_at: stamp(now - 3600_000) };
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "failed", generated_at: stamp(now), running: { version: "0.3.175" },
+    staged: offered, last_result: failed, ...extra,
+  }));
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  try {
+    // (1) A STATE WORD THIS BUILD DOES NOT KNOW keeps every fact the record carries.
+    doc({ state: "partly" });
+    let view = await read();
+    eq("a state this build does not know does not throw the document away", view.state, "unreadable");
+    eq("... it names the half it could not vouch for", view.unreadable_reason, "state");
+    eq("... and the facts it read are all still there",
+      [view.running, view.offers.map((offer: any) => offer.version), view.last_result?.outcome],
+      ["0.3.175", ["0.3.179"], "failed"]);
+    const app = await loadAppInTemp("pc-unreadable-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      check("the card says the update did not finish", /did not finish/.test(String(answer?.headline)), answer?.headline);
+      check("... naming what still runs", /0\.3\.175/.test(String(answer?.headline)), answer?.headline);
+      check("... with the updater's own sentence under it",
+        /stopped partway/.test(String(answer?.detail)), answer?.detail);
+      eq("... and the one press the offer has", answer?.action?.kind, "approve");
+      eq("... naming the release that did not take", answer?.action?.version, "0.3.179");
+      check("... never the bare error, and never a reload",
+        !/cannot show|cannot read|reload/i.test(String(answer?.headline)), answer?.headline);
+
+      // (2) A STAGED RELEASE THE READER CANNOT RAISE AS AN OFFER is the other half: the
+      // document says staged and nothing above what runs is staged, which used to read as
+      // the blank shape. The release it runs, and whether an attempt ended, are still facts.
+      doc({ state: "staged", staged: { ...offered, version: "0.3.174" } });
+      view = await read();
+      eq("a staged release with no offer above what runs is named as such", view.unreadable_reason, "offer");
+      eq("... and the release it runs is not thrown away", view.running, "0.3.175");
+      eq("... nor the attempt that ended", view.last_result?.outcome, "failed");
+
+      // (2b) A HALF IT COULD NOT READ AND NOTHING ELSE: the card names that half instead of
+      // pretending the machine is up to date. This is the arm the old code never had.
+      doc({ state: "partly", staged: null, last_result: null });
+      view = await read();
+      const half = app.loaded.updateAnswer(view);
+      check("a half it could not read is said, never 'up to date'",
+        /cannot read/.test(String(half?.headline)) && !/up to date|current release/.test(String(half?.headline)),
+        half?.headline);
+      eq("... with no press of its own", half?.action, null);
+
+      // (3) AND A VIEW THAT CARRIES NOTHING ANSWERS NOTHING, as it always did: no surface
+      // invents an answer from a document it never read.
+      eq("a blank unreadable answers nothing", app.loaded.updateAnswer({ state: "unreadable", offers: [] }), null);
+      rmSync(statusPath);
+      view = await read();
+      eq("a document that is not there is never checked", view.state, "never_checked");
+      eq("... and answers nothing", app.loaded.updateAnswer(view), null);
+
+      // (4) NO COPY ON THIS SURFACE TELLS A PERSON TO RELOAD (owner ruling, 2026-12-20).
+      check("no updates copy says reload", !/reload/i.test(JSON.stringify(app.loaded.UPDATE_COPY)),
+        JSON.stringify(app.loaded.UPDATE_COPY).match(/.{0,60}reload.{0,60}/i)?.[0] ?? "");
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // A READ THAT NEVER ANSWERS (user-walk 2026-12-20 T064050Z, finding H3: on home.<slice> the
 // card's line arrived at 4.4-6 s and, on two slices, not at all in ten). The card already draws
 // its read state before a view (N2, #163), but a promise NOBODY ANSWERS is not a rejection:
