@@ -5880,10 +5880,13 @@ cases.updatesRestart = async () => {
     const restartApp = await loadAppInTemp("pc-updates-just-updated-");
     try {
       const lines = restartApp.loaded.updateVersionLines(view, restartedMs).map((line: any) => line.text);
+      // ... AND THE RELEASE IS NAMED ONCE: the news above already says which one
+      // runs (user walk 2026-12-20, run 41), so the sentence under it keeps the one
+      // fact the news does not carry.
       eq("the card says the update happened, first, before the version it runs", lines, [
         "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
-        "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing.",
+        "Operating system packages are a separate thing.",
       ]);
       eq("... and the updater's log line is no longer the card's last sentence",
         restartApp.loaded.updateLastLine(view), "");
