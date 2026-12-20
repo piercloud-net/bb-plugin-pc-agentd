@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.26] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Pi settings panel draws each provider as its own label, without the relay's machine id in parentheses beside it. The id still decides where a request goes -- it stays inside the choice instead of being read out -- so a row that says "Mistral" over a model that carries another vendor's name no longer looks like the settings page disagreeing with itself.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The provider row shows its label, not the raw relay id (closes #132)
+
+
 ## [0.2.25] - 2026-12-19
 
 <!-- USER-EDITABLE SECTION START -->
