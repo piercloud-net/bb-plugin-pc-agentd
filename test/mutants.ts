@@ -2218,8 +2218,8 @@ const allMutants = [
     claim: LAST_RUN_CLAIM,
     name: "a run whose instant is not printable reads as up to date",
     file: "src/app.ts",
-    from: "    else if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
-    to: "    else if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    from: "      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    to: "      if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
     case: "updatesClock",
   },
 ];
