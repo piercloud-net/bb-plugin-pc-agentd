@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.35] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your update card now reads the whole record your piercloud keeps about its updates, and says what it can even when one part of that record is a shape it does not know. Before this, a record it could not vouch for whole was thrown away: on a piercloud whose update failed and whose release was kept for another try, the Updates page showed one grey sentence and nothing else, while the release it runs, the attempt that failed and the offer were all in that same record. Now the failed attempt is named ("The update to 0.3.179 did not finish ... your piercloud still runs 0.3.175"), the offer is the page's one action, and where neither applies the page says which half of the record it could not read. No sentence on these pages tells you to reload any more: the page reads again by itself. An update that went back also asks for no passkey over the boot chain it left, and the card can name the release your piercloud is on even when the record names none.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the state the updater writes for a move that went back is read, the boot's own release is carried, no passkey is drawn over a chain the piercloud left, and a document this build cannot vouch for whole keeps the facts it read and never tells a person to reload (closes #204)
+
 ## [0.2.34] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
