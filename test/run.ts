@@ -6200,12 +6200,21 @@ cases.updatesFellBack = async () => {
       doc({ running: { version: "0.3.179000" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
       eq("a fallback the piercloud applied past is not drawn", view.fell_back, null);
-      // ONE RELEASE IS NEVER BOTH THE MOVE THAT FAILED AND THE ONE THAT RUNS (pc-control
-      // #2354's sentence, on the other surface): a record naming the release that boots is
-      // no move this card can state.
+      // A RECORD NAMING THE RELEASE THAT RUNS IS THE MIXED STATE (main's ruling, 2026-12-20,
+      // lane pier-version-story; pier's own ring): the release's userspace applied and the
+      // chain that came up is the one before it, so back_to is the CHAIN and the record is
+      // the move's own account of it. One number is still never both the move that failed
+      // and the one that boots -- which is what back_to answers now.
       doc({ running: { version: "0.3.178009" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a record naming the release that runs names no move", view.fell_back, null);
+      eq("a record naming the release that runs, over another chain, is the mixed state",
+        view.fell_back, fell);
+      // ... AND ONE WITH NOTHING ON THE OTHER LAYER NAMES NO MOVE.
+      doc({ running: { version: "0.3.178009" },
+        fell_back: { version: "0.3.178009", back_to: "", at: stamp(now - 15 * 60_000) },
+        staged: null, boot: null, boot_chain: null, restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a record with no chain to name names no move", view.fell_back, null);
       // ... and a fallback four days old is no longer news, the same keep window the
       // "Updated to" line lives under.
       doc({ fell_back: { ...fell, at: stamp(now - 4 * 86400_000) }, staged: null, boot: null,
@@ -6222,6 +6231,66 @@ cases.updatesFellBack = async () => {
         doc({ fell_back: record, staged: null, boot: null, boot_chain: null, restart_owed: false });
         view = await registered.handlers["updates.status"]({});
         eq(what + " is no fallback", view.fell_back, null);
+      }
+      // THE VERSION STORY THIS PIERCLOUD IS REALLY IN, IN THE DOCUMENT ITS OWN UPDATER NOW
+      // WRITES (main's ruling, 2026-12-20; user walk runs 48-63 on pier; lane
+      // pier-version-story). Two layers, two fields, two sentences, and the same words the
+      // door uses: the release the userspace runs (release.current) and the boot chain this
+      // boot came up on (boot_chain.booted). The card and the home pill used to draw "runs
+      // version 0.3.178009, the current release" / "Everything is up to date. Version
+      // 0.3.178009." over a chain of 0.3.175008 that the door, one click away, named.
+      doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, fell_back: null,
+        boot: null, restart_owed: false,
+        boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" } });
+      view = await registered.handlers["updates.status"]({});
+      {
+        const lines = app.loaded.updateVersionLines(view, now).map((line: any) => line.text).join(" ");
+        check("the card names the release the userspace runs", /Your piercloud runs version 0\.3\.178009\./.test(lines), lines);
+        check("... and the chain it starts with, in the door's own words",
+          /The screens that start and unlock your piercloud are still from version 0\.3\.175008; they move with a later update\./.test(lines), lines);
+        check("... and calls neither of them current",
+          !/current release/.test(lines) && !/Everything is up to date/.test(lines), lines);
+        check("... and never names the chain as the release that runs",
+          !/runs version 0\.3\.175008/.test(lines), lines);
+        // THE PILL'S OWN ARM HERE IS THE CHAIN'S ("The update is installed, and its new
+        // boot chain is waiting for your approval"): a chain waiting for the person is a
+        // step, and it is drawn as one -- what the pill may not do is call this piercloud
+        // up to date. The two-layer pill is measured below, over the document that carries
+        // no waiting chain.
+        const pill = app.loaded.updateAnswer(view);
+        check("the pill never calls a piercloud with an older chain up to date",
+          !/Everything is up to date/.test(String(pill?.headline))
+          && !/current release/.test(String(pill?.headline)), pill?.headline);
+      }
+      // THE SAME MACHINE WITH THE FALLBACK ITS OLDER UPDATER WROTE: the record names the
+      // release that runs and the chain it came up on, and the card draws it in the chain's
+      // words -- never "so your piercloud runs version 0.3.175008", which called the chain
+      // what runs.
+      doc({ running: { version: "0.3.178009" }, state: "fell_back", staged: null, boot: null,
+        restart_owed: false,
+        boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" },
+        fell_back: { version: "0.3.178009", back_to: "0.3.175008", at: stamp(now - 15 * 60_000) } });
+      view = await registered.handlers["updates.status"]({});
+      {
+        const answer = app.loaded.updateAnswer(view);
+        const headline = String(answer?.headline);
+        check("the fallback says what did not take", /The update to 0\.3\.178009 did not take\./.test(headline), headline);
+        check("... and names the chain it starts with, not the release",
+          /still from version 0\.3\.175008; they move with a later update\./.test(headline)
+          && !/runs version 0\.3\.175008/.test(headline), headline);
+        check("... that nothing was lost and nothing is left to press",
+          /nothing here to press/.test(headline), headline);
+        eq("... so neither surface carries an action", answer?.action, null);
+        check("... and the home pill says the same two things",
+          /0\.3\.178009/.test(String(answer?.headline))
+          && /still from version 0\.3\.175008; they move with a later update\./.test(String(answer?.headline)),
+          answer?.headline);
+        eq("... and the version line under it stands aside", app.loaded.updateVersionLines(view, now), []);
+        // AND A STALE "restarting to finish the update" IS NOT THE FOOT OF THIS CARD.
+        eq("the dangling restart line is not drawn over the fallback",
+          app.loaded.updateLastLine({ ...view, restart_owed: true, last_result: { action: "restart",
+            version: "0.3.178009", at: stamp(now - 900_000), outcome: "",
+            detail: "restarting to finish the update" } }, now), "");
       }
       // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
       doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });

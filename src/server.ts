@@ -1384,8 +1384,13 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
 // answer one question one way:
 //   - the piercloud has APPLIED PAST it: a release above the record's version runs,
 //     so the record describes a move nobody is on;
-//   - the record NAMES THE RELEASE THAT RUNS: one number is never both the move that
-//     failed and the one that boots (pc-control #2354's sentence, one surface over).
+//   - the record NAMES THE RELEASE THAT RUNS with nothing on the other layer: one number
+//     is never both the move that failed and the one that boots (pc-control #2354's
+//     sentence, one surface over). WITH a back_to that names another version it is the
+//     mixed state (main's ruling, 2026-12-20): the userspace applied and the chain that
+//     came up is the one before it, so the record is the move's own account of the CHAIN
+//     and this card draws it (the door does, and pc-tenant's updateFallbackFor keeps the
+//     release meanwhile).
 function updateFellBack(fell: any = undefined, running: any = "", now: number = Date.now()) {
   if (fell === null || typeof fell !== "object" || Array.isArray(fell)) return null;
   const version = updateVersion(fell.version);
@@ -1400,7 +1405,13 @@ function updateFellBack(fell: any = undefined, running: any = "", now: number = 
   const age = now - Date.parse(at);
   if (age < -60_000 || age > UPDATED_KEEP_MS) return null;
   const runs = typeof running === "string" ? running : "";
-  if (runs !== "" && runs === version) return null;
+  // A RECORD NAMING THE RELEASE THAT RUNS IS THE MIXED STATE, NOT A RETRACTION (main's
+  // ruling, 2026-12-20, from pier's own ring: PCBOOT-CHAIN 0.3.175008 while
+  // PCREL-LAUNCH-UP-TO-DATE read running=0.3.178009). The release's userspace applied and
+  // the chain that came up is the one before it, so the record's back_to is the CHAIN and
+  // "running" is the release. A record with no back_to, or one naming the release that
+  // runs, still says no move: there is nothing to name on the other layer.
+  if (runs !== "" && runs === version) return backTo === "" || backTo === version ? null : { version, back_to: backTo, at };
   if (runs !== "" && compareVersions(runs, version) > 0) return null;
   return { version, back_to: backTo, at };
 }
