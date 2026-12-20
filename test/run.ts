@@ -7251,6 +7251,32 @@ cases.run57Card = async () => {
     /"aria-busy": "true"/.test(source));
 };
 
+// A WINDOW NOBODY CAN READ (user-walk run 58, NEW-58-1, tutto, 2026-12-20 20:38Z, 3/3 loads):
+// under "We cannot show your piercloud's updates right now" the card still drew a LIVE
+// Save-window form -- Every day 03:00, 1 h, Europe/Rome, an enabled Save and the old
+// "Restart for updates by itself" toggle -- with no version line and no check line. It offered
+// to schedule restarts of a piercloud whose release it could not name. The form's one fact is
+// the pane's readability state (the same decider the headline uses); it is not a second one.
+cases.windowUnreadable = async () => {
+  const { loaded } = await loadAppInTemp("j4c-window-unreadable-");
+  const doc = (extra: any = {}) => ({ state: "up_to_date", running: "0.3.175", offers: [], window: null, last_result: null, ...extra });
+  const unreadable = doc({ state: "unreadable", running: "", unreadable_reason: "state" });
+  eq("a document this build could not vouch for offers no window form",
+    loaded.windowFormReadable(unreadable), false);
+  eq("... a document it read offers one", loaded.windowFormReadable(doc()), true);
+  eq("... and a read that has not landed offers none either", loaded.windowFormReadable(null), false);
+  const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+  check("the form's controls are off on that one fact",
+    /const windowReadable = windowFormReadable\(haveDoc \? view : null\)/.test(source)
+    && /const windowFormOff = busy \|\| !windowReadable/.test(source));
+  // ONE LINE, IN THE PANE'S OWN WORDS, AND IT NAMES WHAT IT CANNOT READ.
+  check("the block says why in a sentence about the update state it could not read",
+    /cannot read your piercloud's update state/i.test(String(loaded.UPDATE_COPY.windowUnreadable)),
+    String(loaded.UPDATE_COPY.windowUnreadable));
+  check("... and that sentence is the one the block draws for an unreadable document",
+    /windowReadable \? \(\(\) =>/.test(source));
+};
+
 cases.homeCard = async () => {
   const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
   const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
