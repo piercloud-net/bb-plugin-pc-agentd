@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.34] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your update card now says when an update did not take. If your piercloud installed a new version, restarted, and came back on the version it had before, the card and the home pill say so in the door's own three facts: which update did not take, which version your piercloud runs, and that nothing was lost and there is nothing to press, because the next release is offered when it arrives. Before this, that card said your piercloud runs the version that did not take and called it the current release, with a restart line under it, while the only page telling the truth was the updater's own. The release that did not take is no longer offered for approval either: a version is never re-issued, so the fix arrives as a higher one.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: an update the restart went back from is never "the current release", a restart or a retry; the card and the pill say what did not take, what runs, and that nothing was lost (closes #201)
+
 ## [0.2.33] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
