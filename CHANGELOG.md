@@ -20,6 +20,7 @@ All notable changes to this project will be documented in this file.
 - The home card names the release it runs, own build patch suffix included (closes #158)
 - On the person's own machine the card says there is nothing to approve here, and draws no approval link (closes #160)
 - The card says its update state before a view, reads the running apply's own count, and opens the approval while it applies (closes #162)
+- Two mutants over the last-run clock, so a partial break of the 2217 fix reds the case that proves it (closes #164)
 
 
 ## [0.2.28] - 2026-12-20
