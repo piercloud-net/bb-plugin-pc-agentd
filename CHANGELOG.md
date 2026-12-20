@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The page draws what it last drew before it reads and its read is bounded (closes #178); records speaks the owner's clock (closes #179)
+
 
 ## [0.2.30] - 2026-12-20
 
