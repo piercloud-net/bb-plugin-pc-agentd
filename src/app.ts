@@ -2182,6 +2182,11 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   // build could not read are each their own subject: none of them is news about
   // the update before this one.
   if (view.state !== "up_to_date") return null;
+  // "UPDATED TO 0.3.170." IS NOT NEWS WHILE 0.3.175 WAITS (user-walk 2026-12-20, run 29,
+  // V1): the platform's offer is a fact about the release this piercloud would move to,
+  // and the card read that line as "you are current". The offer draws itself
+  // (updateAnswer), and the news about the update before it stays in the record.
+  if (platformOffer(view) !== "") return null;
   const running = typeof view.running === "string" ? view.running : "";
   if (running === "") return null;
   const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
@@ -2233,7 +2238,12 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
     ? view.running : "";
   if (running === "") return lines;
   const offers = Array.isArray(view.offers) ? view.offers : [];
-  const text = view.state === "up_to_date" && offers.length === 0
+  // THE SAME RELEASE FACT, AND THE PLATFORM'S OFFER STANDS AGAINST IT (run 29, V1): an
+  // offer the slice has not staged is still an offer, and "the current release" over it is
+  // the sentence the walk measured ("Your piercloud runs version 0.3.170. It is up to
+  // date.") while the door drew 0.3.175 with a live approval. The bare "runs version"
+  // line is true of both and stays.
+  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
     ? UPDATE_COPY.upToDate(running)
     : UPDATE_COPY.running(running);
   lines.push({ text, at: "", summary: "" });
@@ -2720,6 +2730,27 @@ function UpdatesSection() {
     (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
+    // THE OFFER THE SLICE HAS NOT STAGED (user-walk 2026-12-20, run 29, V1): the platform's
+    // own answer, drawn exactly where a staged offer's block sits -- its release, the one
+    // act it takes, and the page that act lives on. This is the page whose only job is
+    // "approve an update, or set the window in which it installs by itself", and it drew
+    // "Your piercloud runs version 0.3.170. It is up to date." twice while the door, one
+    // click away, held 0.3.175 behind a live approval.
+    primary !== null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart
+      || platformOffer(view) === "" ? null : h("div", {
+      className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
+    },
+    h("p", { className: "font-medium" },
+      running === "" ? UPDATE_COPY.availableNoRunning(platformOffer(view)) : UPDATE_COPY.available(running, platformOffer(view))),
+    h("p", { className: "text-muted-foreground" }, UPDATE_COPY.approveBody),
+    // ... AND NOTHING ON A MACHINE OF THE PERSON'S OWN: the console never offers a release
+    // to it (pc-tenant #3418), so that page can only refuse. The sentence above already
+    // says where an approval lives; the link would name a door that draws nothing.
+    (view as any).own_machine === true ? null : h("a", {
+      href: approvalPageURL(),
+      rel: "noreferrer",
+      className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
+    }, UPDATE_COPY.bootApprove)),
     primary === null || (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
@@ -3389,6 +3420,32 @@ export function updateStep(view: any = undefined) {
 // never-checked document answers null: no surface invents "up to date" from a
 // document it could not read.
 
+// platformOffer is the release the PLATFORM offers this piercloud and it does not run
+// yet: pc-control's own answer on GET /pc-update/intent?alias=<alias>, read by the plugin's
+// server half and attached to this view as view.platform (server.ts's
+// updatePlatformOnScreen, which does the version comparison). "" is every other answer --
+// no offer, a platform that did not answer, a document whose running release is already
+// that release -- and the card then draws what the slice's own record says.
+//
+// IT IS A SEPARATE FACT FROM view.offers AND THAT IS THE WHOLE POINT (user-walk
+// 2026-12-20, run 29, V1): view.offers is what the SLICE staged, i.e. a release a
+// converge already has on disk and can install. The platform's offer is what the
+// tenant's own approval would bring, and before that press there is nothing on the
+// slice that carries it: on home.test and home.tutto the card drew "Updated to
+// 0.3.170." and the Updates page "Your piercloud runs version 0.3.170. It is up to
+// date." in the same minute as the door's "Version 0.3.175 is available. Approve with
+// your passkey" and the console's "Version 0.3.175 is ready for your approval".
+//
+// The shape is re-checked here rather than trusted: this bundle draws only a release
+// name it can read, and an offer that is not one is no offer.
+export function platformOffer(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null || platform.state !== "available") return "";
+  const to = typeof platform.offer === "string" ? platform.offer : "";
+  return /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(to) ? to : "";
+}
+
 export function updateAnswer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   if (view.state === "unreadable" || view.state === "never_checked") return null;
@@ -3526,6 +3583,22 @@ export function updateAnswer(view: any = undefined) {
       action: here
         ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
+    };
+  }
+  // THE PLATFORM'S OFFER, WHEN THE SLICE HAS NOTHING STAGED (user-walk 2026-12-20, run 29,
+  // V1). The one action is the door -- the piercloud's own approval page, which is where
+  // the offer is read and where the passkey signs it -- exactly as every staged offer's
+  // is. NOTHING is drawn on a machine of the person's own: the console never offers a
+  // release to it (pc-tenant #3418), so a link there would open a page that can only
+  // refuse.
+  const offered = platformOffer(view);
+  if (offered !== "") {
+    return {
+      headline: running === "" ? UPDATE_COPY.availableNoRunning(offered) : UPDATE_COPY.available(running, offered),
+      detail: UPDATE_COPY.approveBody,
+      action: view.own_machine === true
+        ? null
+        : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: offered },
     };
   }
   // After the restart: the version it brought and its release-notes line.
@@ -3863,7 +3936,11 @@ export function updateMoving(state: any = undefined) {
     // SLICE can withdraw from under a page that is already drawing it, so it is the one
     // that keeps a clock. The pace is the sidebar door's (UPDATE_DOOR_POLL_MS): two
     // surfaces reading one document ask the same question at one minute.
-    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;
+    // A PLATFORM OFFER KEEPS ITS OWN CLOCK FOR THE SAME REASON (run 29, V1): the console's
+    // answer is the host's and moves when the host does -- a cut lands, a generation moves,
+    // an offer is withdrawn -- and a card drawing one that the host no longer makes is the
+    // same lie a withdrawn stage was (S1). One pace for one question.
+    return primaryOffer(drawn) !== null || platformOffer(drawn) !== "" ? UPDATE_DOOR_POLL_MS : 0;
   };
   // A read that FAILED is retried at that same interval even when nothing has
   // been read yet: "Checking for updates…" with no tick behind it is a card
@@ -3945,7 +4022,7 @@ export function updateChainAwaitingApproval(view: any = undefined) {
 
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
-  if (primaryOffer(view) !== null) return "offer";
+  if (primaryOffer(view) !== null || platformOffer(view) !== "") return "offer";
   // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO: the restart
   // offered here would boot the chain the arm has not been made for yet.
   if (updateChainAwaitingApproval(view) !== null) return "approve-chain";
@@ -4266,7 +4343,11 @@ export const UPDATE_DOOR_EVENT = "pc-piercloud-update-offered";
 /** updateDoorOffered is the one question the sidebar icon stands for: does this
  * piercloud have an update the person can get? */
 export function updateDoorOffered(view: any = undefined) {
-  return primaryOffer(view) !== null;
+  // ... AND THE PLATFORM'S OFFER IS AN OFFER THE PERSON CAN GET (run 29, V1): it is taken
+  // by their passkey on the piercloud's own page, which is a press this card's link
+  // reaches. A badge that stood dark over it was the same contradiction the card's line
+  // carried, one surface over.
+  return primaryOffer(view) !== null || platformOffer(view) !== "";
 }
 
 /** publishUpdateDoor writes the answer where the patched sidebar chunk reads it

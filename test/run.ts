@@ -6427,6 +6427,58 @@ cases.updatesProgress = async () => {
   }
 };
 
+// THE PLATFORM'S OFFER ON THE CARD (user-walk 2026-12-20, run 29, V1). The read itself is
+// cases.updatesPlatform's; this is what the card DRAWS from it, which is the half a person
+// meets: one headline naming the release the door would install, one action that goes to the
+// door, and no page saying "up to date" or "Updated to" while that offer stands.
+cases.platformCard = async () => {
+  const { loaded } = await loadAppInTemp("j4c-platform-");
+  const view = (platform: any, extra: any = {}) => ({
+    state: "up_to_date",
+    running: "0.3.170",
+    offers: [],
+    last_result: null,
+    updated: { version: "0.3.170", at: new Date(Date.now() - 3600_000).toISOString(), chain: "confirmed" },
+    platform,
+    ...extra,
+  });
+  const offered = view({ state: "available", from: "0.3.170", to: "0.3.175", offer: "0.3.175" });
+  const answer = loaded.updateAnswer(offered);
+  eq("the card's headline is the release the platform offers", answer.headline, "Update available: 0.3.170 \u2192 0.3.175.");
+  eq("its one action is a link to the piercloud's approval page", answer.action.kind, "approve");
+  check("... whose address is the door", /\/pc-update\/$/.test(String(answer.action.href)), String(answer.action.href));
+  eq("... and it names the release the passkey signs", answer.action.version, "0.3.175");
+  check("... and says where the approval happens", /update page/.test(answer.detail), answer.detail);
+  // THE SAME TRUTH ON THE PAGE: the version line may name the release this piercloud runs,
+  // and may not claim it is the current one while the platform offers another.
+  const lines = loaded.updateVersionLines(offered, Date.now()).map((line: any) => line.text);
+  eq("the page opens with the bare release line", lines, ["Your piercloud runs version 0.3.170."]);
+  check("no line claims the release is the current one over an offer",
+    !lines.some((text: string) => /current release|up to date/i.test(text)), JSON.stringify(lines));
+  check("and the 'Updated to' news is not drawn over it", loaded.updateNews(offered, Date.now()) === null,
+    JSON.stringify(loaded.updateNews(offered, Date.now())));
+  // ... AND THE SIDEBAR'S DOOR IS AN OFFER THE PERSON CAN GET, because its one press is the
+  // approval page's.
+  eq("the door's mark counts a platform offer", loaded.updateDoorOffered(offered), true);
+  eq("the card's next step is the offer", loaded.updateNextStep(offered), "offer");
+  // A console with nothing to offer, and one that did not answer, both leave the card the
+  // line it had: an offer is the only thing this read may take away.
+  const quiet = loaded.updateAnswer(view({ state: "current", from: "0.3.170", to: "0.3.170", offer: "" }));
+  eq("a console with nothing to offer keeps the card's line", quiet.headline, "Everything is up to date. Version 0.3.170.");
+  const silent = loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" }));
+  eq("a console that did not answer keeps the card's line", silent.headline, "Everything is up to date. Version 0.3.170.");
+  // ON A MACHINE OF THE PERSON'S OWN the offer is still said and the console's door is not
+  // drawn: the console never offers that machine a release (pc-tenant #3418).
+  const own = loaded.updateAnswer({ ...offered, own_machine: true });
+  eq("an own machine draws no approval link", own.action, null);
+  eq("... and still says the release the platform offers", own.headline, "Update available: 0.3.170 \u2192 0.3.175.");
+  // A shape this bundle cannot read is no offer, whatever the server attached.
+  eq("an offer that is not a release is no offer",
+    loaded.platformOffer(view({ state: "available", to: "0.3.175", offer: "not-a-version" })), "");
+  eq("an unknown state is no offer",
+    loaded.platformOffer(view({ state: "unknown", to: "0.3.175", offer: "0.3.175" })), "");
+};
+
 cases.homeCard = async () => {
   const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
   const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
@@ -7875,6 +7927,125 @@ cases.providerForm = async () => {
 // earlier call, so these are the two rules the words must obey: never send a
 // person to the key page over a status that says a key is set and the provider
 // answered, and always hand back a next move.
+// The platform's offer (user-walk 2026-12-20, run 29, V1): the card's view carries what
+// the CONSOLE offers this piercloud, because the slice's own record cannot know it before
+// the tenant approves. The console's endpoint is public and answers two release names, so
+// this case stands one up on loopback: the read, the bound and every refusal are measured
+// rather than assumed.
+cases.updatesPlatform = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-platform-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // mode decides what the fixture console does: answer, hold the connection open, or
+  // answer with bytes that are not a document.
+  let mode: "answer" | "hang" = "answer";
+  let answer: any = { state: "available", from: "0.3.170", to: "0.3.175", generation: 6 };
+  let asks: string[] = [];
+  const intent = createHttpServer((req, res) => {
+    asks.push(String(req.url || ""));
+    if (mode === "hang") { void req.resume(); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(typeof answer === "string" ? answer : JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const doc = (state: string, running: string, extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state, generated_at: stamp(Date.now()), running: { version: running }, ...extra,
+  }));
+  // EVERY LOAD IS A FRESH MODULE (loadServer's own random query), so the answer cache is
+  // fresh with it: one call per shape, never a wait on a thirty-second window.
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  try {
+    doc("up_to_date", "0.3.170");
+    let view = await read();
+    eq("the console's offer rides the view, compared on the server", view.platform.offer, "0.3.175");
+    eq("... with the release pair it named", [view.platform.from, view.platform.to], ["0.3.170", "0.3.175"]);
+    eq("... and the state it answered", view.platform.state, "available");
+    check("... and the alias the read asked for", asks.length === 1 && asks[0] === "/pc-update/intent?alias=test", JSON.stringify(asks));
+    // An offer at or below the release this view runs is not an offer: nothing may invite a
+    // person to approve what they already boot.
+    answer = { state: "available", from: "0.3.165", to: "0.3.170" };
+    eq("an offer at the running release is no offer", (await read()).platform.offer, "");
+    answer = { state: "available", from: "0.3.160", to: "0.3.165" };
+    eq("an offer below the running release is no offer", (await read()).platform.offer, "");
+    // The other three states the console writes are answers, and none of them is an offer.
+    for (const state of ["current", "updating", "unavailable"]) {
+      answer = { state, from: "0.3.170", to: "0.3.175" };
+      const other = await read();
+      eq("the console's " + state + " is no offer", [other.platform.state, other.platform.offer], [state, ""]);
+    }
+    // A body this build cannot vouch for makes no claim about any release.
+    for (const [what, body] of [["a state outside the four", { state: "maybe", to: "0.3.175" }],
+      ["a release that is not one", { state: "available", to: "not-a-version" }],
+      ["a list instead of a document", [1, 2]],
+      ["a body that is not JSON", "not json at all"]] as any[]) {
+      answer = body;
+      const refused = await read();
+      eq(what + " is no offer", [refused.platform.state, refused.platform.offer], ["unknown", ""]);
+    }
+    // No alias, no URL this build may compose: the read is never made.
+    delete process.env.PC_TENANT_USER;
+    asks = [];
+    const anonymous = await read();
+    eq("a slice with no alias asked nobody and claims nothing", [anonymous.platform.state, anonymous.platform.offer], ["unknown", ""]);
+    eq("... and made no request", asks.length, 0);
+    process.env.PC_TENANT_USER = "test";
+    // A console that never answers is bounded: the card draws the slice's own record and
+    // says nothing about an offer, rather than waiting on a promise nobody answers.
+    mode = "hang";
+    const started = Date.now();
+    const waited = await read();
+    const spent = Date.now() - started;
+    check("a console that never answers is bounded, not waited on", spent < 4000, String(spent));
+    eq("... and the answer is the unknown state", [waited.platform.state, waited.platform.offer], ["unknown", ""]);
+    eq("... over the slice's own record, drawn as itself", waited.running, "0.3.170");
+    mode = "answer";
+    // The port the case used is the honest one: a console that is not listening is the same
+    // nothing, and the state is the same unknown.
+    process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:1/pc-update/intent";
+    const closed = await read();
+    eq("a console that is not there is unknown, never an offer", [closed.platform.state, closed.platform.offer], ["unknown", ""]);
+    // ... and the endpoint really was a console: the offer is back once it listens again.
+    process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+    answer = { state: "available", from: "0.3.170", to: "0.3.175" };
+    eq("the same slice offers again when the console answers", (await read()).platform.offer, "0.3.175");
+  } finally {
+    intent.close();
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.failedTurnWords = async () => {
   const host = await loadHost();
   const words = (reason: any = undefined, status: any = undefined) => host.failedTurnWords(reason, status);
