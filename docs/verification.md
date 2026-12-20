@@ -74,6 +74,20 @@ until the new public half is published and its pin is bumped.
 refuse an asset added afterwards. Enabling immutable releases is a separate step, and only after a run
 has shown the assets attached inside the same job that published.
 
+**One writer for the accumulation branch, and it is main (2026-12-21).** The release step maintains
+`release/from-v<the base version in main's package.json>` — the draft branch a release PR accumulates on —
+with a ref PATCH that carries `"force": true`, and it reads that branch's tip from ITS OWN checkout. A run
+whose checkout has already been overtaken therefore builds its changelog commit on a tip that has moved:
+that is a non-fast-forward, and this repository's ruleset (`gh-ruleset-all`, `non_fast_forward`) refuses it
+— "Cannot force-push to this branch", HTTP 422 — which is how every release PR's `release` check failed
+until this date (#254 was merged with `--admin`: its run 50695632427 built fc31f9eb on e8759320 while main's
+run 50695588492 had already moved the branch). `.github/workflows/release.yml` now runs that step on a push
+to `main` only — a `release/*` push still reports the `release` check and states that it accumulates
+nothing — and serialises runs per ref (`concurrency`, never cancelled mid-release), so the tip a run reads is
+the tip it writes on top of. The fix is the workflow's and not the ruleset's, and the branch is never
+renamed: its name is the action's own, computed from `package.json`, so a fresh name per release is not
+something this workflow can ask for. What it buys is the fast-forward.
+
 ### Rows added after the live run of 2026-12-18
 
 `suite` and `mutants` hold two claims the owner's own run put on this plugin (the Sites page and the key form), each with a mutant of its own in `test/mutants.ts`:

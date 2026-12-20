@@ -15,6 +15,24 @@ name: Auto Release
 # a consumer following docs/verification.md was pointed at another project's
 # release key entirely. A secret that is not the committed key now fails the
 # release by name, and the fingerprint is printed.
+#
+# WHO MAINTAINS THE ACCUMULATION BRANCH, AND WHY IT IS ONLY MAIN (2026-12-21).
+# The release step below keeps a draft release branch, release/from-v<the base
+# version in main's package.json>, and it writes it with a ref PATCH that carries
+# "force": true. It reads that branch's tip from ITS OWN checkout, so a run whose
+# checkout is already stale builds its changelog commit on a tip that has moved --
+# a non-fast-forward, which this repository's ruleset (gh-ruleset-all,
+# non_fast_forward) refuses: "Cannot force-push to this branch", HTTP 422.
+# A push to a release/* branch ran that step too, racing the main run that is
+# the branch's owner, and every release PR's `release` check failed that way
+# (#254: run 50695632427 built fc31f9eb on e8759320 while main's run 50695588492
+# had already moved the branch; #254 had to be merged with --admin). Two things
+# follow, and both are in this file: only a push to main runs the release step
+# (a release/* push still reports this check, and has nothing to do), and runs
+# are serialised per ref so two main pushes cannot both accumulate from one tip.
+# The accumulation branch is never renamed here: its name is the action's own,
+# computed from main's package.json, so a fresh name per release is not something
+# this workflow can ask for -- a fast-forward is, and that is what this buys.
 on:
   push:
     branches: [main, 'release/*']
@@ -24,6 +42,13 @@ permissions:
   contents: write
   pull-requests: write
 
+# One run at a time per ref, and never cancel a run mid-release (a cancelled run
+# can leave a tag without its artifacts). Queued is what makes the next run's
+# checkout tip the current one.
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -32,9 +57,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: cad0p/semver-calver-release/release@b57af46335825afcbf8173a9fa0a32dbee8d1a01 # v1.2.7
+      # A release/* push accumulates nothing: that branch belongs to main's run
+      # (see the header). Failing here instead of writing it is the whole fix.
+      - name: A release/* push maintains no accumulation branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          echo "This run is a push to ${GITHUB_REF#refs/heads/}, not main."
+          echo "release/from-v<version> is main's accumulation branch: this run writes nothing, and the release it belongs to is main's to tag."
+      - name: Compute the version, tag the release, and maintain the accumulation branch
+        if: github.ref == 'refs/heads/main'
+        uses: cad0p/semver-calver-release/release@b57af46335825afcbf8173a9fa0a32dbee8d1a01 # v1.2.7
         with:
-          skip_release: ${{ github.ref != 'refs/heads/main' }}
+          skip_release: 'false'
 
   artifacts:
     name: artifacts (tarball + sha256 + signature)
