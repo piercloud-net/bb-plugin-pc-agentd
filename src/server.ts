@@ -1772,7 +1772,34 @@ const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** updateIntentUnknown is one answer for every read that did not happen: no state, no
  * release names, and the reason kept for a log or a test, never for the card. */
 function updateIntentUnknown(reason: any = "") {
-  return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "" };
+  return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "", attempt: null };
+}
+
+// THE ATTEMPT THE PLATFORM RECORDED, READ OFF THE SAME ANSWER (user-walk run 60, N60-1,
+// 2026-12-20, tutto). The console knew that the owner's 0.3.179 attempt had failed at 17:57Z
+// while his own piercloud's card said one dead sentence: "We cannot show your piercloud's
+// updates right now." The platform's answer carried the fact all along --
+// last_attempt: {state: "failed", at: "2026-12-20T17:57:16Z", retry: true, to: "0.3.179"} --
+// and nothing on the slice read it, so a document its own build could not parse was the whole
+// story the owner got. This is that read: the same public answer, one more field, and the
+// card can say the attempt a person made and what stands behind it.
+//
+// STRICT, LIKE EVERY OTHER FIELD OF THIS ANSWER: the two words pc-control's own record uses
+// ("failed", "done"), a release in the platform's own three-part shape, an instant only when
+// it parses, and a tri-state retry (true, false, null) because "a new tap cannot change the
+// outcome" is a claim -- a body that does not say it leaves this card with no word for it
+// rather than a guessed no.
+const UPDATE_ATTEMPT_STATES = ["failed", "done"];
+const UPDATE_ATTEMPT_AT_BYTES = 64;
+function updateAttemptView(raw: any = undefined) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (!UPDATE_ATTEMPT_STATES.includes(raw.state)) return null;
+  const to = updateVersion(raw.to);
+  if (to === "") return null;
+  const at = typeof raw.at === "string" && raw.at.length <= UPDATE_ATTEMPT_AT_BYTES && Number.isFinite(Date.parse(raw.at))
+    ? raw.at : "";
+  const retry = raw.retry === true ? true : raw.retry === false ? false : null;
+  return { state: raw.state, to, at, retry };
 }
 
 /** updateIntentRead reads the console's answer strictly: the four states, the two
@@ -1787,7 +1814,10 @@ function updateIntentView(raw: any = undefined) {
   // either): the console's one offer state has to name the release, so a body that says
   // "available" and no readable version is a shape this build does not know.
   if (raw.state === "available" && to === "") return updateIntentUnknown("release");
-  return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "" };
+  // AN ATTEMPT THIS BUILD CANNOT READ IS NO ATTEMPT, AND IT DOES NOT SINK THE OFFER: the two
+  // facts ride on one answer and neither is a reason to drop the other (the fallback a
+  // malformed field earns is the word "no claim", not "unreadable").
+  return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "", attempt: updateAttemptView(raw.last_attempt) };
 }
 
 // The last answer and when it was read. The plugin's server half outlives every page, so
@@ -1862,7 +1892,10 @@ function updatePlatformOnScreen(platform: any, view: any) {
   const to = updateVersion(base.to);
   const running = view !== null && typeof view === "object" && typeof view.running === "string" ? view.running : "";
   const above = state === "available" && to !== "" && compareVersions(to, running) > 0;
-  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "" };
+  // The attempt is the READER's answer and is not re-judged here either: updateAttemptView is
+  // the one strict reader of that field, so this carries it as it was read.
+  const attempt = base.attempt !== null && typeof base.attempt === "object" ? base.attempt : null;
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt };
 }
 
 function windowProblem(window: any = undefined) {

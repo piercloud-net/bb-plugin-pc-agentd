@@ -2549,15 +2549,52 @@ cases.app = async () => {
     "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
   // ... and the instant the record dates (none here: this fixture's converge names a step and
   // no instant, so the attempt's own start is the one moment there is, said as the start).
-  eq("the home card's failed line is the same sentence, with the step and the one instant as its detail",
+  // THE ROOT TOOL'S OWN SENTENCE IS THE REASON, THE STEP IS THE DETAIL UNDER IT (user-walk run
+  // 60, N60-2's class on the owner's own card): the step used to REPLACE the plain sentence, so
+  // a person read "The update stopped at one step: Assert Pocket ID is up before the unlock
+  // client is touched (slice_pocketid)." and never the updater's own "The new version could not
+  // be set up on your piercloud, so it was not switched to it."
+  eq("the home card's failed line is the same sentence, with the plain reason first and the step under it",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
     [loaded.updateFailure(failedView),
-      "The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
+      "the converge did not finish The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
   // The root tool's sentence is a whole one in the document (pc-release-update writes it with
   // its own full stop); this fixture's is a fragment, which is why the join reads as it does.
   eq("... and without a step it falls back to the root tool's own sentence",
     loaded.updateAnswer({ ...failedView, converge: null })?.detail,
     "the converge did not finish It started at " + failedWhen + ".");
+
+  // THE ATTEMPT THE PLATFORM RECORDED, OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run
+  // 60, N60-1, tutto 2026-12-20): the console knew the 0.3.179 attempt had failed while the
+  // owner's own card said one dead sentence, and 0.3.179 was withdrawn on the host that same
+  // night. The platform's answer is the second source, and the next step is ITS standing offer.
+  const platformCard = (attempt: any, to: any = "0.3.182") =>
+    ({ state: "available", from: "0.3.175", to, offer: to, reason: "", attempt });
+  const recorded = { state: "failed", to: "0.3.179", at: "2026-12-20T17:57:16Z", retry: true };
+  const unreadableCard = { state: "unreadable", unreadable_reason: "state", running: "", offers: [],
+    restart_owed: false, last_result: null, converge: null };
+  const platformFailedCard = loaded.updateAnswer({ ...unreadableCard, platform: platformCard(recorded) });
+  eq("the attempt the platform recorded is drawn over a document this build could not read",
+    platformFailedCard?.headline,
+    "The update to version 0.3.179 did not finish. Version 0.3.182 is ready for your approval.");
+  eq("... its one press approves the standing release, and is not named a retry of the failed one",
+    [platformFailedCard?.action?.kind, loaded.approveLabel({ ...unreadableCard, platform: platformCard(recorded) })],
+    ["approve", loaded.UPDATE_COPY.bootApprove]);
+  eq("... and the platform's own 'a tap cannot help' draws no press at all",
+    [loaded.platformPressWithheld({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") }),
+      loaded.updateAnswer({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") })?.action],
+    [true, null]);
+  eq("a readable failed attempt under a standing newer release names the one that stands",
+    loaded.updateNextAfterFailure({ ...failedView, platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
+    "Version 0.3.136 is ready for your approval.");
+  eq("... a platform that did not answer leaves the document's own words standing",
+    loaded.updateNextAfterFailure({ ...failedView,
+      platform: { state: "unknown", from: "", to: "", offer: "", reason: "", attempt: null } }, "0.3.135"),
+    loaded.UPDATE_COPY.stillWaiting);
+  eq("an attempt naming no release is no attempt, and the offer still reads",
+    [loaded.platformAttempt({ platform: platformCard({ ...recorded, to: "banana" }) }),
+      loaded.platformOffer({ platform: platformCard({ ...recorded, to: "banana" }) })],
+    [null, "0.3.182"]);
 
   // AND THE ONE CAUSE THE CARD CAN NAME (2026-12-18, the same walk): with the
   // agent down the read rejects with the bridge's own class, and the card says
@@ -6290,6 +6327,19 @@ cases.updatesFellBackState = async () => {
       check("... never the chain's approve sentence", offered?.headline !== app.loaded.UPDATE_COPY.chainAwaiting,
         offered?.headline);
       eq("... and its detail is the offer's, not the chain's", offered?.detail, app.loaded.UPDATE_COPY.approveBody);
+      // ... AND THE ATTEMPT THE PLATFORM RECORDED RIDES ON THE SAME ANSWER (user-walk run 60,
+      // N60-1, tutto 2026-12-20): read here, drawn by the card, never invented by it.
+      const withAttempt = { ...consoleAnswer, last_attempt: { state: "failed", at: "2026-12-20T17:57:16Z", retry: true, to: "0.3.179" } };
+      consoleAnswer = withAttempt;
+      view = await read();
+      eq("the platform's recorded attempt is on the view", view.platform.attempt,
+        { state: "failed", to: "0.3.179", at: "2026-12-20T17:57:16Z", retry: true });
+      eq("... and the offer it came with is still read", view.platform.offer, "0.3.179");
+      consoleAnswer = { ...withAttempt, last_attempt: { state: "failed", to: "banana" } };
+      view = await read();
+      eq("an attempt this build cannot read makes no claim, and the offer still reads",
+        [view.platform.attempt, view.platform.offer], [null, "0.3.179"]);
+      consoleAnswer = { state: "available", from: "0.3.175", to: "0.3.179", generation: 6 };
       asNobody();
 
       // (2) THE RELEASE THIS BOOT CAME UP ON, when the document names no running release:

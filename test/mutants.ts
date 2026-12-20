@@ -207,6 +207,13 @@ const INSTALL_RESTART_CLAIM = "the offer's own sentence promises the restart thi
 // transport's own words. An agent that is not running is named, in plain words.
 const AGENT_ABSENT_CLAIM = "an agent that is not running is named in plain words, by class, and never in the transport's own words";
 const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
+// Lane home-updates-truth, 2026-12-20 (user-walk run 60, N60-1, tutto): the console knew the
+// owner's 0.3.179 attempt had failed while his own card said one dead sentence, and 0.3.179 was
+// withdrawn on the host the same night. The claim: the platform's recorded attempt is drawn
+// where the slice's own document cannot be read, and what follows is the platform's standing
+// offer -- never "approve it again" over a release the host has taken back, and no press where
+// the platform says a tap cannot change the outcome.
+const FAILED_ATTEMPT_CLAIM = "an attempt the slice cannot read is drawn from the platform's own record, and what follows is the platform's standing offer, never a retry of a release it has taken back";
 const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
 // Lane agent-instructions (2026-12-20): bb hands every provider the thread's AGENT
 // INSTRUCTIONS on thread start, and its pi provider forwards them to pi as
@@ -2757,6 +2764,30 @@ const allMutants = [
     from: "  unreadable: \"We cannot show all of your piercloud's updates right now. This page reads them again by itself in a minute.\",",
     to: "  unreadable: \"We cannot show all of your piercloud's updates right now. Reload this page in a minute.\",",
     case: "updatesUnreadableFacts",
+  },
+  {
+    claim: FAILED_ATTEMPT_CLAIM,
+    name: "a failed attempt is followed by the release that did NOT stand",
+    file: "src/app.ts",
+    from: '  if (offer !== attempted) return UPDATE_COPY.nextOffer(offer);',
+    to: '  if (offer === attempted) return UPDATE_COPY.nextOffer(offer);',
+    case: "app",
+  },
+  {
+    claim: FAILED_ATTEMPT_CLAIM,
+    name: "a machine of the person's own is told what a console it is not on offers it",
+    file: "src/app.ts",
+    from: '  if (view.own_machine === true) return UPDATE_COPY.stillWaiting;',
+    to: '  if (false) return UPDATE_COPY.stillWaiting;',
+    case: "app",
+  },
+  {
+    claim: FAILED_ATTEMPT_CLAIM,
+    name: "the platform's own attempt is read as a retry it never said yes to",
+    file: "src/server.ts",
+    from: '  const retry = raw.retry === true ? true : raw.retry === false ? false : null;',
+    to: '  const retry = raw.retry === true;',
+    case: "updatesFellBackState",
   },
   {
     claim: UPDATES_PENDING_CLAIM,
