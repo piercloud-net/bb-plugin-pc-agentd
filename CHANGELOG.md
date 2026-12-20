@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A pass that ran and stopped says so, and the task's own name leaves owner copy (closes #234)
+
+
 ## [0.2.42] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
