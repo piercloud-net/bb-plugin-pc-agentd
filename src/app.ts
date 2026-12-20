@@ -1627,6 +1627,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // pending update (owner report 2026-12-13).
   patchUpToDate: "Security updates are up to date. They install by themselves.",
   patchSecondary: (when: any) => "Security updates install by themselves." + (when === "" ? "" : " Last run " + when + "."),
+  patchSecondaryUnknown: "Security updates install by themselves. It has run, but the time of the last run is not known.",
   // ONE SENTENCE FOR A WAITING COUNT (owner report 2026-12-18: "39 other updates
   // are waiting." on one piercloud and "121 security updates are waiting." on
   // another read as two vocabularies for one fact). They are two different
@@ -1657,6 +1658,13 @@ export const UPDATE_COPY: Record<string, any> = {
     : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
   patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",
+  // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run
+  // 4/3/2217, 9:05:30 AM" and "The last automatic update run finished 4/3/2217,
+  // 9:05:30 AM"). A wrapped clock takes the instant away, never the fact: the
+  // stamp is on the disk, so a periodic apt run DID happen, and the card says
+  // that plainly instead of drawing a date nothing can vouch for (or, worse,
+  // reading as "your updates never ran").
+  patchLastRunUnknown: "The last automatic update run happened, but the time of that run is not known.",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -1722,9 +1730,27 @@ function minuteChoices(minutes: any = undefined) {
   return list;
 }
 
-function updateWhen(value: any = undefined) {
+// A day, in milliseconds: the most a clock that is merely SLOW (un-synced at
+// boot, one NTP step behind) can be out and still be describing the same run.
+// Anything further ahead than this is not a slow clock, it is a wrong one.
+const WHEN_AHEAD_MAX_MS = 24 * 3600 * 1000;
+
+// updateWhen is the instant one stamp names, in the reader's own locale, or ""
+// when this page will not print it. Two instants are refused: one that does not
+// parse, and one MORE THAN A DAY AHEAD of the reader's clock -- pier's card
+// printed "Last run 4/3/2217, 9:05:30 AM" twice from a guest kernel that wrapped
+// its clock into that year (pc-tenant #3333), and a page that draws a year 200
+// years away tells a person their machine is not patched when nothing is wrong
+// with it. The reader's clock is the one this page can compare against: the
+// slice's own is the thing that lied. The slice-side half of this guard is
+// scripts/pc-release-update's last_apt_success, which does not publish such an
+// instant at all (it publishes last_success_untrusted instead).
+function updateWhen(value: any = undefined, now: any = undefined) {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : "";
+  if (!Number.isFinite(parsed)) return "";
+  const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
+  if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
+  return new Date(parsed).toLocaleString();
 }
 
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
@@ -2382,16 +2408,28 @@ export function patchRebootClaim(patch: any = undefined, inFlight: any = false, 
   return text === "" ? UPDATE_COPY.patchRebootWindowNoWindow : UPDATE_COPY.patchRebootWindowAt(text);
 }
 
-function PatchLines({ patch, inFlight = false, window = undefined }: any = undefined) {
-  if (patch === null || typeof patch !== "object") return null;
+// patchLines is the sentences PatchLines draws, as sentences: the words are the
+// page's own claim, so they are buildable (and testable) without a renderer.
+// Everything a reader sees under "Security updates" comes from here.
+export function patchLines(patch: any = undefined, inFlight: any = false, window: any = undefined) {
+  if (patch === null || typeof patch !== "object") return [];
   const lines = [];
   const security = patch.pending_security;
+  // The last automatic update run, in the one form this page can stand behind:
+  // the instant when it is a date the reader's clock can reconcile (server.js
+  // publishes last_success only when the slice's own clock could vouch for it)
+  // and "it happened, the time is not known" for everything else -- including a
+  // document from a tool that predates last_success_untrusted and carries the
+  // wrapped instant anyway, which updateWhen refuses here.
+  const lastRun = patch.last_success === "" ? "" : updateWhen(patch.last_success);
+  const lastRunUnknown = patch.last_success_untrusted === true || (patch.last_success !== "" && lastRun === "");
   if (Number.isInteger(security)) {
     // This is the one surface that says whether the security patches install by
     // themselves: the home draws a single line now (day/bb-section), so the sentence
     // that used to sit under the home card lives here, above the facts.
     if (security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended));
-    else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(updateWhen(patch.last_success)));
+    else if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);
+    else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(lastRun));
     if (Number.isInteger(patch.pending) && patch.pending > security) lines.push(UPDATE_COPY.patchWaiting(patch.pending - security, false, patch.unattended));
     const parts = severityParts(patch.severity_counts);
     if (security > 0 && parts !== "") lines.push(UPDATE_COPY.patchSeverity(parts));
@@ -2419,7 +2457,14 @@ function PatchLines({ patch, inFlight = false, window = undefined }: any = undef
       ? UPDATE_COPY.patchRestartFailed(updateWhen(restart.at))
       : UPDATE_COPY.patchRestart(restart.kind, updateWhen(restart.at)));
   }
-  if (patch.last_success !== "") lines.push(UPDATE_COPY.patchLastRun(updateWhen(patch.last_success)));
+  if (lastRunUnknown) lines.push(UPDATE_COPY.patchLastRunUnknown);
+  else if (patch.last_success !== "") lines.push(UPDATE_COPY.patchLastRun(lastRun));
+  return lines;
+}
+
+function PatchLines({ patch, inFlight = false, window = undefined }: any = undefined) {
+  if (patch === null || typeof patch !== "object") return null;
+  const lines = patchLines(patch, inFlight, window);
   return h("div", { className: "flex flex-col gap-1" },
     h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),
     lines.map((line) => h("p", { key: line, className: "text-muted-foreground" }, line)));

@@ -5367,6 +5367,67 @@ cases.updatesRestart = async () => {
   }
 };
 
+// THE RUN WITHOUT ITS TIME (user-walk 2026-12-20, pier's card): the card page
+// printed "Last run 4/3/2217, 9:05:30 AM" and "The last automatic update run
+// finished 4/3/2217, 9:05:30 AM" -- twice -- because pier's guest kernel had
+// wrapped its clock into that year (pc-tenant #3333) and the stamp it wrote was
+// published as a date. Both halves are here: the root tool's own guard is
+// scripts/pc-release-update's (ansible/tests/release_update.py drives it), and
+// this is the card's -- an instant more than a day ahead of the READER's clock
+// is never drawn, and the run it belongs to is still said.
+cases.updatesClock = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-clock-"));
+  const statusPath = join(dir, "update-status.json");
+  const before = process.env.PC_UPDATE_STATUS_FILE;
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  const stampMs = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const doc = (apt: any) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stampMs(Date.now()), running: { version: "0.3.170" }, apt,
+    }));
+    const honest = { pending: { upgradable: 0, security: 0 }, last_success: "2026-12-19T06:00:00Z" };
+    doc(honest);
+    let view = await registered.handlers["updates.status"]({});
+    eq("a stamp the slice can vouch for is published as an instant",
+      [view.patch?.last_success, view.patch?.last_success_untrusted], ["2026-12-19T06:00:00Z", false]);
+    const wrapped = { ...honest, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: true };
+    doc(wrapped);
+    view = await registered.handlers["updates.status"]({});
+    eq("a wrapped stamp is carried as 'the run happened, not when'",
+      [view.patch?.last_success, view.patch?.last_success_untrusted], ["", true]);
+    // The CARD, on the same two answers and on a third: a document from a tool
+    // that predates the flag and still carries 2217 (pier runs 0.3.154001).
+    const app = await loadAppInTemp("pc-updates-clock-copy-");
+    try {
+      const unknown = app.loaded.UPDATE_COPY.patchLastRunUnknown;
+      const secondaryUnknown = app.loaded.UPDATE_COPY.patchSecondaryUnknown;
+      const honestLines = app.loaded.patchLines({ ...view.patch, last_success: "2026-12-19T06:00:00Z", last_success_untrusted: false }, false, null);
+      check("an honest stamp draws its date", honestLines.some((line: any) => /last automatic update run finished/.test(line)), JSON.stringify(honestLines));
+      const unknownLines = app.loaded.patchLines(view.patch, false, null);
+      check("... and a wrapped one draws the run without a time", unknownLines.includes(unknown), JSON.stringify(unknownLines));
+      check("no line of it names a year in the future", !unknownLines.some((line: any) => /22[0-9]{2}/.test(line)), JSON.stringify(unknownLines));
+      eq("the security line says the same thing where it is the one drawn",
+        app.loaded.patchLines({ ...view.patch, last_success_untrusted: true }, false, null).includes(secondaryUnknown), true);
+      const legacy = app.loaded.patchLines({ ...view.patch, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
+      check("a document carrying the wrapped instant gets no date out of this page either",
+        legacy.includes(unknown) && !legacy.some((line: any) => /2217/.test(line)), JSON.stringify(legacy));
+      check("the copy names the run, never that the updates never ran",
+        !/never|did not run|not up to date/.test(unknown), unknown);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 // The agent is not there (2026-12-18, the same walk as the Updates card): with
 // pc-agentd down the chat read "Command thread.start failed / pc-agentd
 // connection failed" -- the transport's words and the daemon's own name, neither
