@@ -3106,21 +3106,66 @@ export function supersededFailure(last: any = undefined, inFlight: any = false) 
     && last.outcome === "failed" && typeof last.version === "string" && last.version !== "";
 }
 
+// A preparing view can stand for an install only when the root tool's own
+// applying state and a complete progress count agree. The pass pair is optional
+// (the server's 0/0 sentinel means absent), but half a pair or a count outside
+// its bounds is not progress this card can vouch for.
+//
+// THIS SERVER NEVER PUBLISHES A COUNT UNDER "preparing": server.ts's updateFigures
+// decides the phase from the count's own presence (state applying plus a progress
+// object means "installing"), so on a document this build writes the promotion in
+// UpdateProgress changes nothing. The rule is written over the COUNT and not over
+// the phase word so that a server which writes a count before its phase cannot
+// make the card print "Preparing" over a position it already knows.
+function homeCardProgress(view: any = undefined) {
+  if (!updateInFlight(view)) return null;
+  const progress = view.progress;
+  if (progress === null || typeof progress !== "object") return null;
+  const { step, of, pass, passes } = progress;
+  if (!Number.isInteger(step) || !Number.isInteger(of) || step < 1 || of < 1 || step > of) return null;
+  const passAbsent = (pass === undefined || pass === null) && (passes === undefined || passes === null);
+  const passPair = Number.isInteger(pass) && Number.isInteger(passes)
+    && pass >= 1 && passes >= 1 && pass <= passes;
+  if (!passAbsent && !(pass === 0 && passes === 0) && !passPair) return null;
+  return progress;
+}
+
+// The same figure server.ts's updateFigures draws, recomputed from the count the
+// view carries rather than taken from its percent: on a document this build writes
+// the two agree, and a document whose percent disagrees with its own count is one
+// this card cannot vouch for, so the count wins.
+function homeCardPercent(progress: any = undefined) {
+  const passes = Number.isInteger(progress.passes) && progress.passes >= 1 ? progress.passes : 1;
+  const pass = passes > 1 ? progress.pass : 1;
+  const total = progress.of * passes;
+  const done = (pass - 1) * progress.of + progress.step - 1;
+  return total > 0 ? Math.max(1, Math.min(100, Math.floor(done * 100 / total))) : 1;
+}
+
 // UpdateProgress is the progress bar: the phase, the bar and the time left,
-// every figure from the server's view of the converge's own count.
-function UpdateProgress({ view }: any = undefined) {
+// every figure from the server's view of the converge's own count. The home
+// card may promote a preparing view when that same view carries a coherent
+// applying count; the Updates page keeps its own phase line. Exported so the
+// page's words are testable without a renderer, as patchLines is (#145).
+export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const phase = view === null || view === undefined ? "" : view.phase;
   if (!(phase in UPDATE_COPY.phase)) return null;
+  const homeProgress = homeCard ? homeCardProgress(view) : null;
+  const shownPhase = homeProgress === null ? phase : "installing";
   const version = view.restart?.version || view.applying || primaryOffer(view)?.version || "";
-  const percent = Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
+  const percent = homeProgress !== null
+    ? homeCardPercent(homeProgress)
+    : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
+  const step = homeProgress === null ? "" : ": step " + String(homeProgress.step) + " of " + String(homeProgress.of)
+    + (homeProgress.passes > 1 ? ", pass " + String(homeProgress.pass) + " of " + String(homeProgress.passes) : "");
   return h("div", { className: "flex flex-col gap-1" },
-    h("p", { className: "font-medium" }, UPDATE_COPY.phase[phase] + (version === "" ? "" : " " + version)),
-    phase === "preparing"
+    h("p", { className: "font-medium" }, UPDATE_COPY.phase[shownPhase] + (version === "" ? "" : " " + version) + step),
+    shownPhase === "preparing"
       ? h("progress", { className: "w-full", max: 100 })
       : h("progress", { className: "w-full", max: 100, value: percent }),
-    phase === "installing" || phase === "preparing"
+    shownPhase === "installing" || shownPhase === "preparing"
       ? h("p", { className: "text-xs text-muted-foreground" },
-        (phase === "installing" && view.eta_seconds > 0 ? UPDATE_COPY.eta(view.eta_seconds) + " " : "") + UPDATE_COPY.keepsWorking)
+        (phase === "installing" && shownPhase === "installing" && view.eta_seconds > 0 ? UPDATE_COPY.eta(view.eta_seconds) + " " : "") + UPDATE_COPY.keepsWorking)
       : null);
 }
 
@@ -3526,6 +3571,18 @@ export function tapFollowUp(promise: any = null, view: any = undefined) {
   return "";
 }
 
+// approvalOnHome: the card's one link points at the piercloud's approval page while
+// an apply runs, because that page is where a boot switch's press lives -- EXCEPT on
+// a machine of the person's own, whose approval page answers own_machine/unavailable
+// (pc-tenant #3418, plugin #160: a release there is installed from the card's own
+// tap, and a new boot chain is approved with the owner's own passkey on its own
+// update page). There the link stays on the Updates panel, which is the page that
+// shows the running apply.
+function approvalOnHome(view: any = undefined) {
+  if (!updateInFlight(view)) return false;
+  return view.own_machine !== true;
+}
+
 // The home's one card: is anything waiting, its one action, and the link into
 // the section. Every other card this plugin used to draw on the home is a page
 // of "Your piercloud" now (owner steer 2026-12-13).
@@ -3602,16 +3659,30 @@ function PiercloudHome() {
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
   return h("div", { className: "flex flex-col gap-2 text-sm" },
+    view === null
+      ? h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read))
+      : view.state === "never_checked"
+        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)
+        : view.state === "unreadable"
+          ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))
+          : null,
     answer === null || answer.action?.kind === "countdown" || updateBarOnHome(view)
       ? null : h("p", { className: "font-medium" }, answer.headline),
     answer !== null && typeof answer.detail === "string" && answer.detail !== ""
       ? h("p", { className: "text-muted-foreground" }, answer.detail) : null,
-    updateBarOnHome(view) ? h(UpdateProgress, { view }) : null,
+    updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
     answer !== null && answer.action?.kind === "countdown"
       ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
-    h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, PIERCLOUD_COPY.open)),
+    h("p", null, h("a", {
+      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),
+      // The approval page is another origin (the identity label); every other
+      // approval anchor in this file carries the same rel, and the Updates panel
+      // this link still names when nothing runs is this origin and needs none.
+      rel: approvalOnHome(view) ? "noreferrer" : null,
+      className: "underline",
+    }, PIERCLOUD_COPY.open)),
     said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 

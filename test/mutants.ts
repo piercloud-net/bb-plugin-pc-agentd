@@ -208,7 +208,10 @@ const CONFIDENTIAL_CLAIM = "a confidential row is featured by the helper this re
 const CONFIDENTIAL_WHERE_CLAIM = "the featured block says the proxy on this machine checks the enclave";
 // The view hands the page a NAME (the release's helper), never an address.
 const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, never an address";
-const mutants = [
+const HOME_CARD_STATE_CLAIM = "the home card says when its update state has not answered yet";
+const HOME_CARD_PROGRESS_CLAIM = "the home card promotes only coherent applying progress and names its position";
+const HOME_CARD_LINK_CLAIM = "an applying home card links to its approval page";
+const allMutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
     // has no projects/threads, so EVERY open answered HTTP 500 "Cannot read
@@ -1931,7 +1934,136 @@ const mutants = [
     to: '  if (value === "") return "";',
     case: "instructions",
   },
+  {
+    // The initial home-card read is a state too: until a view arrives it says the
+    // card is checking, rather than leaving a blank space above the navigation.
+    claim: HOME_CARD_STATE_CLAIM,
+    name: "the home card drops the no-view state line",
+    file: "src/app.ts",
+    from: '      ? h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read))',
+    to: "      ? null",
+    case: "homeCard",
+  },
+  {
+    // A count that is not coherent with the applying view is no progress the
+    // home card can claim; the section's Updates page retains its own copy.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card ignores validated apply progress",
+    file: "src/app.ts",
+    from: "  const homeProgress = homeCard ? homeCardProgress(view) : null;",
+    to: "  const homeProgress = null;",
+    case: "homeCard",
+  },
+  {
+    // The bar is the count's, even when the document carries its own percent: a
+    // positive integer from the server is a figure this card cannot vouch for,
+    // and the fixture's two conflict on purpose (73 against 41, 91 against 12).
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card takes the server's percent over the validated count",
+    file: "src/app.ts",
+    from: "  const percent = homeProgress !== null\n    ? homeCardPercent(homeProgress)\n    : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;",
+    to: "  const percent = Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;",
+    case: "homeCard",
+  },
+  {
+    // The promotion and the step text are the HOME card's; the Updates page keeps
+    // its own phase line and draws no position of its own.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the progress component promotes the count on every surface",
+    file: "src/app.ts",
+    from: "  const homeProgress = homeCard ? homeCardProgress(view) : null;",
+    to: "  const homeProgress = homeCardProgress(view);",
+    case: "homeCard",
+  },
+  {
+    // 0/0 is the server's "no pass pair" (a converge line from before the pair was
+    // written), not half a pair: refusing it drops the step and the bar from the
+    // commonest applying view this card ever sees.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card refuses the 0/0 sentinel that means no pass pair",
+    file: "src/app.ts",
+    from: "  if (!passAbsent && !(pass === 0 && passes === 0) && !passPair) return null;",
+    to: "  if (!passAbsent && !passPair) return null;",
+    case: "homeCard",
+  },
+  {
+    // Half a pair is not a pair.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card accepts half a pass pair",
+    file: "src/app.ts",
+    from: "  const passAbsent = (pass === undefined || pass === null) && (passes === undefined || passes === null);",
+    to: "  const passAbsent = pass === undefined || pass === null || passes === undefined || passes === null;",
+    case: "homeCard",
+  },
+  {
+    // ... and a pass above the run's own length is not a position.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card accepts a pass above the run's length",
+    file: "src/app.ts",
+    from: "    && pass >= 1 && passes >= 1 && pass <= passes;",
+    to: "    && pass >= 1 && passes >= 1;",
+    case: "homeCard",
+  },
+  {
+    // One pass is one pass: ", pass 1 of 1" tells nobody anything.
+    claim: HOME_CARD_PROGRESS_CLAIM,
+    name: "the home card names a pass when there is only one",
+    file: "src/app.ts",
+    from: "    + (homeProgress.passes > 1 ? \", pass \" + String(homeProgress.pass) + \" of \" + String(homeProgress.passes) : \"\");",
+    to: "    + (homeProgress.passes >= 1 ? \", pass \" + String(homeProgress.pass) + \" of \" + String(homeProgress.passes) : \"\");",
+    case: "homeCard",
+  },
+  {
+    // The never-checked line is a state of its own: a card whose record has never
+    // been checked says so, and does not borrow the reading line.
+    claim: HOME_CARD_STATE_CLAIM,
+    name: "the home card says checking over a record that has never been checked",
+    file: "src/app.ts",
+    from: '        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.neverChecked)',
+    to: '        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.loading)',
+    case: "homeCard",
+  },
+  {
+    // An unreadable record names its own reason where the server named one; the
+    // standing sentence is the fallback, never the answer.
+    claim: HOME_CARD_STATE_CLAIM,
+    name: "the home card says the standing sentence over an unreadable record's reason",
+    file: "src/app.ts",
+    from: '          ? h("p", { className: "text-muted-foreground" }, unreadableSays(view))',
+    to: '          ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unreadable)',
+    case: "homeCard",
+  },
+  {
+    // The applying state has one door: the passkey approval page on the same
+    // origin, not the Updates panel that cannot take the approval.
+    claim: HOME_CARD_LINK_CLAIM,
+    name: "the applying home card links to Updates instead of approval",
+    file: "src/app.ts",
+    from: '      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),',
+    to: '      href: panelHref("updates"),',
+    case: "homeCard",
+  },
+  {
+    // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL PAGE TO OPEN: its applying card
+    // keeps the Updates panel that shows the apply (pc-tenant #3418, plugin #160).
+    claim: HOME_CARD_LINK_CLAIM,
+    name: "the home card opens the approval page on a machine of the person's own",
+    file: "src/app.ts",
+    from: "  return view.own_machine !== true;",
+    to: "  return true;",
+    case: "homeCard",
+  },
 ];
+
+// --case keeps the smoke-sized lane independent of the full mutant inventory;
+// each selected mutant still gets its own copy and the exact run.ts case.
+const onlyCaseIndex = process.argv.indexOf("--case");
+const onlyCase = onlyCaseIndex < 0 ? null : process.argv[onlyCaseIndex + 1];
+const mutants = onlyCase === null ? allMutants : allMutants.filter((mutant) => mutant.case === onlyCase);
+if (onlyCase !== null && mutants.length === 0) {
+  console.error("unknown mutant case " + onlyCase);
+  process.exit(2);
+}
 
 // The mutants are independent processes — each drives its own copy of the
 // plugin, its own fake sockets and its own staging root — so four run at
