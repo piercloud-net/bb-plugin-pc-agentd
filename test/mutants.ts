@@ -462,8 +462,11 @@ const allMutants = [
     claim: WINDOW_IS_THE_RESTART_CLAIM,
     name: "the restart switch is drawn again under the window",
     file: "src/app.ts",
-    from: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),",
-    to: "      h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),\n      h(\"label\", { className: \"flex items-center gap-2 text-sm\" }, h(\"input\", { type: \"checkbox\", checked: restarts, disabled: busy, onChange: () => {} }), h(\"span\", null, \"restartToggle\")),",
+    // THE ANCHOR IS THE WINDOW BLOCK's OWN LINE, AND THAT BLOCK MOVED (card-b, 2026-12-20):
+    // the page with nothing read draws the same form (windowBlock), so the block sits two
+    // spaces left of where it was. Same line, same claim.
+    from: "    h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),",
+    to: "    h(\"p\", { className: \"text-xs text-muted-foreground\" }, UPDATE_COPY.restartDesc),\n    h(\"label\", { className: \"flex items-center gap-2 text-sm\" }, h(\"input\", { type: \"checkbox\", checked: restarts, disabled: busy, onChange: () => {} }), h(\"span\", null, \"restartToggle\")),",
     case: "app",
   },
   {
