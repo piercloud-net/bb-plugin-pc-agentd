@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.36] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Opening your Updates page no longer shows you an empty page while it reads. Until your piercloud answered, the whole tab was one line, "Checking for updates…", and the window form, the restart sentence and the Security updates section were not there at all. They are drawn at once now: each says it has not been read yet, no line claims a window or a package state your piercloud has not told us about, and the form's controls are switched off until the answer is in, so nothing can be saved over a window nobody has read. Only the update block waits, and after a few seconds it stops calling itself a check: if your piercloud has not answered, the page says so and keeps asking, instead of prompting for minutes and then landing you on the page's error.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: a page whose update read is still out draws its window form and its security section at once, claims no window or package state it has not read, keeps the form's controls off until it has read them, and stops calling itself a check after a few seconds (closes #208)
+
 ## [0.2.35] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
