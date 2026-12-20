@@ -9302,6 +9302,65 @@ cases.failedTurnWords = async () => {
 // earlier attempt did not install." -- no release, no instant, no reason, at the bottom of the
 // pane. Main's ruling: the version, the time and the reason stay readable until a later attempt
 // succeeds.
+// THE CARD THAT SAYS "UP TO DATE" WHILE THE SLICE IS INSTALLING (NEW-63-2, user-walk run 63,
+// tutto, 2026-12-20 22:22Z): the console read "Your piercloud is installing this update now.
+// There is nothing to approve here." with "Last approved update: version 0.3.183 ... 4 min ago",
+// and the card read "Your piercloud runs version 0.3.175. It is up to date." The updater rewrites
+// its document hourly, so in the first minutes of a move the document's state is still the one
+// BEFORE it -- and the one thing on the slice that knows otherwise is its own converge record.
+// The two other halves of the same finding are pinned here too, on today's copy: the release is
+// named ONCE when the news already named it, and a waiting package count never stops half-sentence.
+cases.updatesInstallLine = async () => {
+  const { loaded } = await loadAppInTemp("pc-install-line-");
+  const patch = { pending: 39, pending_security: 0, unattended: true, last_success: "2026-12-20T18:53:33Z",
+    severity_counts: null, severity_feed: "stale", severity_unresolved: 0, kernel_running: "", kernel_release: "",
+    reboot_required: false, kernel_blacklist: "absent", last_restart: null, last_success_untrusted: false };
+  const unknownPlatform = { state: "unknown", from: "", to: "", offer: "", reason: "http", attempt: null };
+  // Tutto's document at 22:22Z: the state word is still up_to_date, and the converge record the
+  // slice writes for itself names 0.3.183 with a start time.
+  const installing = { state: "up_to_date", running: "0.3.175", offers: [], restart_owed: false, patch,
+    platform: unknownPlatform,
+    converge_running: { version: "0.3.183", started: "2026-12-20T22:19:10Z", step: 9, of: 32 } };
+  const lines = loaded.updateVersionLines(installing, Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text);
+  eq("a document whose own converge is running draws the release line and nothing about being current",
+    lines, ["Your piercloud runs version 0.3.175."]);
+  check("... never the current release over an install the slice says it is running",
+    !lines.some((line: string) => /current release|up to date/i.test(line)), JSON.stringify(lines));
+  eq("... and the same sentence when the root tool's own word says applying",
+    loaded.updateVersionLines({ ...installing, state: "applying", converge_running: null,
+      applying: "0.3.183", phase: "installing" }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
+  eq("... while a document with no run in flight still says it is the current release",
+    loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text),
+    [loaded.UPDATE_COPY.upToDate("0.3.175")]);
+
+  // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (NEW-63-2's second half).
+  const applied = { action: "apply", outcome: "applied", version: "0.3.175", at: "2026-12-20T20:10:00Z" };
+  const newsLines = loaded.updateVersionLines({ ...installing, converge_running: null, patch: null,
+    platform: { state: "none", from: "", to: "", offer: "", reason: "", attempt: null },
+    last_result: applied }, Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text);
+  const newsNow = Date.parse("2026-12-20T22:22:30Z");
+  eq("the news names the release and the line under it does not name it again", newsLines,
+    [loaded.UPDATE_COPY.updatedNews("0.3.175", loaded.updateNewsWhen(Date.parse(applied.at), newsNow), ""),
+      "Operating system packages are a separate thing."]);
+  eq("... so the whole card names the release it runs exactly once",
+    newsLines.join(" ").split("0.3.175").length - 1, 1);
+
+  // A WAITING PACKAGE COUNT SAYS WHAT HAPPENS TO THEM (NEW-62-1, pier, 22:59Z): "39 other updates
+  // are waiting. They are operating system packages that are not security fixes." stopped there on
+  // one surface while the same sentence on another carried its second half.
+  const waiting = loaded.UPDATE_COPY.patchWaiting(39, false, true);
+  eq("the waiting count's sentence says where those packages come from and what moves them",
+    waiting, "39 other updates are waiting. They are operating system packages that are not security fixes."
+    + " They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
+  check("... and the card's own security block draws it whole",
+    loaded.patchLines(patch).includes(waiting), JSON.stringify(loaded.patchLines(patch)));
+  check("... with no line that stops after the first half",
+    !loaded.patchLines(patch).some((line: string) => /are not security fixes\.$/.test(line)),
+    JSON.stringify(loaded.patchLines(patch)));
+};
+
 cases.updatesSupersededFailure = async () => {
   const { dir, loaded, capture } = await loadAppInTemp("pc-superseded-failure-", { captureTree: true });
   const elements = (node: any): any[] => {
@@ -9368,6 +9427,103 @@ cases.updatesSupersededFailure = async () => {
       offers: [] });
     check("a document with no failed attempt left draws no earlier attempt",
       !text(after).includes("An earlier attempt"), text(after));
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// THE PANE'S OWN FRESHNESS, AND ONE NAME FOR ONE PRESS (NEW-63-4, user-walk runs 63 and 64):
+// test's card carried "Checked for a new piercloud version 11:18:20 PM" and tutto's carried nothing;
+// on both that stamp is the slice's updater RUN, hourly, so it can sit seven minutes before the
+// failure above it and cannot advance until the next hour. A pane that cannot say when it last read
+// is a pane a person cannot tell from a dead one -- and while it is dead the press may not be given
+// two names on two surfaces of the same product.
+cases.updatesFreshness = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-freshness-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+  try {
+    // (1) THE READ DATES ITSELF, AND A FAILED ONE KEEPS THE LAST DATE.
+    const answered = loaded.updatesAfterRead(null, { state: "up_to_date", running: "0.3.175", offers: [] });
+    check("a read that answered dates itself",
+      Number.isInteger(answered.read_at) && Math.abs(answered.read_at - Date.now()) < 60_000,
+      String(answered.read_at));
+    const failed = loaded.updatesAfterRead(answered, null, { code: "agent-unreachable" });
+    eq("a read that failed keeps the date of the last one that answered", failed.read_at, answered.read_at);
+    const when = new Date(Number(answered.read_at)).toLocaleString();
+    eq("... and the pane says it in its own words, never as a check the slice made",
+      loaded.pageReadLine(failed), "This page last read your piercloud's updates at " + when + ".");
+    eq("a pane that has never read anything dates nothing", loaded.pageReadLine(null), "");
+    check("... and the sentence never claims the slice checked anything",
+      !/checked/i.test(String(loaded.UPDATE_COPY.pageRead(when))), String(loaded.UPDATE_COPY.pageRead(when)));
+
+    // (2) THE LINE IS ON THE PANE IN EVERY STATE, INCLUDING THE DEAD ONE.
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const page = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const dead = { view: { state: "unreadable", unreadable_reason: "denied", running: "", offers: [] },
+      known: null, reading: false, failure: "", fails: 0, read_at: answered.read_at };
+    const deadBody = page(dead);
+    check("a pane whose record cannot be read still says when it last read it",
+      text(deadBody).includes(loaded.pageReadLine(dead)), text(deadBody));
+    eq("... and a document that dates no check of its own gets the same line, not a blank pane",
+      loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.175", offers: [], generated_at: "" }), "");
+    check("... the freshness line is the last thing the pane says",
+      (() => {
+        const lines = (Array.isArray(deadBody?.children) ? deadBody.children : [])
+          .filter((child: any) => child !== null && child !== undefined && text(child) !== "");
+        return lines.length > 0 && text(lines[lines.length - 1]) === loaded.pageReadLine(dead);
+      })(), text(deadBody));
+
+    // (3) ONE NAME FOR ONE PRESS: THE OFFER BLOCK SAYS WHICH PRESS IT IS.
+    const failedAt = "2026-12-20T22:26:22Z";
+    const retryView = { state: "failed", running: "0.3.175", own_machine: false, restart_owed: false, window: null,
+      patch: null,
+      offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+      last_result: { action: "apply", version: "0.3.183", at: failedAt, outcome: "failed", detail: "It did not converge." },
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "",
+        attempt: { state: "failed", to: "0.3.183", at: failedAt, retry: true } } };
+    const offerBlock = (body: any) => {
+      const element = elements(body).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdateOffer");
+      check("the page draws the offer block", element !== undefined, text(body));
+      return { element, tree: element.type(element.props || {}) };
+    };
+    const retried = offerBlock(page({ view: retryView, known: retryView, reading: false, failure: "", fails: 0 }));
+    eq("the offer block names a retry of the release that just failed in home's own words",
+      retried.element.props.pressLabel, loaded.UPDATE_COPY.retryApprove);
+    check("... and draws that name on its one control",
+      elements(retried.tree).some((node: any) => node.type === "a" && text(node) === loaded.UPDATE_COPY.retryApprove),
+      text(retried.tree));
+    const fresh = { ...retryView, state: "staged", last_result: null,
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "", attempt: null } };
+    const tried = offerBlock(page({ view: fresh, known: fresh, reading: false, failure: "", fails: 0 }));
+    eq("... while an offer nobody has tried is still an approval",
+      [tried.element.props.pressLabel, elements(tried.tree).some((node: any) => node.type === "a"
+        && text(node) === loaded.UPDATE_COPY.bootApprove)],
+      [loaded.UPDATE_COPY.bootApprove, true]);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });

@@ -144,8 +144,18 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // collapsed <details> whose whole summary was "An earlier attempt did not install." -- the release,
 // the instant and the reason of the attempt that failed vanished from the card exactly when a new
 // attempt started. They stay readable until a later attempt succeeds.
+// NEW-63-2 (user-walk run 63, 22:22Z): the card said "runs version 0.3.175. It is up to date" while the
+// console said the slice was installing 0.3.183, because the updater rewrites its document hourly and
+// the slice's own converge record is the one thing on it that knows a move started. The same run's
+// second half: a waiting package count stopped after its first sentence on one surface.
+const SLICE_INSTALL_CLAIM = "no line calls the release current while the slice's own record says it is installing, and a waiting package count always says what happens to those packages";
+
 const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
 
+// NEW-63-4 (user-walk runs 63 and 64): test's pane dated the slice's own check and tutto's dated nothing, and
+// that stamp is the updater's hourly RUN -- so after a failure it sits before it and cannot move for an hour.
+// The pane dates its own last read in every state, and the press has one name across home, card and console.
+const FRESHNESS_CLAIM = "a pane dates its own last read in every state, keeps that date through a read that failed, and names the one press the same way on every surface";
 // NEW-63-1 (user-walk run 63, tutto, 22:18-22:22Z): five of six loads during an install drew the dead pane
 // and healed six seconds later -- an install rewrites the update record as it runs, and a read that lands
 // mid-write is a gap in the plumbing, never a verdict about the piercloud.
@@ -1038,7 +1048,7 @@ const allMutants = [
     // THE ANCHOR MOVED WITH THE READ'S OWN WINDOW (lane canary-ux, 2026-12-19): the
     // rejected-read arm now carries the failed-read count that ends "still reading",
     // so the bytes this mutant rewrites are the same arm, one field longer.
-    from: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { ...had, reading: true, failure: readFailure(error),',
+    from: '    return { ...had, reading: true, failure: readFailure(error),',
     to: '  if (doc === null || doc === undefined || typeof doc !== "object") {\n    return { view: { state: "unreadable", offers: [], restart_owed: false }, known: had.known, reading: true, failure: "" };\n  }',
     case: "app",
   },
@@ -1277,7 +1287,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
+    from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
     to: '  } else if (view.state === "up_to_date") {',
     case: "app",
   },
@@ -2203,7 +2213,7 @@ const allMutants = [
     claim: READ_WINDOW_CLAIM,
     name: "a read that answers keeps the failures it inherited",
     file: "src/app.ts",
-    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0,\n    read_at: Date.now() };',
     to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: had.fails };',
     case: "app",
   },
@@ -2490,8 +2500,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the page claims the current release while the platform offers another",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
-    to: '  } else if (view.state === "up_to_date" && offers.length === 0) {',
+  from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
+    to: '  } else if (view.state === "up_to_date" && offers.length === 0\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
     case: "platformCard",
   },
   {
@@ -2530,8 +2540,8 @@ const allMutants = [
     claim: PLATFORM_UPDATING_CLAIM,
     name: "the page claims the current release while a move is running",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
-    to: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "") {',
+  from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
+    to: '    && !sliceInstallRunning(view)) {',
     case: "platformUpdating",
   },
   {
@@ -2591,6 +2601,22 @@ const allMutants = [
     case: "platformUpdating",
   },
   {
+    claim: SLICE_INSTALL_CLAIM,
+    name: "the release reads as the current one while the slice's own converge is running",
+    file: "src/app.ts",
+    from: "    && platformUpdating(view) === null && !sliceInstallRunning(view)) {",
+    to: "    && platformUpdating(view) === null) {",
+    case: "updatesInstallLine",
+  },
+  {
+    claim: SLICE_INSTALL_CLAIM,
+    name: "the waiting package count stops after its first sentence",
+    file: "src/app.ts",
+    from: '        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");',
+    to: '        : " They are operating system packages that are not security fixes.");',
+    case: "updatesInstallLine",
+  },
+  {
     claim: SUPERSEDED_FAILURE_CLAIM,
     name: "the superseded attempt loses the release and the instant it names",
     file: "src/app.ts",
@@ -2615,36 +2641,28 @@ const allMutants = [
     case: "updatesSupersededFailure",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "a failed attempt on the offered release invites its press again when the platform said nothing",
+    claim: FRESHNESS_CLAIM,
+    name: "a read that answered does not date itself",
     file: "src/app.ts",
-    from: "  return attempt === null || attempt.retry !== true;",
-    to: "  return attempt !== null && attempt.retry === false;",
-    case: "app",
+    from: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0,\n    read_at: Date.now() };',
+    to: '  return { view: doc, known: doc.state === "unreadable" ? had.known : doc, reading: false, failure: "", fails: 0 };',
+    case: "updatesFreshness",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the retry the platform vouches for loses the document's promise",
+    claim: FRESHNESS_CLAIM,
+    name: "the pane's own freshness line is dropped from the page",
     file: "src/app.ts",
-    from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
-    to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
-    case: "app",
+    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),',
+    to: '    null,',
+    case: "updatesFreshness",
   },
   {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the updates page's offer block draws the approve link over a press the platform did not vouch for",
+    claim: FRESHNESS_CLAIM,
+    name: "the offer block names a retry an approval again",
     file: "src/app.ts",
-    from: "      withheld: platformPressWithheld(view, primary.version),",
-    to: "      withheld: false,",
-    case: "updatesWithheldPress",
-  },
-  {
-    claim: PLATFORM_OFFER_CLAIM,
-    name: "the offer block explains a press it does not draw with the approval sentence",
-    file: "src/app.ts",
-    from: "            : withheld === true",
-    to: "            : withheld === false",
-    case: "updatesWithheldPress",
+    from: "      pressLabel: primary.version === failedRelease(view) ? approveLabel(view) : UPDATE_COPY.bootApprove,",
+    to: "      pressLabel: UPDATE_COPY.bootApprove,",
+    case: "updatesFreshness",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
