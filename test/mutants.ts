@@ -59,6 +59,12 @@ const STAGED_CLAIM = "the installed plugin is always the staged copy, never the 
 const APPROVAL_FIRST_CLAIM = "nothing is installed before the owner answers";
 const PREMISE_CLAIM = "a card whose premise bb's own plugin table already answers is not drawn, and the request answers its verb's status";
 const ONE_CARD_CLAIM = "one question is one card (a repeated identical request joins the card already up, never a second)";
+// a card may not link to a control the page it opens does not draw (2026-12-20, the
+// user walk's X1 on pier's laptop slice: "Approve the update" opened a page that said
+// "There is nothing to update right now"). The platform never offers a build of the
+// owner's own, so the piercloud's own page draws no approval for one -- and the card's
+// link is drawn only where that approval exists.
+const OWN_CHAIN_CLAIM = "the approval link is drawn only where the approval exists (an own build's boot-image move is no link)";
 const FORK_CHOICE_CLAIM = "pi's choice for the branch a fork leaves is asked after bb's own fork, in the thread, before the next turn runs";
 const FINGERPRINT_CLAIM = "the fingerprint is the sorted tree's sha256, and the owner approves that fingerprint";
 const MANAGED_CLAIM = "a converge-managed or release-disabled plugin is refused without a card";
@@ -568,6 +574,14 @@ const allMutants = [
     from: "    let card = state.cards.get(cardKey);",
     to: "    let card: any = undefined;",
     case: "pluginRequest",
+  },
+  {
+    claim: OWN_CHAIN_CLAIM,
+    name: "the card links an own build's boot-image move to a page that draws no control",
+    file: "src/app.ts",
+    from: "    if (view.own_machine === true || ownChainMove(primary)) {",
+    to: "    if (view.own_machine === true) {",
+    case: "app",
   },
   {
     claim: PREMISE_CLAIM,

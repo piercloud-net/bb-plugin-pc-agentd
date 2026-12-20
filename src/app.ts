@@ -1767,6 +1767,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // a new boot chain is approved with the owner's OWN passkey on its own update page. The card
   // says that instead of drawing a control that can only end in nothing.
   ownMachineNothingToApprove: "This piercloud is on your own machine, so there is nothing to approve here: it installs the build it staged on its own, and a new boot chain is approved with your own passkey on its update page.",
+  // ... AND WHERE THE APPROVAL PAGE ITSELF HAS NO CONTROL (2026-12-20, the user walk's X1
+  // on Pier's laptop slice). A build of the owner's own is in no catalog the platform has,
+  // so the console offers it to nobody and the piercloud's own update page draws no approval
+  // for it -- the walk's card drew "Approve the update" and the page it opened answered
+  // "There is nothing to update right now", twice, byte-identical. A card may not link to a
+  // control that page does not draw, and it may not promise one either: this sentence says
+  // where a new boot chain IS approved (the piercloud's own page, with the owner's own
+  // passkey) without claiming that page draws it today.
+  ownChainNeedsYourPasskey: "This build of yours brings new boot files. The platform never offers a build of your own, so there is nothing here to approve: a new boot chain is approved with your own passkey on your piercloud's update page.",
   // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, 0.3.168002): the converge runs the play twice when
   // the first pass dies in a queued handler, and every pass starts its own count at
@@ -2359,6 +2368,27 @@ export function tapHere(offer: any = undefined) {
   return ownBuild(offer.version);
 }
 
+// ownMove is whether this offer is one the PLATFORM never offers: a release signed
+// with the owner's own key, or -- when the document does not name its signer -- one
+// whose number is a build of the owner's own (ownBuild). It is the fact that decides
+// every door question on this card, and it is here because the two surfaces must not
+// answer it two ways: the piercloud's own update page draws an approval ONLY for what
+// the console offers (its offer arm), so an own move has no approval there to link to.
+export function ownMove(offer: any = undefined) {
+  if (offer === null || typeof offer !== "object") return false;
+  if (offer.signer === "own") return true;
+  if (offer.signer === "platform") return false;
+  return ownBuild(offer.version);
+}
+
+// ownChainMove is the one own move whose tap is NOT this page's either (tapHere is
+// false for every boot-image offer): nothing on the platform offers it, nothing here
+// can apply it, and the card therefore has no control to draw at all. It is stated
+// rather than left empty so no arm can fall back to the approval link.
+export function ownChainMove(offer: any = undefined) {
+  return offer !== null && typeof offer === "object" && offer.kind === "boot-image" && ownMove(offer);
+}
+
 // signedLine is the card's sentence naming the key a staged release verified under,
 // or "" when the document does not say.
 export function signedLine(offer: any = undefined) {
@@ -2381,11 +2411,13 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
     signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
-      ownMachine === true
-        ? UPDATE_COPY.ownMachineNothingToApprove
-        : here
-          ? UPDATE_COPY.installBody
-          : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
+      ownChainMove(offer)
+        ? UPDATE_COPY.ownChainNeedsYourPasskey
+        : ownMachine === true
+          ? UPDATE_COPY.ownMachineNothingToApprove
+          : here
+            ? UPDATE_COPY.installBody
+            : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
     // The offer's install-by date is not printed: with no window it read as a
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
@@ -2411,7 +2443,7 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
           className: "rounded-md border border-border px-3 py-2 text-sm",
           onClick: () => { void onApply(offer.version); },
         }, busy ? UPDATE_COPY.startInstall : UPDATE_COPY.install)
-        : ownMachine === true
+        : ownMachine === true || ownChainMove(offer)
           ? null
           : h("a", {
             href: approvalPageURL(),
@@ -3434,11 +3466,17 @@ export function updateAnswer(view: any = undefined) {
     // The tap this card's own request door makes stays -- it is the slice's own
     // updater, not an approval -- and the console's approval page is never linked,
     // because on a BYOH piercloud that page answers own_machine/unavailable.
-    if (view.own_machine === true) {
+    // ... AND THE SAME ANSWER FOR AN OWN BUILD'S BOOT-IMAGE MOVE ON A SLICE WHOSE DOCUMENT
+    // DOES NOT SAY WHOSE MACHINE IT IS (2026-12-20, the user walk's X1): own_machine is a
+    // fact about hardware an older updater does not write, while the signer and the number
+    // are in every document. An own chain move has no control anywhere -- not here (tapHere
+    // is false) and not on the approval page, which draws an approval only for what the
+    // console offers -- so the card says where the approval lives and draws no link.
+    if (view.own_machine === true || ownChainMove(primary)) {
       return {
         headline,
         signed: signedLine(primary),
-        detail: UPDATE_COPY.ownMachineNothingToApprove,
+        detail: ownChainMove(primary) ? UPDATE_COPY.ownChainNeedsYourPasskey : UPDATE_COPY.ownMachineNothingToApprove,
         action: here ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version } : null,
       };
     }
