@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The move the platform says is running is drawn, with no press (closes #218)
+
+
 ## [0.2.38] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
