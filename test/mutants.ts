@@ -82,6 +82,15 @@ const RESTART_CLAIM = "one answer survives a bb restart: a replayed request stag
 const PENDING_CLAIM = "an unanswered card never deletes the tree bb installed: only the request's own pending copy is cleanup's";
 // P2 (websites plan): the Certificates card reads the witness's two documents.
 const WITNESS_CARD_CLAIM = "the Certificates card is a bounded, narrowed, read-only projection of the witness's documents";
+// Y1 (user-walk 2026-12-20): on tutto the Certificates page painted nothing for
+// 7-10 s on the load where its check had re-run. The card draws what it already read
+// before it reads again, its one read is bounded like the updates card's, and the
+// earned claim needs a document read NOW -- a remembered one was judged fresh at the
+// instant of the read it came from, and the witness's window may have passed since.
+const CERT_PAINT_CLAIM = "the Certificates card draws what it already read before it reads again, its read is bounded, and only a read made now can earn the strong claim";
+// Y2 (the same walk): the "Security records" page dated its own freshness in raw UTC
+// while every sibling page of the card printed the owner's local time.
+const SEEN_CLOCK_CLAIM = "the rate-limit card prints the owner's clock, never the raw stamp it was handed";
 // P2 round 3: the freshness bound is the witness's document on the slice's
 // clock, the graded CAA set must be complete, and V10 keeps dashes out of copy.
 const FRESH_CLAIM = "the card's freshness is the witness's own bound judged on the slice's clock";
@@ -1541,6 +1550,64 @@ const allMutants = [
     file: "src/app.ts",
     from: '  const model: any = { lines: [], groups: [], asOf: "", disclosure: CARD_COPY.disclosure };',
     to: '  const model = { lines: [], groups: [], asOf: "", disclosure: typeof view.disclosure === "string" ? view.disclosure : "" };',
+    case: "app",
+  },
+  // Y2: the freshness line and every request row print the owner's clock.
+  {
+    claim: SEEN_CLOCK_CLAIM,
+    name: "the freshness line draws the raw stamp the snapshot carried",
+    file: "src/app.ts",
+    from: '    const stamp = when(view.as_of);\n    if (stamp !== "") model.asOf = CARD_COPY.asOf(stamp);',
+    to: '    model.asOf = CARD_COPY.asOf(String(view.as_of));',
+    case: "app",
+  },
+  {
+    claim: SEEN_CLOCK_CLAIM,
+    name: "a request row draws its raw instant again",
+    file: "src/app.ts",
+    from: '  const at = when(object.at);',
+    to: '  const at = typeof object.at === "string" ? object.at : "";',
+    case: "app",
+  },
+  // Y1: the paint, the memory, the bound, and the claim the memory cannot earn.
+  {
+    claim: CERT_PAINT_CLAIM,
+    name: "a remembered document earns the strong claim",
+    file: "src/app.ts",
+    from: '  if (drawn !== true) return false;\n',
+    to: '',
+    case: "app",
+  },
+  {
+    claim: CERT_PAINT_CLAIM,
+    name: "what the page last drew is not drawn again",
+    file: "src/app.ts",
+    from: '  if (narrowed !== null) certLastAnswer = narrowed;',
+    to: '  if (narrowed === null) certLastAnswer = narrowed;',
+    case: "app",
+  },
+  {
+    claim: CERT_PAINT_CLAIM,
+    name: "a remembered link is drawn without the server's own https rule",
+    file: "src/app.ts",
+    from: '  const subscribe = typeof url === "string" && url !== "" && url.length <= CERT_LINK_MAX && /^https:\\/\\/[^\\s]+$/.test(url)',
+    to: '  const subscribe = typeof url === "string" && url !== "" ? { url } : null;',
+    case: "app",
+  },
+  {
+    claim: CERT_PAINT_CLAIM,
+    name: "a remembered status that is not the server's document is drawn in part",
+    file: "src/app.ts",
+    from: '  if (status !== null && !certStatusShape(status)) return null;',
+    to: '  if (status === "no document") return null;',
+    case: "app",
+  },
+  {
+    claim: CERT_PAINT_CLAIM,
+    name: "a read that never answers is refused without naming itself",
+    file: "src/app.ts",
+    from: '  const said = typeof what === "string" && what !== "" ? what : "the read";',
+    to: '  const said = "the read";',
     case: "app",
   },
   {
