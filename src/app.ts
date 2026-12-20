@@ -1083,7 +1083,12 @@ export const CARD_COPY: Record<string, any> = {
   // 12/20/2026, 8:38:57 AM"). The instant it is handed is already on that clock
   // (cardModel runs it through when(), the helper the siblings use); the copy's own
   // job is the sentence and the full stop.
-  asOf: (asOf: any) => "Updated every few minutes; as of " + asOf,
+  // Re-approved 2026-12-20 (pc-control decision tenantcopy:56, option A): the
+  // instant is the platform's last-processed point, up to about eleven minutes
+  // old, and the old words ("Updated every few minutes; as of") read as a frozen
+  // page. The ledger's line is "Checked up to %s, refreshed about every 10
+  // minutes"; the words here are that line, verbatim.
+  asOf: (asOf: any) => "Checked up to " + asOf + ", refreshed about every 10 minutes",
   row: (day: any, site: any, count: any) => day + " · " + site + " · " + String(count) + " requests limited",
   disclosure: "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.",
 };

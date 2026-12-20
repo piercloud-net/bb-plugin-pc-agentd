@@ -1701,8 +1701,8 @@ const allMutants = [
     claim: SEEN_COPY_CLAIM,
     name: "the timestamp line carries the window again",
     file: "src/app.ts",
-    from: '  asOf: (asOf: any) => "Updated every few minutes; as of " + asOf,',
-    to: '  asOf: (asOf) => "Updated every few minutes; as of " + asOf + " · 30 days",',
+    from: '  asOf: (asOf: any) => "Checked up to " + asOf + ", refreshed about every 10 minutes",',
+    to: '  asOf: (asOf) => "Checked up to " + asOf + ", refreshed about every 10 minutes" + " · 30 days",',
     case: "app",
   },
   {
