@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The card's read-state line is drawn in every state and never twice, and the Sites advice names the rows the settings page really has (closes #211)
+
+
 ## [0.2.36] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
