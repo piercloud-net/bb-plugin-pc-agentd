@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Remove window beside Save window, and the card stops drawing a failure over a converge that is applying the same release (closes #147, closes #149)
 - A tree's own node_modules is not part of the staged copy (closes #150)
 - A failure the slice has gone past stops asking the owner to approve it, and the card names the pass that actually stopped (closes #152)
+- The update mark is a word, not a bare count (closes #154)
 
 
 ## [0.2.28] - 2026-12-20
