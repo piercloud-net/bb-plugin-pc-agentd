@@ -2590,6 +2590,15 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site.",
   sitesNoKeyLink: "Open Providers",
   badgeLabel: "An update waits for your piercloud",
+  // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+  // THE BADGE'S OWN WORD (2026-12-20, the 03:48Z user walk's W4: home pier's sidebar
+  // carried a button whose whole visible text was "1" -- the rail's COUNT badge with
+  // nothing beside it, its accessible name the only place the fact was said in words).
+  // A number says how many, and this plugin's answer is never a how-many: there is an
+  // update or there is not. bb's badge takes a word of up to eight characters and draws
+  // it in the row's tone, so the mark reads "Update" on the row and in the rail, and the
+  // label above keeps the accessible name a screen reader already had.
+  badgeText: "Update",
 };
 
 // The panel's route and the links into it. bb serves a plugin panel at
@@ -3574,7 +3583,9 @@ function useWaitingBadge() {
     const clock = setInterval(read, UPDATE_DOOR_POLL_MS);
     return () => { live = false; clearInterval(clock); publishUpdateDoor(false); };
   }, [rpc]);
-  return waiting ? { count: 1, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
+  // A WORD, NOT A COUNT (see PIERCLOUD_COPY.badgeText): one update waits or none does,
+  // so "1" was a number nobody could have read as anything. bb refuses both keys at once.
+  return waiting ? { text: PIERCLOUD_COPY.badgeText, tone: "warning", label: PIERCLOUD_COPY.badgeLabel } : null;
 }
 
 // --- Terminal and admin access  ----------------
