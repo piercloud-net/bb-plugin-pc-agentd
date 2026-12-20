@@ -2457,6 +2457,30 @@ cases.app = async () => {
   eq("a settled view stops the tick",
     loaded.updateMoving(loaded.updatesAfterRead({ view: installing, known: installing, reading: false },
       { state: "up_to_date", running: "0.3.135", offers: [], restart_owed: false })), 0);
+  // AN OFFER IS THE ONE SETTLED FACT THE SLICE CAN TAKE AWAY WHILE THE PAGE IS OPEN
+  // (user walk 2026-12-20, run 18, finding S1): pier's own laptop slice was handed
+  // 0.3.172003 at 07:01:25Z, its home card drew "Update available: 0.3.170002 →
+  // 0.3.172003" at 07:58Z, the medium was detached and the updater's next run withheld
+  // the stage (pc-release-update's medium_gone) -- and the card, which reads the same
+  // document as the sidebar door, had NO tick at all: updateMoving answered 0 for every
+  // settled view, so a page left open went on offering a release nothing could install
+  // for as long as it was open. The door has re-read at UPDATE_DOOR_POLL_MS since it was
+  // drawn; the card that draws the offer is paced with it now, so an offer outlives the
+  // record by at most that minute -- measured from 07:58Z (the card's own read) to the
+  // run that withdrew the stage, which is the slice's lag and not the page's.
+  const staged = loaded.updatesAfterRead({ view: installing, known: installing, reading: false },
+    { state: "staged", running: "0.3.170002", offers: [{ ...releaseOffer, version: "0.3.172003" }], restart_owed: false });
+  eq("a settled view that DRAWS AN OFFER keeps a tick",
+    loaded.updateMoving(staged), loaded.UPDATE_DOOR_POLL_MS);
+  check("... and the pace is the sidebar door's own minute, not a second number",
+    loaded.updateMoving(staged) === 60000, String(loaded.updateMoving(staged)));
+  eq("... and the offer's minute is not the install's five seconds",
+    loaded.updateMoving(staged) !== loaded.APPLY_POLL_MS, true);
+  eq("a settled view with no offer still stops the tick",
+    loaded.updateMoving(loaded.updatesAfterRead({ view: staged.view, known: staged.view, reading: false },
+      { state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false })), 0);
+  eq("... which is the withdrawal this tick is for: the record with the stage withheld",
+    loaded.primaryOffer({ state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false }), null);
 
   // DEFECT B: the failed state says the four things, and the step comes from the
   // converge's own record (updateStep) -- or is not claimed at all.

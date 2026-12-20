@@ -3810,7 +3810,20 @@ export function updateMoving(state: any = undefined) {
   const tick = (drawn: any) => {
     if (drawn === null || drawn === undefined || typeof drawn !== "object") return 0;
     if (drawn.restart !== null && drawn.restart !== undefined) return 2000;
-    return drawn.state === "applying" || updateWaitingNow(drawn) ? APPLY_POLL_MS : 0;
+    if (drawn.state === "applying" || updateWaitingNow(drawn)) return APPLY_POLL_MS;
+    // AN OFFER IS THE ONE SETTLED FACT THE SLICE CAN TAKE AWAY WHILE THE PAGE IS OPEN
+    // (user walk 2026-12-20, run 18, finding S1). Pier's own laptop slice was handed
+    // 0.3.172003 at 07:01:25Z and its home card drew "Update available: 0.3.170002 →
+    // 0.3.172003" at 07:58Z; the medium was detached and the updater's next run withheld
+    // the stage (pc-release-update's medium_gone) -- the same document this card reads
+    // said up_to_date with no staged block by 08:02Z, and a page left open went on
+    // offering a release nothing could install, for as long as it was open. Every other
+    // settled state is the piercloud's own to change (a new release is staged, a restart
+    // is owed) and says so the moment the page is opened; an offer is the ONE of them the
+    // SLICE can withdraw from under a page that is already drawing it, so it is the one
+    // that keeps a clock. The pace is the sidebar door's (UPDATE_DOOR_POLL_MS): two
+    // surfaces reading one document ask the same question at one minute.
+    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;
   };
   // A read that FAILED is retried at that same interval even when nothing has
   // been read yet: "Checking for updates…" with no tick behind it is a card
@@ -4229,7 +4242,10 @@ export function publishUpdateDoor(offered: any = undefined) {
 // slice stages one) and can be taken while it is open (the countdown ends), so a
 // door that only tells the truth at load time is the lie this whole change is
 // about. A minute is the card's own pace on the Updates page.
-const UPDATE_DOOR_POLL_MS = 60000;
+// ... AND IT IS THE CARD'S PACE TOO (2026-12-20, run 18, S1): updateMoving keeps
+// reading while an offer stands, at this same minute, because the card and the badge
+// ask one question of one document.
+export const UPDATE_DOOR_POLL_MS = 60000;
 
 /** unreadableSays is the card's sentence for a record this page could not read: the
  * reason's own words where the server named one, and the standing sentence where
