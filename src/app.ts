@@ -1843,6 +1843,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // ("Try again with your passkey", walk.py's approve target), so the two surfaces a
   // tenant reads describe one retry in one vocabulary.
   retryApprove: "Try again with your passkey",
+  // THE RELEASE THE PLATFORM TOOK BACK IS NOT AN OFFER (NEW-59-A): the slice's staged tree
+  // outlives a withdrawal, and one press there would install what the platform has withdrawn.
+  offerWithdrawn: (version: any) => String(version) === ""
+    ? "There is no update to offer your piercloud right now."
+    : "There is no update to offer your piercloud right now: version " + version + " was taken back, so there is nothing here to press.",
   retryInstall: "Try again",
   // NOTHING RESTARTS ITSELF ON THIS PATH (F3, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, release 0.3.168002 updated from 0.3.167002 off an
@@ -3784,7 +3789,20 @@ export function platformAnswered(view: any = undefined) {
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
   if (platform === null) return false;
   const state = typeof platform.state === "string" ? platform.state : "";
-  return state === "available" || state === "current" || state === "updating";
+  // "none" is the console's own "there is no update to offer this piercloud right now."
+  // (NEW-59-A): an ANSWER, and the only one that says an offer the slice still holds is no
+  // longer the platform's.
+  return state === "available" || state === "current" || state === "updating" || state === "none";
+}
+
+// platformSaysNoOffer is the console's own refusal: it has no update to offer this
+// piercloud, so a release the slice's staged tree still names is a release the platform took
+// back (user walk run 59, NEW-59-A: tutto and test both drew "Update available: 0.3.175 ->
+// 0.3.183" with a live Approve nineteen minutes after the withdraw).
+export function platformSaysNoOffer(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  return platform !== null && platform.state === "none";
 }
 
 // platformAttempt is the attempt pc-control recorded for this piercloud, re-checked for shape
@@ -4194,6 +4212,15 @@ export function updateAnswer(view: any = undefined) {
   // approval on the piercloud's own page (ADR 2026-12-17). The old Update now
   // installed only the in-place half and left the restart for a second tap on
   // another surface.
+  // A HOSTED PIERCLOUD'S OFFER IS THE PLATFORM'S, AND A WITHDRAWN ONE IS NOT AN OFFER
+  // (user walk run 59, NEW-59-A, 2026-12-20): the console answers "there is no update to offer
+  // this piercloud right now", and this card went on naming 0.3.183 from the slice's own
+  // staged tree, with a live Approve under it, for nineteen minutes. A machine of the
+  // person's own is the exception the rule already has: its releases come from its own card,
+  // and the console never offers them at all.
+  if (platformSaysNoOffer(view) && view.own_machine !== true) {
+    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };
+  }
   if (primary !== null) {
     // The owner's own build takes its tap here (tapHere): the approval link
     // leads to a page whose console round trip has no offer for it.
@@ -4734,6 +4761,10 @@ export function updateChainAwaitingApproval(view: any = undefined) {
 
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
+  // ... AND A WITHDRAWN RELEASE ASKS FOR NOTHING (NEW-59-A): the console says it has no update
+  // to offer, so the release the slice still stages is not this card's next step and no press
+  // rides on it.
+  if (platformSaysNoOffer(view) && view.own_machine !== true) return "";
   if (primaryOffer(view) !== null || platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
   // did not come up, no restart (both would act on the release the piercloud went back

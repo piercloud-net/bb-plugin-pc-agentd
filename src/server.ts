@@ -1775,7 +1775,14 @@ const UPDATE_INTENT_BYTES = 8 * 1024;
 // can be made), current (the slice already boots the offered release or a newer one),
 // updating (a move is already running) and unavailable (the executor could not be asked).
 // Anything else is a shape this build does not know, and it makes no claim.
-const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable"];
+// THE FIFTH WORD IS THE CONSOLE'S OWN "NO OFFER" (user walk run 59, NEW-59-A, 2026-12-20):
+// pc-control answers 404 {"error":"There is no update to offer this piercloud right now."} for
+// a release it has withdrawn, and that is an ANSWER about the offer, not a read that failed.
+// Read as a failure (the "http" unknown), the card kept drawing the offer its own staged tree
+// carried: "Update available: 0.3.175 -> 0.3.183" with a live Approve nineteen minutes after
+// the withdraw, beside a console that said it had nothing. Every other non-answer stays
+// unknown, which makes no claim at all.
+const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable", "none"];
 // pc-control's own alias rule (internal/web/pc_update.go aliasRE, the signup alias
 // shape), so a name this build cannot read never becomes a URL it composes.
 const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -1851,7 +1858,17 @@ async function updateIntentFetch() {
       redirect: "follow",
       headers: { accept: "application/json" },
     });
-    if (response.ok !== true) return updateIntentUnknown("http");
+    if (response.ok !== true) {
+      // A 404 THAT CARRIES THE CONSOLE'S OWN REFUSAL IS THE CONSOLE ANSWERING (see
+      // UPDATE_INTENT_STATES): the body is read with the same bound as an offer, and anything
+      // that is not that shape (an HTML error page, a 5xx, a proxy's page) stays a read that
+      // did not happen.
+      if (response.status === 404) {
+        const refused = await updateIntentRefusal(response);
+        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };
+      }
+      return updateIntentUnknown("http");
+    }
     const text = await response.text();
     if (text.length > UPDATE_INTENT_BYTES) return updateIntentUnknown("too-big");
     let raw: any = null;
@@ -1866,6 +1883,29 @@ async function updateIntentFetch() {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** updateIntentRefusal is the console's own "there is no update to offer" sentence, or "".
+ * Bounded like every other read of that answer, and shape-checked: a JSON object with an
+ * "error" string and nothing else is the refusal; anything else is a page this card cannot
+ * read, which is not the same claim. */
+async function updateIntentRefusal(response: any): Promise<string> {
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    return "";
+  }
+  if (typeof text !== "string" || text.length > UPDATE_INTENT_BYTES) return "";
+  let raw: any = null;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return "";
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "";
+  const error = typeof raw.error === "string" ? raw.error.trim().slice(0, 160) : "";
+  return error;
 }
 
 /** updateIntentRead is the platform's answer for this card: the cache while it is fresh,
