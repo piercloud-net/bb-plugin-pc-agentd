@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.42] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+When an update attempt did not finish, the card now says so even when it cannot read your piercloud's own update record. It names the release the attempt was for and what stands behind it: on a piercloud whose last attempt was 0.3.179 and whose next release is 0.3.182, the card reads "The update to version 0.3.179 did not finish. Version 0.3.182 is ready for your approval." instead of one sentence about not being able to show your updates. The sentence after a failure now follows what piercloud actually offers: another release, the same one, or nothing. Where a release has been taken back, the card no longer promises "approve it again" over a build that is gone, and where piercloud says another try cannot change the outcome it draws no press at all. The reason under a failed attempt now leads with your piercloud's own plain sentence, with the step it stopped at quoted under it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the attempt the platform recorded is drawn over a document the card cannot read, the sentence after a failure follows the standing offer (never a retry of a release taken back), and the plain reason leads the detail (closes #230)
+
 ## [0.2.41] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
