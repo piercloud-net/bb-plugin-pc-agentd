@@ -116,6 +116,11 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 // your piercloud's updates right now" and the card then stopped reading, and the
 // failure that followed did not say the step it stopped at.
 const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
+// user-walk run 51, NW51-2 (a hosted slice, 2026-12-20 18:18Z): the first open of the Updates
+// page drew ONE line over the whole pane -- "Checking for updates…", 189 characters of page --
+// with the window form, the restart sentence and the whole security section gone, still there
+// at 3.44 s, and the same URL drew the dead error a hundred seconds later.
+const UPDATES_PENDING_CLAIM = "an Updates page whose read is still out draws its window form and its security section at once, says of both that they have not been read yet, keeps the form's controls off until it has read them, and stops calling itself a check after a few seconds";
 const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
 // The standing BYOH canary (2026-12-20, arm64 0.3.172002 on byohcanary1218, that slice's own
 // 06:04Z update): "The update stopped at one step: converge" over a pass that had stopped at
@@ -2645,6 +2650,46 @@ const allMutants = [
     from: "  unreadable: \"We cannot show all of your piercloud's updates right now. This page reads them again by itself in a minute.\",",
     to: "  unreadable: \"We cannot show all of your piercloud's updates right now. Reload this page in a minute.\",",
     case: "updatesUnreadableFacts",
+  },
+  {
+    claim: UPDATES_PENDING_CLAIM,
+    name: "the waiting line goes on calling itself a check however long the read has not answered",
+    file: "src/app.ts",
+    from: '  if (typeof waitedMs === "number" && Number.isFinite(waitedMs) && waitedMs >= UPDATE_PENDING_MS) {\n    return UPDATE_COPY.notAnswered;\n  }\n',
+    to: "",
+    case: "updatesPendingPage",
+  },
+  {
+    claim: UPDATES_PENDING_CLAIM,
+    name: "a page with nothing read replaces its settings with the one line again (run 51's blank tab)",
+    file: "src/app.ts",
+    from: '  if (!haveDoc) {\n    return h("div", { className: "flex flex-col gap-4 text-sm" },',
+    to: '  if (!haveDoc) {\n    return h("p", { className: "text-muted-foreground" }, pending.update);\n    return h("div", { className: "flex flex-col gap-4 text-sm" },',
+    case: "updatesPendingPage",
+  },
+  {
+    claim: UPDATES_PENDING_CLAIM,
+    name: "the security section is gone again while the update read is out",
+    file: "src/app.ts",
+    from: '      h("div", { className: "flex flex-col gap-1" },\n        h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),\n        h("p", { className: "text-muted-foreground" }, pending.security)),',
+    to: "      null,",
+    case: "updatesPendingPage",
+  },
+  {
+    claim: UPDATES_PENDING_CLAIM,
+    name: "the window line claims no window is set over a window this page never read",
+    file: "src/app.ts",
+    from: '    })() : h("p", { className: "text-muted-foreground" }, pending.window),',
+    to: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
+    case: "updatesPendingPage",
+  },
+  {
+    claim: UPDATES_PENDING_CLAIM,
+    name: "the form is live over a window nobody has read, so Save writes this browser's defaults",
+    file: "src/app.ts",
+    from: "  const windowFormOff = busy || !haveDoc;",
+    to: "  const windowFormOff = busy;",
+    case: "updatesPendingPage",
   },
 ];
 

@@ -1679,6 +1679,19 @@ function CertificatesSection() {
 export const UPDATE_COPY: Record<string, any> = {
   sectionDescription: "Approve an update, or set the window in which it installs by itself.",
   loading: "Checking for updates…",
+  // ... AND THE CHECKING LINE IS A WINDOW, NOT A STATE (user-walk run 51, NW51-2, on a hosted
+  // slice, 2026-12-20 18:18Z): the first open of the Updates page drew this one line over the
+  // WHOLE pane for as long as its read took -- measured at 1.52 s on the section and still at
+  // 3.44 s on its updates sub-page, and the same URL read 100 s later carried the dead error.
+  // A check that has not answered is not a check under way: past UPDATE_PENDING_MS this line
+  // says what is true (no answer yet, the page keeps asking), and it names no state of a
+  // piercloud it has not read.
+  notAnswered: "Your piercloud has not answered yet, so this page has not read its updates. It keeps asking.",
+  // The two blocks of the same page that need NOTHING from the document say the same thing
+  // about themselves while the update read is out. They are drawn at once, and they claim no
+  // window and no package state (V9: nothing is rounded up).
+  windowReading: "This page has not read the window your piercloud set yet.",
+  patchReading: "This page has not read your piercloud's security updates yet.",
   // A READ THAT FAILED IS NOT AN ANSWER ABOUT THE PIERCLOUD (defect A,
   // 2026-12-18): the last view that was read stands, and this says, in the same
   // muted register as loading, that the card is reading again rather than that
@@ -2601,6 +2614,22 @@ async function settledStamp(rpc: any = undefined, show: any = undefined) {
 }
 
 export const APPLY_POLL_MS = 5000;
+// useWaitedForDoc arms a page's OWN clock: while it has no document, one timer turns at
+// UPDATE_PENDING_MS so the waiting line stops calling itself a check (updatesLead), and it
+// turns back to zero the moment the document is there. The page is not redrawn by a read here
+// -- the read may never answer at all, which is the whole of user-walk run 51's NW51-2 -- so
+// the sentence has to have a clock of its own.
+function useWaitedForDoc(waiting: any = undefined) {
+  const [waited, setWaited] = useState(0);
+  useEffect(() => {
+    setWaited(0);
+    if (waiting !== true) return undefined;
+    const id = setTimeout(() => setWaited(UPDATE_PENDING_MS), UPDATE_PENDING_MS);
+    return () => clearTimeout(id);
+  }, [waiting]);
+  return waited;
+}
+
 function UpdatesSection() {
   const rpc = useRpc();
   // One read state, decided by updatesAfterRead: the view being drawn, the last
@@ -2740,16 +2769,134 @@ function UpdatesSection() {
     }
   }, [apply, busy, refresh, rpc]);
 
-  if (view === null) return h("p", { className: "text-sm text-muted-foreground" }, updatesLead(read));
-  const offers = Array.isArray(view.offers) ? view.offers : [];
-  const primary = primaryOffer(view);
-  const last = view.last_result;
-  const window = view.window;
+  // NOTHING READ YET IS ONE BLOCK'S WAIT, NEVER THE WHOLE PAGE'S (user-walk run 51, NW51-2, a
+  // hosted slice, 2026-12-20 18:18Z): the first open of this page rendered 189 characters --
+  // the section's nav, its one premise, and "Checking for updates…" -- with the window form,
+  // the restart sentence and the whole "Security updates" section GONE, still the same at
+  // 3.44 s, and the dead error only a hundred seconds later. The settings need NOTHING from
+  // the document, so they are drawn at once, in the state that says they have not been read
+  // yet; only the update block waits, and its line stops calling itself a check after a few
+  // seconds (updatesPendingLines, updatesLead).
+  const haveDoc = view !== null;
+  const waited = useWaitedForDoc(haveDoc);
+  const pending = updatesPendingLines(read, waited);
+  const window = haveDoc ? view.window : null;
+  const primary = haveDoc ? primaryOffer(view) : null;
   // The release the updater has stopped relaunching by itself (heldRelease), or "": the one
   // fact that makes the window's promise false for the update this card is drawing. It is
   // drawn only when it names the offer ON SCREEN -- a hold about another release is that
   // release's history, and this card would be describing an update nobody is looking at.
-  const heldHere = heldRelease(view);
+  const heldHere = haveDoc ? heldRelease(view) : "";
+  // A FORM OVER A WINDOW NOBODY HAS READ IS NOT A FORM: with no document its sentence and its
+  // controls would be this browser's guesses, and Save would write them over the window the
+  // piercloud really set.
+  const windowFormOff = busy || !haveDoc;
+  // THE WINDOW'S OWN BLOCK, BUILT ONCE: the page that is still waiting and the page that has
+  // read the document draw the same form, and a second copy is the copy that drifts.
+  const windowBlock = h("div", { className: "flex flex-col gap-2" },
+    h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
+    haveDoc ? (() => {
+      // WHAT THE SLICE SAYS, UNLESS THIS CARD HAS JUST CHANGED IT (windowNudged). A
+      // pending value stands only until the document agrees with it, so the sentence
+      // never outlives the run that made it true.
+      const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
+      const shown = saved ? windowNudged : window;
+      if (shown === null || typeof shown !== "object") {
+        return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
+          (saved ? UPDATE_COPY.windowPendingClear : ""));
+      }
+      return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
+        (saved ? UPDATE_COPY.windowPendingSave : ""));
+    })() : h("p", { className: "text-muted-foreground" }, pending.window),
+    // ... AND THE ONE THING A WINDOW CANNOT DO (user-walk N6): a window installs a staged
+    // release once, and an attempt that did not finish is held by the updater, so nothing
+    // in this schedule will try it again. Said here, beside the schedule it belongs to,
+    // without repeating the attempt's own instant (the block above already carries it).
+    primary !== null && heldHere === primary.version
+      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
+      : null,
+    // The restart the window carries, in one sentence, and only when there is a
+    // window to carry it: with no window the line above already says an update
+    // waits for the owner's approval, and nothing restarts by itself.
+    window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
+    h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
+    h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
+        h("select", {
+          value: day,
+          disabled: windowFormOff,
+          onChange: (event: any) => { setWindowPicked(true); setDay(event.target.value); },
+          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+        }, ["every", "mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((id) => h("option", { key: id, value: id },
+          id === "every" ? UPDATE_COPY.windowEveryDay : UPDATE_DAY_LABEL[id])))),
+      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowStart,
+        h("input", {
+          type: "time",
+          value: start,
+          disabled: windowFormOff,
+          onChange: (event: any) => { setWindowPicked(true); setStart(event.target.value); },
+          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+        })),
+      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowMinutes,
+        h("select", {
+          value: String(minutes),
+          disabled: windowFormOff,
+          onChange: (event: any) => { setWindowPicked(true); setMinutes(Number(event.target.value)); },
+          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
+        }, minuteChoices(minutes).map((value) => h("option", { key: value, value: String(value) }, UPDATE_COPY.minutesOption(value))))),
+      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowZone,
+        h("input", {
+          type: "text",
+          value: zone,
+          disabled: windowFormOff,
+          spellCheck: false,
+          onChange: (event: any) => { setZonePicked(true); setZone(event.target.value); },
+          className: "w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground sm:w-48",
+        })),
+      h("div", null,
+        h("button", {
+          type: "button",
+          disabled: windowFormOff,
+          className: "rounded-md border border-border px-3 py-2 text-sm",
+          onClick: () => {
+            setWindowNudged({ v: 1, timezone: zone, slots: [{
+              days: day === "every" ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] : [day],
+              start, minutes,
+            }] });
+            void tap("updates.setWindow", { timezone: zone, day, start, minutes }, UPDATE_COPY.windowSaved);
+          },
+        }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave),
+        // THE WAY OUT IS DRAWN ONLY WHERE THERE IS SOMETHING TO TAKE BACK: a control
+        // over a window that is not set is one a person presses and learns nothing
+        // from. It sends no version — a window is a schedule, and its absence is a
+        // state, not a release.
+        window !== null && typeof window === "object"
+          ? h("button", {
+            type: "button",
+            disabled: windowFormOff,
+            className: "rounded-md border border-border px-3 py-2 text-sm",
+            onClick: () => {
+              setWindowNudged(null);
+              void tap("updates.clearWindow", {}, UPDATE_COPY.windowCleared);
+            },
+          }, busy ? UPDATE_COPY.windowClearing : UPDATE_COPY.windowClear)
+          : null),
+    ),
+  );
+
+  // THE BLOCK THAT WAITS, AND THE ONE LINE IT WAITS ON: the update facts, the security
+  // section's heading and the window's form are all drawn, and only the first of them says
+  // the read is still out.
+  if (!haveDoc) {
+    return h("div", { className: "flex flex-col gap-4 text-sm" },
+      h("p", { className: "text-muted-foreground" }, pending.update),
+      h("div", { className: "flex flex-col gap-1" },
+        h("p", { className: "font-medium" }, UPDATE_COPY.patchTitle),
+        h("p", { className: "text-muted-foreground" }, pending.security)),
+      windowBlock);
+  }
+  const offers = Array.isArray(view.offers) ? view.offers : [];
+  const last = view.last_result;
   const inFlight = updateInFlight(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
@@ -2920,96 +3067,7 @@ function UpdatesSection() {
       : null,
     switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
     h(PatchLines, { patch: view.patch, inFlight, window }),
-    h("div", { className: "flex flex-col gap-2" },
-      h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
-      (() => {
-        // WHAT THE SLICE SAYS, UNLESS THIS CARD HAS JUST CHANGED IT (windowNudged). A
-        // pending value stands only until the document agrees with it, so the sentence
-        // never outlives the run that made it true.
-        const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
-        const shown = saved ? windowNudged : window;
-        if (shown === null || typeof shown !== "object") {
-          return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
-            (saved ? UPDATE_COPY.windowPendingClear : ""));
-        }
-        return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
-          (saved ? UPDATE_COPY.windowPendingSave : ""));
-      })(),
-      // ... AND THE ONE THING A WINDOW CANNOT DO (user-walk N6): a window installs a staged
-      // release once, and an attempt that did not finish is held by the updater, so nothing
-      // in this schedule will try it again. Said here, beside the schedule it belongs to,
-      // without repeating the attempt's own instant (the block above already carries it).
-      primary !== null && heldHere === primary.version
-        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
-        : null,
-      // The restart the window carries, in one sentence, and only when there is a
-      // window to carry it: with no window the line above already says an update
-      // waits for the owner's approval, and nothing restarts by itself.
-      window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
-      h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
-      h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
-        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
-          h("select", {
-            value: day,
-            disabled: busy,
-            onChange: (event: any) => { setWindowPicked(true); setDay(event.target.value); },
-            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-          }, ["every", "mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((id) => h("option", { key: id, value: id },
-            id === "every" ? UPDATE_COPY.windowEveryDay : UPDATE_DAY_LABEL[id])))),
-        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowStart,
-          h("input", {
-            type: "time",
-            value: start,
-            disabled: busy,
-            onChange: (event: any) => { setWindowPicked(true); setStart(event.target.value); },
-            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-          })),
-        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowMinutes,
-          h("select", {
-            value: String(minutes),
-            disabled: busy,
-            onChange: (event: any) => { setWindowPicked(true); setMinutes(Number(event.target.value)); },
-            className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-          }, minuteChoices(minutes).map((value) => h("option", { key: value, value: String(value) }, UPDATE_COPY.minutesOption(value))))),
-        h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowZone,
-          h("input", {
-            type: "text",
-            value: zone,
-            disabled: busy,
-            spellCheck: false,
-            onChange: (event: any) => { setZonePicked(true); setZone(event.target.value); },
-            className: "w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground sm:w-48",
-          })),
-        h("div", null,
-          h("button", {
-            type: "button",
-            disabled: busy,
-            className: "rounded-md border border-border px-3 py-2 text-sm",
-            onClick: () => {
-              setWindowNudged({ v: 1, timezone: zone, slots: [{
-                days: day === "every" ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] : [day],
-                start, minutes,
-              }] });
-              void tap("updates.setWindow", { timezone: zone, day, start, minutes }, UPDATE_COPY.windowSaved);
-            },
-          }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave),
-          // THE WAY OUT IS DRAWN ONLY WHERE THERE IS SOMETHING TO TAKE BACK: a control
-          // over a window that is not set is one a person presses and learns nothing
-          // from. It sends no version — a window is a schedule, and its absence is a
-          // state, not a release.
-          window !== null && typeof window === "object"
-            ? h("button", {
-              type: "button",
-              disabled: busy,
-              className: "rounded-md border border-border px-3 py-2 text-sm",
-              onClick: () => {
-                setWindowNudged(null);
-                void tap("updates.clearWindow", {}, UPDATE_COPY.windowCleared);
-              },
-            }, busy ? UPDATE_COPY.windowClearing : UPDATE_COPY.windowClear)
-            : null),
-      ),
-    ),
+    windowBlock,
     // NO SWITCH UNDER THE WINDOW (owner, 2026-12-18). The window is when, and
     // what happens inside it is not a second question: the piercloud installs
     // the update there and restarts itself to finish it. (That self-restart is the
@@ -4142,11 +4200,23 @@ export function updateMoving(state: any = undefined) {
   return Math.max(tick(read.view), tick(read.known), retrying);
 }
 
+// UPDATE_PENDING_MS IS HOW LONG A PAGE MAY SAY IT IS CHECKING (user-walk run 51, NW51-2,
+// 2026-12-20 18:18Z): the first open of the Updates page drew "Checking for updates…" with the
+// rest of the pane gone, was still doing it at 3.44 s, and only became something else a
+// hundred seconds later. The read itself keeps READ_DEADLINE_MS (a slow but real answer is
+// still drawn as itself); this is the sentence's own bound, and four seconds is longer than
+// every measured answer on a healthy section and shorter than a person's patience for a blank
+// page.
+export const UPDATE_PENDING_MS = 4000;
+
 // updatesLead is the one line the card draws when it has NO view to draw: the
 // agent's own absence when that is the class the last read named, and the
 // loading line otherwise. Without it a card whose first read rejected while the
 // agent was down sat on "Checking for updates…" for ever.
-export function updatesLead(state: any = undefined) {
+//
+// waitedMs is how long the surface has been waiting for its first answer (the section passes
+// useWaitedForDoc's clock); a caller that has no clock passes nothing and reads as before.
+export function updatesLead(state: any = undefined, waitedMs: any = 0) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   if (read.reading === true && read.failure === "agent") return UPDATE_COPY.agentNotRunning;
   // A card with nothing read yet says "Checking for updates…" while the first reads
@@ -4154,7 +4224,25 @@ export function updatesLead(state: any = undefined) {
   // OVER a view), and says the wait once they have been failing for the whole
   // window: a spinner under no sentence at all turns for ever, which is F6 again in
   // the one state that has no view to draw the other line over.
-  return readGapOver(read) ? UPDATE_COPY.readStalled : UPDATE_COPY.loading;
+  if (readGapOver(read)) return UPDATE_COPY.readStalled;
+  // ... AND A CHECK THAT HAS NOT ANSWERED IS NOT A CHECK UNDER WAY (the same run): past the
+  // window this line says the plain truth instead of prompting for the piercloud's own check.
+  if (typeof waitedMs === "number" && Number.isFinite(waitedMs) && waitedMs >= UPDATE_PENDING_MS) {
+    return UPDATE_COPY.notAnswered;
+  }
+  return UPDATE_COPY.loading;
+}
+
+// updatesPendingLines is the three lines a page draws while it has NO document: the update
+// block's own wait, and the two blocks that need nothing from the document said in their own
+// words. One place decides them, so the page that is waiting and the reader that checks it
+// cannot drift (user-walk run 51, NW51-2).
+export function updatesPendingLines(read: any = undefined, waitedMs: any = 0) {
+  return {
+    update: updatesLead(read, waitedMs),
+    security: UPDATE_COPY.patchReading,
+    window: UPDATE_COPY.windowReading,
+  };
 }
 
 

@@ -8591,6 +8591,110 @@ cases.failedTurnWords = async () => {
     words("model_error", { ...sliceStatus, provider: "evil<script>" }));
 };
 
+// pc-prefix-ok: "piercloud" below is only the domain the walk measured and the section's own
+// name; no path, unit or env var is introduced.
+// THE PAGE THAT DREW ONE LINE (user-walk run 51, NW51-2, home.test, 2026-12-20 18:18Z):
+// the first open of the Updates page rendered 189 characters -- the
+// section's own nav, its one-line premise, and "Checking for updates…" -- and NOTHING else.
+// There was no window form, no "Restart for updates by itself", no "Security updates"; the
+// same shape was measured at 1.52 s on the updates page and still at 3.44 s on its updates
+// sub-page, with 5 aria-busy regions live at settle, and the URL read 100 s later drew the
+// dead error. A person who opens Updates gets an empty page and then a dead end, because the
+// settings that are static in every state were held hostage by the state check.
+//
+// Two things are claimed here, and they are one rule: the sections that need NOTHING from
+// the document are drawn at once (in the state that says they have not been read yet), only
+// the update block waits, and the waiting block stops calling itself a check after a few
+// seconds instead of prompting for minutes.
+cases.updatesPendingPage = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-updates-pending-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  try {
+    // (1) THE WORD AND ITS CLOCK. "Checking for updates…" is a sentence about a read that is
+    // coming, and it is TRUE of every page for those first seconds; past them it is a card
+    // pretending a check is under way while its read has not answered at all.
+    const fresh = { view: null, known: null, reading: true, failure: "", fails: 0 };
+    eq("a page whose read is still out asks for updates at first",
+      loaded.updatesLead(fresh, 0), loaded.UPDATE_COPY.loading);
+    check("the checking line is a window of a few seconds, never the state of the page",
+      Number.isInteger(loaded.UPDATE_PENDING_MS) && loaded.UPDATE_PENDING_MS > 0
+      && loaded.UPDATE_PENDING_MS <= 5000, String(loaded.UPDATE_PENDING_MS));
+    eq("... and past it the line says what is true: no answer yet, and the page keeps asking",
+      loaded.updatesLead(fresh, loaded.UPDATE_PENDING_MS), loaded.UPDATE_COPY.notAnswered);
+    check("... naming no state of the piercloud's it has not read",
+      loaded.UPDATE_COPY.notAnswered.trim() !== ""
+      && !/up to date|current release|cannot show|cannot read/i.test(loaded.UPDATE_COPY.notAnswered),
+      loaded.UPDATE_COPY.notAnswered);
+    eq("... while a read that failed names the class it named, whatever the clock says",
+      loaded.updatesLead({ ...fresh, failure: "agent" }, loaded.UPDATE_PENDING_MS * 10),
+      loaded.UPDATE_COPY.agentNotRunning);
+    eq("... and a card with nothing read still says the wait once the reads keep failing",
+      loaded.updatesLead({ ...fresh, fails: loaded.READ_GAP_READINGS + 1 }, 0), loaded.UPDATE_COPY.readStalled);
+    // The three lines a waiting page draws come from one place, so the page and the test
+    // cannot read two different sentences.
+    const lines = loaded.updatesPendingLines(fresh, loaded.UPDATE_PENDING_MS);
+    eq("the waiting page's update line is the wait it has reached", lines.update, loaded.UPDATE_COPY.notAnswered);
+    check("... and it carries a line for each section that has nothing read yet",
+      lines.security === loaded.UPDATE_COPY.patchReading && lines.window === loaded.UPDATE_COPY.windowReading,
+      JSON.stringify(lines));
+
+    // (2) THE PAGE ITSELF. bbs renderer is replaced by a tree capture (loadAppInTemp), so the
+    // page is the elements the component builds, and the words in them are the copy.
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the updates page is the section this case renders", typeof section?.component === "function");
+    const page = section.component({ subPath: "updates" });
+    const bodyEl = elements(page).find((node: any) => typeof node.type === "function"
+      && node.type.name === "UpdatesSection");
+    check("the updates page draws the updates section", bodyEl !== undefined);
+    const body = bodyEl.type(bodyEl.props || {});
+    const said = text(body);
+    check("a page with nothing read still draws its security section heading",
+      said.includes(loaded.UPDATE_COPY.patchTitle), said);
+    check("... and says that section has not been read yet",
+      said.includes(loaded.UPDATE_COPY.patchReading), said);
+    check("... still draws the window form and its title",
+      said.includes(loaded.UPDATE_COPY.windowTitle)
+      && elements(body).some((node: any) => node.type === "select"), said);
+    check("... and says the window has not been read yet",
+      said.includes(loaded.UPDATE_COPY.windowReading), said);
+    check("... never claiming a window or a patch state it has never read",
+      !said.includes(loaded.UPDATE_COPY.windowNone) && !said.includes(loaded.UPDATE_COPY.patchUpToDate), said);
+    const firstLine = (Array.isArray(body?.children) ? body.children : [])
+      .find((child: any) => child !== null && child !== undefined);
+    check("the update block's own wait is the page's first line, and the page is far more than that line",
+      firstLine?.type === "p" && text(firstLine) === loaded.UPDATE_COPY.loading
+      && said.length > 189, said);
+    // ... AND THE FORM IS NOT LIVE OVER A WINDOW NOBODY HAS READ: Save would write this
+    // browser's own defaults over the window the piercloud really set.
+    const controls = elements(body).filter((node: any) => node.type === "select" || node.type === "input");
+    check("the waiting page draws the form's own controls", controls.length > 0, String(controls.length));
+    check("... every one of them off until the window is read",
+      controls.every((node: any) => node.props !== undefined && node.props.disabled === true),
+      JSON.stringify(controls.map((node: any) => node.props)));
+    // ... and the page arms its own clock, so the line turns without a reload, a press or a
+    // read ever answering (the walk's 100 s dead end).
+    const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the waiting page arms its own clock for the line it is drawing",
+      /setTimeout\([\s\S]{0,120}UPDATE_PENDING_MS\)/.test(source)
+      && /updatesPendingLines\(read, waited\)/.test(source));
+    eq("... and the wait it passes is the line's own (updatesPendingLines forwards the clock)",
+      loaded.updatesPendingLines(fresh, loaded.UPDATE_PENDING_MS).update, loaded.UPDATE_COPY.notAnswered);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
