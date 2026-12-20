@@ -1300,6 +1300,21 @@ function convergeEnded(applying: any) {
   return updateVersion(text.trim()) === version ? version : "";
 }
 
+// A RUN THAT IS ONLY THE REPLAY OF THE RELEASE THIS PIERCLOUD ALREADY RUNS IS NOT AN
+// INSTALL (pc-install's own updateRunOnScreen, update_serve.go). Every boot after an
+// update re-converges the release it booted and writes the same record, so a reader
+// that took the record at its word would draw "Installing 0.3.170002" about the
+// version the tenant is already on -- the same kind of lie as the wrong release, in
+// the other direction. An install is a converge of a release this slice does NOT run,
+// or one the updater's own document says it is applying; anything else keeps the
+// word the card had.
+function convergeRunOnScreen(run: any = undefined, running: any = undefined, state: any = undefined) {
+  if (run === null || typeof run !== "object") return null;
+  if (typeof run.version !== "string" || run.version === "") return null;
+  if (run.version === updateVersion(running) && state !== "applying") return null;
+  return run;
+}
+
 function convergeTimes() {
   const run = convergeRun();
   let stepAt = NaN;
@@ -3091,6 +3106,30 @@ function handlers(bb: any = undefined) {
         view.offers = [];
         (view as any).applying = "";
         (view as any).progress = null;
+      }
+      // THE CONVERGE'S OWN RECORD OUTRANKS THE DOCUMENT'S FAILURE (U1, lane
+      // byoh-approve-b, measured 2026-12-20T03:22:58Z on pier's own BYOH card): the card
+      // said "The update to version 0.3.170002 did not finish … approve it again" and
+      // offered [Approve the update] while the door said "Installing 0.3.170002 … about
+      // 2 minutes left" and the progress line read step 18 of 32 pass 1 of 2. The
+      // document had not been rewritten since the attempt BEFORE it (03:00:52Z) — the
+      // 04:00 window's converge is the EXECUTOR's, and pc-release-update never ran — so
+      // the document's "failed" was a fact about a run that had ended while the slice
+      // was applying the same release again.
+      //
+      // THE ORDER IS pc-install's (update_serve.go's updateInstalling, then
+      // updateRunOnScreen, then "a run that says it is under way is not the run a failure
+      // record can be about"): the document answers first, the converge's own record is
+      // judged against THAT answer, and a run that survives the judgement is the newest
+      // fact either file carries. scripts/002-converge writes this record as its play
+      // starts and deletes it as the run exits, so nothing else on this slice knows
+      // better which release is being applied this minute — and a run in flight is never
+      // drawn as a failure.
+      const run = convergeRunOnScreen(convergeRun(), view.running, view.state);
+      if (run !== null) {
+        view.state = "applying";
+        (view as any).applying = run.version;
+        (view as any).progress = convergeProgress();
       }
       Object.assign(view, updateFigures(view, (view as any).progress ?? null, convergeTimes()));
       // THE RUN UNDER WAY IS A FACT OF THE SLICE, NOT OF THE DOCUMENT (2026-12-19).

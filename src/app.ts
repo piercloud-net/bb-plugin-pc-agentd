@@ -1894,12 +1894,21 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last === null) return "";
   if (supersededFailure(last, updateInFlight(view))) return "";
+  // AND THE SAME ATTEMPT IS NOT SAID TWICE (U1, pier's own BYOH card, 2026-12-20
+  // 03:22:58Z: "did not finish … tries once more" above, and "The update to version
+  // 0.3.170002 did not install (…)" at the foot, about one attempt in one minute). With
+  // the document's own answer "failed" the block above the bar already draws this
+  // attempt — its version, its instant, what did not change and the next press — so the
+  // foot does not repeat the same two facts in a second sentence. What goes is exactly
+  // the line that repeats them (the versioned lastFailed); the attempt the document
+  // could not date a version for keeps the foot sentence it always had, because the
+  // block has no version to put in its own.
   const when = updateWhen(last.at);
   if (last.outcome === "applied" && typeof last.version === "string" && last.version !== "") {
     return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
-    return UPDATE_COPY.lastFailed(last.version, when);
+    return view.state === "failed" ? "" : UPDATE_COPY.lastFailed(last.version, when);
   }
   if (last.outcome === "restarting" || last.outcome === "restarted") {
     return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
