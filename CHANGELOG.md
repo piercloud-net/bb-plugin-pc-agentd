@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - No Approve over a release whose attempt just failed, unless the platform vouches for a retry (closes #244)
 - The failure a later attempt superseded keeps its release, its instant and its reason (closes #246)
 - A record caught mid-rewrite is not a verdict about the piercloud (closes #249)
+- No current release over an install the slice says it is running, the pane's own freshness, one name for one press (closes #248, closes #252)
 
 
 ## [0.2.45] - 2026-12-20
