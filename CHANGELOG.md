@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.31] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your update card now reads the platform's offer, so it can no longer tell you the piercloud is current while the door and the console are waiting on your passkey: when a release is offered, the card's headline is that offer, its one action is your piercloud's own approval page, the Updates page draws the same offer where a staged one sits, the sidebar's mark lights, no surface says "up to date" or "Updated to" while it stands, and the card keeps reading it at the sidebar's own minute so an offer the platform withdraws leaves the page. The card also says which run it dates: "System patches install by themselves.", "The last system patch run finished <a time>" and "Checked for a new piercloud version <a time>" are sentences about two different things instead of one number with no subject. Your home card's one line agrees with the card below it — over waiting packages it names the release you run and the card's own count — and the Sites tab says where to see the list instead of promising a list it never draws. On the Certificates and names page, a check that could not read a node keeps those nodes in their own list under a line that says what it is ("Checked <a time>" where everything printed was read, "The check ran at <a time>" where it was not), the page draws the answer it last drew, or a checking line, while it reads instead of painting nothing for eight seconds, and "Security records" dates its freshness and its rows on your clock. The approval link is drawn only where the page it opens draws an approval, so a boot chain that is your own build no longer links to a page answering that there is nothing to update.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Home, Sites and Certificates: the home pill reads the Updates card's own count instead of saying everything is up to date over it (closes #174); the Sites tab says where the list is rather than promising one it never draws (closes #175); a node the check could not read is its own list, and the date line says whether the check read everything (closes #176)
+- Certificates page: it draws the answer it last drew before it reads again, and that read is bounded and names itself when it refuses (closes #178); "Security records" dates its freshness and its request rows on the owner's clock (closes #179)
+- Updates card: the approval link is drawn only where the page it opens draws an approval, so an own build's boot chain draws none and the sentence says where such a chain is approved (closes #181)
+- Updates card: a card that draws an offer keeps reading it, at the sidebar door's own minute, so a withdrawn offer leaves the page (closes #183)
+- Updates card: the last run is named and dated, and the piercloud's own check is dated from the document's own stamp (closes #185)
+- Home card: the card reads the platform's offer, so no surface says the piercloud is current while the door offers a release (closes #187)
+
 ## [0.2.30] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
