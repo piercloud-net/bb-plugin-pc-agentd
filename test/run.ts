@@ -6339,6 +6339,12 @@ cases.updatesFellBackState = async () => {
       view = await read();
       eq("an attempt this build cannot read makes no claim, and the offer still reads",
         [view.platform.attempt, view.platform.offer], [null, "0.3.179"]);
+      // A RETRY THE PLATFORM DID NOT SAY YES OR NO TO CLAIMS NEITHER: the field is tri-state,
+      // and "a new tap cannot change the outcome" is a claim no body may put in this reader's
+      // mouth.
+      consoleAnswer = { ...withAttempt, last_attempt: { state: "failed", at: "2026-12-20T17:57:16Z", retry: "yes", to: "0.3.179" } };
+      view = await read();
+      eq("... and a retry word that is not a boolean claims neither yes nor no", view.platform.attempt?.retry, null);
       consoleAnswer = { state: "available", from: "0.3.175", to: "0.3.179", generation: 6 };
       asNobody();
 
@@ -7963,6 +7969,10 @@ cases.updatesStoppedTask = async () => {
   const press = Date.now() - 8 * 60_000;
   const stopped = Date.now() - 20_000;
   const stoppedLine = "PCCONVERGE-STOPPED phase=full rc=2 task=" + CANARY_TASK + "\n";
+  // THE ROOT TOOL'S OWN SENTENCE LEADS THE DETAIL (run 60, N60-2's class on the owner's own
+  // card): every expectation below is the document's plain sentence, then the step, then the
+  // instant this case is about.
+  const PLAIN = "The new version could not be set up on your piercloud, so it was not switched to it. ";
   try {
     const server = await loadServer(undefined);
     let registered: any;
@@ -7997,7 +8007,7 @@ cases.updatesStoppedTask = async () => {
     try {
       eq("the card names the task that stopped, in the piercloud's own page's words",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
       check("... and never the moment the update started, dressed as the failure",
         !/It started at/.test(app.loaded.updateFailureDetail(view))
           && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
@@ -8013,7 +8023,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record keeps today's step sentence",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+        PLAIN + "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -8022,7 +8032,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names the step and says when it started",
         app.loaded.updateFailureDetail(view),
-        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
+        PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -8057,7 +8067,7 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("an attempt this build cannot date is dated by nothing",
         [view.converge?.task, app.loaded.updateFailureDetail(view)],
-        [CANARY_NAME, "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
+        [CANARY_NAME, PLAIN + "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
