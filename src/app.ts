@@ -3571,6 +3571,18 @@ export function tapFollowUp(promise: any = null, view: any = undefined) {
   return "";
 }
 
+// approvalOnHome: the card's one link points at the piercloud's approval page while
+// an apply runs, because that page is where a boot switch's press lives -- EXCEPT on
+// a machine of the person's own, whose approval page answers own_machine/unavailable
+// (pc-tenant #3418, plugin #160: a release there is installed from the card's own
+// tap, and a new boot chain is approved with the owner's own passkey on its own
+// update page). There the link stays on the Updates panel, which is the page that
+// shows the running apply.
+function approvalOnHome(view: any = undefined) {
+  if (!updateInFlight(view)) return false;
+  return view.own_machine !== true;
+}
+
 // The home's one card: is anything waiting, its one action, and the link into
 // the section. Every other card this plugin used to draw on the home is a page
 // of "Your piercloud" now (owner steer 2026-12-13).
@@ -3664,11 +3676,11 @@ function PiercloudHome() {
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", {
-      href: updateInFlight(view) ? approvalPageURL() : panelHref("updates"),
+      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),
       // The approval page is another origin (the identity label); every other
       // approval anchor in this file carries the same rel, and the Updates panel
       // this link still names when nothing runs is this origin and needs none.
-      rel: updateInFlight(view) ? "noreferrer" : null,
+      rel: approvalOnHome(view) ? "noreferrer" : null,
       className: "underline",
     }, PIERCLOUD_COPY.open)),
     said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));

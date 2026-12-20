@@ -6202,6 +6202,17 @@ cases.homeCard = async () => {
       idleLink?.props?.href.startsWith("/plugins/provider-pi-durable/") && idleLink.props.href.endsWith("/updates"),
       idleLink?.props?.href);
 
+    // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL PAGE TO OPEN (pc-tenant #3418,
+    // plugin #160): its applying card keeps the Updates panel, which is the page that
+    // shows the apply, and carries no cross-origin rel.
+    const own = { ...installing, own_machine: true };
+    const ownHome = render({ ...read(own), known: own });
+    const ownLink = elements(ownHome).find((node: any) => node.type === "a");
+    check("an applying card on a machine of the person's own stays on Updates",
+      ownLink?.props?.href.startsWith("/plugins/provider-pi-durable/") && ownLink.props.href.endsWith("/updates"),
+      ownLink?.props?.href);
+    eq("...and the own-machine link carries no cross-origin rel", ownLink?.props?.rel, null);
+
     // A card with no view of its own still draws the progress component, and the
     // component decides nothing: one step past the pass's length is no position.
     const stepPastEnd = progressCard({ ...installing, progress: { step: 33, of: 32, pass: 2, passes: 3 } });

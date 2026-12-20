@@ -2039,8 +2039,18 @@ const allMutants = [
     claim: HOME_CARD_LINK_CLAIM,
     name: "the applying home card links to Updates instead of approval",
     file: "src/app.ts",
-    from: '      href: updateInFlight(view) ? approvalPageURL() : panelHref("updates"),',
+    from: '      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),',
     to: '      href: panelHref("updates"),',
+    case: "homeCard",
+  },
+  {
+    // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL PAGE TO OPEN: its applying card
+    // keeps the Updates panel that shows the apply (pc-tenant #3418, plugin #160).
+    claim: HOME_CARD_LINK_CLAIM,
+    name: "the home card opens the approval page on a machine of the person's own",
+    file: "src/app.ts",
+    from: "  return view.own_machine !== true;",
+    to: "  return true;",
     case: "homeCard",
   },
 ];
