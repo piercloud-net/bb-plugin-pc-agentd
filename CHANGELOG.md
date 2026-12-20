@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.38] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+If you mistype one of the card's addresses — or follow an old bookmark to a page it no longer has — the card now says so. It used to answer with the Updates page, heading and all, so a wrong address looked like a working one and nothing anywhere told you it was wrong. Now you get "No such page", the address you asked for, and every page the card really has as a link, and the sidebar stops pointing at a page you are not on. Opening the card itself still lands on its first page, as before.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Panes: an address the card has no page for says so, with the address named back and every page it does have as a link, and the sidebar marks no row where no row is the page (closes #214)
+
+## [0.2.37] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your home card always says where your piercloud stands. Two of Pier's pierclouds were showing the card's title and its one button with nothing in between, and one of the states a card can be in said the same sentence twice; the card now has one state line in every state, and it never repeats itself. Separately, the advice that sends you to set a model key named a part of the settings page that the page does not have: it now says Pi (durable), Configuration, Model, which is what you will see there.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Home: the card's read-state line is drawn in every state and replaces the answer's own line instead of being printed above it, so no state is empty and none says the same sentence twice; the live status body the hosted slices answer with is a fixture (closes #211)
+- Copy: the Sites notice and the setup guide name the settings rows the page really renders (Pi (durable), Configuration, Model) instead of a name the page has never shown
+
 ## [0.2.36] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->

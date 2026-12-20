@@ -7075,6 +7075,121 @@ cases.platformUpdating = async () => {
     "Everything is up to date. Version 0.3.175.");
 };
 
+// cases.paneRouting: the section draws the ROW a sub path names, and a page of its
+// own for an address it has no row for.
+//
+// pc-prefix-ok: the product's own panel hrefs and PIERCLOUD_COPY are the names this
+// plugin already carries, and the hrefs below are what the section really draws.
+//
+// user-walk run 53, NEW-53-3 (all three slices): the nav row labelled "Security
+// records" points at the section's "records" row, and "security-records" -- the
+// walk's own plausible mistype -- answered 200 with the Updates pane, heading and
+// all. The section's fallback was "panels.find(...) || panels[0]", so every
+// address that was not a row drew the first row's page and nothing said the
+// address was wrong. A stale or mistyped deep link therefore landed a person on a
+// different page, and the page could not be corrected because it never said so.
+//
+// This case renders the section the way bb does -- the registered navPanel's own
+// component, with the subPath the route carries -- and reads what a person would
+// see. It is written to go red on the fallback: the first claim is that an
+// unknown address draws its own heading and not the first row's page.
+cases.paneRouting = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-pane-routing-", { captureTree: true });
+  try {
+    // The react stub hands back a plain tree, and the section's own children are
+    // COMPONENTS (the pane, and the no-page page): a reading of the rendered page
+    // has to call them, exactly as bb's renderer would.
+    const expand = (node: any): any => {
+      if (node === null || node === undefined || typeof node === "boolean") return null;
+      if (Array.isArray(node)) return node.map(expand);
+      if (typeof node === "string" || typeof node === "number") return { type: "#text", props: {}, children: [String(node)] };
+      if (typeof node === "object" && typeof node.type === "function") {
+        capture.hookIndex = 0;
+        return expand(node.type({ ...(node.props || {}) }));
+      }
+      // An element keeps its own props and gets its children EXPANDED: a child that
+      // is a component has to be called before anything can read it as a page.
+      return typeof node === "object"
+        ? { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : [] }
+        : node;
+    };
+    const elements = (node: any): any[] => {
+      if (node === null || node === undefined || typeof node === "boolean") return [];
+      if (Array.isArray(node)) return node.flatMap(elements);
+      if (typeof node !== "object") return [];
+      return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+    };
+    const text = (node: any): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (Array.isArray(node)) return node.map(text).join("");
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+    };
+
+    const spec = loaded.default.slots.find((slot: any) => slot.id === "piercloud");
+    check("the registered nav panel is the section this case renders",
+      typeof spec?.component === "function" && typeof spec?.experimental_sidebar === "function");
+    const page = (subPath: any) => expand(spec.component({ subPath }));
+    const sidebar = (subPath: any) => expand(spec.experimental_sidebar({ subPath }));
+    const headings = (tree: any) => elements(tree).filter((node: any) => node.type === "h2").map(text);
+    const links = (tree: any) => elements(tree).filter((node: any) => node.type === "a")
+      .map((node: any) => [text(node), node.props?.href]);
+    const current = (tree: any) => elements(tree)
+      .filter((node: any) => node.props?.["aria-current"] === "page").map(text);
+
+    // 1. AN ADDRESS THIS SECTION HAS NO PAGE FOR DRAWS ITS OWN PAGE, and never the
+    // first row's: the fallback's whole defect, stated as the first claim.
+    const unknown = page("security-records");
+    eq("an address this section has no page for draws NO pane's heading",
+      headings(unknown), ["No such page"]);
+    check("... and it says there is no page at the address that was asked for",
+      text(unknown).indexOf("/security-records") >= 0, text(unknown));
+    check("... and it draws none of the first row's own copy",
+      text(unknown).indexOf(loaded.UPDATE_COPY.sectionDescription) < 0, text(unknown));
+    eq("... and every row of the section is one click away, in the owner's order",
+      links(unknown),
+      [["Updates", "/plugins/provider-pi-durable/piercloud/updates"],
+       ["Certificates and names", "/plugins/provider-pi-durable/piercloud/certificates"],
+       ["Access", "/plugins/provider-pi-durable/piercloud/access"],
+       ["Security records", "/plugins/provider-pi-durable/piercloud/records"],
+       ["Sites", "/plugins/provider-pi-durable/piercloud/sites"]]);
+    // The address is the router's text: only a plain segment is quoted back, so a
+    // stranger's URL is never printed as this page's own sentence.
+    check("an address that is not one plain segment is not quoted back",
+      text(page("a/b?c=d")).indexOf("a/b?c=d") < 0, text(page("a/b?c=d")));
+    check("... and the page still says there is no page there",
+      headings(page("a/b?c=d")).join("|") === "No such page", headings(page("a/b?c=d")).join("|"));
+
+    // 2. THE SIDEBAR MARKS NO ROW WHERE NO ROW IS THE PAGE (it used to fall back to
+    // the first row, so it pointed at a page the person was not on).
+    eq("the sidebar marks no row as the current one for an unknown address", current(sidebar("security-records")), []);
+    eq("... and the row whose page this is IS marked", current(sidebar("records")), ["Security records"]);
+
+    // 3. THE ROW A PATH NAMES IS STILL THE ROW THAT DRAWS (the fix must not cost the
+    // section its own pages), and its own landing is still its first row.
+    eq("a row's own path draws that row's heading", headings(page("records")), ["Security records"]);
+    eq("... and its own copy, never the no-page sentence",
+      text(page("records")).indexOf(loaded.PIERCLOUD_COPY.noPageTitle) < 0, true);
+    eq("the section's landing with no sub path is its first row", headings(page(undefined)), ["Updates"]);
+    eq("... and an empty sub path is the same landing", headings(page("")), ["Updates"]);
+    eq("... and a path with a trailing space is the row it names",
+      headings(page(" records ")), ["Security records"]);
+
+    // 4. THE SAME ANSWER, AS A FUNCTION: what the route asks, answered once, so the
+    // page and the sidebar cannot disagree about which row a path means.
+    eq("an unknown sub path names no row", loaded.panelForSubPath("security-records"), null);
+    eq("a known sub path names its row", loaded.panelForSubPath("records")?.id, "records");
+    eq("no sub path names the section's first row", loaded.panelForSubPath(undefined)?.id, "updates");
+    eq("a quoted address is one plain segment", loaded.quotedSubPath("security-records"), "security-records");
+    eq("... and a path, a query or a paragraph is none",
+      [loaded.quotedSubPath("a/b"), loaded.quotedSubPath("a?b=c"), loaded.quotedSubPath("x".repeat(41)),
+       loaded.quotedSubPath(""), loaded.quotedSubPath(undefined), loaded.quotedSubPath(7)],
+      ["", "", "", "", "", ""]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.homeCard = async () => {
   const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
   const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
