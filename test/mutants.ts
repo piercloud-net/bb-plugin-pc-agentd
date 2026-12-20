@@ -136,6 +136,14 @@ const INSTALL_RESTART_CLAIM = "the offer's own sentence promises the restart thi
 const AGENT_ABSENT_CLAIM = "an agent that is not running is named in plain words, by class, and never in the transport's own words";
 const ENTRY_CLAIM = "every entry counts toward the caps, a directory as much as a file, and the root cap counts pending copies only";
 const APPROVED_CLAIM = "an approved tree never counts toward the pending cap, so a legitimate install is never refused";
+// Lane agent-instructions (2026-12-20): bb hands every provider the thread's AGENT
+// INSTRUCTIONS on thread start, and its pi provider forwards them to pi as
+// appendSystemPrompt. This bridge dropped them, so the slice's agent never saw bb's
+// own guidance nor the project's .bb/AGENTS.md and described a plugin from source.
+// The claim: the create carries them, an absent or empty text carries nothing, and
+// one over the schema's cap is refused before it is written.
+const INSTRUCTIONS_CLAIM = "bb's agent instructions ride the create frame, absent or empty writes no field, and one over the cap is refused before it is written";
+
 const WORKSPACE_CLAIM = "the thread's workspace is the cwd bb carries, translated over the one personal-workspace prefix and never defaulted";
 // #1739: a steer joins the run that is live — it is never held and replayed as
 // a turn of its own, which is the fan-out the owner saw.
@@ -1852,6 +1860,30 @@ const mutants = [
     from: '      managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",',
     to: '      managed_proxy: typeof row.managed_proxy === "string" ? row.managed_proxy : "",',
     case: "server",
+  },
+  {
+    claim: INSTRUCTIONS_CLAIM,
+    name: "the create drops bb's instructions",
+    file: "src/host.ts",
+    from: "  const instructions = checkedInstructions(params?.options?.instructions);\n  if (instructions !== null) frame.instructions = instructions;",
+    to: "  const instructions = checkedInstructions(params?.options?.instructions);",
+    case: "instructions",
+  },
+  {
+    claim: INSTRUCTIONS_CLAIM,
+    name: "an over-cap instructions value is written instead of refused",
+    file: "src/host.ts",
+    from: "  if (value.length > MAX_AGENT_INSTRUCTIONS_CHARS) {",
+    to: "  if (value.length > Number.MAX_SAFE_INTEGER) {",
+    case: "instructions",
+  },
+  {
+    claim: INSTRUCTIONS_CLAIM,
+    name: "an empty options string is written as a field",
+    file: "src/host.ts",
+    from: '  if (value === "") return null;',
+    to: '  if (value === "") return "";',
+    case: "instructions",
   },
 ];
 

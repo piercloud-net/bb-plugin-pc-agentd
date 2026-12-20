@@ -109,6 +109,11 @@
             "fresh": {
               "description": "bb's thread/start: a new provider session for the thread. When the thread's conversation has already run a turn, a NEW conversation is created and bound to the thread (the old one stays in the journal as the branch the thread left); a conversation that never ran is reused, so a retried start never forks. Absent or false: the thread's conversation, as before.",
               "type": "boolean"
+            },
+            "instructions": {
+              "description": "Optional: bb's AGENT INSTRUCTIONS for this thread, forwarded by the provider plugin from bb's own provider options. bb composes them on thread start (the workspace folder's own text, each enabled plugin's tool instructions, bb's own guidance and the folder's .bb/AGENTS.md); pc-agentd keeps them for the CONVERSATION the create answer names, and renders them as the addendum prompt section at pi's own position for it, after the preamble and before project_context. It is text the model reads and nothing else: a string cannot carry a tool, a path to execute, or a wider tool set. Absent, or the empty string, means no section, which is the prompt a plugin that does not forward them yet produces. Over the cap is refused, never truncated.",
+              "type": "string",
+              "maxLength": 32768
             }
           },
           "required": [
