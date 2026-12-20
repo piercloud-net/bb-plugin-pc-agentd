@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The card names the task the pass stopped at and the instant it failed, never the class or the press (closes #168)
+
+
 ## [0.2.29] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
