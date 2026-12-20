@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.32] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card names the release it runs once. When the card opens with the news of the update that happened ("Updated to 0.3.175 today at 15:54, from 0.3.170."), the sentence under it no longer opens with the same number again: it keeps the one thing the news does not say, that your operating system packages are a separate thing, which is the sentence that stops a count of waiting packages contradicting an "up to date" beside it. An offer your piercloud has staged is the same rule: the news is the only line the release gets. A card with no news reads exactly as it did.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the news already named the release, so the line under it does not name it again, and with an offer staged the news is the only line the release gets (closes #191)
+
 ## [0.2.31] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
