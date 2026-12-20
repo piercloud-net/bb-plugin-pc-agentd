@@ -6646,8 +6646,10 @@ cases.updatesWindowHeld = async () => {
       const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
       check("the offer draws the held sentence on the release the updater holds",
         /held === true \? UPDATE_COPY\.approveWindowHeld : UPDATE_COPY\.approveWindow/.test(source));
+      // ... AND ONLY WHEN THERE IS A WINDOW TO BLAME (run 57, NEW-57-3): the one predicate,
+      // and the sentence it draws.
       check("the window block draws the held sentence beside the saved window",
-        /primary !== null && heldHere === primary\.version[\s\S]{0,120}?UPDATE_COPY\.windowHeld/.test(source));
+        /windowHeldShown\(heldHere, primary, window\)[\s\S]{0,120}?UPDATE_COPY\.windowHeld/.test(source));
       check("the offer is told which release is held",
         /held: heldHere !== "" && heldHere === primary\.version/.test(source));
     } finally {
@@ -7050,7 +7052,9 @@ cases.platformUpdating = async () => {
   // its rule is asserted where it is written: a move already approved is nothing to press).
   const badgeSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
   check("the sidebar's update mark counts an approval, not a move already running",
-    /setWaiting\(answer !== null && answer\.action !== null && answer\.action\.kind !== "link"\)/.test(badgeSource));
+    /answer\.action\.kind !== "link";/.test(badgeSource));
+  check("... and its accessible name is the answer's, not a constant",
+    /label: updateBadgeLabel\(view\)/.test(badgeSource));
   // THE PAIR THAT MUST NOT COLLAPSE: one state over, "available" is still the offer arm.
   const offered = loaded.updateAnswer(view({ state: "available", from: "0.3.175", to: "0.3.182", offer: "0.3.182" }));
   eq("an offer is still an offer", offered.headline, "Update available: 0.3.175 \u2192 0.3.182.");
@@ -7188,6 +7192,63 @@ cases.paneRouting = async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+};
+
+// RUN 57'S CARD (user-walk 2026-12-20 20:18Z, tenant test, after 0.3.182's attempt died in
+// "Assert Pocket ID is up"): one action had two names on two surfaces, one screen said no
+// window is set and blamed the window three lines later, and the accessible name of the
+// sidebar's update mark was "An update waits for your piercloud" -- an update waiting for a
+// machine, with no version and no "needs you". Three deciders, three surfaces, one view.
+cases.run57Card = async () => {
+  const { loaded } = await loadAppInTemp("j4c-run57-");
+  // The live body: a release offered by the platform, and an attempt of that same release
+  // that stopped at a step and exited 2 (the document's own record of the failure).
+  const failed = {
+    state: "failed",
+    running: "0.3.175",
+    offers: [],
+    last_result: { action: "apply", version: "0.3.182", outcome: "failed",
+      detail: "Assert Pocket ID is up before the unlock client is touched (slice_pocketid). It exited 2.",
+      at: new Date(Date.now() - 600_000).toISOString() },
+    window: null,
+    platform: { state: "available", from: "0.3.175", to: "0.3.182", offer: "0.3.182" },
+    own_machine: false,
+    patch: null,
+    updated: null,
+  };
+  // ONE NAME FOR ONE ACTION (NEW-57-2): home drew "Try again with your passkey" while the
+  // card drew "Approve the update" for the same press, in the same minute.
+  const answer = loaded.updateAnswer(failed);
+  eq("the failed attempt's one action is the retry in home's own words",
+    answer.action.label, "Try again with your passkey");
+  eq("... and the card's own offer button asks for it in the same words",
+    loaded.approveLabel(failed), "Try again with your passkey");
+  // A QUIET OFFER KEEPS THE FRESH WORD: one press, said for what it is.
+  const quiet = { ...failed, state: "up_to_date", last_result: null, platform: null };
+  eq("... while an offer nobody has tried is still an approval", loaded.approveLabel(quiet), "Approve the update");
+  // NO WINDOW, NO WINDOW'S EXCUSE (NEW-57-3): "No window is set" and "the attempt your window
+  // made" cannot both be true on one screen.
+  eq("with no window the card never blames the window",
+    loaded.windowHeldShown("0.3.182", { version: "0.3.182" }, null), false);
+  eq("... and with one it says what that window did",
+    loaded.windowHeldShown("0.3.182", { version: "0.3.182" }, { days: ["mon"], start: "04:00", minutes: 60 }), true);
+  // THE ACCESSIBLE NAME SAYS WHAT THE PERSON MUST DO, WITH THE VERSION (NEW-57-5).
+  eq("the sidebar's update mark names the release and the act",
+    loaded.updateBadgeLabel(failed), "An update to 0.3.182 needs your approval");
+  eq("... and a restart owed is named as a restart, not an approval",
+    loaded.updateBadgeLabel({ ...quiet, state: "up_to_date", offers: [], platform: null,
+      restart_owed: true, running: "0.3.175" }),
+    "The update to 0.3.175 is installed and waits for a restart");
+  eq("... and a card with nothing to ask has no mark", loaded.updateBadgeLabel(quiet), "");
+  // NOTHING ON THE WAITING PAINT BORROWS THE PAGE'S OWN MACHINERY VOICE (NEW-57-4): "This page
+  // has not read..." is the product talking about itself, and it was twice on one screen.
+  const pending = loaded.updatesPendingLines("", 0);
+  check("the waiting paint never says 'this page has not read'",
+    !/this page has not read/i.test(pending.update + " " + pending.security + " " + pending.window),
+    JSON.stringify(pending));
+  const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+  check("... and the block that waits marks itself busy while it does",
+    /"aria-busy": "true"/.test(source));
 };
 
 cases.homeCard = async () => {
