@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Main is the accumulation branch's one writer, so a release PR's check has nothing to force-push (closes #255)
+- The offer a hosted piercloud draws is the platform's, and the check line says how old it is (closes #257)
+
+
 ## [0.2.46] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
