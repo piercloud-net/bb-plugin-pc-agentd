@@ -99,6 +99,12 @@ const MAX_HASH_CHARS = 64;
 // The schema's maxLength on fork.instructions (a custom summary's focus) and
 // the digits-only entry id fork.at names.
 const MAX_INSTRUCTIONS_CHARS = 4096;
+// The schema's maxLength on create.instructions (protocol/pc-agent-1.json): bb's
+// AGENT INSTRUCTIONS for the thread, which pc-agentd keeps for the conversation
+// and renders as the addendum prompt section. 32 KiB is the daemon's bound, and
+// this side refuses a longer one first: a frame pc-agentd refuses ends the
+// connection, taking every live watch on it with it.
+const MAX_AGENT_INSTRUCTIONS_CHARS = 32768;
 const ENTRY_ID = /^[0-9]{1,20}$/;
 const FIELD_CAPS: Record<string, any> = {
   create: { thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
@@ -605,6 +611,41 @@ function threadWorkspace(cwd: any = undefined) {
     return PERSONAL_WORKSPACE_ZONE + cwd.slice(PERSONAL_WORKSPACE_PREFIX.length);
   }
   return cwd;
+}
+
+// checkedInstructions() is bb's AGENT INSTRUCTIONS for a thread, normalised for
+// the create frame: absent, null and the empty string all mean NONE and the field
+// is left out, which is the prompt pc-agentd produced before the field existed (a
+// plugin that never sends it, or an older bb that composes nothing, changes
+// nothing). A non-string, or one over the cap, is refused here, with the field's
+// name and the cap and never the text.
+function checkedInstructions(value: any = undefined) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new AgentFrameError("instructions", "a string is required");
+  if (value === "") return null;
+  if (value.length > MAX_AGENT_INSTRUCTIONS_CHARS) {
+    throw new AgentFrameError("instructions", String(value.length) + " characters, the schema's cap is " + String(MAX_AGENT_INSTRUCTIONS_CHARS));
+  }
+  return value;
+}
+
+// startFrame() builds pc-agentd's create from bb's thread/start: the thread, the
+// workspace (translated across the one personal-workspace prefix, like every
+// other path bb sends), fresh (bb's thread/start IS a new provider session) and,
+// when bb hands them over, the thread's AGENT INSTRUCTIONS from params.options.
+// Without them bb's own guidance and the folder's .bb/AGENTS.md never reach the
+// agent: pc-agentd renders them as its addendum prompt section, and a frame that
+// leaves them out is a slice working from source alone.
+function startFrame(params: any = undefined) {
+  const frame: any = {
+    thread: params?.threadId,
+    workspace: threadWorkspace(params?.cwd),
+    fresh: true,
+  };
+  checkFields("create", frame);
+  const instructions = checkedInstructions(params?.options?.instructions);
+  if (instructions !== null) frame.instructions = instructions;
+  return frame;
 }
 
 // ensureConversation creates the durable conversation for a bb thread, with
@@ -3802,14 +3843,14 @@ async function dispatch(message: any = undefined) {
         // thread whose conversation already ran a turn gets a new one (the old
         // stays as the branch it left), and the cache is bypassed, because it
         // still names the old conversation.
-        const workspace = threadWorkspace(params.cwd);
-        const result = await state.client.request("create", { thread: params.threadId, workspace, fresh: true });
+        const frame = startFrame(params);
+        const result = await state.client.request("create", frame);
         const held = threadRecord(params.threadId);
         if (held !== null && held.conversation !== result.conversation) {
           stopWatch(params.threadId);
           state.turns.delete(params.threadId);
         }
-        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace };
+        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace };
         state.threads.set(params.threadId, record);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
