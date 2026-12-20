@@ -2095,7 +2095,10 @@ function UpdatesSection() {
   // "No window is set" over a window the ring already carried (roll-0170, 2026-12-20
   // 03:00Z), and a card that contradicts the slice it is reading is worse than one that
   // says which of the two it is drawing.
-  const [windowNudged, setWindowNudged] = useState<any>(undefined);
+  // No type argument: the ambient shim types useState as `any`, and a call to an
+  // untyped function cannot take one (TS2347) -- `undefined as any` is the same
+  // state type without the generic, and it is what the rest of this file does.
+  const [windowNudged, setWindowNudged] = useState(undefined as any);
 
   // apply is the one place a read's answer reaches the card, so the two paths
   // that read (the tick and a tap's own settle) cannot disagree about it.
