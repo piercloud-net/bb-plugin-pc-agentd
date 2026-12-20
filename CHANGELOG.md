@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - Thread/start forwards bb's agent instructions to pc-agentd (closes #142)
+- The last run without its time, and never a date 200 years out (closes #145)
 
 
 ## [0.2.28] - 2026-12-20
