@@ -9037,11 +9037,14 @@ cases.updatesPlatform = async () => {
   // answer with bytes that are not a document.
   let mode: "answer" | "hang" = "answer";
   let answer: any = { state: "available", from: "0.3.170", to: "0.3.175", generation: 6 };
+  // THE STATUS THE CONSOLE ANSWERS WITH, because one of its ANSWERS is a 404: a release it
+  // took back is "There is no update to offer this piercloud right now." (NEW-59-A).
+  let status = 200;
   let asks: string[] = [];
   const intent = createHttpServer((req, res) => {
     asks.push(String(req.url || ""));
     if (mode === "hang") { void req.resume(); return; }
-    res.writeHead(200, { "content-type": "application/json" });
+    res.writeHead(status, { "content-type": "application/json" });
     res.end(typeof answer === "string" ? answer : JSON.stringify(answer));
   });
   await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
@@ -9129,6 +9132,50 @@ cases.updatesPlatform = async () => {
     process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
     answer = { state: "available", from: "0.3.170", to: "0.3.175" };
     eq("the same slice offers again when the console answers", (await read()).platform.offer, "0.3.175");
+
+    // THE CONSOLE SAID NO OFFER AND THE SLICE STILL HOLDS ONE (user walk run 59, NEW-59-A,
+    // 2026-12-20): 0.3.183 was withdrawn on the platform at 22:29-22:31Z, the console answered
+    // 404 {"error":"There is no update to offer this piercloud right now."} on three reads,
+    // and both cards went on drawing "Update available: 0.3.175 -> 0.3.183" with a live
+    // Approve while both homes still offered "Try again with your passkey".
+    status = 404;
+    answer = { error: "There is no update to offer this piercloud right now." };
+    doc("staged", "0.3.175", { staged: { version: "0.3.183", severity: "medium", security: false,
+      summary: "An update.", arrived_at: stamp(Date.now() - 3 * 3600_000) } });
+    const withdrawn = await read();
+    eq("a 404 carrying the console's own refusal is an ANSWER, not a failed read",
+      [withdrawn.platform.state, withdrawn.platform.offer], ["none", ""]);
+    eq("... and that answer reaches the card as its own field", withdrawn.platform.reason,
+      "There is no update to offer this piercloud right now.");
+    const app = await loadAppInTemp("pc-withdraw-");
+    try {
+      const answerCard = app.loaded.updateAnswer(withdrawn);
+      check("the card says the release was taken back", /was taken back/.test(String(answerCard?.headline)),
+        answerCard?.headline);
+      check("... and names it", /0\.3\.183/.test(String(answerCard?.headline)), answerCard?.headline);
+      eq("... and offers no press at all", answerCard?.action, null);
+      check("... never the offer line", !/Update available/.test(String(answerCard?.headline)), answerCard?.headline);
+      eq("... so the page asks for no next step", app.loaded.updateNextStep(withdrawn), "");
+      // THE HOME'S OWN RETRY IS THE SAME OFFER: a failed attempt whose release the platform
+      // has taken back is not something "Try again with your passkey" can install.
+      const failedRetry = app.loaded.updateAnswer({ ...withdrawn, state: "failed",
+        last_result: { action: "apply", version: "0.3.183", at: stamp(Date.now() - 600_000),
+          outcome: "failed", detail: "the update stopped partway" } });
+      eq("a failed attempt over a withdrawn release carries no retry", failedRetry?.action, null);
+      // A MACHINE OF THE PERSON'S OWN IS NOT THIS RULE'S: its releases come from its own card,
+      // and the console never offers them at all (pier's intent is unavailable/own_machine).
+      const ownMachine = app.loaded.updateAnswer({ ...withdrawn, own_machine: true });
+      check("an own machine keeps its own offer", answerCard?.headline !== ownMachine?.headline,
+        String(ownMachine?.headline));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // ... AND A 404 THAT IS NOT THAT SHAPE IS STILL A READ THAT DID NOT HAPPEN.
+    answer = "<html>not found</html>";
+    eq("a 404 that is not the console's refusal claims nothing",
+      [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
+    status = 200;
+    answer = { state: "available", from: "0.3.170", to: "0.3.175" };
   } finally {
     intent.close();
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
