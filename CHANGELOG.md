@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- An address the card has no page for says so, and the sidebar marks no row (closes #214)
+
+
 ## [0.2.37] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
