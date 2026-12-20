@@ -2488,8 +2488,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the page claims the current release while the platform offers another",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
-    to: '  } else if (view.state === "up_to_date" && offers.length === 0) {',
+  from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
+    to: '  } else if (view.state === "up_to_date" && offers.length === 0\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
     case: "platformCard",
   },
   {
@@ -2528,8 +2528,8 @@ const allMutants = [
     claim: PLATFORM_UPDATING_CLAIM,
     name: "the page claims the current release while a move is running",
     file: "src/app.ts",
-    from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null) {',
-    to: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "") {',
+  from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
+    to: '    && !sliceInstallRunning(view)) {',
     case: "platformUpdating",
   },
   {
