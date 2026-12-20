@@ -395,6 +395,36 @@ export function connectedLine(status: any = undefined, rows: any = undefined) {
   return "Connected to " + label + " with an API key." + model;
 }
 
+// noKeyLine is the sentence the settings page draws where a piercloud WITH a
+// key draws its connected line, and it is drawn in the home banner's own words
+// (pc-tenant's pc-agent-banner: "No model key is set on this piercloud yet, so
+// your agent cannot answer." / "Add one in Settings → Pi (durable) → Model
+// key."). user-walk run 43 (2026-12-20 15:38Z, tutto 0.3.175) pressed the
+// banner's own button, landed here, and found the words "model key" nowhere and
+// a BLANK slot where test's identical page printed "Connected to Mistral with an
+// API key." — the one page the person was sent to said nothing about the one
+// thing it is for. An empty slot is not an empty state.
+//
+// Nothing is claimed before the relay answers: a line that said "no key" while
+// the read was still in flight would accuse a piercloud that has one.
+export function noKeyLine(status: any = undefined) {
+  if (!status || status.key_set) return "";
+  return "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key.";
+}
+
+// statusLines is every sentence the page prints above the choices, in the order
+// it prints them: the missing key in the banner's words, or the connected line,
+// and never an empty slot where one of the two belongs. It is one exported
+// answer so a test can hold the page to it without a renderer: the harness's
+// react stub draws nothing (createElement returns null), so the claim is proved
+// here and the component below is a map over this list.
+export function statusLines(status: any = undefined, rows: any = undefined) {
+  const empty = noKeyLine(status);
+  if (empty !== "") return [{ kind: "none", text: empty }];
+  const line = connectedLine(status, rows);
+  return line === "" ? [] : [{ kind: "connected", text: line }];
+}
+
 export function cardAvailable(card: any = undefined, logins: any = undefined) {
   return card.kind === "key" || (Array.isArray(logins) && logins.includes(card.provider));
 }
@@ -525,11 +555,12 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     if (typeof onSetupStarted === "function") onSetupStarted();
   };
   const done = useCallback(() => { setOpen(null); void refresh(); }, [refresh]);
-  const line = connectedLine(status, rows);
+  // The one state the page used to draw as nothing: no key, no line (run 43).
+  const lines = statusLines(status, rows);
 
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
-      "No AI connected yet. You can connect one later in Settings, under Model.");
+      "No AI connected yet. You can connect one later in Settings, under Model key.");
   }
   let content: any;
   if (open && open.kind !== "key") {
@@ -599,7 +630,11 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
       h("p", { className: "text-sm text-muted-foreground" },
         "Connect whichever you already have. Both kinds stay encrypted in your piercloud.")) : null,
-    line === "" ? null : h("p", { className: "text-sm", "data-connect-status": "connected" }, line),
+    lines.map((line: any) => h("p", {
+      key: line.kind,
+      className: line.kind === "none" ? "text-sm text-muted-foreground" : "text-sm",
+      "data-connect-status": line.kind,
+    }, line.text)),
     content,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
   );
@@ -3140,8 +3175,13 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   // your agent") said nothing. The Sites page is where a person goes when their
   // websites look wrong, and it is the page whose only door is the agent, so it
   // is the page that has to name the dead door.
-  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site.",
-  sitesNoKeyLink: "Open Providers",
+  // The page this sends them to is the Model key section, and it is the name the
+  // home banner prints ("Add one in Settings → Pi (durable) → Model key"). It
+  // said "Providers" until run 43: no surface in bb has ever been called that,
+  // so the one page whose advice is "ask your agent" pointed at a page by a name
+  // nobody could find.
+  sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Model key, then ask it to change a site.",
+  sitesNoKeyLink: "Open Model key",
   badgeLabel: "An update waits for your piercloud",
   // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
   // THE BADGE'S OWN WORD (2026-12-20, the 03:48Z user walk's W4: home pier's sidebar
@@ -4842,8 +4882,12 @@ export default definePluginApp((app: any) => {
   app.slots.homepageSection({ id: "piercloud", title: PIERCLOUD_COPY.title, component: PiercloudHome });
   app.slots.settingsSection({
     id: "model-key",
-    title: "Model",
-    description: "Connect the AI you already pay for, or paste an API key. Your sign-in and your key stay encrypted in your piercloud and are never shown again.",
+    // The name is the home banner's ("Add one in Settings → Pi (durable) → Model
+    // key"), so the row a person is sent to is the row they find, and it is the
+    // term every other surface already prints: the Sites page's no-key notice,
+    // the failed-turn sentence, the banner's own button.
+    title: "Model key",
+    description: "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.",
     component: ConnectAISettings,
   });
   // The same component as the first section of bb's setup guide. bb mounts a

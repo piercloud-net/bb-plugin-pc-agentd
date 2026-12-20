@@ -1540,16 +1540,44 @@ cases.app = async () => {
     check("the home line has a component", typeof home?.component === "function");
     const section = app.slots.find((slot: any) => slot.id === "model-key");
     eq("one slot is the model-key settings section", section?.id, "model-key");
-    eq("the section title", section?.title, "Model");
+    // user-walk run 43 (2026-12-20 15:38Z, tutto 0.3.175): the home banner
+    // sends the person to "Settings → Pi (durable) → Model key" and the page it
+    // lands on said neither word. The row they are looking for was called
+    // "Model", and with no key the status slot was BLANK -- nothing between the
+    // title and the explainer, on the one slice that was in that state, while a
+    // slice with a key printed its connected line there. The banner's word is
+    // the section's name, and the missing key is drawn in the banner's own
+    // words instead of nothing at all.
+    eq("the section is the one the home banner names, in its own words", section?.title, "Model key");
+    eq("the section's description says which key it is",
+      /\. Your model key and your sign-in stay encrypted/.test(String(section?.description)), true);
+    eq("a piercloud with no key says so in the banner's words",
+      loaded.noKeyLine({ key_set: false, provider: "", kv_version: 0, store_ok: true, last_upstream_status: 0 }),
+      "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key.");
+    eq("a piercloud with a key gets no missing-key line",
+      loaded.noKeyLine({ key_set: true, provider: "mistral", kv_version: 1, store_ok: true }), "");
+    eq("a status that has not answered claims nothing", loaded.noKeyLine(undefined), "");
+    eq("a null status claims nothing", loaded.noKeyLine(null), "");
+    // What the page DRAWS in that slot, which is the thing run 43 measured: the
+    // connected line on a piercloud with a key, the banner's words on one
+    // without, and never nothing at all once the relay has answered.
+    eq("the slot above the choices says the key is missing",
+      loaded.statusLines({ key_set: false, provider: "", kv_version: 0, store_ok: true, last_upstream_status: 0 }, []),
+      [{ kind: "none", text: "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key." }]);
+    eq("the slot above the choices still carries the connected line",
+      loaded.statusLines({ key_set: true, provider: "google", auth: "key", providers: [{ id: "google", label: "Google" }] }, []),
+      [{ kind: "connected", text: "Connected to Google with an API key." }]);
+    eq("a read still in flight draws no sentence of its own",
+      loaded.statusLines(undefined, []), []);
     // U4 (owner report 2026-12-18): after a reinstall took the model key with
     // it, the agent said so in a thread while the Sites page, whose advice is
     // "ask your agent", said nothing. The page names the missing key, links the
     // door that sets it, and states it only when the status really says so.
     const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
     check("the Sites page carries the missing-key sentence",
-      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Providers, then ask it to change a site."'));
+      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Model key, then ask it to change a site."'));
     check("the Sites page's link is the one door",
-      appSource.includes('sitesNoKeyLink: "Open Providers"'));
+      appSource.includes('sitesNoKeyLink: "Open Model key"'));
     check("the Sites page reads the key state from its own status",
       appSource.includes('rpc.call("model.status")') && appSource.includes("key_set === true"));
     check("the notice is drawn only when the key is really absent",
@@ -1558,6 +1586,11 @@ cases.app = async () => {
       && appSource.includes("setKeySet(null)"));
     check("the notice links this plugin's own settings page",
       appSource.includes('return "/settings/plugins/provider-pi-durable";'));
+    // run 43: the page the banner's button lands on draws THAT slot from the one
+    // exported answer, so no state is left as an empty box again.
+    check("the Model key page draws its status from the one answer",
+      appSource.includes("const lines = statusLines(status, rows);")
+      && appSource.includes("lines.map(") && appSource.includes('"data-connect-status": line.kind'));
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
     // alert, and the two no longer share the standing helper's muted style.
