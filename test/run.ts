@@ -2680,8 +2680,29 @@ cases.app = async () => {
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
   eq("... and the news comes before it",
     loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.text),
-    ["Updated to 0.3.147001 today at 21:02.",
-      "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+    ["Updated to 0.3.147001 today at 21:02.", "Operating system packages are a separate thing."]);
+  // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (user walk 2026-12-20, run
+  // 41; test and tutto on 0.3.175 read "Your piercloud runs version 0.3.175." and,
+  // two lines later, "Your piercloud runs version 0.3.175. It is up to date."). The
+  // news names the release the piercloud runs -- updateNews answers about no other
+  // one -- so the sentence under it cannot open with the same number again. What it
+  // keeps is the one fact the news does not carry, and it is the fact that stopped a
+  // count of waiting packages contradicting "up to date".
+  const namedOnce = ["Updated to 0.3.147001 today at 21:02, from 0.3.145001.",
+    "Operating system packages are a separate thing."];
+  eq("the news names the release, so the line under it does not name it again",
+    loaded.updateVersionLines(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter)
+      .map((line: any) => line.text),
+    namedOnce);
+  eq("... which is one line naming the release, not two",
+    loaded.updateVersionLines(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter)
+      .filter((line: any) => /0\.3\.147001/.test(line.text)).length, 1);
+  // An offer the slice has staged is the same rule: the news already said which
+  // release runs, so no line under it says it again.
+  eq("with an offer staged, the news is the only line the release gets",
+    loaded.updateVersionLines({ ...newsView({ updated: finished }),
+      offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter).map((line: any) => line.text),
+    ["Updated to 0.3.147001 today at 21:02."]);
   eq("with an update waiting the version it runs is still its own line",
     loaded.updateVersionLines({ ...upToDate, offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter)
       .map((line: any) => line.text),
@@ -5859,10 +5880,13 @@ cases.updatesRestart = async () => {
     const restartApp = await loadAppInTemp("pc-updates-just-updated-");
     try {
       const lines = restartApp.loaded.updateVersionLines(view, restartedMs).map((line: any) => line.text);
+      // ... AND THE RELEASE IS NAMED ONCE: the news above already says which one
+      // runs (user walk 2026-12-20, run 41), so the sentence under it keeps the one
+      // fact the news does not carry.
       eq("the card says the update happened, first, before the version it runs", lines, [
         "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
-        "Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing.",
+        "Operating system packages are a separate thing.",
       ]);
       eq("... and the updater's log line is no longer the card's last sentence",
         restartApp.loaded.updateLastLine(view), "");

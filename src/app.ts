@@ -1681,6 +1681,9 @@ export const UPDATE_COPY: Record<string, any> = {
   // breath: this sentence is about the piercloud RELEASE, and the operating
   // system's own packages are a separate fact, drawn below it.
   upToDate: (version: any) => "Your piercloud runs version " + version + ", the current release. Operating system packages are a separate thing.",
+  // ... AND ONCE IS ONCE: under the news that already named the release (see
+  // updateVersionLines), the sentence that says what runs carries no number.
+  upToDateNews: "Operating system packages are a separate thing.",
   // THE RELEASE FACT ALONE, for the one surface with no room for the hedge
   // (2026-12-20, user-walk W4 on pier): the home's one line read "Everything is up to
   // date." while the Updates card, thirty seconds later, named 38 waiting operating
@@ -2243,10 +2246,20 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // the sentence the walk measured ("Your piercloud runs version 0.3.170. It is up to
   // date.") while the door drew 0.3.175 with a live approval. The bare "runs version"
   // line is true of both and stays.
+  // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (user walk 2026-12-20, run 41,
+  // test and tutto on 0.3.175): the news "Updated to 0.3.175 today at 15:54, from
+  // 0.3.170." already names the release that runs -- updateNews answers about no
+  // other one -- so the sentence under it opened with the same number again and the
+  // card said the release twice in a row. The line stays, because it carries one
+  // fact the news does not (the operating system packages are a separate thing, which
+  // is what stopped a count of waiting packages contradicting an "up to date" beside
+  // it), and the number is left to the line that already has it. An offer the slice
+  // has staged is the same rule: no line under the news says it again.
+  const namedByNews = news !== null;
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
-    ? UPDATE_COPY.upToDate(running)
-    : UPDATE_COPY.running(running);
-  lines.push({ text, at: "", summary: "" });
+    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
+    : (namedByNews ? "" : UPDATE_COPY.running(running));
+  if (text !== "") lines.push({ text, at: "", summary: "" });
   return lines;
 }
 

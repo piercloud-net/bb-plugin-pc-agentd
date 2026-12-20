@@ -1165,8 +1165,19 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "the release line and the up-to-date sentence are drawn together again",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    ? UPDATE_COPY.upToDate(running)\n    : UPDATE_COPY.running(running);\n  lines.push({ text, at: "", summary: "" });',
+    from: '  const namedByNews = news !== null;\n  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))\n    : (namedByNews ? "" : UPDATE_COPY.running(running));\n  if (text !== "") lines.push({ text, at: "", summary: "" });',
     to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
+    case: "app",
+  },
+  {
+    // THE SAME CLAIM, THE OTHER WAY (user walk 2026-12-20, run 41): the news says
+    // "Updated to 0.3.175 today at 15:54, from 0.3.170." and the line under it opens
+    // with the same number, so the card says the release twice in a row.
+    claim: RELEASE_LINE_CLAIM,
+    name: "the news names the release and the line under it names it again",
+    file: "src/app.ts",
+    from: '  const namedByNews = news !== null;',
+    to: '  const namedByNews = false;',
     case: "app",
   },
   {
