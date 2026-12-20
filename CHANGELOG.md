@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - Thread/start forwards bb's agent instructions to pc-agentd (closes #142)
 - The last run without its time, and never a date 200 years out (closes #145)
+- Remove window beside Save window, and the card stops drawing a failure over a converge that is applying the same release (closes #147, closes #149)
 
 
 ## [0.2.28] - 2026-12-20
