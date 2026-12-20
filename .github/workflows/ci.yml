@@ -96,7 +96,15 @@ jobs:
             echo "::error::private key material in a tracked file"
             fail=1
           fi
-          live='(ghp_|github_pat_|sk-(proj|live|ant)-|AKIA[0-9A-Z]{16}|xox[baprs]-)'
+          # The PREFIX of a key is not a key: src/host.ts's and src/server.ts's own
+          # CREDENTIAL_VALUE_PREFIXES lists spell 'ghp_' and 'github_pat_' to recognise
+          # them, and a fixture proves a value opening with 'sk-' is refused. A bare
+          # prefix pattern matches the recognisers themselves — and its outcome depended
+          # on how xargs batched the files, so the same tree passed one run and failed the
+          # next (measured 2026-12-20: PR #151 red, the run before it green, both with
+          # these lines printed). What a LIVE key has, and a recogniser does not, is a
+          # body: so each pattern requires one.
+          live='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(proj|live|ant)-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})'
           # the workflow that defines the pattern is not a place a credential can hide; it is
           # the one file where the pattern itself has to appear.
           if git ls-files -z ':(exclude).github/workflows/**' | xargs -0 grep -InE "$live" ; then

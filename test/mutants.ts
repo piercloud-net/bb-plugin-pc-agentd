@@ -63,6 +63,12 @@ const FORK_CHOICE_CLAIM = "pi's choice for the branch a fork leaves is asked aft
 const FINGERPRINT_CLAIM = "the fingerprint is the sorted tree's sha256, and the owner approves that fingerprint";
 const MANAGED_CLAIM = "a converge-managed or release-disabled plugin is refused without a card";
 const SYMLINK_CLAIM = "a tree carrying a symlink is refused, not followed";
+// The author's source, never the build's: npm's .bin shims are symlinks and a tree on a
+// slice can carry the whole directory as a link into a store, so a tree that installs
+// perfectly was refused for entries nobody wrote (2026-12-20: an agent had to prepare a
+// clean copy by hand). The staged copy leaves the directory out, and the fingerprint and
+// the card's file count describe the source alone.
+const NODE_MODULES_CLAIM = "a tree's own node_modules is not part of the staged copy: the copy is the author's source";
 const CARD_CLAIM = "the card is raised by the server artifact under the rendererId the app registers";
 const CANCELLED_CLAIM = "a cancelled card is a decline, never an approval";
 // r2 : the approval binds the bytes and the id.
@@ -662,6 +668,14 @@ const mutants = [
     from: '      if (stat.isSymbolicLink()) throw new Error("the tree carries a symlink at " + relative + "; a plugin tree may hold regular files and directories only");',
     to: '      if (stat.isSymbolicLink()) { lines.push({ kind: "d", digest: "-", relative }); walk(full, relative, depth + 1); continue; }',
     case: "pluginRequest",
+  },
+  {
+    claim: NODE_MODULES_CLAIM,
+    name: "the staged copy carries the tree's node_modules, so the build's entries are walked",
+    file: "src/host.ts",
+    from: '      if (entry.name === "node_modules") continue;',
+    to: "      if (false) continue;",
+    case: "pluginNodeModules",
   },
   {
     claim: CARD_CLAIM,

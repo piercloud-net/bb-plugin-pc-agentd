@@ -3908,6 +3908,126 @@ cases.piPackageExec = async () => {
   }
 };
 
+// A plugin tree that carries its own node_modules is the ordinary shape for a
+// plugin built on a machine: npm puts its .bin shims there as symlinks, and a
+// tree on a slice can carry the whole directory as a link into a store. Neither
+// is the AUTHOR's source, and both used to refuse the whole install — measured
+// 2026-12-20 on the owner's slice, where an agent that wanted to install a
+// plugin it had just written had to prepare a clean copy by hand. The staged
+// copy now leaves the directory out.
+cases.pluginNodeModules = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-nm-"));
+  const projects = join(dir, "projects");
+  // treeFor builds one tree of two source files, plus node_modules in the shape
+  // the case names: a real one (with the .bin symlink npm writes), one that is
+  // itself a symlink into a store, or a symlink that is NOT node_modules (which
+  // must keep refusing).
+  const treeFor = (name: any, shape: any) => {
+    const tree = join(projects, name);
+    mkdirSync(join(tree, "src"), { recursive: true });
+    // The package NAME is the same in every tree: the two trees compared below
+    // differ by node_modules alone, so their fingerprints differ only if the
+    // skipped directory is counted.
+    // The package NAME is the plugin id (bb derives it from the package name, never
+    // from the directory) and the bridge holds the request's name to it.
+    writeFileSync(join(tree, "package.json"), JSON.stringify({ name, version: "1.0.0" }) + "\n");
+    writeFileSync(join(tree, "src", "server.js"), "export default function plugin() {}\n");
+    if (shape === "real") {
+      mkdirSync(join(tree, "node_modules", ".bin"), { recursive: true });
+      mkdirSync(join(tree, "node_modules", "left-pad"), { recursive: true });
+      writeFileSync(join(tree, "node_modules", "left-pad", "index.js"), "module.exports = 1;\n");
+      writeFileSync(join(tree, "node_modules", "left-pad", "payload.bin"), Buffer.alloc(8192, 65));
+      symlinkSync("../left-pad/index.js", join(tree, "node_modules", ".bin", "left-pad"));
+    }
+    if (shape === "link") {
+      const store = join(dir, "store", name);
+      mkdirSync(join(store, "left-pad"), { recursive: true });
+      writeFileSync(join(store, "left-pad", "index.js"), "module.exports = 1;\n");
+      symlinkSync(store, join(tree, "node_modules"));
+    }
+    if (shape === "escape") symlinkSync("../secret", join(tree, "escape"));
+    return tree;
+  };
+  const cli = fakeBbCli(dir);
+  const api = fakeBbApi(cli.log);
+  await api.listen();
+  const staged = join(dir, "staged");
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_STAGED_PLUGINS = staged;
+  process.env.PC_BB_PROJECTS = projects;
+  process.env.PC_BB_DATA_DIR = join(dir, "data");
+  process.env.FAKE_BB_LOG = cli.log;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" });
+  // Tightened for this case, and only downwards (host.js honours a value below
+  // the shipped one): a source tree of three entries and 72 bytes, against a
+  // node_modules that is past both caps on its own.
+  process.env.PC_BB_MAX_STAGED_FILES = "4";
+  process.env.PC_BB_MAX_STAGED_BYTES = "1024";
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  let turn = 40;
+  const ask = async (request: any) => {
+    const before = agent.state.responses.length;
+    agent.state.pluginRequest = request;
+    turn += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: turn, method: "turn/start", params: { threadId: "thr_nm", clientRequestId: "turn-nm-" + turn, input: [{ type: "text", text: "go" }], options: {} } }));
+    await agent.respondsAtLeast(before + 1);
+    return agent.state.responses[before];
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nm", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+
+    // (1) A real node_modules, with npm's .bin symlink inside it: installed. The
+    // caps are tightened so the DIRECTORY alone is past both of them — six
+    // entries and 8 KiB — while the source it is skipped from is three entries
+    // and 72 bytes. A walk that counted them would refuse this tree with "more
+    // than 4 entries" or "larger than 1024 bytes"; the case reads which.
+    const real = treeFor("masked", "real");
+    const withModules = await ask({ requestId: "pr_nm_real", action: "install", name: "masked", path: real });
+    check("a tree with its own node_modules installs", withModules.status === "installed", JSON.stringify(withModules));
+    // The card counts FILES, and the skipped directory holds two of its own: the
+    // two the author wrote are the two the owner is shown.
+    const card = cli.calls().filter((call: any) => call.api?.method === "POST" && /\/rpc\/plugin\.approval$/.test(String(call.api?.path ?? ""))).at(-1);
+    eq("the card counts the author's files, never the build's", card?.api?.body?.files, 2);
+    eq("the card describes the source tree alone", card?.api?.body?.bytes, 72);
+
+    // The staged copy carries the source and no node_modules: the copy is what
+    // bb builds in place, and the derived directory is the build's to make.
+    const stagedWith = join(staged, "masked-" + String(withModules.hash));
+    eq("the staged copy leaves node_modules out", existsSync(join(stagedWith, "node_modules")), false);
+    eq("the staged copy still carries the sources", readFileSync(join(stagedWith, "src", "server.js"), "utf8"), "export default function plugin() {}\n");
+    eq("the staged copy is the two sources", readdirSync(stagedWith).sort(), ["dist", "package.json", "src"]);
+
+    // (3) node_modules ITSELF a symlink (a store, a workspace): installed, and
+    // nothing behind the link is read or copied.
+    const linkedTree = treeFor("linkedmods", "link");
+    const linked = await ask({ requestId: "pr_nm_link", action: "install", name: "linkedmods", path: linkedTree });
+    eq("a tree whose node_modules is itself a symlink installs", linked.status, "installed");
+    const stagedLinked = join(staged, "linkedmods-" + String(linked.hash));
+    eq("nothing behind the node_modules link reaches the staged copy", existsSync(join(stagedLinked, "node_modules")), false);
+    eq("the staged copy is the two sources", readdirSync(stagedLinked).sort(), ["dist", "package.json", "src"]);
+
+    // (4) The refusal is unchanged for every OTHER symlink: the skip is one
+    // name, and a planted link beside it is still the tree that cannot be staged.
+    const escaped = treeFor("escaped", "escape");
+    const refused = await ask({ requestId: "pr_nm_escape", action: "install", name: "escaped", path: escaped });
+    eq("a symlink that is not node_modules is still refused", refused.status, "refused");
+  } finally {
+    // The capture is this case's, and every PASS line after it belongs to the
+    // terminal: a capture left on swallowed the rest of the suite's output (found
+    // when 15 cases ran and printed nothing).
+    out.restore();
+    await agent.close();
+    await api.close();
+  }
+};
+
 cases.pluginRequest = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   const { validate } = await import("./schema.ts");

@@ -1420,6 +1420,17 @@ function copyManifest(root: any = undefined, dest: any = undefined) {
       Buffer.compare(Buffer.from(a.name, "utf8"), Buffer.from(b.name, "utf8")),
     );
     for (const entry of entries) {
+      // node_modules is the BUILD's, never the author's source: npm puts its
+      // .bin shims there as symlinks, and a tree on a slice can carry the whole
+      // directory as a link into a store, so a tree that installs perfectly was
+      // refused for entries that are not part of what the author wrote. It is
+      // skipped by NAME, before anything about it is read or followed: the
+      // staged copy is the SOURCE, and the fingerprint describes exactly the
+      // bytes bb is handed. Measured 2026-12-20 on the owner's slice: a plugin
+      // tree with its own node_modules was refused (the four .bin shims are
+      // symlinks), the same tree without it installed, loaded and rendered, so
+      // the directory is not what a plugin needs from a staged copy.
+      if (entry.name === "node_modules") continue;
       const relative = prefix === "" ? entry.name : prefix + "/" + entry.name;
       if (relative.length > MAX_STAGED_PATH) throw new Error("a path in the tree is longer than " + String(MAX_STAGED_PATH) + " characters");
       const full = join(dir, entry.name);
