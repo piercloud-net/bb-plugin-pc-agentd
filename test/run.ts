@@ -685,6 +685,53 @@ cases.workspace = async () => {
   }
 };
 
+// cases.instructions: bb hands every provider the thread's AGENT INSTRUCTIONS on
+// thread start (its own guidance, the folder's files and each plugin's tool
+// instructions), and bb's own pi provider forwards them as appendSystemPrompt.
+// This bridge's half is to put them on the create frame: with
+// params.options.instructions the frame carries that text, and without it the
+// field is ABSENT, so pc-agentd renders no addendum section and the prompt is the
+// one it produced before the field existed. One over the schema's cap is refused
+// here rather than written to a daemon that answers such a frame by closing the
+// connection, which would take every live watch on it with it.
+cases.instructions = async () => {
+  const agent = fakeAgentd();
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    const rules = "You are working inside bb. The bb_command tool list is what you are told here, never what you infer from source.";
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_i1", cwd: "/", options: { instructions: rules }, instructionMode: "default" } }));
+    await waitFor("thread with instructions", () => out.messages.some((m: any) => m.id === 1));
+    const creates = agent.state.frames.filter((f: any) => f.op === "create");
+    eq("one create", creates.length, 1);
+    eq("the create carries bb's instructions byte for byte", creates[0].instructions, rules);
+    eq("and it is still bb's fresh provider session", creates[0].fresh, true);
+
+    // No instructions in bb's options, and an empty string: neither writes a field.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_i2", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread without instructions", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_i3", cwd: "/", options: { instructions: "" }, instructionMode: "default" } }));
+    await waitFor("thread with an empty instruction string", () => out.messages.some((m: any) => m.id === 3));
+    const later = agent.state.frames.filter((f: any) => f.op === "create");
+    eq("one create per named thread", later.length, 3);
+    check("a thread/start with no instructions writes no field", !("instructions" in later[1]), JSON.stringify(later[1]));
+    check("an empty options string writes no field either", !("instructions" in later[2]), JSON.stringify(later[2]));
+
+    // One character over the cap: refused locally, naming the cap and never the text.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/start", params: { threadId: "thr_i4", cwd: "/", options: { instructions: "x".repeat(32769) }, instructionMode: "default" } }));
+    await waitFor("over-cap refusal", () => out.messages.some((m: any) => m.id === 4));
+    const refused = out.messages.find((m: any) => m.id === 4);
+    check("an over-cap instructions value is refused, naming the cap and never the text",
+      /pc-agent\/1 refuses instructions: 32769 characters, the schema's cap is 32768/.test(refused?.error?.message ?? ""), refused?.error?.message);
+    eq("and no create was written for it", agent.state.frames.filter((f: any) => f.op === "create").length, 3);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
 // cases.frameCaps: the plugin refuses a frame the pinned schema forbids before it
 // writes it. pc-agentd answers a bad frame by ending the connection, so one
 // over-cap prompt would kill every live watch on that connection; the caps are
