@@ -1773,6 +1773,19 @@ export const UPDATE_COPY: Record<string, any> = {
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
   availableNoRunning: (to: any) => "Update available: " + to + ".",
+  // THE MOVE THAT IS RUNNING (user-walk run 56, NEW-56-1). The console's fourth state is a
+  // move under way for this piercloud, and this bundle read it and drew nothing: on tenant
+  // test at 20:06Z and 20:11Z the intent said updating 0.3.175 to 0.3.182 since 19:53Z
+  // while home read "Your piercloud / Open your piercloud" with nothing between and the
+  // Updates pane read its one dead sentence. A slice cannot see the executor's step (that
+  // is the platform's), so this says exactly the two releases the intent names and sends
+  // the person to the page that shows each step. It is the platform's own answer, drawn
+  // once, and it claims no stage of its own.
+  updatingTo: (to: any) => "Your piercloud is updating to " + to + ".",
+  updatingFromTo: (from: any, to: any) => "Your piercloud is updating to " + to + " from " + from + ".",
+  updatingDetail: "It keeps working while the update runs. Your piercloud's update page shows each step.",
+  // The one act while a move runs: the page that shows it, never a press this card cannot take.
+  seeUpdate: "Open your piercloud's update page",
   // The owner's three labels (2026-12-13): "This update is low." was broken copy,
   // so the line is the priority word alone and the buckets are named rather than
   // adjectived.
@@ -2268,6 +2281,10 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   // and the card read that line as "you are current". The offer draws itself
   // (updateAnswer), and the news about the update before it stays in the record.
   if (platformOffer(view) !== "") return null;
+  // ... AND NEITHER IS IT NEWS WHILE THE PLATFORM SAYS A MOVE IS RUNNING (run 56, NEW-56-1):
+  // "Updated to 0.3.170 today" under "updating to 0.3.182" is the update before this one
+  // talking over the one in flight.
+  if (platformUpdating(view) !== null) return null;
   const running = typeof view.running === "string" ? view.running : "";
   if (running === "") return null;
   const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
@@ -2339,7 +2356,11 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // 0.3.175008). The record is the updater's, and while it stands this line says only
   // what runs -- which updateFellBackLine says in full.
   const fellBack = updateFellBack(view) !== null;
-  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack
+  // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
+  // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
+  // current release.
+  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+    && platformUpdating(view) === null && !fellBack
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
     : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));
   if (text !== "") lines.push({ text, at: "", summary: "" });
@@ -3610,6 +3631,29 @@ export function platformOffer(view: any = undefined) {
   return /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(to) ? to : "";
 }
 
+// platformUpdating is the MOVE the platform says is running for this piercloud: the intent's
+// own two release names, re-checked for shape, or null. It is the same read as
+// platformOffer's (server.ts's updatePlatformOnScreen, from the one cached intent read), and
+// the same rule: a shape this bundle cannot vouch for makes no claim about any release, so a
+// move to something that is not a release is no move.
+//
+// WHY IT IS ITS OWN ARM AND NOT AN OFFER: an offer waits for a press this card links to; a
+// move has already had its press, is way past this card's reach, and its only act is the page
+// that shows each step. Drawing one as the other was the choice that left the arm out, and a
+// slice mid-update then said "the current release" (run 56's NEW-56-1: home and the pane both
+// silent while the console moved 0.3.175 to 0.3.182).
+const RELEASE_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+export function platformUpdating(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null || platform.state !== "updating") return null;
+  const to = typeof platform.to === "string" && RELEASE_RE.test(platform.to) ? platform.to : "";
+  if (to === "") return null;
+  const from = typeof platform.from === "string" && RELEASE_RE.test(platform.from) ? platform.from : "";
+  return { from, to };
+}
+
 // updateFellBack: the record of an update the restart did NOT finish, as this bundle
 // will draw it, or null. The server artifact has already validated the record against
 // the updater's own shapes; the same rules are repeated here because this bundle never
@@ -3842,6 +3886,20 @@ export function updateAnswer(view: any = undefined) {
       action: view.own_machine === true
         ? null
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: offered },
+    };
+  }
+  // THE MOVE THAT IS RUNNING (run 56, NEW-56-1), one state over from the offer above and the
+  // one state this bundle had no arm for: the platform says an update to a release is under
+  // way, so the card says so instead of falling through to the document's "the current
+  // release" (the slice's own record has not seen the move start, which is exactly the
+  // silence the walk measured). Nothing is asked of the person: the approval is already
+  // given, and the one act is the page that shows the steps.
+  const moving = platformUpdating(view);
+  if (moving !== null) {
+    return {
+      headline: moving.from === "" ? UPDATE_COPY.updatingTo(moving.to) : UPDATE_COPY.updatingFromTo(moving.from, moving.to),
+      detail: UPDATE_COPY.updatingDetail,
+      action: { kind: "link", href: approvalPageURL(), label: UPDATE_COPY.seeUpdate },
     };
   }
   // After the restart: the version it brought and its release-notes line.
@@ -4430,7 +4488,10 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
         onClick: () => { void onTap("updates.apply", { version: action.version }, UPDATE_COPY.startInstall); },
       }, busy ? UPDATE_COPY.startInstall : action.label));
   }
-  if (action.kind === "approve") {
+  // "approve" and "link" are the same rendering and two meanings: the first opens the page
+  // whose passkey signs a release, the second opens the page that SHOWS a move already
+  // approved. Both are another origin and neither is a button on this card.
+  if (action.kind === "approve" || action.kind === "link") {
     return h("p", null,
       h("a", {
         href: action.href,
@@ -4709,7 +4770,10 @@ function useWaitingBadge() {
       rpc.call("updates.status").then((view: any) => {
         if (!live) return;
         const answer = updateAnswer(view);
-        setWaiting(answer !== null && answer.action !== null);
+        // A MOVE THAT IS RUNNING IS NOT AN APPROVAL WAITING (run 56, NEW-56-1): the link arm
+        // the updating state draws would otherwise light the sidebar's update mark for
+        // something nobody can press.
+        setWaiting(answer !== null && answer.action !== null && answer.action.kind !== "link");
         publishUpdateDoor(updateDoorOffered(view));
       }).catch(() => {
         if (!live) return;

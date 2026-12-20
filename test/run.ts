@@ -6996,6 +6996,85 @@ cases.platformCard = async () => {
     loaded.platformOffer(view({ state: "unknown", to: "0.3.175", offer: "0.3.175" })), "");
 };
 
+// THE MOVE THAT IS RUNNING (user-walk run 56, NEW-56-1, tenant test, 2026-12-20 20:06Z and
+// 20:11Z). The console held {"state":"updating","from":"0.3.175","to":"0.3.182","step":
+// "incus.volume.release.ensure","since":"2026-12-20T19:53:28Z"} for the whole walk, and every
+// human surface on the slice was silent about it: home read "Your piercloud / Open your
+// piercloud" with nothing between, and the Updates pane read its one dead sentence. The
+// console's four states were already read (cases.updatesPlatform) and the server's own
+// reader keeps "updating" (server.ts's UPDATE_INTENT_STATES), but this bundle drew only
+// "available": the one answer that says a move IS RUNNING fell through to the document's
+// word, and a document that has not started moving yet says "the current release".
+//
+// The arm is the platform's own words and nothing more: it names the release the move is to
+// and the release it is from, it asks for no press, and its one act is the page that shows
+// each step. The slice's own record still wins where it is finer (the converge's step), and
+// a shape this build cannot read claims nothing.
+cases.platformUpdating = async () => {
+  const { loaded } = await loadAppInTemp("j4c-platform-updating-");
+  const view = (platform: any, extra: any = {}) => ({
+    state: "up_to_date",
+    running: "0.3.175",
+    offers: [],
+    last_result: null,
+    // The news the document carries is about the release that RUNS, so this fixture is the
+    // hardest shape: without the arm below, "Updated to 0.3.175 today at ..." is exactly what
+    // the card would draw under the platform's running move.
+    updated: { version: "0.3.175", at: new Date(Date.now() - 7200_000).toISOString(), chain: "confirmed" },
+    platform,
+    ...extra,
+  });
+  const moving = view({ state: "updating", from: "0.3.175", to: "0.3.182", offer: "" });
+  // ONE READER: the move is the intent's own two release names, re-checked for shape.
+  eq("the platform's 'updating' is a move this build can name",
+    loaded.platformUpdating(moving), { from: "0.3.175", to: "0.3.182" });
+  const answer = loaded.updateAnswer(moving);
+  eq("... and the card says which release it moves to, and from which",
+    answer.headline, "Your piercloud is updating to 0.3.182 from 0.3.175.");
+  eq("... its one act is the page that shows each step, and it is a link",
+    [answer.action.kind, answer.action.label], ["link", "Open your piercloud's update page"]);
+  check("... whose address is the door",
+    /\/pc-update\/$/.test(String(answer.action.href)), String(answer.action.href));
+  check("... and the detail says the piercloud keeps working while it runs",
+    /keeps working/.test(String(answer.detail)), String(answer.detail));
+  // NO SURFACE SAYS "UP TO DATE" OVER A MOVE THAT IS RUNNING, and the news about the
+  // update before this one is not drawn over it either.
+  const lines = loaded.updateVersionLines(moving, Date.now()).map((line: any) => line.text);
+  check("no version line claims the release is the current one over a running move",
+    !lines.some((text: string) => /current release|up to date/i.test(text)), JSON.stringify(lines));
+  eq("... and 'Updated to 0.3.170' is not drawn over the move to 0.3.182",
+    loaded.updateNews(moving, Date.now()), null);
+  eq("... and the sidebar door does not count a move as an offer to approve",
+    loaded.updateDoorOffered(moving), false);
+  // ... AND THE SIDEBAR'S MARK COUNTS AN APPROVAL, NOT A MOVE (the hook is a component, so
+  // its rule is asserted where it is written: a move already approved is nothing to press).
+  const badgeSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+  check("the sidebar's update mark counts an approval, not a move already running",
+    /setWaiting\(answer !== null && answer\.action !== null && answer\.action\.kind !== "link"\)/.test(badgeSource));
+  // THE PAIR THAT MUST NOT COLLAPSE: one state over, "available" is still the offer arm.
+  const offered = loaded.updateAnswer(view({ state: "available", from: "0.3.175", to: "0.3.182", offer: "0.3.182" }));
+  eq("an offer is still an offer", offered.headline, "Update available: 0.3.175 \u2192 0.3.182.");
+  eq("... and its act is still the approval", offered.action.kind, "approve");
+  // THE SLICE'S OWN RECORD IS FINER AND WINS: a converge running with its step drawn says
+  // the step, not the platform's word for the same move.
+  const applying = loaded.updateAnswer(view(
+    { state: "updating", from: "0.3.175", to: "0.3.182", offer: "" },
+    { state: "applying", progress: { step: 4, of: 32, pass: 0, passes: 0 },
+      attempt_started: new Date().toISOString() }));
+  check("the slice's own step outranks the platform's word",
+    /^Installing /.test(applying.headline) && /step 4 of 32/.test(applying.headline), applying.headline);
+  // SHAPES THIS BUILD CANNOT READ ARE NO CLAIM: a move to something that is not a release,
+  // a state outside the four, and a console that did not answer all leave the card its own
+  // line.
+  eq("a move to a release this build cannot read is no move",
+    loaded.platformUpdating(view({ state: "updating", from: "0.3.175", to: "not-a-version", offer: "" })), null);
+  eq("an unknown state is no move",
+    loaded.platformUpdating(view({ state: "unknown", from: "0.3.175", to: "0.3.182", offer: "" })), null);
+  eq("a console that did not answer leaves the card's own line",
+    loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" })).headline,
+    "Everything is up to date. Version 0.3.175.");
+};
+
 cases.homeCard = async () => {
   const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
   const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");

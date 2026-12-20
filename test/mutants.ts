@@ -134,6 +134,9 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the ste
 // the task and the instant down (converge.stopped, and converge.failed's own mtime served as
 // /pc-update/progress's stopped.at) and this is the card that reads them.
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
+// Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
+// silent about it on every surface for the whole walk.
+const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
 const READ_DEADLINE_CLAIM = "a read that never answers is refused, counted and retried, so a card cannot wait on silence for ever";
@@ -1208,7 +1211,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "the release line and the up-to-date sentence are drawn together again",
     file: "src/app.ts",
-    from: '  const fellBack = updateFellBack(view) !== null;\n  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack\n    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))\n    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));\n  if (text !== "") lines.push({ text, at: "", summary: "" });',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !fellBack\n    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))\n    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));\n  if (text !== "") lines.push({ text, at: "", summary: "" });',
     to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
     case: "app",
   },
@@ -1227,7 +1230,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !fellBack',
     to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
@@ -2459,6 +2462,46 @@ const allMutants = [
     from: '  return primaryOffer(view) !== null || platformOffer(view) !== "";',
     to: '  return primaryOffer(view) !== null;',
     case: "platformCard",
+  },
+  {
+    claim: PLATFORM_UPDATING_CLAIM,
+    name: "a move the platform says is running is read as no move",
+    file: "src/app.ts",
+    from: '  if (platform === null || platform.state !== "updating") return null;',
+    to: '  if (platform === null || platform.state !== "updating" || true) return null;',
+    case: "platformUpdating",
+  },
+  {
+    claim: PLATFORM_UPDATING_CLAIM,
+    name: "a move to a release this build cannot read is drawn as a move",
+    file: "src/app.ts",
+    from: '  if (to === "") return null;',
+    to: '  if (false) return null;',
+    case: "platformUpdating",
+  },
+  {
+    claim: PLATFORM_UPDATING_CLAIM,
+    name: "the page claims the current release while a move is running",
+    file: "src/app.ts",
+    from: '    && platformUpdating(view) === null && !fellBack',
+    to: '    && !fellBack',
+    case: "platformUpdating",
+  },
+  {
+    claim: PLATFORM_UPDATING_CLAIM,
+    name: "the news of the update before is drawn over the move that is running",
+    file: "src/app.ts",
+    from: '  if (platformUpdating(view) !== null) return null;',
+    to: '  if (platformUpdating(view) === "never") return null;',
+    case: "platformUpdating",
+  },
+  {
+    claim: PLATFORM_UPDATING_CLAIM,
+    name: "a running move lights the sidebar's update mark",
+    file: "src/app.ts",
+    from: '        setWaiting(answer !== null && answer.action !== null && answer.action.kind !== "link");',
+    to: '        setWaiting(answer !== null && answer.action !== null);',
+    case: "platformUpdating",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
