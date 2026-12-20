@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.41] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+The page no longer offers to schedule restarts of a piercloud whose update state it cannot read. When the card could not read your piercloud's updates it said so at the top and then, underneath, still drew a live window form: "Every day 03:00", an hour, your zone, a Save button ready to write a schedule, with no line anywhere naming the release it was about. The form is still there now, but its controls are off and one line says why, so nothing can be saved over a state nobody has read.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the window form's controls are off while the document is unreadable, and the block says what it could not read instead of claiming no window is set (closes #226)
+
 ## [0.2.40] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
