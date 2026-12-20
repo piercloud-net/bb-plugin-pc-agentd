@@ -1967,8 +1967,18 @@ export const UPDATE_COPY: Record<string, any> = {
   // by themselves, so they are a sentence and never a second headline beside a
   // pending update (owner report 2026-12-13).
   patchUpToDate: "Security updates are up to date. They install by themselves.",
-  patchSecondary: (when: any) => "Security updates install by themselves." + (when === "" ? "" : " Last run " + when + "."),
-  patchSecondaryUnknown: "Security updates install by themselves. It has run, but the time of the last run is not known.",
+  // THE RUN THE LINE DATES (main, 2026-12-20; the 23rd user walk): this line used to
+  // read "Security updates install by themselves. Last run <t>." -- and "Last run" over
+  // a card titled "Security updates" is the piercloud's OWN update check to every reader
+  // who has one, so two pierclouds whose apt runs fell 2 h 11 m apart (07:40:51 against
+  // 09:51:48) read as one of them stuck. The stamp is apt's: pc-tenant's
+  // patch.last_success is the newest /var/lib/apt/periodic stamp, written by the DAILY
+  // apt-daily and apt-daily-upgrade timers. So this sentence states the fact that is
+  // about the system patches and nothing else, the run is DATED once (patchLastRun,
+  // which names it), and the piercloud's own check has its own sentence
+  // (releaseCheck, dated from the document's generated_at).
+  patchSecondary: "System patches install by themselves.",
+  patchSecondaryUnknown: "System patches install by themselves. It has run, but the time of the last run is not known.",
   // ONE SENTENCE FOR A WAITING COUNT (owner report 2026-12-18: "39 other updates
   // are waiting." on one piercloud and "121 security updates are waiting." on
   // another read as two vocabularies for one fact). They are two different
@@ -2006,14 +2016,21 @@ export const UPDATE_COPY: Record<string, any> = {
     ? "1 update is not on Ubuntu's priority list, so it keeps the safe default of 7 days."
     : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
-  patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",
+  patchLastRun: (when: any) => "The last system patch run finished " + when + ".",
   // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run
   // 4/3/2217, 9:05:30 AM" and "The last automatic update run finished 4/3/2217,
   // 9:05:30 AM"). A wrapped clock takes the instant away, never the fact: the
   // stamp is on the disk, so a periodic apt run DID happen, and the card says
   // that plainly instead of drawing a date nothing can vouch for (or, worse,
   // reading as "your updates never ran").
-  patchLastRunUnknown: "The last automatic update run happened, but the time of that run is not known.",
+  patchLastRunUnknown: "The last system patch run happened, but the time of that run is not known.",
+  // ... AND THE CHECK THE PERSON WAS ACTUALLY ASKING ABOUT (main, 2026-12-20): the
+  // piercloud's own look for a new release. Its instant is the document's generated_at
+  // -- every run of pc-release-update.service, hourly on a hosted slice, and the
+  // timer's own tick is what a stuck check would stop -- so the two numbers a reader
+  // can compare are named for what they are: system patches (daily) here, the
+  // piercloud's version check there.
+  releaseCheck: (when: any) => "Checked for a new piercloud version " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -2221,6 +2238,22 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
     : UPDATE_COPY.running(running);
   lines.push({ text, at: "", summary: "" });
   return lines;
+}
+
+// releaseCheckLine is the piercloud's OWN version check, dated (main, 2026-12-20).
+// generated_at is the instant the updater's last run wrote its document, so it is the
+// one fact that dates the check itself: without it the card could say what this
+// piercloud runs and what it will run, and nothing about whether anything was still
+// looking -- which is how two pierclouds whose DAILY apt runs fell 2 h 11 m apart read
+// as one stuck release check. It is drawn the way every other instant on this page is
+// (updateWhen), so a stamp no clock can vouch for (the wrapped apt clock, a document
+// from an older tool) draws NO check rather than a date, and a document that carries no
+// stamp invents none.
+export function releaseCheckLine(view: any = undefined) {
+  const stamp = view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
+    ? view.generated_at : "";
+  const checked = stamp === "" ? "" : updateWhen(stamp);
+  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);
 }
 
 // updateLastLine is the muted sentence at the foot of the card: what became of
@@ -2665,6 +2698,12 @@ function UpdatesSection() {
       h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
         title: line.at === "" ? undefined : line.at }, line.text),
       line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
+    // THE PIERCLOUD'S OWN CHECK, DATED: the sentence that says the updater is still
+    // looking, and when it last did (releaseCheckLine). It sits with the release lines
+    // because it is about this piercloud's release, where the apt line sits under
+    // "Security updates" because it is about the system patches.
+    releaseCheckLine(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
     // (updateFailure), and the step the converge's own record names when the
     // slice has one the server artifact could vouch for (updateStep). Absent,
@@ -2933,12 +2972,13 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
   if (patch === null || typeof patch !== "object") return [];
   const lines = [];
   const security = patch.pending_security;
-  // The last automatic update run, in the one form this page can stand behind:
-  // the instant when it is a date the reader's clock can reconcile (server.js
-  // publishes last_success only when the slice's own clock could vouch for it)
-  // and "it happened, the time is not known" for everything else -- including a
-  // document from a tool that predates last_success_untrusted and carries the
-  // wrapped instant anyway, which updateWhen refuses here.
+  // The last SYSTEM PATCH run (apt's own stamp, never the piercloud's check: see
+  // patchLastRun's comment), in the one form this page can stand behind: the instant
+  // when it is a date the reader's clock can reconcile (server.js publishes
+  // last_success only when the slice's own clock could vouch for it) and "it happened,
+  // the time is not known" for everything else -- including a document from a tool that
+  // predates last_success_untrusted and carries the wrapped instant anyway, which
+  // updateWhen refuses here.
   const lastRun = patch.last_success === "" ? "" : updateWhen(patch.last_success);
   const lastRunUnknown = patch.last_success_untrusted === true || (patch.last_success !== "" && lastRun === "");
   if (Number.isInteger(security)) {
@@ -2952,7 +2992,7 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
     if (security > 0) lines.push(...waiting);
     else {
       if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);
-      else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(lastRun));
+      else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);
       lines.push(...waiting);
     }
     const parts = severityParts(patch.severity_counts);

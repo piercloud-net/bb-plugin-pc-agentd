@@ -2690,6 +2690,44 @@ cases.app = async () => {
     loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.at),
     [atISO, ""]);
 
+  // THE RUN THE LINE DATES (main, 2026-12-20; the 23rd user walk, tutto and test).
+  // Two pierclouds' Updates cards read "Security updates install by themselves. Last
+  // run 12/20/2026, 7:40:51 AM." and "The last automatic update run finished
+  // 12/20/2026, 7:40:51 AM." -- and a walker read both as the piercloud's own update
+  // check, so two stamp times 2 h 11 m apart (07:40 against 09:51) read as one
+  // piercloud stuck. Both numbers are apt's (pc-tenant's patch.last_success, the
+  // newest /var/lib/apt/periodic stamp, written by the DAILY apt-daily and
+  // apt-daily-upgrade timers). The piercloud's own check is a different unit
+  // (pc-release-update.timer, hourly), and the one instant that dates it is the
+  // document's generated_at. So the card names the run it dates, and dates the check
+  // it was asked about in a sentence of its own.
+  eq("the dated run says which run it is, never 'an update run' of the piercloud",
+    loaded.UPDATE_COPY.patchLastRun("12/20/2026, 7:40:51 AM"),
+    "The last system patch run finished 12/20/2026, 7:40:51 AM.");
+  eq("... and a run whose instant is gone says the same run",
+    loaded.UPDATE_COPY.patchLastRunUnknown,
+    "The last system patch run happened, but the time of that run is not known.");
+  eq("the security line no longer dates a run of its own, so one instant is one sentence",
+    loaded.UPDATE_COPY.patchSecondary, "System patches install by themselves.");
+  eq("... and its unknown-time form names the same run",
+    loaded.UPDATE_COPY.patchSecondaryUnknown,
+    "System patches install by themselves. It has run, but the time of the last run is not known.");
+  // THE PIERCLOUD'S OWN CHECK, DATED: generated_at is the last run of the updater
+  // (pc-release-update.service), hourly on a hosted slice, and it is the number a
+  // person needs to see that the check itself is alive.
+  const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  eq("the card dates the piercloud's own version check, from the document",
+    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
+    "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + ".");
+  eq("... and the release line it sits beside is unchanged by it",
+    loaded.updateVersionLines({ ...upToDate, generated_at: checkedAt }, justAfter).map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("a document with no stamp invents no check", loaded.releaseCheckLine({ ...upToDate, generated_at: "" }), "");
+  eq("... nor does a view this build never read",
+    [loaded.releaseCheckLine(null), loaded.releaseCheckLine(undefined)], ["", ""]);
+  eq("an instant no clock can vouch for is not printed as a check",
+    loaded.releaseCheckLine({ ...upToDate, generated_at: "2217-04-03T07:05:30Z" }), "");
+
   // THE UPDATER'S LOG LINE IS NOT A SENTENCE ABOUT THE PIERCLOUD (the same
   // report, defect 3): "restarting to finish the update" sat under the restart
   // toggle because the reader dropped the document's own outcome word
@@ -5984,7 +6022,7 @@ cases.updatesClock = async () => {
       const unknown = app.loaded.UPDATE_COPY.patchLastRunUnknown;
       const secondaryUnknown = app.loaded.UPDATE_COPY.patchSecondaryUnknown;
       const honestLines = app.loaded.patchLines({ ...view.patch, last_success: "2026-12-19T06:00:00Z", last_success_untrusted: false }, false, null);
-      check("an honest stamp draws its date", honestLines.some((line: any) => /last automatic update run finished/.test(line)), JSON.stringify(honestLines));
+      check("an honest stamp draws its date", honestLines.some((line: any) => /last system patch run finished/.test(line)), JSON.stringify(honestLines));
       const unknownLines = app.loaded.patchLines(view.patch, false, null);
       check("... and a wrapped one draws the run without a time", unknownLines.includes(unknown), JSON.stringify(unknownLines));
       check("no line of it names a year in the future", !unknownLines.some((line: any) => /22[0-9]{2}/.test(line)), JSON.stringify(unknownLines));

@@ -258,6 +258,16 @@ const HOME_CARD_LINK_CLAIM = "an applying home card links to its approval page";
 // sentence for a run whose instant is not printable. Either one alone re-opens the card
 // to a date in the year 2217.
 const LAST_RUN_CLAIM = "a last-run instant the slice's clock cannot vouch for is never dressed as a date, and the run still has its sentence";
+// THE RUN THE LINE DATES (main, 2026-12-20; the 23rd user walk). Two pierclouds' Updates
+// cards read "Security updates install by themselves. Last run 12/20/2026, 7:40:51 AM."
+// and "The last automatic update run finished ..." -- and a walker read both as the
+// piercloud's own update check, so two apt stamps 2 h 11 m apart (07:40:51 against
+// 09:51:48) read as one piercloud stuck. The stamp is apt's, written by the DAILY apt
+// timers; the piercloud's check is the hourly pc-release-update.timer, and the one
+// instant that dates it is the document's generated_at. Two halves, so two arms at
+// least: a sentence that names the run it dates, and a check the card can date (or
+// refuse to) -- either one alone leaves the reader with a number and no subject.
+const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and dates the piercloud's own version check from the document";
 const allMutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -2321,6 +2331,38 @@ const allMutants = [
     // The page's half (src/app.ts patchLines): with the date gone, the run still needs a
     // sentence. Without this arm the card says "Everything is up to date" over a run
     // whose own stamp it could not read — the false green, not the impossible date.
+    claim: RUN_NAMED_CLAIM,
+    name: "the dated run is 'an update run' of the piercloud again, so two apt stamps read as one stuck check",
+    file: "src/app.ts",
+    from: '  patchLastRun: (when: any) => "The last system patch run finished " + when + ".",',
+    to: '  patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",',
+    case: "app",
+  },
+  {
+    claim: RUN_NAMED_CLAIM,
+    name: "the security line says 'security updates' and nothing about system patches",
+    file: "src/app.ts",
+    from: '  patchSecondary: "System patches install by themselves.",',
+    to: '  patchSecondary: "Security updates install by themselves.",',
+    case: "app",
+  },
+  {
+    claim: RUN_NAMED_CLAIM,
+    name: "the piercloud's own check is never dated, so nothing on the card shows the check is alive",
+    file: "src/app.ts",
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
+    to: '  return "";',
+    case: "app",
+  },
+  {
+    claim: RUN_NAMED_CLAIM,
+    name: "a document with no stamp invents a check",
+    file: "src/app.ts",
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
+    to: '  return UPDATE_COPY.releaseCheck(checked);',
+    case: "app",
+  },
+  {
     claim: LAST_RUN_CLAIM,
     name: "a run whose instant is not printable reads as up to date",
     file: "src/app.ts",
