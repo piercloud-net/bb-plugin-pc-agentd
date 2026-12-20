@@ -1789,9 +1789,38 @@ cases.app = async () => {
     eq("the owner's own build is tapped here, not linked away", own?.action?.kind, "apply");
     eq("the tap names the release the document offers", own?.action?.version, "0.3.142001");
     eq("and its word is the one the BYOH doc uses", own?.action?.label, "Update now");
-    eq("a boot-image move is never this page's tap, whatever its number",
-      loaded.updateAnswer({ state: "staged", running: "0.3.142", offers: [{ ...ownOffer, kind: "boot-image" }], restart_owed: false })?.action?.kind,
+    // A BOOT-IMAGE MOVE OF THE OWNER'S OWN HAS NO CONTROL ANYWHERE, AND THE CARD MUST NOT
+    // DRAW A LINK TO ONE (2026-12-20, the user walk's X1 on Pier's laptop slice: the card's
+    // "Approve the update" opened a page that answered "There is nothing to update right
+    // now", twice, byte-identical). The platform never offers a build of the owner's own, so
+    // the piercloud's own page draws no approval for it -- and the link said it did.
+    const ownChain = loaded.updateAnswer({ state: "staged", running: "0.3.142", offers: [{ ...ownOffer, kind: "boot-image" }], restart_owed: false });
+    eq("a boot-image move of the owner's own is never this page's tap, whatever its number",
+      loaded.tapHere({ ...ownOffer, kind: "boot-image" }), false);
+    eq("...and the card draws no approval link for it", ownChain?.action, null);
+    check("...and says where a new boot chain is approved instead",
+      /new boot chain/.test(String(ownChain?.detail)) && /your own passkey/.test(String(ownChain?.detail)),
+      String(ownChain?.detail));
+    check("...and never promises a control this page does not draw",
+      !/Approve/.test(String(ownChain?.headline)) || /waiting/i.test(String(ownChain?.headline)),
+      String(ownChain?.headline));
+    // THE SAME RULE WHEN THE DOCUMENT DOES NOT SAY WHOSE MACHINE IT IS (an updater older
+    // than pc-tenant #3418 writes no own_machine): the signer and the number are what the
+    // card can read, and an own-signed boot-image move is one no console offers either.
+    const unsignedChain = loaded.updateAnswer({ state: "staged", running: "0.3.142",
+      offers: [{ ...releaseOffer, kind: "boot-image", version: "0.3.143", signer: "own" }], restart_owed: false });
+    eq("an own-signed boot-image move is no link, whatever the hardware says", unsignedChain?.action, null);
+    check("...and it carries the chain sentence, not the own-machine one",
+      /new boot chain/.test(String(unsignedChain?.detail)), String(unsignedChain?.detail));
+    // A PLATFORM-SIGNED CHAIN IS THE CONSOLE'S OFFER AND KEEPS ITS LINK: that page draws the
+    // approval for it, and a hosted slice is the whole population of this arm.
+    eq("a platform-signed boot-image move is still the approval link",
+      loaded.updateAnswer({ state: "staged", running: "0.3.105",
+        offers: [{ ...releaseOffer, kind: "boot-image", version: "0.3.106", signer: "platform" }], restart_owed: false })?.action?.kind,
       "approve");
+    eq("ownMove answers for the signer when there is one",
+      [loaded.ownMove({ ...releaseOffer, signer: "own" }), loaded.ownMove({ ...releaseOffer, signer: "platform" }), loaded.ownMove(ownOffer), loaded.ownMove(releaseOffer)],
+      [true, false, true, false]);
     eq("a platform release is never this page's tap", loaded.tapHere({ ...ownOffer, version: "0.3.143" }), false);
     eq("an offer that is not an object is never this page's tap", loaded.tapHere(null), false);
     // WHO SIGNED IT decides when the document says (owner ruling 2026-12-18: a BYOH
