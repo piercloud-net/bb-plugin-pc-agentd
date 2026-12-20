@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.33] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Model settings page is called **Model key** now, which is the name your home banner sends you to, and a piercloud with no key says so on that page instead of showing an empty space. Before this, the banner's own button opened a page that said the words "model key" nowhere and printed nothing where a piercloud with a key prints what it is connected to, so the one page you were sent to said nothing about the one thing it is for. The page now reads "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key." until a key is set, and the Sites page, which sent you to a page called "Providers" that has never existed, names this one.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The Model key page says a key is missing instead of drawing a blank slot, and the Sites notice names the page it means (closes #195)
+
+
 ## [0.2.32] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
