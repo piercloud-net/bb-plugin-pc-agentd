@@ -221,6 +221,10 @@ const SAVE_CONFIRM_CLAIM = "the key form's answer to Save sits under the buttons
 // only while this piercloud really has an update to get, and nothing a person
 // can read is a second switch for restarts.
 const UPDATE_DOOR_CLAIM = "the sidebar's download icon is drawn only while the piercloud has an update to get";
+// S1 (user walk 2026-12-20, run 18): the card that draws an offer keeps reading it,
+// because a staged release is the one settled fact the SLICE can take away under a page
+// that is already open (the medium leaves, the updater's next run withholds the stage).
+const OFFER_TICK_CLAIM = "a settled view that draws an offer keeps reading it (the slice can withdraw a stage under an open page)";
 // 2026-12-18, the console's own card on tutto: one sentence for five different
 // failures, and advice (reload) that is only true of one of them.
 const UPDATE_READ_CLAIM = "a record the card could not read says which failure it was";
@@ -384,6 +388,27 @@ const allMutants = [
     file: "src/app.ts",
     from: "    const clock = setInterval(read, UPDATE_DOOR_POLL_MS);",
     to: "    const clock = 0;",
+    case: "app",
+  },
+  {
+    // The offer is read once and never again: the page that drew "Update available"
+    // keeps drawing it after the slice withdrew the stage -- the walk's card at 07:58Z.
+    claim: OFFER_TICK_CLAIM,
+    name: "a card that draws an offer never reads it again",
+    file: "src/app.ts",
+    from: "    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;",
+    to: "    return 0;",
+    case: "app",
+  },
+  {
+    // The offer paced like an install: five seconds spent on a file that changes on
+    // the updater's own clock, and the two surfaces reading one document disagree
+    // about how often they ask.
+    claim: OFFER_TICK_CLAIM,
+    name: "the offer is paced like an install instead of the door's minute",
+    file: "src/app.ts",
+    from: "    return primaryOffer(drawn) !== null ? UPDATE_DOOR_POLL_MS : 0;",
+    to: "    return primaryOffer(drawn) !== null ? APPLY_POLL_MS : 0;",
     case: "app",
   },
   {
