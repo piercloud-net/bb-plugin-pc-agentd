@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.39] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+When your piercloud is updating, the card now says so. One of the four answers the console gives — "an update is running, 0.3.175 to 0.3.182" — had no line of its own, so for the whole quarter of an hour a real update was taking, the home card read your piercloud's title and its one button with nothing in between and the Updates page called the release being replaced the current one. It now names the release the update is moving to and the release it is moving from, says your piercloud keeps working while it runs, and links to the page that shows each step. There is nothing to press: the approval that started it is already given, and a page can only say where it has got to.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the console's "updating" answer is drawn (from → to, keeps working, one link to the page that shows each step), no version line claims the current release over a running move, and the news of the update before it is not drawn over the move (closes #218)
+
 ## [0.2.38] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
