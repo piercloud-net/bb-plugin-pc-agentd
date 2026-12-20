@@ -539,6 +539,27 @@ const PRESET_ROWS = [
     thinking_level: "max",
     context_window: 131072,
     max_tokens: 16384,
+    // Not a helper name but the helper's ADDRESS: the shape that must never
+    // reach a page, on the same principle as the "key" field above.
+    managed_proxy: "http://127.0.0.1:8080",
+  },
+  // A confidential-inference row (pc-tenant #3087): its upstream is the helper
+  // this release installs, and managed_proxy names that helper. It is the one
+  // fact the page's confidential block is drawn from, so the fake carries it the
+  // way the real table does — and, like every row here, nothing else.
+  {
+    id: "maple",
+    label: "Maple (confidential inference, attested by the local proxy)",
+    upstream: "http://127.0.0.1:8080",
+    auth_header: "authorization",
+    auth_prefix: "Bearer ",
+    api: "openai-completions",
+    default_model: "deepseek-v4-1-flash",
+    default_model_name: "DeepSeek V4.1 Flash",
+    thinking_level: "max",
+    context_window: 131072,
+    max_tokens: 32768,
+    managed_proxy: "maple",
   },
 ];
 
