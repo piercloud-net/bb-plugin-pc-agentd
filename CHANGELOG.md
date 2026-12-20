@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.45] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+When piercloud takes an update back, the card and your home page stop offering it. On 20 December an update was withdrawn for two pierclouds while both their cards went on saying "Update available: 0.3.175 -> 0.3.183" with a live Approve button, and both their home pages still offered "Try again with your passkey": your piercloud's own record of what it had already downloaded outlived the withdrawal, and the console's answer — that it has no update for that piercloud — was being read as no answer at all. It is read as an answer now, and the card says it in one sentence: "There is no update to offer your piercloud right now: version 0.3.183 was taken back, so there is nothing here to press." Nothing is offered on a piercloud you run on your own machine changes: its releases come from its own card.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: a release the console has taken back is withdrawn from the card, the home page and the next step, and the console's own "there is no update to offer" (a 404 with its sentence) is read as that answer rather than as a failed read (closes #241)
+
 ## [0.2.44] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
