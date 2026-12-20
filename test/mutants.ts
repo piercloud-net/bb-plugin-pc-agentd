@@ -289,6 +289,13 @@ const LAST_RUN_CLAIM = "a last-run instant the slice's clock cannot vouch for is
 // least: a sentence that names the run it dates, and a check the card can date (or
 // refuse to) -- either one alone leaves the reader with a number and no subject.
 const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and dates the piercloud's own version check from the document";
+// THE PANE A ROUTE NAMES (user-walk run 53, NEW-53-3, all three slices): the section
+// answered every address that was not one of its rows with the first row's page, so a
+// mistyped deep link ("security-records" for the row called "Security records") landed
+// a person on Updates, heading and all, and nothing anywhere said the address was
+// wrong. Three halves, so three arms: the page, the sidebar's current row, and the
+// quoting of an address that is not a page name.
+const PANE_ROUTE_CLAIM = "an address the section has no page for says so and offers the pages it has, and never draws another row's page";
 const allMutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -2726,6 +2733,34 @@ const allMutants = [
     from: '  if (view.state === "unreadable") return unreadableSays(view);\n  return "";',
     to: '  return "";',
     case: "homeStateLine",
+  },
+  {
+    // The fallback itself: every unknown address draws the first row's page again.
+    claim: PANE_ROUTE_CLAIM,
+    name: "an unknown address draws the first row's page again",
+    file: "src/app.ts",
+    from: "  return panels.find((panel: any) => panel.id === wanted) || null;",
+    to: "  return panels.find((panel: any) => panel.id === wanted) || panels[0];",
+    case: "paneRouting",
+  },
+  {
+    // The sidebar's own half of it: no row is the page, so no row may be marked.
+    claim: PANE_ROUTE_CLAIM,
+    name: "the sidebar marks the first row as the page an unknown address is on",
+    file: "src/app.ts",
+    from: '  const current = chosen === null ? "" : chosen.id;',
+    to: '  const current = (chosen === null ? panels[0] : chosen).id;',
+    case: "paneRouting",
+  },
+  {
+    // The address is the router's text, not the card's: quoting it whole prints a
+    // path, a query or a stranger's URL as this page's own sentence.
+    claim: PANE_ROUTE_CLAIM,
+    name: "the address is quoted back whole, whatever shape it has",
+    file: "src/app.ts",
+    from: '  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(wanted) ? wanted : "";',
+    to: "  return wanted;",
+    case: "paneRouting",
   },
 ];
 
