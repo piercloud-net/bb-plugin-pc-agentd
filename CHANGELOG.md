@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.28] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+You are no longer sent to your model key when the key is not the problem. A message that fails while a key is set used to end with the same sentence every time -- the agent could not reach its model, and here is where the key lives -- even when the provider had just answered and the key was fine. Now it says what the relay actually reports: if the provider answered, the agent could not use that answer, so send the message again; if the provider itself failed, it names the provider and says your key is fine; and the key page is named only when there is no key, or the provider refused the one you set.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- A failed turn never points at the model key when a key is set and the provider answered; the key page is named only where the status says the key is the cause (closes #140)
+
 ## [0.2.27] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
