@@ -189,8 +189,16 @@ async function loadServer(adminSocket: any = undefined) {
 // cases.app for the copy and the home card's one line, cases.updatesRestart for
 // the same line read off a document the server artifact really parsed — so the
 // harness lives here once instead of being copied beside each reader.
-async function loadAppInTemp(prefix: any) {
+async function loadAppInTemp(prefix: any, options: any = {}) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
+  const captureKey = options.captureTree === true
+    ? "__pcAgentdAppCapture_" + Math.random().toString(36).slice(2)
+    : null;
+  // One shape either way: the stub reads this object only when it is published
+  // on globalThis, and a case that asked for the tree always gets one (a null
+  // here would put a null check in every assertion a case makes).
+  const capture: any = { captureTree: captureKey !== null, firstState: undefined, hasFirstState: false, hookIndex: 0 };
+  if (captureKey !== null) (globalThis as any)[captureKey] = capture;
   const modules = join(dir, "node_modules");
   const stub = (name: any, body: any) => {
     const packageDir = join(modules, ...name.split("/"));
@@ -199,10 +207,17 @@ async function loadAppInTemp(prefix: any) {
     writeFileSync(join(packageDir, "index.js"), body);
   };
   stub("react", [
-    "export const createElement = () => null;",
+    captureKey === null ? "const capture = null;" : "const capture = globalThis[" + JSON.stringify(captureKey) + "];",
+    "export const createElement = (type, props, ...children) => capture && capture.captureTree ? ({ type, props: props || {}, children }) : null;",
     "export const useCallback = (fn) => fn;",
     "export const useEffect = () => {};",
-    "export const useState = (value) => [value, () => {}];",
+    "export const useState = (value) => {",
+    "  if (capture && capture.captureTree) {",
+    "    const index = capture.hookIndex++;",
+    "    if (index === 0 && capture.hasFirstState) return [capture.firstState, () => {}];",
+    "  }",
+    "  return [value, () => {}];",
+    "};",
     "",
   ].join("\n"));
   // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
@@ -235,7 +250,7 @@ async function loadAppInTemp(prefix: any) {
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
-  return { dir, loaded };
+  return { dir, loaded, capture, captureKey };
 }
 
 // deltasFor collects the deltas the bridge sent for one thread, in order.
@@ -5950,6 +5965,184 @@ cases.updatesProgress = async () => {
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+cases.homeCard = async () => {
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    check("the registered home section is the component this case renders", typeof home?.component === "function");
+    const render = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const read = (view: any) => ({ view, known: null, reading: false, failure: "", fails: 0 });
+
+    // A substring match over the whole card would pass on any other line that
+    // happened to carry the words, and over an empty sentence it would pass on
+    // nothing at all. The no-view line is asserted as the card's FIRST drawn
+    // child whose whole text is the first-read sentence, so a card that draws
+    // nothing there (or draws something else) goes red.
+    const missingRead = read(null);
+    const missingCard = render(missingRead);
+    const loadingCopy = loaded.UPDATE_COPY.loading;
+    const firstDrawn = (Array.isArray(missingCard?.children) ? missingCard.children : [])
+      .find((child: any) => child !== null && child !== undefined);
+    check("a home card with no view draws its first-read state line above everything else",
+      typeof loadingCopy === "string" && loadingCopy.trim() !== ""
+        && firstDrawn?.type === "p" && text(firstDrawn) === loadingCopy,
+      text(missingCard));
+    // The same rule for the two states that already had a sentence: the card draws
+    // that sentence as a line of its own, not as words that happen to be on it.
+    const drawLine = (card: any, sentence: string) => elements(card).some((node: any) =>
+      node.type === "p" && text(node) === sentence);
+    const never = { state: "never_checked" };
+    const neverCard = render({ ...read(never), known: never });
+    check("a never-checked home card draws the versions-have-not-checked line",
+      drawLine(neverCard, loaded.UPDATE_COPY.neverChecked), text(neverCard));
+    const unreadable = { state: "unreadable", unreadable_reason: "too-big" };
+    const unreadableCard = render({ ...read(unreadable), known: unreadable });
+    check("an unreadable home card draws the reason the reader can name as its own line",
+      drawLine(unreadableCard, loaded.unreadableSays(unreadable)), text(unreadableCard));
+
+    // A DOCUMENT THIS BUILD WRITES, and the reachable line: server.ts's
+    // updateFigures says "installing" whenever it publishes a count, and it derives
+    // the percent from that same count (step 9 of 32 in pass 2 of 3 is 40 of 96
+    // roles, 41%). The home card draws the position the Updates page's own sentence
+    // draws, and a bar of that same 41.
+    const installing = {
+      state: "applying",
+      phase: "installing",
+      applying: "0.3.170",
+      progress: { step: 9, of: 32, pass: 2, passes: 3 },
+      percent: 41,
+      eta_seconds: 600,
+    };
+    const progressCard = (view: any) => {
+      const card = render({ ...read(view), known: view });
+      const slot = elements(card).find((node: any) =>
+        typeof node.type === "function" && node.type.name === "UpdateProgress" && node.props?.homeCard === true);
+      return { card, slot, tree: slot === undefined ? null : slot.type(slot.props) };
+    };
+    const barOf = (tree: any) => elements(tree).find((node: any) => node.type === "progress");
+    const saidOf = (tree: any) => text(tree);
+    const eta = loaded.UPDATE_COPY.eta(600);
+
+    const installed = progressCard(installing);
+    check("an installing home card materializes its own progress component", installed.slot !== undefined);
+    check("the reachable installing line names its step and pass",
+      saidOf(installed.tree).includes("Installing 0.3.170: step 9 of 32, pass 2 of 3"), saidOf(installed.tree));
+    check("the installing phase shows its positive ETA",
+      eta !== "" && saidOf(installed.tree).includes(eta), saidOf(installed.tree));
+    eq("on a document this build writes the bar is the count's figure and the document's own",
+      barOf(installed.tree)?.props?.value, 41);
+
+    // THE GUARD, NOT A DOCUMENT THIS BUILD WRITES: a server that published a count
+    // before its phase word would be promoted rather than called Preparing, and the
+    // card would still draw the count's figure rather than the document's own 73.
+    const guarding = { ...installing, phase: "preparing", percent: 73 };
+    const guarded = progressCard(guarding);
+    check("a count published under Preparing is promoted instead of claimed as Preparing",
+      saidOf(guarded.tree).includes("Installing 0.3.170: step 9 of 32, pass 2 of 3"), saidOf(guarded.tree));
+    eq("a promoted view draws the count's bar rather than the document's percent",
+      barOf(guarded.tree)?.props?.value, 41);
+    check("a promoted view does not present the preparing ETA as install time",
+      eta !== "" && !saidOf(guarded.tree).includes(eta), saidOf(guarded.tree));
+
+    // THE SERVER'S 0/0 MEANS NO PASS PAIR: that is a step count, not half a pair, so
+    // the step is named, no pass is, and the bar counts the whole run's steps.
+    const sentinel = { ...installing, progress: { step: 9, of: 32, pass: 0, passes: 0 }, percent: 73 };
+    const sentinelCard = progressCard(sentinel);
+    check("the 0/0 sentinel is read as a step count with no pass pair",
+      saidOf(sentinelCard.tree).includes("Installing 0.3.170: step 9 of 32")
+        && !saidOf(sentinelCard.tree).includes(", pass "), saidOf(sentinelCard.tree));
+    eq("the sentinel's bar counts its step in the whole run", barOf(sentinelCard.tree)?.props?.value, 25);
+
+    // A PAIR THAT NAMES ONE PASS IS A PAIR, and it names no ", pass 1 of 1": there
+    // is no second pass to tell it apart from.
+    const single = { ...installing, progress: { step: 5, of: 8, pass: 1, passes: 1 }, percent: 63 };
+    const singleCard = progressCard(single);
+    check("a single-pass pair names its step and no pass",
+      saidOf(singleCard.tree).includes("Installing 0.3.170: step 5 of 8")
+        && !saidOf(singleCard.tree).includes(", pass "), saidOf(singleCard.tree));
+    eq("a single-pass pair's bar counts its whole run", barOf(singleCard.tree)?.props?.value, 50);
+
+    // A COUNT THAT IS NOT A COUNT IS NOT PROGRESS: a pass above its own bound, half a
+    // pair, and a step past the pass's length are dropped, and the card falls back to
+    // the document's own percent rather than inventing a position.
+    for (const broken of [
+      { name: "a pass above its own bound", progress: { step: 5, of: 8, pass: 3, passes: 2 } },
+      { name: "half a pass pair", progress: { step: 5, of: 8, pass: 2 } },
+      { name: "a step past the pass's length", progress: { step: 9, of: 8, pass: 1, passes: 2 } },
+    ]) {
+      const brokenCard = progressCard({ ...installing, progress: broken.progress, percent: 63 });
+      check("an incoherent count (" + broken.name + ") claims no step",
+        !saidOf(brokenCard.tree).includes(": step "), saidOf(brokenCard.tree));
+      eq("an incoherent count (" + broken.name + ") draws the document's own percent",
+        barOf(brokenCard.tree)?.props?.value, 63);
+    }
+
+    // THE UPDATES PAGE KEEPS ITS OWN LINE: the same view rendered without the home
+    // flag draws the phase the document names and claims no position, so both the
+    // promotion and the step text belong to the home card and not to the component.
+    const pageSaid = saidOf(loaded.UpdateProgress({ view: guarding }));
+    check("the Updates page keeps its own phase line and claims no step",
+      pageSaid.includes("Preparing 0.3.170") && !pageSaid.includes(": step "), pageSaid);
+
+    // ... AND THE PREFERENCE IN A SECOND SHAPE, so what is asserted is the rule and
+    // not one arithmetic result: pass 1 of 2 at step 3 of 8 is 2 of 16 roles, 12%,
+    // and this document claims 91.
+    const disagreed = { ...installing, percent: 91, progress: { step: 3, of: 8, pass: 1, passes: 2 } };
+    check("the disagreed fixture really disagrees",
+      Number.isInteger(disagreed.percent) && disagreed.percent > 0 && disagreed.percent !== 12, String(disagreed.percent));
+    eq("a positive server percent never wins over the validated count",
+      barOf(progressCard(disagreed).tree)?.props?.value, 12);
+
+    const approval = elements(installed.card).find((node: any) => node.type === "a");
+    eq("an apply links to the test origin's identity approval page",
+      approval?.props?.href, "https://id.test.example/pc-update/");
+    eq("the approval link carries the rel its sibling approval anchors carry",
+      approval?.props?.rel, "noreferrer");
+    const idle = { state: "current", running: "0.3.169", offers: [] };
+    const idleHome = render({ ...read(idle), known: idle });
+    const idleLink = elements(idleHome).find((node: any) => node.type === "a");
+    check("when no apply is running, the home link stays on Updates",
+      idleLink?.props?.href.startsWith("/plugins/provider-pi-durable/") && idleLink.props.href.endsWith("/updates"),
+      idleLink?.props?.href);
+
+    // A card with no view of its own still draws the progress component, and the
+    // component decides nothing: one step past the pass's length is no position.
+    const stepPastEnd = progressCard({ ...installing, progress: { step: 33, of: 32, pass: 2, passes: 3 } });
+    check("a malformed count still leaves the home progress component present", stepPastEnd.slot !== undefined);
+    check("a malformed count claims no step and keeps the document's phase",
+      !saidOf(stepPastEnd.tree).includes(": step "), saidOf(stepPastEnd.tree));
+    eq("a malformed count draws the document's own percent",
+      barOf(stepPastEnd.tree)?.props?.value, 41);
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });
   }
 };
