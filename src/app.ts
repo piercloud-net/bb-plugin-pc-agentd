@@ -136,7 +136,7 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
         disabled: busy || options.length === 0,
         onChange: (event: any) => setPicked(event.target.value),
         className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
-      }, options.map((option: any) => h("option", { key: option.id, value: option.id }, option.label + " (" + option.id + ")"))),
+      }, options.map((option: any) => h("option", { key: option.id, value: option.id }, option.label))),
       h("p", { className: "text-xs text-muted-foreground" }, describeRow(rows, provider)),
       h("div", { className: "flex flex-col gap-2 sm:flex-row" },
         h("input", {
