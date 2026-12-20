@@ -140,6 +140,12 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // one platform step and the card handed the person "Approve the update" again under it. The press is
 // a claim that a tap can change the outcome, and the console's answer is where that claim comes
 // from; where it does not vouch for a retry, no press is drawn and the sentence says the fact.
+// NEW-63-3 / NEW-58-D (user-walk runs 58, 63 and 64): the failure a later attempt superseded was a
+// collapsed <details> whose whole summary was "An earlier attempt did not install." -- the release,
+// the instant and the reason of the attempt that failed vanished from the card exactly when a new
+// attempt started. They stay readable until a later attempt succeeds.
+const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
+
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
@@ -2570,6 +2576,62 @@ const allMutants = [
     from: '        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";',
     to: '        const wanted = answer !== null && answer.action !== null;',
     case: "platformUpdating",
+  },
+  {
+    claim: SUPERSEDED_FAILURE_CLAIM,
+    name: "the superseded attempt loses the release and the instant it names",
+    file: "src/app.ts",
+    from: "          UPDATE_COPY.lastFailedSuperseded(last.version, updateWhen(last.at))),",
+    to: "          UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))),",
+    case: "updatesSupersededFailure",
+  },
+  {
+    claim: SUPERSEDED_FAILURE_CLAIM,
+    name: "the superseded attempt is collapsed behind a tap again",
+    file: "src/app.ts",
+    from: '      ? h("div", { className: "flex flex-col gap-1" },\n        h("p", { className: "text-xs text-muted-foreground" },\n          UPDATE_COPY.lastFailedSuperseded',
+    to: '      ? h("details", { className: "flex flex-col gap-1" },\n        h("p", { className: "text-xs text-muted-foreground" },\n          UPDATE_COPY.lastFailedSuperseded',
+    case: "updatesSupersededFailure",
+  },
+  {
+    claim: SUPERSEDED_FAILURE_CLAIM,
+    name: "the superseded attempt keeps its release and instant but loses the reason",
+    file: "src/app.ts",
+    from: '        typeof last.detail === "string" && last.detail !== ""\n          ? h("p", { className: "text-xs text-muted-foreground" }, last.detail)',
+    to: '        false\n          ? h("p", { className: "text-xs text-muted-foreground" }, last.detail)',
+    case: "updatesSupersededFailure",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a failed attempt on the offered release invites its press again when the platform said nothing",
+    file: "src/app.ts",
+    from: "  return attempt === null || attempt.retry !== true;",
+    to: "  return attempt !== null && attempt.retry === false;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the retry the platform vouches for loses the document's promise",
+    file: "src/app.ts",
+    from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
+    to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the updates page's offer block draws the approve link over a press the platform did not vouch for",
+    file: "src/app.ts",
+    from: "      withheld: platformPressWithheld(view, primary.version),",
+    to: "      withheld: false,",
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the offer block explains a press it does not draw with the approval sentence",
+    file: "src/app.ts",
+    from: "            : withheld === true",
+    to: "            : withheld === false",
+    case: "updatesWithheldPress",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
