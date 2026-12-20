@@ -2242,10 +2242,20 @@ export const UPDATE_COPY: Record<string, any> = {
   chainAwaiting: "The update is installed, and its new boot chain is waiting for your approval.",
   chainAwaitingNext: "Your piercloud does not put new boot files in place behind your back: approve them with the passkey that unlocks it, on its own page, and the next restart starts them.",
   chainRetries: "The next update tries the new boot chain again.",
-  // The skipped hop, under Details: an earlier attempt at the SAME release that
-  // did not install, while a later one runs. It is history, so it is not the
-  // card's subject and not a headline the reader can mistake for the current one.
-  lastFailedSuperseded: "An earlier attempt did not install.",
+  // The skipped hop: an earlier attempt that did not install, while a later one runs. It is not
+  // the card's subject and not a headline a reader can mistake for the current one -- AND IT IS
+  // NOT A FRAGMENT EITHER (NEW-63-3 / NEW-58-D, user-walk runs 58, 63 and 64, tutto and test,
+  // 2026-12-20). This was a <details> whose summary read "An earlier attempt did not install.":
+  // no release, no instant, no reason, collapsed, and drawn at the very bottom of the pane, so it
+  // read as a piece of something that had not loaded. On tutto it REPLACED, within four minutes,
+  // a line that did name "The update to version 0.3.179 did not install (12/20/2026, 6:48:58 PM)",
+  // and on test the whole failure block became this one sentence the moment "Preparing 0.3.183"
+  // appeared -- the version, the time and the reason of the attempt that failed disappeared
+  // exactly when a new attempt started. Main's ruling: they stay on the card until a later
+  // attempt SUCCEEDS. This sentence carries the release and the instant; the record's own
+  // sentence is drawn under it as the reason.
+  lastFailedSuperseded: (version: any, when: any) => "An earlier attempt to update to version " + version
+    + " did not install" + (when === "" ? "" : " (" + when + ")") + ".",
 
   patchRestart: (kind: any, when: any) => (kind === "soft-reboot" ? "The last restart for updates" : "The last service restart for updates")
     + " ran " + when + ".",
@@ -3222,12 +3232,17 @@ function UpdatesSection() {
       // A FAILED HOP A LATER ATTEMPT SUPERSEDED IS NOT THE CARD'S SUBJECT (owner
       // report 2026-12-17 14:11:47Z: "The update to version 0.3.115001 did not
       // install (12/17/2026, 3:11:47 PM)" sat directly above a run installing that
-      // same version, whose converge started at 14:14:13Z). It is history, so it
-      // goes under Details, one tap away, and the card draws the attempt that is
-      // running instead.
-      ? h("details", { className: "text-xs text-muted-foreground" },
-        h("summary", null, UPDATE_COPY.lastFailedSuperseded),
-        h("p", { className: "mt-1" }, UPDATE_COPY.lastFailed(last.version, updateWhen(last.at))))
+      // same version, whose converge started at 14:14:13Z), so it is not the headline the
+      // card opens with -- but it is not a collapsed fragment either (NEW-63-3 / NEW-58-D):
+      // the release and the instant are read on the card, and the record's own sentence is
+      // the reason under them, until a later attempt succeeds and the record stops saying
+      // "failed".
+      ? h("div", { className: "flex flex-col gap-1" },
+        h("p", { className: "text-xs text-muted-foreground" },
+          UPDATE_COPY.lastFailedSuperseded(last.version, updateWhen(last.at))),
+        typeof last.detail === "string" && last.detail !== ""
+          ? h("p", { className: "text-xs text-muted-foreground" }, last.detail)
+          : null)
       : lastLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, lastLine),
     tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
   );

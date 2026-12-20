@@ -9296,6 +9296,7 @@ cases.failedTurnWords = async () => {
 // the block above it had just described as failed, because that block never asked the platform's
 // own word about a retry. Two renders of the same page: the answer that vouches for a retry, and
 // the answer that says nothing.
+<<<<<<< HEAD
 // THE LOAD THAT FAILED WHILE AN INSTALL RAN (NEW-63-1, user-walk run 63, tutto, 2026-12-20
 // 22:18-22:22Z): five of six loads during the 0.3.183 install returned the dead pane, and six
 // seconds later the same URL read clean. An install rewrites its own record as it runs, so the
@@ -9334,6 +9335,84 @@ cases.updatesRewriteRead = async () => {
   // ... AND THE CONTROLS THAT WOULD WRITE STAY OFF OVER A DOCUMENT NOBODY COULD READ.
   eq("the window's form is not offered over a record this page could not read",
     loaded.windowFormReadable(cold.view), false);
+=======
+// THE FAILURE A LATER ATTEMPT DID NOT ERASE (NEW-63-3 / NEW-58-D, user-walk runs 58, 63 and 64):
+// while a new attempt ran, the card that had said "The update to version 0.3.179 did not install
+// (12/20/2026, 6:48:58 PM)" replaced it with a collapsed <details> whose whole summary was "An
+// earlier attempt did not install." -- no release, no instant, no reason, at the bottom of the
+// pane. Main's ruling: the version, the time and the reason stay readable until a later attempt
+// succeeds.
+cases.updatesSupersededFailure = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-superseded-failure-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const page = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    // Tutto's own shape at 22:26Z, re-read a minute later: an attempt that failed on 0.3.179, and
+    // the next one preparing 0.3.183.
+    const failedAt = "2026-12-20T21:48:58Z";
+    const reason = "The new version could not be set up on your piercloud, so it was not switched to it.";
+    const running = {
+      state: "applying", phase: "preparing", applying: "0.3.183", running: "0.3.175",
+      own_machine: false, restart_owed: false, window: null, patch: null,
+      offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+      platform: { state: "updating", from: "0.3.175", to: "0.3.183", offer: "", reason: "", attempt: null },
+      last_result: { action: "apply", version: "0.3.179", at: failedAt, outcome: "failed", detail: reason },
+    };
+    const body = page(running);
+    const when = new Date(Date.parse(failedAt)).toLocaleString();
+    const sentence = loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", when);
+    const ownLine = (tree: any, line: string) => elements(tree).some((node: any) =>
+      node.type === "p" && text(node) === line);
+    check("the attempt a later one superseded still names its release and its instant",
+      ownLine(body, sentence), text(body));
+    check("... the sentence is the card's own, not the bare fragment it used to print",
+      sentence === "An earlier attempt to update to version 0.3.179 did not install (" + when + ")."
+      && !text(body).includes("An earlier attempt did not install."), sentence);
+    check("... and the record's own sentence is the reason under it",
+      ownLine(body, reason), text(body));
+    eq("... nothing on the way to that line is collapsed behind a tap",
+      elements(body).filter((node: any) => node.type === "details").length, 0);
+    // AND IT IS NOT THE CARD'S HEADLINE EITHER: the run in flight is, and the superseded failure
+    // is history under it (that part of the previous ruling stands).
+    check("the run in flight is still the page's own line, drawn beside it",
+      text(loaded.UpdateProgress({ view: running })).includes(loaded.UPDATE_COPY.phase.preparing + " 0.3.183"),
+      text(loaded.UpdateProgress({ view: running })));
+    // A LATER ATTEMPT THAT SUCCEEDED ENDS IT: the record stops saying failed, and no line about
+    // the attempt it replaced is drawn.
+    const after = page({ ...running, state: "up_to_date", phase: "ready", applying: "", last_result: null,
+      offers: [] });
+    check("a document with no failed attempt left draws no earlier attempt",
+      !text(after).includes("An earlier attempt"), text(after));
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+>>>>>>> origin/main
 };
 
 cases.updatesWithheldPress = async () => {
