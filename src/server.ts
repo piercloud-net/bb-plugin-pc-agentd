@@ -1174,7 +1174,27 @@ async function convergeStep(version: any = undefined) {
     const at = token.indexOf("=");
     if (role === "" && token.slice(1, at) === "role") role = token.slice(at + 1);
   }
-  return { task: reason[1], role };
+  // WHAT THE RECORD ITSELF DATES AND WHAT THE PASS EXITED WITH (W1, lane byoh-approve-b,
+  // user-walk 2026-12-20T03:38Z on pier's own BYOH slice). The document's last_result is
+  // written by the updater's RUN, and an update the EXECUTOR runs writes no document at all:
+  // on pier the card named 03:00:52Z and "no-approval" -- an attempt the platform had
+  // already superseded -- while the slice's own records named two later passes
+  // (PCCONVERGE-FAIL rc=143 slice_browser watchdog, then rc=2 slice_pi). The rc is the
+  // pass's own exit status, quoted and never interpreted, and the instant is the file's own
+  // mtime: the two facts that let the card say what ACTUALLY stopped last instead of what the
+  // document last recorded. A record that cannot be read keeps them empty, and the card then
+  // says only what the document says, as before.
+  const rc = failed === null ? 0 : Number(failed[1]);
+  return { task: reason[1], role, rc: rc >= 1 && rc <= 255 ? rc : 0, at: convergeAt(CONVERGE_FAILED_FILE) };
+}
+
+// convergeAt is the instant a converge record was written, from the file itself, or "".
+function convergeAt(path: any = undefined) {
+  try {
+    return new Date(statSync(path).mtimeMs).toISOString().replace(/\.\d{3}Z$/, "Z");
+  } catch {
+    return "";
+  }
 }
 
 function updateWaiting(waiting: any = undefined) {

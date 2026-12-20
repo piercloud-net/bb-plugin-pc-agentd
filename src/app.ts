@@ -1610,11 +1610,22 @@ export const UPDATE_COPY: Record<string, any> = {
   // one state in two vocabularies is how a tenant learns not to trust either.
   // "did not finish" and "Nothing changed: your piercloud still runs" are that
   // page's, line for line.
-  failed: (version: any, when: any, running: any) => "The update to "
+  // THE TAIL IS NOT ALWAYS "approve it again" (W1, lane byoh-approve-b, user-walk
+  // 2026-12-20T03:38Z on pier's own BYOH slice). The document's last_result is written by
+  // the updater's run, and an update the EXECUTOR runs writes no document at all, so the
+  // attempt it records can be superseded by passes the slice itself tried afterwards: pier
+  // read "did not finish (4:00:52 AM) ... approve it again and your piercloud tries once
+  // more" about an attempt that two later converges (rc=143, then rc=2) had already gone
+  // past — the owner was told the update stopped because HE had not approved it. Where the
+  // slice's own record is the later one, the card says what that record says and asks for
+  // nothing (recorded).
+  failed: (version: any, when: any, running: any, recorded: any = false) => "The update to "
     + (version === "" ? "the new version" : "version " + version) + " did not finish"
     + (when === "" ? "" : " (" + when + ")")
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
-    + ". The update is still waiting: approve it again and your piercloud tries once more.",
+    + (recorded === true
+      ? ". A later try stopped inside your piercloud; what it said is below."
+      : ". The update is still waiting: approve it again and your piercloud tries once more."),
   // THE OTHER WAY AN ATTEMPT ENDS WITHOUT SWITCHING ANYTHING (pc-release-update's
   // settle_applying): the run that was applying was killed between "applying" and
   // its verdict, so nothing refused anything. The document says "interrupted",
@@ -1632,6 +1643,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // two surfaces a tenant reads describe one failure in one vocabulary.
   stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task
     + (role === "" ? "" : " (" + role + ")") + ".",
+  // QUOTED, NEVER INTERPRETED: the pass's own exit status, and only where the record is
+  // the newer of the two accounts. A card that dropped it drew "the update did not finish"
+  // over a watchdog SIGKILL and named the owner's silence instead of a number the slice had
+  // written (W1).
+  stoppedRc: (rc: any) => "It exited " + rc + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -2252,7 +2268,8 @@ function UpdatesSection() {
     view.state === "failed"
       ? h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, updateFailure(view)),
-        step === "" ? null : h("p", { className: "text-muted-foreground" }, step))
+        updateFailureDetail(view) === "" ? null
+          : h("p", { className: "text-muted-foreground" }, updateFailureDetail(view)))
       : null,
     h(UpdateProgress, { view }),
     (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
@@ -2735,6 +2752,41 @@ function PiercloudSidebar({ subPath }: any = undefined) {
 // that was killed between "applying" and its verdict (pc-release-update's
 // settle_applying), "failed" is a run that ended and reported. Two words, one
 // pledge: nothing changed, what still runs, and the next press retries it.
+// convergeRecordedLater: the slice's OWN record of a stopped pass is NEWER than the
+// attempt the updater's document last wrote. That is the whole difference between an
+// attempt whose verdict the document holds and an attempt the slice tried after it —
+// pier's card named 03:00:52Z and "no-approval" while two later passes had failed with
+// rc=143 and rc=2 — and it decides two sentences: whether the card may still ask the
+// owner to approve (it may not; a later try already ran and stopped), and whether the
+// pass's own exit status is the newer fact owed to the reader.
+export function convergeRecordedLater(view: any = undefined) {
+  const converge = view !== null && view !== undefined && typeof view === "object"
+    && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
+  if (converge === null || typeof converge.at !== "string" || converge.at === "") return false;
+  const at = Date.parse(converge.at);
+  if (!Number.isFinite(at)) return false;
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const lastAt = last !== null && typeof last.at === "string" && last.at !== "" ? Date.parse(last.at) : NaN;
+  return !Number.isFinite(lastAt) || at > lastAt;
+}
+
+// updateFailureDetail is the muted sentence under a failed attempt's headline: the step
+// the converge's own record names when this build could vouch for it, else the root
+// tool's sentence, and — where that record is the LATER of the two — the exit status it
+// carries. One function, so the home line and the section cannot disagree.
+export function updateFailureDetail(view: any = undefined) {
+  const last = view !== null && view !== undefined && typeof view === "object"
+    && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const step = updateStep(view);
+  const said = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
+  const converge = view !== null && view !== undefined && typeof view === "object"
+    && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
+  const rc = converge !== null && Number.isInteger(converge.rc) && converge.rc >= 1 && converge.rc <= 255
+    ? converge.rc : 0;
+  if (!convergeRecordedLater(view) || rc === 0) return said;
+  return said === "" ? UPDATE_COPY.stoppedRc(rc) : said + " " + UPDATE_COPY.stoppedRc(rc);
+}
+
 export function updateFailure(view: any = undefined) {
   const last = view !== null && view !== undefined && view.last_result !== null
     && typeof view.last_result === "object" ? view.last_result : null;
@@ -2745,7 +2797,7 @@ export function updateFailure(view: any = undefined) {
   const when = last !== null && typeof last.at === "string" ? updateWhen(last.at) : "";
   return last !== null && last.outcome === "interrupted"
     ? UPDATE_COPY.interrupted(attempted, when, running)
-    : UPDATE_COPY.failed(attempted, when, running);
+    : UPDATE_COPY.failed(attempted, when, running, convergeRecordedLater(view));
 }
 
 // updateStep: the one step the converge's own record says the attempt stopped
@@ -2850,8 +2902,7 @@ export function updateAnswer(view: any = undefined) {
     // more specific fact, and it is what the tenant can act on); the root tool's
     // own one-line sentence is the fallback, and it is the document's, never this
     // card's.
-    const step = updateStep(view);
-    const detail = step !== "" ? step : last !== null && typeof last.detail === "string" ? last.detail : "";
+    const detail = updateFailureDetail(view);
     // A retry of the owner's own build is this page's tap too: the approval link
     // would lead to a console that never offers that release.
     const retryHere = primary !== null && primary.version === attempted && tapHere(primary);

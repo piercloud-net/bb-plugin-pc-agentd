@@ -5373,16 +5373,22 @@ cases.updatesRestart = async () => {
     // history). The reader runs only for an attempt the document says ENDED.
     writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=root-full need=1048719360 have=802668544\n");
     view = await registered.handlers["updates.status"]({});
-    eq("the step the converge's own record names is read, in its own words", view.converge, { task: "root-full", role: "" });
+    // The record's own three fields, compared one by one: the view also carries the pass's
+    // exit status and the instant its record was written (W1), and those two are pinned in
+    // cases.updatesFailedAfterTheAttemptItRecords.
+    eq("the step the converge's own record names is read, in its own words",
+      [view.converge.task, view.converge.role, view.converge.rc], ["root-full", "", 0]);
     writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=store-not-restored role=slice_openbao\n");
     view = await registered.handlers["updates.status"]({});
-    eq("... and the role it names rides beside it", view.converge, { task: "store-not-restored", role: "slice_openbao" });
+    eq("... and the role it names rides beside it",
+      [view.converge.task, view.converge.role], ["store-not-restored", "slice_openbao"]);
     writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.118\n");
     view = await registered.handlers["updates.status"]({});
     eq("a converge record about ANOTHER release is history, so no step is claimed", view.converge, null);
     writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.117\n");
     view = await registered.handlers["updates.status"]({});
-    eq("... and one about this release keeps it", view.converge, { task: "store-not-restored", role: "slice_openbao" });
+    eq("... and one about this release keeps it",
+      [view.converge.task, view.converge.role, view.converge.rc], ["store-not-restored", "slice_openbao", 2]);
     writeFileSync(convergeReason, "the converge was sad\n");
     view = await registered.handlers["updates.status"]({});
     eq("a reason line this build cannot read exactly is no reason", view.converge, null);
@@ -5418,7 +5424,11 @@ cases.updatesRestart = async () => {
       check("... and the card says it was interrupted, not that it refused",
         /was interrupted before it finished/.test(answer?.headline) && !/did not finish/.test(answer?.headline), answer?.headline);
       check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
-      eq("... with the step its converge named", answer?.detail, "The update stopped at one step: converge.");
+      // The pass's own exit status rides beside the step where the slice's record is the
+      // newer of the two accounts (W1): this fixture's document dates the attempt and the
+      // record was written after it.
+      eq("... with the step its converge named, and the status it exited with",
+        answer?.detail, "The update stopped at one step: converge. It exited 2.");
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
     }
@@ -5667,7 +5677,8 @@ cases.updatesOfferStale = async () => {
       // ... and the record about THIS release does, six-digit patch and all.
       writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.154001\n");
       view = await registered.handlers["updates.status"]({});
-      eq("the verdict for the release on offer names its step", view.converge, { task: "task-failed", role: "slice_bb" });
+      eq("the verdict for the release on offer names its step",
+        [view.converge.task, view.converge.role, view.converge.rc], ["task-failed", "slice_bb", 2]);
       // THE SECOND PRESS IS NOT A FIRST ONE: the same door, said as the retry it is.
       const answer = app.loaded.updateAnswer(view);
       check("a failed attempt's headline says it did not finish",
@@ -6028,6 +6039,104 @@ cases.updatesConvergeRunning = async () => {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
       PC_CONVERGE_PROGRESS_FILE: before.progress };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// pc-prefix-ok: the assertions quote the product own sentences (and the test-prefix note above);
+// no identifier, path, unit, env var or CN in this case carries the token.
+cases.updatesFailedAfterTheAttemptItRecords = async () => {
+  // W1 (lane byoh-approve-b, user-walk 2026-12-20T03:38Z on Pier own BYOH slice): the card
+  // said "The update to version 0.3.170002 did not finish (12/20/2026, 4:00:52 AM) ...
+  // approve it again and your piercloud tries once more" -- about an attempt the slice had
+  // ALREADY gone past twice. The document last_result is written by the updater run, and an
+  // update the EXECUTOR runs writes no document at all, while the slice own records named the
+  // two later passes (PCCONVERGE-FAIL rc=143 slice_browser watchdog, then rc=2 slice_pi). So a
+  // person was told the update stopped because HE had not approved it, and handed a link to a
+  // door that refuses that approval on this machine.
+  //
+  // The rule pinned here is the ORDER of the two accounts, never the presence of a record:
+  // where the converge own record is the LATER one the card draws its exit status and asks
+  // for no approval; where the document is the later one nothing changes.
+  const dir = mkdtempSync(join(tmpdir(), "j4c-later-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const failedPath = join(dir, "converge.failed");
+  const reasonPath = join(dir, "converge.reason");
+  const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    current: process.env.PC_RELEASE_CURRENT_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, failed: process.env.PC_CONVERGE_FAILED_FILE,
+    reason: process.env.PC_CONVERGE_REASON_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_RELEASE_CURRENT_FILE = join(dir, "release.current");
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = join(dir, "converge-progress");
+  process.env.PC_CONVERGE_FAILED_FILE = failedPath;
+  process.env.PC_CONVERGE_REASON_FILE = reasonPath;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const documentAt = Date.now() - 3_600_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const writeDocument = (at: number) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(at), running: { version: "0.3.154001" },
+      staged: { version: "0.3.170002", severity: "medium", security: false, summary: "An update.", signer: "",
+        arrived_at: stamp(at - 600_000) },
+      attempt: { version: "0.3.170002", started_at: stamp(at - 60_000), outcome: "failed" },
+      last_result: { version: "0.3.170002", action: "apply", at: stamp(at), outcome: "failed",
+        detail: "The new version could not be set up, so it was not switched to it." },
+    }));
+    writeDocument(documentAt);
+    // The slice own record of the pass that came AFTER it: a watchdog SIGKILL, quoted.
+    writeFileSync(failedPath, "PCCONVERGE-FAIL phase=full rc=143 release=0.3.170002\n");
+    // The pass own class and the role it stopped in, in pc-converge grammar.
+    writeFileSync(reasonPath, "PCCONVERGE-FAIL reason=watchdog role=slice_browser\n");
+    let view = await registered.handlers["updates.status"]({});
+    eq("the converge record own exit status is read, quoted", [view.converge?.rc, view.converge?.task, view.converge?.role],
+      [143, "watchdog", "slice_browser"]);
+    check("... and it carries the instant it was written", typeof view.converge?.at === "string"
+      && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(String(view.converge?.at)), String(view.converge?.at));
+    const app = await loadAppInTemp("j4c-later-app-");
+    try {
+      check("a failed attempt the slice has gone past does not tell the owner to approve it again",
+        !/approve it again/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
+      check("... it says a later try stopped inside the product",
+        /A later try stopped/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
+      check("... and the detail names the step AND the exit status",
+        /stopped at one step: watchdog/.test(app.loaded.updateFailureDetail(view))
+          && /It exited 143\./.test(app.loaded.updateFailureDetail(view)),
+        app.loaded.updateFailureDetail(view));
+      check("... the home line says the same thing, from the same function",
+        !/approve it again/.test(String(app.loaded.updateAnswer(view)?.headline))
+          && /A later try stopped/.test(String(app.loaded.updateAnswer(view)?.headline)),
+        String(app.loaded.updateAnswer(view)?.headline));
+      // THE OTHER ORDER: the document written AFTER the record is the newer account, and then
+      // the card keeps exactly the sentences it had (the retry is the live fact).
+      writeDocument(Date.now());
+      utimesSync(failedPath, new Date(documentAt - 60_000), new Date(documentAt - 60_000));
+      view = await registered.handlers["updates.status"]({});
+      check("a document written after the record keeps its own sentence and its retry",
+        /approve it again/.test(app.loaded.updateFailure(view))
+          && !/It exited 143/.test(app.loaded.updateFailureDetail(view)),
+        app.loaded.updateFailure(view) + " | " + app.loaded.updateFailureDetail(view));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
+      PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_FAILED_FILE: before.failed,
+      PC_CONVERGE_REASON_FILE: before.reason };
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }
