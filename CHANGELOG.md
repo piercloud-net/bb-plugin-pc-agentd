@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.37] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your home card always says where your piercloud stands. Two of Pier's pierclouds were showing the card's title and its one button with nothing in between, and one of the states a card can be in said the same sentence twice; the card now has one state line in every state, and it never repeats itself. Separately, the advice that sends you to set a model key named a part of the settings page that the page does not have: it now says Pi (durable), Configuration, Model, which is what you will see there.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Home: the card's read-state line is drawn in every state and replaces the answer's own line instead of being printed above it, so no state is empty and none says the same sentence twice; the live status body the hosted slices answer with is a fixture (closes #211)
+- Copy: the Sites notice and the setup guide name the settings rows the page really renders (Pi (durable), Configuration, Model) instead of a name the page has never shown
+
 ## [0.2.36] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
