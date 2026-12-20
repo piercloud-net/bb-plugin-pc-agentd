@@ -1008,6 +1008,15 @@ function relayStatus() {
 // failedTurnWords is the sentence a failed turn shows: the cause the relay can
 // name, else the daemon's own reason. Only booleans, a provider id and a status
 // number are read from the status, so no free text from the relay is shown.
+//
+// A status that says a key IS set and the provider's last answer WAS a 2xx never
+// speaks about the key (owner report on the test slice, 2026-12-20: a turn in
+// thr_7qja3jhpgn ended model_error while key_set was true and the provider had
+// answered HTTP 200, and the page told the person to go and check a key that was
+// set — twice wrong, since the key was fine and the sentence pointed at the one
+// thing that was not the cause). The status document is slice-wide, so it says
+// what happened elsewhere a moment ago, never what this turn's own call did:
+// those words hand back the fact and the next move and no address at all.
 function failedTurnWords(reason: any = undefined, status: any = undefined) {
   const code = String(reason || "model_error");
   // an earlier fix: the daemon retried a completion that carried no answer and
@@ -1032,9 +1041,32 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
     return "The model provider" + (provider ? " (" + provider + ")" : "") + " is rate-limiting this key (HTTP 429). "
       + "Wait a moment, then send your message again.";
   }
-  return "The agent could not reach its model (" + code + (upstream ? ", last provider status " + upstream : "")
-    + "). Your model key is in " + MODEL_KEY_PLACE + ".";
+  // The provider answered and the key was accepted: the answer, not the key, is
+  // what was unusable. Say that, and send the person back to their message.
+  if (upstream >= 200 && upstream < 300) {
+    return "The model answered (HTTP " + upstream + ") but the agent could not use its answer (" + code + "). "
+      + "Your key is fine — send your message again.";
+  }
+  if (upstream >= 500) {
+    return "The model provider" + (provider ? " (" + provider + ")" : "") + " failed (HTTP " + upstream + "). "
+      + "Your key is fine; send your message again in a moment.";
+  }
+  // A key IS set and the relay has not reported an upstream status yet: the
+  // daemon's own reason is all there is, and nothing here contradicts the key.
+  if (status !== null && status !== undefined && status.key_set === true) {
+    return "The agent's model call failed (" + code + "). A key is set, so this is not the place to fix it — "
+      + "send your message again.";
+  }
+  // The relay's admin socket did not answer at all: no sentence about the key can
+  // be drawn from a document nobody read, so the pointer is conditional and last.
+  return "The agent's model call failed (" + code + "). Send your message again; if it keeps failing, check "
+    + MODEL_KEY_PLACE + ".";
 }
+
+// Exported for the test harness only: the sentences are the claim (run.ts's
+// failed-turn case reads them through this name, the way the app cases read
+// connectedLine). Nothing else imports it.
+export { failedTurnWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined) {
   const status = /model/.test(String(event.error || "")) ? await relayStatus() : null;

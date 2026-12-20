@@ -6419,6 +6419,50 @@ cases.providerForm = async () => {
   }
 };
 
+// cases.failedTurnWords: what a failed turn SAYS. The turn in thr_7qja3jhpgn on
+// the test slice (2026-12-20, the lane probe "zz test please ignore") ended
+// model_error while the relay's own status said key_set true and
+// last_upstream_status 200 — and the page told the owner to go and check a key
+// that was set. The status document is slice-wide and says what happened on an
+// earlier call, so these are the two rules the words must obey: never send a
+// person to the key page over a status that says a key is set and the provider
+// answered, and always hand back a next move.
+cases.failedTurnWords = async () => {
+  const host = await loadHost();
+  const words = (reason: any = undefined, status: any = undefined) => host.failedTurnWords(reason, status);
+  // The slice's own document, redacted to the three fields the words read.
+  const sliceStatus = { key_set: true, provider: "mistral", last_upstream_status: 200, auth: "key" };
+  const sliceWords = words("model_error", sliceStatus);
+  check("a set key with a 200 upstream never points at the key page",
+    !/Model key|model key is|Add one in/.test(sliceWords), sliceWords);
+  check("and says the answer could not be used, with the next move",
+    /could not use its answer/.test(sliceWords) && /send your message again/i.test(sliceWords), sliceWords);
+  eq("the same words for the empty-answer repair's own code",
+    words("empty_answer", sliceStatus), "The agent stopped without answering. Ask it what happened.");
+  // A status nobody could read: no sentence about the key may be drawn from it.
+  const unread = words("model_error", null);
+  check("an unread status never says a key is missing",
+    !/No model key is set/.test(unread) && /send your message again/i.test(unread), unread);
+  // A key that really is not set still gets the address: that is the one case
+  // where the key page IS the next move.
+  check("no key set still names the key page",
+    /No model key is set/.test(words("model_error", { key_set: false })), words("model_error", { key_set: false }));
+  // A refused key and a rate limit keep their own sentences, and the provider id
+  // is a table row, never free text from the relay.
+  check("a 401 names the provider and the key page",
+    /refused the key \(HTTP 401\)/.test(words("model_error", { ...sliceStatus, last_upstream_status: 401 })),
+    words("model_error", { ...sliceStatus, last_upstream_status: 401 }));
+  check("a 429 is a wait, not a key",
+    /rate-limiting/.test(words("model_error", { ...sliceStatus, last_upstream_status: 429 })) &&
+      !/Model key/.test(words("model_error", { ...sliceStatus, last_upstream_status: 429 })));
+  check("a 5xx is the provider failing, never the key",
+    /failed \(HTTP 502\)/.test(words("model_error", { ...sliceStatus, last_upstream_status: 502 })) &&
+      !/Model key/.test(words("model_error", { ...sliceStatus, last_upstream_status: 502 })));
+  check("an upstream id that is not a row id is not echoed",
+    !/evil/.test(words("model_error", { ...sliceStatus, provider: "evil<script>" })),
+    words("model_error", { ...sliceStatus, provider: "evil<script>" }));
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
