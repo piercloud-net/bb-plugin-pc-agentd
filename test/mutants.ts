@@ -127,7 +127,10 @@ const HOME_STATE_LINE_CLAIM = "the home card always carries exactly one truthful
 // with the window form, the restart sentence and the whole security section gone, still there
 // at 3.44 s, and the same URL drew the dead error a hundred seconds later.
 const UPDATES_PENDING_CLAIM = "an Updates page whose read is still out draws its window form and its security section at once, says of both that they have not been read yet, keeps the form's controls off until it has read them, and stops calling itself a check after a few seconds";
-const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
+// NEW-61 (main's ruling, 2026-12-20): the step sentence left owner copy. The claim is what the
+// card owes instead -- the console's own words for a pass that ran and stopped, and the plain
+// reason with the failure's instant under it, with no task, role or exit status anywhere.
+const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in the console's own words, names no task, role or exit status, and never calls a pass that ran 'nothing changed'";
 // The standing BYOH canary (2026-12-20, arm64 0.3.172002 on byohcanary1218, that slice's own
 // 06:04Z update): "The update stopped at one step: converge" over a pass that had stopped at
 // slice_browser's AppArmor push, dated by the moment the update STARTED. pc-tenant #3472 wrote
@@ -142,7 +145,9 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document this build could read, and over one it could not it says so in one line";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
-const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
+// The name left the sentence (NEW-61, 2026-12-20) and the instant stayed: the claim is the
+// half a person can act on, and the half the card must never invent.
+const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and never the class that names the switch, another move's record, or the press";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
 const READ_DEADLINE_CLAIM = "a read that never answers is refused, counted and retried, so a card cannot wait on silence for ever";
 const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never drawn as a date, whichever clock wrote it";
@@ -1040,19 +1045,19 @@ const allMutants = [
   },
   {
     claim: FAILED_STEP_CLAIM,
-    name: "a failed attempt claims a step it has no record for",
+    name: "the detail hands the owner the task its converge stopped at",
     file: "src/app.ts",
-    from: '  if (converge === null || typeof converge.task !== "string" || converge.task === "") return "";',
-    to: '  if (converge === null || typeof converge.task !== "string" || converge.task === "") return UPDATE_COPY.stoppedAt("the update", "");',
-    case: "app",
+    from: '  return [plain, failureInstant(view)].filter((part: any) => part !== "").join(" ");',
+    to: '  const task = view !== null && view !== undefined && view.converge !== null && typeof view.converge === "object" && typeof view.converge.task === "string" ? view.converge.task : "";\n  return [plain, task === "" ? "" : "The update stopped at one step: " + task + ".", failureInstant(view)].filter((part: any) => part !== "").join(" ");',
+    case: "updatesStoppedTask",
   },
   {
     claim: FAILED_STEP_CLAIM,
-    name: "the step sentence loses the one-step shape the piercloud's own page has",
+    name: "a pass the slice's own record has moved past is still said to have changed nothing",
     file: "src/app.ts",
-    from: '  stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task',
-    to: '  stoppedAt: (task: any, role: any) => "The update stopped: " + task',
-    case: "app",
+    from: "  if (convergeRecordedLater(view)) {",
+    to: "  if (convergeRecordedLater(view) && false) {",
+    case: "updatesStoppedTask",
   },
   {
     claim: FAILED_STEP_CLAIM,
