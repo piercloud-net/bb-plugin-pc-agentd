@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - A tree's own node_modules is not part of the staged copy (closes #150)
 - A failure the slice has gone past stops asking the owner to approve it, and the card names the pass that actually stopped (closes #152)
 - The update mark is a word, not a bare count (closes #154)
+- The window stops trying a release the updater has held (closes #156)
 
 
 ## [0.2.28] - 2026-12-20
