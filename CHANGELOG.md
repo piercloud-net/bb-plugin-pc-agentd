@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- An update that went back is never "the current release", a restart or a retry (closes #201)
+
 
 ## [0.2.33] - 2026-12-20
 
