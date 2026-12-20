@@ -144,6 +144,12 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // collapsed <details> whose whole summary was "An earlier attempt did not install." -- the release,
 // the instant and the reason of the attempt that failed vanished from the card exactly when a new
 // attempt started. They stay readable until a later attempt succeeds.
+// NEW-63-2 (user-walk run 63, 22:22Z): the card said "runs version 0.3.175. It is up to date" while the
+// console said the slice was installing 0.3.183, because the updater rewrites its document hourly and
+// the slice's own converge record is the one thing on it that knows a move started. The same run's
+// second half: a waiting package count stopped after its first sentence on one surface.
+const SLICE_INSTALL_CLAIM = "no line calls the release current while the slice's own record says it is installing, and a waiting package count always says what happens to those packages";
+
 const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
 
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
@@ -2576,6 +2582,22 @@ const allMutants = [
     from: '        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";',
     to: '        const wanted = answer !== null && answer.action !== null;',
     case: "platformUpdating",
+  },
+  {
+    claim: SLICE_INSTALL_CLAIM,
+    name: "the release reads as the current one while the slice's own converge is running",
+    file: "src/app.ts",
+    from: "    && platformUpdating(view) === null && !sliceInstallRunning(view)) {",
+    to: "    && platformUpdating(view) === null) {",
+    case: "updatesInstallLine",
+  },
+  {
+    claim: SLICE_INSTALL_CLAIM,
+    name: "the waiting package count stops after its first sentence",
+    file: "src/app.ts",
+    from: '        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");',
+    to: '        : " They are operating system packages that are not security fixes.");',
+    case: "updatesInstallLine",
   },
   {
     claim: SUPERSEDED_FAILURE_CLAIM,

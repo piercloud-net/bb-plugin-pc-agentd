@@ -9302,6 +9302,65 @@ cases.failedTurnWords = async () => {
 // earlier attempt did not install." -- no release, no instant, no reason, at the bottom of the
 // pane. Main's ruling: the version, the time and the reason stay readable until a later attempt
 // succeeds.
+// THE CARD THAT SAYS "UP TO DATE" WHILE THE SLICE IS INSTALLING (NEW-63-2, user-walk run 63,
+// tutto, 2026-12-20 22:22Z): the console read "Your piercloud is installing this update now.
+// There is nothing to approve here." with "Last approved update: version 0.3.183 ... 4 min ago",
+// and the card read "Your piercloud runs version 0.3.175. It is up to date." The updater rewrites
+// its document hourly, so in the first minutes of a move the document's state is still the one
+// BEFORE it -- and the one thing on the slice that knows otherwise is its own converge record.
+// The two other halves of the same finding are pinned here too, on today's copy: the release is
+// named ONCE when the news already named it, and a waiting package count never stops half-sentence.
+cases.updatesInstallLine = async () => {
+  const { loaded } = await loadAppInTemp("pc-install-line-");
+  const patch = { pending: 39, pending_security: 0, unattended: true, last_success: "2026-12-20T18:53:33Z",
+    severity_counts: null, severity_feed: "stale", severity_unresolved: 0, kernel_running: "", kernel_release: "",
+    reboot_required: false, kernel_blacklist: "absent", last_restart: null, last_success_untrusted: false };
+  const unknownPlatform = { state: "unknown", from: "", to: "", offer: "", reason: "http", attempt: null };
+  // Tutto's document at 22:22Z: the state word is still up_to_date, and the converge record the
+  // slice writes for itself names 0.3.183 with a start time.
+  const installing = { state: "up_to_date", running: "0.3.175", offers: [], restart_owed: false, patch,
+    platform: unknownPlatform,
+    converge_running: { version: "0.3.183", started: "2026-12-20T22:19:10Z", step: 9, of: 32 } };
+  const lines = loaded.updateVersionLines(installing, Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text);
+  eq("a document whose own converge is running draws the release line and nothing about being current",
+    lines, ["Your piercloud runs version 0.3.175."]);
+  check("... never the current release over an install the slice says it is running",
+    !lines.some((line: string) => /current release|up to date/i.test(line)), JSON.stringify(lines));
+  eq("... and the same sentence when the root tool's own word says applying",
+    loaded.updateVersionLines({ ...installing, state: "applying", converge_running: null,
+      applying: "0.3.183", phase: "installing" }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
+  eq("... while a document with no run in flight still says it is the current release",
+    loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text),
+    [loaded.UPDATE_COPY.upToDate("0.3.175")]);
+
+  // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (NEW-63-2's second half).
+  const applied = { action: "apply", outcome: "applied", version: "0.3.175", at: "2026-12-20T20:10:00Z" };
+  const newsLines = loaded.updateVersionLines({ ...installing, converge_running: null, patch: null,
+    platform: { state: "none", from: "", to: "", offer: "", reason: "", attempt: null },
+    last_result: applied }, Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text);
+  const newsNow = Date.parse("2026-12-20T22:22:30Z");
+  eq("the news names the release and the line under it does not name it again", newsLines,
+    [loaded.UPDATE_COPY.updatedNews("0.3.175", loaded.updateNewsWhen(Date.parse(applied.at), newsNow), ""),
+      "Operating system packages are a separate thing."]);
+  eq("... so the whole card names the release it runs exactly once",
+    newsLines.join(" ").split("0.3.175").length - 1, 1);
+
+  // A WAITING PACKAGE COUNT SAYS WHAT HAPPENS TO THEM (NEW-62-1, pier, 22:59Z): "39 other updates
+  // are waiting. They are operating system packages that are not security fixes." stopped there on
+  // one surface while the same sentence on another carried its second half.
+  const waiting = loaded.UPDATE_COPY.patchWaiting(39, false, true);
+  eq("the waiting count's sentence says where those packages come from and what moves them",
+    waiting, "39 other updates are waiting. They are operating system packages that are not security fixes."
+    + " They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
+  check("... and the card's own security block draws it whole",
+    loaded.patchLines(patch).includes(waiting), JSON.stringify(loaded.patchLines(patch)));
+  check("... with no line that stops after the first half",
+    !loaded.patchLines(patch).some((line: string) => /are not security fixes\.$/.test(line)),
+    JSON.stringify(loaded.patchLines(patch)));
+};
+
 cases.updatesSupersededFailure = async () => {
   const { dir, loaded, capture } = await loadAppInTemp("pc-superseded-failure-", { captureTree: true });
   const elements = (node: any): any[] => {
