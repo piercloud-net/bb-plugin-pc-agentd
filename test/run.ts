@@ -2343,10 +2343,10 @@ cases.app = async () => {
     "121 security updates are waiting. Your piercloud installs them by itself, usually within a day.");
   eq("a waiting other count names what it is too",
     loaded.UPDATE_COPY.patchWaiting(39, false, true),
-    "39 other updates are waiting. They are operating system packages that are not security fixes.");
+    "39 other updates are waiting. They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
   eq("one other update reads as one",
     loaded.UPDATE_COPY.patchWaiting(1, false, true),
-    "1 other update is waiting. It is an operating system package that is not a security fix.");
+    "1 other update is waiting. It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself.");
   eq("with automatic updates off the count promises nothing",
     loaded.UPDATE_COPY.patchWaiting(121, true, false), "121 security updates are waiting.");
 
@@ -5643,6 +5643,42 @@ cases.updatesRestart = async () => {
   }
 };
 
+// A READ THAT NEVER ANSWERS (user-walk 2026-12-20 T064050Z, finding H3: on home.<slice> the
+// card's line arrived at 4.4-6 s and, on two slices, not at all in ten). The card already draws
+// its read state before a view (N2, #163), but a promise NOBODY ANSWERS is not a rejection:
+// updatesAfterRead counts a rejection's failure and leaves `reading` false otherwise, so a
+// silent server leaves the card on "Checking for updates…" with no failure counted, no stalled
+// sentence and updateMoving returning 0 -- no tick, no retry, for ever. readWithin bounds one
+// read; this case drives that bound through the card's own ladder instead of trusting a timer.
+cases.updatesReadDeadline = async () => {
+  const app = await loadAppInTemp("pc-updates-deadline-");
+  try {
+    const hung = () => new Promise(() => {});
+    let refused: any = null;
+    try { await app.loaded.readWithin(hung, 20); } catch (error: any) { refused = error; }
+    check("a read that never answers is refused by its deadline", refused !== null && refused !== undefined, JSON.stringify(refused));
+    eq("... and the refusal is the reading class, never a verdict about the agent",
+      app.loaded.readFailure(refused), "reading");
+    // The read that DOES answer is untouched: the bound is not a wait on every read.
+    eq("a read that answers is the document itself, with no sentence about waiting",
+      await app.loaded.readWithin(() => Promise.resolve({ state: "up_to_date", offers: [], restart_owed: false }), 5000),
+      { state: "up_to_date", offers: [], restart_owed: false });
+    // A rejection still arrives as itself: the bound wraps the call, it does not replace it.
+    let rejected: any = null;
+    try { await app.loaded.readWithin(() => Promise.reject({ code: "agent-unreachable" }), 5000); } catch (error: any) { rejected = error; }
+    eq("a read that rejects is still the agent's own class", app.loaded.readFailure(rejected), "agent");
+    // THE LADDER: the refusal is counted, so the card can never sit on hope.
+    const gap = app.loaded.updatesAfterRead({ view: null, known: null, reading: false, failure: "", fails: 0 }, null, refused);
+    check("a refused read counts as a failed read", gap.reading === true && gap.fails === 1, JSON.stringify(gap));
+    eq("... so a card that only ever timed out ends on the wait said out loud",
+      app.loaded.updatesLead({ ...gap, fails: app.loaded.READ_GAP_READINGS + 1 }), app.loaded.UPDATE_COPY.readStalled);
+    check("... and it is still retried on a tick while it is reading",
+      app.loaded.updateMoving(gap) === app.loaded.APPLY_POLL_MS, String(app.loaded.updateMoving(gap)));
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
 // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20, pier's card): the card page
 // printed "Last run 4/3/2217, 9:05:30 AM" and "The last automatic update run
 // finished 4/3/2217, 9:05:30 AM" -- twice -- because pier's guest kernel had
@@ -5678,6 +5714,25 @@ cases.updatesClock = async () => {
     view = await registered.handlers["updates.status"]({});
     eq("a wrapped stamp is carried as 'the run happened, not when'",
       [view.patch?.last_success, view.patch?.last_success_untrusted], ["", true]);
+    // THE WINDOW, NOT ONLY THE ONE-DAY COMPARISON (#3482 item 3): a stamp BEFORE the tree's
+    // own epoch is out of the window and is in the PAST, so no comparison against this
+    // process's clock can see it. pc-tenant's clockCeiling and build epoch are the same two
+    // walls (agent/cmd/pc-install/clock.go).
+    doc({ ...honest, last_success: "2024-05-01T00:00:00Z" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a stamp before the tree's window is 'the run happened, not when', not a date",
+      [view.patch?.last_success, view.patch?.last_success_untrusted], ["", true]);
+    doc({ ...honest, last_success: "2100-01-01T00:00:00Z" });
+    view = await registered.handlers["updates.status"]({});
+    eq("a stamp at the window's ceiling is refused too",
+      [view.patch?.last_success, view.patch?.last_success_untrusted], ["", true]);
+    // IN THE WINDOW AND STILL NOT A READING: a stamp a year ahead of this process is the
+    // slow-clock class the ahead rule is for, and the window cannot see it -- the two guards
+    // are not one guard twice.
+    doc({ ...honest, last_success: new Date(Date.now() + 400 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z") });
+    view = await registered.handlers["updates.status"]({});
+    eq("a stamp more than a day ahead of this process is not published as an instant",
+      [view.patch?.last_success, view.patch?.last_success_untrusted], ["", true]);
     // The CARD, on the same two answers and on a third: a document from a tool
     // that predates the flag and still carries 2217 (pier runs 0.3.154001).
     const app = await loadAppInTemp("pc-updates-clock-copy-");
@@ -5696,6 +5751,17 @@ cases.updatesClock = async () => {
         legacy.includes(unknown) && !legacy.some((line: any) => /2217/.test(line)), JSON.stringify(legacy));
       check("the copy names the run, never that the updates never ran",
         !/never|did not run|not up to date/.test(unknown), unknown);
+      // THE PAGE'S OWN WINDOW, and the same one the server applies: an instant marked
+      // untrusted is not the only one this page may refuse. One before the build epoch is in
+      // the past -- the ahead-of-clock rule sees nothing wrong with it -- and it is not a
+      // reading any clock on this tree can vouch for.
+      eq("an instant before the tree's window is not drawn as a date", app.loaded.updateWhen("2024-05-01T00:00:00Z"), "");
+      eq("... and neither is one at the ceiling", app.loaded.updateWhen("2100-01-01T00:00:00Z"), "");
+      // The window's FLOOR is a reading (it is in the past, so the ahead-of-now rule has nothing
+      // to say about it). Its ceiling cannot be reached from here at all: every instant after
+      // now is refused by that rule first, which is why the window is the wall that matters.
+      check("the window's own floor is a reading",
+        app.loaded.updateWhen("2026-01-01T00:00:00Z") !== "", JSON.stringify(app.loaded.updateWhen("2026-01-01T00:00:00Z")));
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }

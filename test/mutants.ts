@@ -108,7 +108,9 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the ste
 // the task and the instant down (converge.stopped, and converge.failed's own mtime served as
 // /pc-update/progress's stopped.at) and this is the card that reads them.
 const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
-const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is";
+const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
+const READ_DEADLINE_CLAIM = "a read that never answers is refused, counted and retried, so a card cannot wait on silence for ever";
+const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never drawn as a date, whichever clock wrote it";
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
@@ -946,11 +948,35 @@ const allMutants = [
     case: "app",
   },
   {
+    claim: READ_DEADLINE_CLAIM,
+    name: "a read that never answered is called the agent's own fault",
+    file: "src/app.ts",
+    from: '  return code === "agent-unreachable" || name === "AgentUnreachable" ? "agent" : "reading";',
+    to: '  return code === "agent-unreachable" || name === "AgentUnreachable" || code === "read-timeout" ? "agent" : "reading";',
+    case: "updatesReadDeadline",
+  },
+  {
+    claim: STAMP_WINDOW_CLAIM,
+    name: "the page draws an instant from outside the tree's window as a date",
+    file: "src/app.ts",
+    from: '  if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";',
+    to: '  if (false) return "";',
+    case: "updatesClock",
+  },
+  {
+    claim: STAMP_WINDOW_CLAIM,
+    name: "the server publishes an instant from outside the tree's window as one",
+    file: "src/server.ts",
+    from: '  if (at < RUN_STAMP_FIRST_MS || at >= RUN_STAMP_LAST_MS) return "";',
+    to: '  if (false) return "";',
+    case: "updatesClock",
+  },
+  {
     claim: OS_PACKAGES_CLAIM,
     name: "the other count loses what it is, so the two counts read two ways",
     file: "src/app.ts",
-    from: '    if (!security) {\n      return head + (one\n        ? " It is an operating system package that is not a security fix."\n        : " They are operating system packages that are not security fixes.");\n    }',
-    to: '    if (!security) {\n      return head;\n    }',
+    from: '      return head + (one\n        ? " It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself."\n        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");',
+    to: '      return head;',
     case: "app",
   },
   {
@@ -2106,7 +2132,7 @@ const allMutants = [
     claim: LAST_RUN_CLAIM,
     name: "an instant 200 years ahead is dressed as a date again",
     file: "src/server.ts",
-    from: "  return Date.parse(text) - Date.now() > LAST_RUN_AHEAD_MS ? \"\" : text;",
+    from: "  return at - Date.now() > LAST_RUN_AHEAD_MS ? \"\" : text;",
     to: "  return text;",
     case: "updatesClock",
   },
