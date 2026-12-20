@@ -1345,6 +1345,43 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
   };
 }
 
+// updateFellBack reads the one record that says a restart came up on the chain this
+// piercloud ran BEFORE: the update did not take (user-walk run 48, NEW-1, Pier's own
+// laptop slice pier, 2026-12-20 17:04:22Z, and the door's own fix in pc-tenant
+// f122acec). The updater writes it as {"version": the release that did not take,
+// "back_to": the one the chain came up on, "at": when}; pc-tenant serves the same
+// record as phase "fellback" with running already corrected to the booted release.
+//
+// WHAT IS NOT A RECORD: a version that is not one, a back_to that is not a version,
+// an instant no clock can vouch for, and one older than the "Updated to" line's own
+// keep window (a fallback nobody is on any more is history, not news).
+//
+// AND TWO SHAPES A RECORD CAN HAVE AND STILL NOT BE THE MOVE ON SCREEN, both of them
+// pc-tenant's own rule (update_restart.go, updateFallbackFor), so the two surfaces
+// answer one question one way:
+//   - the piercloud has APPLIED PAST it: a release above the record's version runs,
+//     so the record describes a move nobody is on;
+//   - the record NAMES THE RELEASE THAT RUNS: one number is never both the move that
+//     failed and the one that boots (pc-control #2354's sentence, one surface over).
+function updateFellBack(fell: any = undefined, running: any = "", now: number = Date.now()) {
+  if (fell === null || typeof fell !== "object" || Array.isArray(fell)) return null;
+  const version = updateVersion(fell.version);
+  if (version === "") return null;
+  // "" is the older updater's own answer for "a release it cannot name", and pc-tenant
+  // draws it as "the version it had": it is a record, not a missing field.
+  const backTo = fell.back_to === undefined || fell.back_to === null || fell.back_to === ""
+    ? "" : updateVersion(fell.back_to);
+  if (backTo === "" && typeof fell.back_to === "string" && fell.back_to !== "") return null;
+  const at = updateStamp(fell.at);
+  if (at === "") return null;
+  const age = now - Date.parse(at);
+  if (age < -60_000 || age > UPDATED_KEEP_MS) return null;
+  const runs = typeof running === "string" ? running : "";
+  if (runs !== "" && runs === version) return null;
+  if (runs !== "" && compareVersions(runs, version) > 0) return null;
+  return { version, back_to: backTo, at };
+}
+
 // The converge's own record that a run is under way ("release=<v>
 // started=<RFC3339>", scripts/002-converge) and the instant its progress line
 // was written: the two facts the estimate is measured from.
@@ -1463,6 +1500,14 @@ function updateFigures(view: any, progress: any, times: any, now: number = Date.
   if (view.state === "applying" || view.waiting !== null && view.waiting !== undefined) {
     return { phase: "preparing", percent: 0, eta_seconds: 0 };
   }
+  // AN UPDATE THAT WENT BACK IS DRAWN BEFORE "updated", AND INSTEAD OF IT: a record
+  // that says the chain came up on the release before can never also be this page
+  // claiming the piercloud runs the one that did not take (pc-tenant's own order in
+  // updateFigures, and design note 2026-12-17 section 6). Nothing is in progress, so
+  // the bar is absent rather than dashed.
+  if (view.fell_back !== null && view.fell_back !== undefined && view.state !== "applying") {
+    return { phase: "fellback", percent: 0, eta_seconds: 0 };
+  }
   if (view.updated !== null && view.updated !== undefined && view.updated.version === view.running) {
     return { phase: "updated", percent: 100, eta_seconds: 0 };
   }
@@ -1503,7 +1548,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // guessed would stop offering an approval it should have offered.
     own_machine: false,
     restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
-    waiting: null, attempt_started: "", restart: null, updated: null, converge: null,
+    waiting: null, attempt_started: "", restart: null, updated: null, fell_back: null, converge: null,
     converge_running: null,
     // One closed word, or "": why this page could not read the record, so the card
     // can say which of the four it is instead of one sentence with the wrong advice.
@@ -1515,14 +1560,21 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   if (!UPDATE_STATES.includes(doc.state)) return unreadable;
   const running = doc.running !== null && typeof doc.running === "object" && !Array.isArray(doc.running)
     ? updateVersion(doc.running.version) : "";
+  // THE UPDATE THAT WENT BACK, read before the offers because it changes them: the
+  // release that did not take is still staged above what runs (that is what makes the
+  // next press retry it), and it is never offered again -- the door draws no press over
+  // it either (pc-tenant f122acec), and a version is never re-issued (owner ruling
+  // 2026-12-20): a slice that fell back gets its fix as a HIGHER release.
+  const fellBack = updateFellBack(doc.fell_back, running, Date.now());
   const offers = [];
   const staged = updateOffer(doc.staged, "release");
   // An offer that is not above the running version is not one the root tool
   // would apply, so the card does not raise it. With no running version the
   // card cannot judge, so the offer stands.
-  if (staged !== null && (running === "" || compareVersions(staged.version, running) > 0)) offers.push(staged);
+  const retried = (offer: any) => fellBack === null || offer.version !== fellBack.version;
+  if (staged !== null && retried(staged) && (running === "" || compareVersions(staged.version, running) > 0)) offers.push(staged);
   const boot = updateOffer(doc.boot, "boot-image");
-  if (boot !== null && running !== "" && compareVersions(boot.version, running) > 0) offers.push(boot);
+  if (boot !== null && retried(boot) && running !== "" && compareVersions(boot.version, running) > 0) offers.push(boot);
   const lastRaw = doc.last_result !== null && typeof doc.last_result === "object" && !Array.isArray(doc.last_result)
     ? doc.last_result : null;
   const view = {
@@ -1592,6 +1644,10 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // same instant, so every surface shows the same seconds).
     restart: updateRestart(doc.restart, Date.now()),
     updated: updateUpdated(doc.updated, Date.now()),
+    // The update the restart did not finish: what did not take, what the chain came up
+    // on, and when. null is the ordinary slice, and it is what every document written
+    // before pc-release-update recorded the fallback answers.
+    fell_back: fellBack,
     // When the running attempt began: the attempt record's own started_at,
     // never the document's generated_at (a run that only re-wrote the document
     // is not an install that started then).

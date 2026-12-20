@@ -1731,6 +1731,20 @@ export const UPDATE_COPY: Record<string, any> = {
   // this sentence is about the RELEASE and stays true while packages wait, so the pill
   // can say it and then name the count in the card's own words (patchWaitingLines).
   currentRelease: (version: any) => "Your piercloud runs version " + version + ", the current release.",
+  // THE UPDATE THAT DID NOT TAKE (user-walk run 48, NEW-1, Pier's own laptop slice pier,
+  // 2026-12-20 17:04:22Z): 0.3.178009 applied, the restart came up on the boot chain the
+  // piercloud ran before, and this card said the piercloud "runs version 0.3.178009, the
+  // current release" with a stale "Restart to finish the update" under it, while the
+  // pill said "Everything is up to date. Version 0.3.178009." The updater's record and
+  // the door both said otherwise. These are the door's own three facts, in this card's
+  // words (pc-tenant f122acec): what did not take, what runs, and that nothing was lost
+  // with nothing left to press. The NEXT release is the one a fallback gets its fix
+  // from, and a version is never re-issued (owner ruling 2026-12-20), so the last
+  // clause promises exactly what the updater will do.
+  fellBack: (version: any, runs: any) => "The update to " + version + " did not take, so your piercloud runs version " + runs
+    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
+  fellBackUnnamed: (version: any) => "The update to " + version + " did not take, so your piercloud runs the version it had"
+    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
   restartHeadline: "An update is installed. A restart finishes it.",
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
@@ -2296,9 +2310,14 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // it), and the number is left to the line that already has it. An offer the slice
   // has staged is the same rule: no line under the news says it again.
   const namedByNews = news !== null;
-  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+  // AN UPDATE THAT WENT BACK IS NOBODY'S "CURRENT RELEASE" (user-walk run 48, NEW-1: the
+  // card said "runs version 0.3.178009, the current release" over a chain that boots
+  // 0.3.175008). The record is the updater's, and while it stands this line says only
+  // what runs -- which updateFellBackLine says in full.
+  const fellBack = updateFellBack(view) !== null;
+  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
-    : (namedByNews ? "" : UPDATE_COPY.running(running));
+    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));
   if (text !== "") lines.push({ text, at: "", summary: "" });
   return lines;
 }
@@ -2336,6 +2355,12 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last === null) return "";
+  // ... AND NOTHING AT THE FOOT OVER A FALLBACK (user-walk run 48, NEW-1): the block
+  // above says what did not take, what runs and that nothing was lost, so the updater's
+  // own line about the same move would say it twice -- and for a restart record it is
+  // the very claim the fallback disproves ("restarting to finish the update" sat on
+  // pier's card two hours after the chain went back).
+  if (updateFellBack(view) !== null) return "";
   if (supersededFailure(last, updateInFlight(view))) return "";
   // AND THE SAME ATTEMPT IS NOT SAID TWICE (U1, pier's own BYOH card, 2026-12-20
   // 03:22:58Z: "did not finish … tries once more" above, and "The update to version
@@ -2772,12 +2797,19 @@ function UpdatesSection() {
     // slice has one the server artifact could vouch for (updateStep). Absent,
     // unreadable or another release's record draws NO step: the card then says
     // only what the document says.
-    view.state === "failed"
+    // THE UPDATE THAT WENT BACK, WHERE THE FAILED ATTEMPT WOULD BE DRAWN (user-walk run
+    // 48, NEW-1): the same three facts as the door, and no press at all. It takes the
+    // failed block's place because the retry sentence under that block ("approve it again")
+    // is the one act the fallback has withdrawn.
+    updateFellBack(view) !== null
       ? h("div", { className: "flex flex-col gap-1" },
-        h("p", { className: "font-medium" }, updateFailure(view)),
-        updateFailureDetail(view) === "" ? null
-          : h("p", { className: "text-muted-foreground" }, updateFailureDetail(view)))
-      : null,
+        h("p", { className: "font-medium" }, updateFellBackLine(view)))
+      : view.state === "failed"
+        ? h("div", { className: "flex flex-col gap-1" },
+          h("p", { className: "font-medium" }, updateFailure(view)),
+          updateFailureDetail(view) === "" ? null
+            : h("p", { className: "text-muted-foreground" }, updateFailureDetail(view)))
+        : null,
     h(UpdateProgress, { view }),
     (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
     (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
@@ -3504,6 +3536,41 @@ export function platformOffer(view: any = undefined) {
   return /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(to) ? to : "";
 }
 
+// updateFellBack: the record of an update the restart did NOT finish, as this bundle
+// will draw it, or null. The server artifact has already validated the record against
+// the updater's own shapes; the same rules are repeated here because this bundle never
+// trusts a view it did not build (updateBootChainLive and updateChainDidNotTake follow
+// the same rule), and one of them is a sentence no read can stand behind: a record that
+// names the release that RUNS would say "the update to X did not take, so your piercloud
+// runs X" (pc-control #2354, the same defect one surface over).
+export function updateFellBack(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const fell = view.fell_back;
+  if (fell === null || fell === undefined || typeof fell !== "object" || Array.isArray(fell)) return null;
+  const release = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+  const version = typeof fell.version === "string" && release.test(fell.version) ? fell.version : "";
+  if (version === "") return null;
+  const backTo = typeof fell.back_to === "string" && release.test(fell.back_to) ? fell.back_to : "";
+  const runs = typeof view.running === "string" ? view.running : "";
+  if (runs === version) return null;
+  return { version, back_to: backTo, at: typeof fell.at === "string" ? fell.at : "" };
+}
+
+// updateFellBackLine is the card's sentence for that record, and "" where there is
+// none: what did not take, what runs, and that nothing was lost with nothing left to
+// press. It names the release that runs from the view's own field, which the server
+// artifact reads as the one the boot chain came up on (pc-tenant 420b80b8 corrects
+// running to the booted release before it serves the document); a view with no version
+// says "the version it had", the word the door uses for a record that cannot name one.
+export function updateFellBackLine(view: any = undefined) {
+  const fell = updateFellBack(view);
+  if (fell === null) return "";
+  const runs = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
+  return runs === ""
+    ? UPDATE_COPY.fellBackUnnamed(fell.version)
+    : UPDATE_COPY.fellBack(fell.version, runs);
+}
+
 export function updateAnswer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   if (view.state === "unreadable" || view.state === "never_checked") return null;
@@ -3514,6 +3581,16 @@ export function updateAnswer(view: any = undefined) {
   // countdown's own pair, Restart now and Not now.
   if (view.restart !== null && view.restart !== undefined && typeof view.restart === "object") {
     return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
+  }
+  // THE UPDATE THAT WENT BACK comes here, and it is the one arm that OUTRANKS a chain
+  // waiting for a passkey and an owed restart: both would act on the release the
+  // piercloud went back from, and the door draws no press over it either (pc-tenant
+  // f122acec). Its three facts are the door's, and it has no action at all -- what a
+  // fallback is owed is the NEXT release, which the offer arm below takes when one
+  // arrives (a version is never re-issued, owner ruling 2026-12-20).
+  const fellBackLine = updateFellBackLine(view);
+  if (fellBackLine !== "" && primary === null && platformOffer(view) === "") {
+    return { headline: fellBackLine, action: null };
   }
   // ... AND THE ONE CHAIN STATE WHOSE ACT IS ON ANOTHER PAGE (lane byoh-canary-h's
   // finding, 2026-12-19; lane canary-ux): a release's boot chain waits for the tenant's
@@ -4081,6 +4158,11 @@ export function updateChainAwaitingApproval(view: any = undefined) {
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
   if (primaryOffer(view) !== null || platformOffer(view) !== "") return "offer";
+  // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
+  // did not come up, no restart (both would act on the release the piercloud went back
+  // from) and no retry (the door draws no press over it either, pc-tenant f122acec).
+  // What a fallback is owed is the NEXT release, and that arrives as an offer above.
+  if (updateFellBack(view) !== null) return "";
   // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO: the restart
   // offered here would boot the chain the arm has not been made for yet.
   if (updateChainAwaitingApproval(view) !== null) return "approve-chain";
