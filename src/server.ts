@@ -718,7 +718,15 @@ const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // the release stays staged). Without it here the whole document read
 // "unreadable", so tutto's Updates card hid a failed update behind "We cannot
 // show your piercloud's updates right now" (2026-12-17).
-const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];
+// THE UPDATER'S OWN VOCABULARY, and the one word this build was missing (pc-tenant
+// progress-state contract, 2026-12-20; user-walk run 49 on pier): "fell_back" is written
+// where a move was TRIED and did not take -- the chain armed, the restart came up on the
+// old one -- and it is NOT written for a chain only waiting for the tenant's passkey. A
+// word outside this list made the WHOLE document unreadable, so 0.2.34 failed closed
+// ("We cannot show your piercloud's updates right now") on the one slice whose truth was
+// in that document. The word is read as "nothing else is happening": the record below is
+// what says what happened, and the state never draws a sentence of its own.
+const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 // The key a staged release verified under, as the slice's one verifier recorded it
 // (pc-tenant scripts/pc-release-update scan, staged.signer): "platform" is the
@@ -801,6 +809,12 @@ function updateBootChain(raw: any = undefined) {
   const outcome = UPDATE_CHAIN_OUTCOMES.includes(raw.outcome) ? raw.outcome : "";
   if (outcome === "") return null;
   return { version: updateVersion(raw.version), outcome, detail: updateText(raw.detail),
+    // THE RELEASE WHOSE CHAIN THIS BOOT CAME UP ON (pc-tenant progress-state contract,
+    // 2026-12-20; the door's own JSON names it boot.booted). It is the only name the
+    // document has for what RUNS when "running" names none, so the fallback's sentence can
+    // say which version the piercloud is on instead of "the version it had". A value that
+    // is not a release is "", and nothing is invented for a document that omits it.
+    booted: updateVersion(raw.booted),
     // The boot's answer to the arm, or null when there is none to read. Only an
     // ARM has a boot to answer for (pc-release-update writes this under "armed"
     // and nowhere else), and this reader does not invent one for the outcomes that
@@ -1670,6 +1684,11 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   // tool writes; saying "up to date" about it would be the one lie this card
   // must never print.
   if (view.state === "staged" && view.offers.length === 0) return unreadable;
+  // ... AND THE SAME RULE FOR THE OTHER STATE THAT NAMES A MOVE: "fell_back" with no
+  // record this build can vouch for is not a document the updater writes, and falling
+  // through would print "up to date" over a move that went back -- the one lie this card
+  // must never print.
+  if (view.state === "fell_back" && view.fell_back === null) return unreadable;
   return view;
 }
 

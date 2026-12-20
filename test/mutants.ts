@@ -156,6 +156,7 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
 const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, what runs, and that nothing was lost with nothing to press";
+const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
 // Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
 // the updater armed the release's boot chain, the machine restarted and came up on
 // the OLD one, and the card drew "Restart your piercloud to finish it" over the
@@ -921,8 +922,8 @@ const allMutants = [
     claim: FAILED_UPDATE_CLAIM,
     name: "a failed update is not a state this reader knows, so the document reads unreadable",
     file: "src/server.ts",
-    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
-    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying"];',
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "fell_back"];',
     case: "updatesRestart",
   },
   {
@@ -2557,6 +2558,49 @@ const allMutants = [
     from: '    return { phase: "fellback", percent: 0, eta_seconds: 0 };',
     to: '    return { phase: "updated", percent: 100, eta_seconds: 0 };',
     case: "updatesFellBack",
+  },
+  // LANE pill-fellback, part 2 (pc-tenant progress-state contract, 2026-12-20; user-walk
+  // run 49 on pier): the state word, the boot's own release, and the press that must not
+  // be drawn over a chain the piercloud went back from.
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the updater's fell_back state is not a word this build reads, so the whole document fails closed",
+    file: "src/server.ts",
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "a fell_back with no record falls through to the up-to-date answer",
+    file: "src/server.ts",
+    from: '  if (view.state === "fell_back" && view.fell_back === null) return unreadable;',
+    to: '  if (false) return unreadable;',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the boot's own release is passed through unread, so a path reads as a version",
+    file: "src/server.ts",
+    from: '    booted: updateVersion(raw.booted),',
+    to: '    booted: raw.booted,',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the card names no release at all where the document names none, though the boot does",
+    file: "src/app.ts",
+    from: '  const runs = running !== "" ? running : booted;',
+    to: '  const runs = running;',
+    case: "updatesFellBackState",
+  },
+  {
+    claim: FELLBACK_STATE_CLAIM,
+    name: "the chain a piercloud went back from still asks for a passkey, beside an offer the door draws",
+    file: "src/app.ts",
+    from: '  const waitingChain = fellBackLine === "" ? updateChainAwaitingApproval(view) : null;',
+    to: '  const waitingChain = updateChainAwaitingApproval(view);',
+    case: "updatesFellBackState",
   },
 ];
 

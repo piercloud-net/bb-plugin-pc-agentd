@@ -3565,7 +3565,17 @@ export function updateFellBack(view: any = undefined) {
 export function updateFellBackLine(view: any = undefined) {
   const fell = updateFellBack(view);
   if (fell === null) return "";
-  const runs = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
+  const running = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
+  // WHAT RUNS, FROM THE TWO PLACES THE DOCUMENT NAMES IT (pc-tenant progress-state
+  // contract, 2026-12-20): "running" first, and then the release whose chain this boot
+  // came up on (boot_chain.booted, the door's boot.booted) -- the same shape rule the
+  // server artifact applies, repeated here because this bundle trusts no view it did not
+  // build. Neither is invented: with both absent the sentence says "the version it had".
+  const booted = view !== null && view !== undefined && view.boot_chain !== null
+    && typeof view.boot_chain === "object" && typeof view.boot_chain.booted === "string"
+    && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(view.boot_chain.booted)
+    ? view.boot_chain.booted : "";
+  const runs = running !== "" ? running : booted;
   return runs === ""
     ? UPDATE_COPY.fellBackUnnamed(fell.version)
     : UPDATE_COPY.fellBack(fell.version, runs);
@@ -3597,7 +3607,13 @@ export function updateAnswer(view: any = undefined) {
   // own passkey on the piercloud's own page, and this card said nothing about it. Its
   // one action is that page -- a link, like every approval -- and never a restart,
   // which would boot the chain no arm has been made for.
-  const waitingChain = updateChainAwaitingApproval(view);
+  // ... AND NEVER FOR A CHAIN THE PIERCLOUD WENT BACK FROM (pc-tenant progress-state
+  // contract, 2026-12-20; user-walk run 49 on pier). The arm below is the approval of a
+  // release this piercloud is ON, and the fallback record says it is not: the door draws
+  // no press there either (pc-tenant's bootChainOwed answers "" when wentBack()). Without
+  // this guard the fell-back arm above yields whenever a platform offer stands, and the
+  // card then drew the live approve link for the chain of the release that did not take.
+  const waitingChain = fellBackLine === "" ? updateChainAwaitingApproval(view) : null;
   if (waitingChain !== null) {
     return {
       headline: UPDATE_COPY.chainAwaiting,
