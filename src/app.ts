@@ -1564,6 +1564,22 @@ export const UPDATE_COPY: Record<string, any> = {
   windowSaving: "Saving…",
   windowSaved: "Your window is saved. An update installs inside it.",
   windowFailed: "We could not save your window. Try again.",
+  // THE WAY BACK OUT (Pier's own BYOH slice, 2026-12-20). A saved window is a
+  // STANDING authorisation: while a slot is open, a release this piercloud stages
+  // installs itself with nobody's press. The card offered [Save window] and nothing
+  // that took it back, so a person who tried a window could never return to "an update
+  // waits for your approval" — the only route left was a hand edit on the slice.
+  windowClear: "Remove window",
+  windowClearing: "Removing…",
+  windowCleared: "The window is removed: an update waits for your approval again.",
+  windowClearFailed: "We could not remove your window. Try again.",
+  // AND THE CARD DOES NOT DENY A TAP IT HAS JUST TAKEN (roll-0170, 03:00Z). The
+  // window line is drawn from the slice's document, which only its NEXT updater run
+  // rewrites, so the page said "No window is set" right after saving one and the ring
+  // said window=open. Until the document catches up the card draws what was just
+  // saved, and says which of the two it is looking at.
+  windowPendingSave: " (saved: your piercloud reads it on its next update check)",
+  windowPendingClear: " (removed: your piercloud reads it on its next update check)",
   minutesOption: (minutes: any) => (minutes % 60 === 0 ? String(minutes / 60) + " h" : String(minutes) + " min"),
   // NO SEPARATE RESTART SWITCH (owner, 2026-12-18, twice: "I don't think that
   // Apple has this checkbox to restart for updates by itself ... the user gets a
@@ -1878,12 +1894,21 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last === null) return "";
   if (supersededFailure(last, updateInFlight(view))) return "";
+  // AND THE SAME ATTEMPT IS NOT SAID TWICE (U1, pier's own BYOH card, 2026-12-20
+  // 03:22:58Z: "did not finish … tries once more" above, and "The update to version
+  // 0.3.170002 did not install (…)" at the foot, about one attempt in one minute). With
+  // the document's own answer "failed" the block above the bar already draws this
+  // attempt — its version, its instant, what did not change and the next press — so the
+  // foot does not repeat the same two facts in a second sentence. What goes is exactly
+  // the line that repeats them (the versioned lastFailed); the attempt the document
+  // could not date a version for keeps the foot sentence it always had, because the
+  // block has no version to put in its own.
   const when = updateWhen(last.at);
   if (last.outcome === "applied" && typeof last.version === "string" && last.version !== "") {
     return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
-    return UPDATE_COPY.lastFailed(last.version, when);
+    return view.state === "failed" ? "" : UPDATE_COPY.lastFailed(last.version, when);
   }
   if (last.outcome === "restarting" || last.outcome === "restarted") {
     return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
@@ -2072,6 +2097,17 @@ function UpdatesSection() {
     }
   });
   const [zonePicked, setZonePicked] = useState(false);
+  // windowNudged is what this card has just SAVED or CLEARED, before the slice's next
+  // updater run has rewritten its document: undefined is "nothing pending", null is "a
+  // clear is pending", an object is "this window is pending". It exists because the
+  // window line is read from the document and the document lags a tap — the page said
+  // "No window is set" over a window the ring already carried (roll-0170, 2026-12-20
+  // 03:00Z), and a card that contradicts the slice it is reading is worse than one that
+  // says which of the two it is drawing.
+  // No type argument: the ambient shim types useState as `any`, and a call to an
+  // untyped function cannot take one (TS2347) -- `undefined as any` is the same
+  // state type without the generic, and it is what the rest of this file does.
+  const [windowNudged, setWindowNudged] = useState(undefined as any);
 
   // apply is the one place a read's answer reaches the card, so the two paths
   // that read (the tick and a tap's own settle) cannot disagree about it.
@@ -2294,9 +2330,19 @@ function UpdatesSection() {
     h(PatchLines, { patch: view.patch, inFlight, window }),
     h("div", { className: "flex flex-col gap-2" },
       h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
-      window === null
-        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone)
-        : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(window))),
+      (() => {
+        // WHAT THE SLICE SAYS, UNLESS THIS CARD HAS JUST CHANGED IT (windowNudged). A
+        // pending value stands only until the document agrees with it, so the sentence
+        // never outlives the run that made it true.
+        const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
+        const shown = saved ? windowNudged : window;
+        if (shown === null || typeof shown !== "object") {
+          return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
+            (saved ? UPDATE_COPY.windowPendingClear : ""));
+        }
+        return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
+          (saved ? UPDATE_COPY.windowPendingSave : ""));
+      })(),
       // The restart the window carries, in one sentence, and only when there is a
       // window to carry it: with no window the line above already says an update
       // waits for the owner's approval, and nothing restarts by itself.
@@ -2341,9 +2387,28 @@ function UpdatesSection() {
             disabled: busy,
             className: "rounded-md border border-border px-3 py-2 text-sm",
             onClick: () => {
+              setWindowNudged({ v: 1, timezone: zone, slots: [{
+                days: day === "every" ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] : [day],
+                start, minutes,
+              }] });
               void tap("updates.setWindow", { timezone: zone, day, start, minutes }, UPDATE_COPY.windowSaved);
             },
-          }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave)),
+          }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave),
+          // THE WAY OUT IS DRAWN ONLY WHERE THERE IS SOMETHING TO TAKE BACK: a control
+          // over a window that is not set is one a person presses and learns nothing
+          // from. It sends no version — a window is a schedule, and its absence is a
+          // state, not a release.
+          window !== null && typeof window === "object"
+            ? h("button", {
+              type: "button",
+              disabled: busy,
+              className: "rounded-md border border-border px-3 py-2 text-sm",
+              onClick: () => {
+                setWindowNudged(null);
+                void tap("updates.clearWindow", {}, UPDATE_COPY.windowCleared);
+              },
+            }, busy ? UPDATE_COPY.windowClearing : UPDATE_COPY.windowClear)
+            : null),
       ),
     ),
     // NO SWITCH UNDER THE WINDOW (owner, 2026-12-18). The window is when, and
