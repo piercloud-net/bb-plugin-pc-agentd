@@ -155,6 +155,7 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
+const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, what runs, and that nothing was lost with nothing to press";
 // Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
 // the updater armed the release's boot chain, the machine restarted and came up on
 // the OLD one, and the card drew "Restart your piercloud to finish it" over the
@@ -1191,7 +1192,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "the release line and the up-to-date sentence are drawn together again",
     file: "src/app.ts",
-    from: '  const namedByNews = news !== null;\n  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))\n    : (namedByNews ? "" : UPDATE_COPY.running(running));\n  if (text !== "") lines.push({ text, at: "", summary: "" });',
+    from: '  const fellBack = updateFellBack(view) !== null;\n  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack\n    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))\n    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));\n  if (text !== "") lines.push({ text, at: "", summary: "" });',
     to: '  lines.push({ text: UPDATE_COPY.upToDate(running), at: "", summary: "" });\n  lines.push({ text: UPDATE_COPY.running(running), at: "", summary: "" });',
     case: "app",
   },
@@ -1210,7 +1211,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === "" && !fellBack',
     to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
@@ -2471,6 +2472,91 @@ const allMutants = [
     from: "const UPDATE_INTENT_TIMEOUT_MS = 2000;",
     to: "const UPDATE_INTENT_TIMEOUT_MS = 10000;",
     case: "updatesPlatform",
+  },
+  // LANE pill-fellback (user-walk run 48, NEW-1, pier, 2026-12-20 17:04:22Z): the
+  // restart came up on the chain the piercloud ran before, and this card said the
+  // piercloud "runs version 0.3.178009, the current release" with a stale restart under
+  // it while the pill said "Everything is up to date. Version 0.3.178009." One record,
+  // three facts, no press -- and never a claim the record disproves.
+  {
+    claim: FELLBACK_CLAIM,
+    name: "an update that went back falls through to the up-to-date answer",
+    file: "src/app.ts",
+    from: '  if (fellBackLine !== "" && primary === null && platformOffer(view) === "") {',
+    to: '  if (false) {',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the fallback's sentence forgets that nothing was lost",
+    file: "src/app.ts",
+    from: '    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",',
+    to: '    + ".",',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the version line claims the current release over a fallback",
+    file: "src/app.ts",
+    from: '  const fellBack = updateFellBack(view) !== null;',
+    to: '  const fellBack = false;',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the next step asks for the restart the fallback already took",
+    file: "src/app.ts",
+    from: '  if (updateFellBack(view) !== null) return "";\n  // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO',
+    to: '  // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the foot of the card keeps the updater's line about the restart that went back",
+    file: "src/app.ts",
+    from: '  if (updateFellBack(view) !== null) return "";\n  if (supersededFailure(last, updateInFlight(view))) return "";',
+    to: '  if (supersededFailure(last, updateInFlight(view))) return "";',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the fallback record never reaches the view, so the phase says updated",
+    file: "src/server.ts",
+    from: '    fell_back: fellBack,',
+    to: '    fell_back: null,',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the release that did not take is offered again, over the door's own refusal",
+    file: "src/server.ts",
+    from: '  const retried = (offer: any) => fellBack === null || offer.version !== fellBack.version;',
+    to: '  const retried = (offer: any) => true;',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "a record naming the release that runs is drawn, so one number is both the move and the boot",
+    file: "src/server.ts",
+    from: '  if (runs !== "" && runs === version) return null;',
+    to: '  if (false) return null;',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "a fallback the piercloud has applied past is drawn over the release that runs",
+    file: "src/server.ts",
+    from: '  if (runs !== "" && compareVersions(runs, version) > 0) return null;',
+    to: '  if (false) return null;',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "an update that went back is drawn as the one in progress",
+    file: "src/server.ts",
+    from: '    return { phase: "fellback", percent: 0, eta_seconds: 0 };',
+    to: '    return { phase: "updated", percent: 100, eta_seconds: 0 };',
+    case: "updatesFellBack",
   },
 ];
 

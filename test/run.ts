@@ -5985,6 +5985,184 @@ cases.updatesRestart = async () => {
   }
 };
 
+// THE UPDATE THAT WENT BACK (user-walk run 48, NEW-1, Pier's own laptop slice pier,
+// 2026-12-20 17:04:22Z). 0.3.178009 applied, the restart came up on the boot chain the
+// piercloud ran before, and its own record says so: running 0.3.175008, state
+// up_to_date, fell_back {version 0.3.178009, back_to 0.3.175008}. The Updates card drew
+// "Your piercloud runs version 0.3.178009, the current release" plus a stale
+// "restart to finish the update", and the home pill drew "Everything is up to date.
+// Version 0.3.178009." -- two surfaces claiming a move the door, one click away, said
+// did not take. The door's own three facts (pc-tenant f122acec): what did not take, what
+// runs, and that nothing was lost with nothing left to press.
+// pc-prefix-ok: PIERCLOUD_COPY is this suite's own name for the app's copy table.
+cases.updatesFellBack = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-fellback-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // No console in this case: the offer on screen is the slice's own staged release.
+  // With no alias the intent read is never made (updatesPlatform's own rule), so the
+  // platform arm stays out of the way of the fallback being measured.
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  // run 48's slice, at 17:19Z: the chain that came up is the one before, the release
+  // that did not take is STILL STAGED above what runs, and its boot chain is still
+  // waiting for a passkey the door no longer offers over it.
+  const fell = { version: "0.3.178009", back_to: "0.3.175008", at: stamp(now - 15 * 60_000) };
+  const staged = { version: "0.3.178009", severity: "medium", security: false, summary: "An update.",
+    arrived_at: stamp(now - 3600_000) };
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(now), running: { version: "0.3.175008" },
+    staged, boot: { version: "0.3.178009", outcome: "awaiting-consent" },
+    boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" },
+    restart_owed: true, fell_back: fell, ...extra,
+  }));
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    doc();
+    let view = await registered.handlers["updates.status"]({});
+    eq("the fallback the updater recorded is on the view", view.fell_back, fell);
+    eq("... and what runs is the release the chain came up on", view.running, "0.3.175008");
+    eq("the release that did not take is never offered again", view.offers.map((offer: any) => offer.version), []);
+    eq("... and the phase says which way the move went", view.phase, "fellback");
+
+    const app = await loadAppInTemp("pc-fellback-");
+    try {
+      const answer = app.loaded.updateAnswer(view);
+      check("the card says what did not take",
+        /The update to 0\.3\.178009 did not take/.test(String(answer?.headline)), answer?.headline);
+      check("... what runs", /runs version 0\.3\.175008/.test(String(answer?.headline)), answer?.headline);
+      check("... that nothing was lost", /Nothing was lost/.test(String(answer?.headline)), answer?.headline);
+      check("... and that nothing is left to press",
+        /nothing here to press/.test(String(answer?.headline)), answer?.headline);
+      eq("... so neither surface carries an action", answer?.action, null);
+      // ... AND THE VERSION LINE UNDER THE NEWS IS NOT "THE CURRENT RELEASE" EITHER: the
+      // card drew "runs version 0.3.178009, the current release" as its own sentence, a
+      // line away from the pill's "Everything is up to date. Version 0.3.178009."
+      check("the version lines never claim the current release over a fallback",
+        app.loaded.updateVersionLines(view, now).every((line: any) => !/current release/.test(line.text)),
+        JSON.stringify(app.loaded.updateVersionLines(view, now)));
+      // ... and they draw NOTHING: the fallback's own sentence already names what runs,
+      // so a second line naming it is the duplication this card is not allowed.
+      eq("... and they draw nothing at all: the fallback is the card's subject",
+        app.loaded.updateVersionLines(view, now), []);
+      check("... never the up-to-date line", !/current release/.test(String(answer?.headline))
+        && answer?.headline !== app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008")
+        && answer?.headline !== app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.178009"), answer?.headline);
+      check("... and never a restart", !/[Rr]estart/.test(String(answer?.headline)), answer?.headline);
+      // THE SAME DOCUMENT WITHOUT THE RECORD is exactly the card the walk measured: proof
+      // that this case is about the arm and not about a document nobody read.
+      const without = app.loaded.updateAnswer({ ...view, fell_back: null, boot_chain: null, restart_owed: false,
+        state: "up_to_date", offers: [] });
+      check("... while the same document with no fallback is today's wrong answer",
+        /current release/.test(String(without?.headline))
+        || without?.headline === app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
+      // A RESTART OWED FOR THE RELEASE THAT DID NOT TAKE IS NOT THIS CARD'S NEXT STEP, and
+      // neither is its boot chain: both would act on a move the piercloud went back from.
+      eq("an owed restart is not the next step over a fallback", app.loaded.updateNextStep(view), "");
+      // THE ROOT TOOL'S FAILED STATE IS THE SAME MOVE, said by the tool instead of the boot:
+      // its retry sentence ("approve it again") is the press the door has withdrawn.
+      doc({ state: "failed", last_result: { action: "apply", version: "0.3.178009", at: stamp(now - 900_000),
+        outcome: "failed", detail: "the converge did not finish" } });
+      view = await registered.handlers["updates.status"]({});
+      const failed = app.loaded.updateAnswer(view);
+      eq("a failed attempt over a fallback is the fallback's sentence", failed?.headline, answer?.headline);
+      eq("... and it asks for no press", failed?.action, null);
+      eq("... so the page asks for no next step", app.loaded.updateNextStep(view), "");
+      // THE FOOT SAYS NOTHING OVER IT EITHER: run 48's card carried a stale "restarting to
+      // finish the update", which is the updater's own line for the restart that is the
+      // very thing that went back.
+      eq("the foot of the card says nothing over a fallback",
+        app.loaded.updateLastLine({ ...view, restart_owed: true, last_result: { action: "restart",
+          version: "0.3.178009", at: stamp(now - 900_000), outcome: "restarting",
+          detail: "restarting to finish the update" } }, now), "");
+      check("... and the version line never claims the current release",
+        app.loaded.updateVersionLines(view, now).every((line: any) => !/current release/.test(line.text)),
+        JSON.stringify(app.loaded.updateVersionLines(view, now)));
+
+      // THE NEXT RELEASE IS STILL AN OFFER (owner ruling 2026-12-20: a version is never
+      // re-issued, so a slice that fell back gets its fix as a HIGHER one). The fallback's
+      // own release stays off the page; a newer one is the page's one action, as ever.
+      // signer: the number alone would read as the owner's own build (ownBuild), and the
+      // console's offer is the platform's: the door is the passkey page, as ever.
+      doc({ staged: { ...staged, version: "0.3.179000", signer: "platform" }, boot: null, boot_chain: null,
+        restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a newer release is still offered over a fallback", view.offers.map((offer: any) => offer.version), ["0.3.179000"]);
+      const newer = app.loaded.updateAnswer(view);
+      eq("... with the one action every offer has", newer?.action?.kind, "approve");
+      check("... naming what runs and what is offered", /0\.3\.175008/.test(String(newer?.headline))
+        && /0\.3\.179000/.test(String(newer?.headline)), newer?.headline);
+      check("... and never the up-to-date line", !/current release/.test(String(newer?.headline)), newer?.headline);
+
+      // A RECORD THE PIERCLOUD HAS MOVED PAST IS HISTORY (pc-tenant updateFallbackFor): a
+      // release above the one the record names has applied since, so the box it drives
+      // would speak for a move nobody is on.
+      doc({ running: { version: "0.3.179000" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a fallback the piercloud applied past is not drawn", view.fell_back, null);
+      // ONE RELEASE IS NEVER BOTH THE MOVE THAT FAILED AND THE ONE THAT RUNS (pc-control
+      // #2354's sentence, on the other surface): a record naming the release that boots is
+      // no move this card can state.
+      doc({ running: { version: "0.3.178009" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a record naming the release that runs names no move", view.fell_back, null);
+      // ... and a fallback four days old is no longer news, the same keep window the
+      // "Updated to" line lives under.
+      doc({ fell_back: { ...fell, at: stamp(now - 4 * 86400_000) }, staged: null, boot: null,
+        boot_chain: null, restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a fallback four days old is no longer news", view.fell_back, null);
+      // A record this build cannot vouch for draws nothing at all.
+      for (const [what, record] of [
+        ["a version that is not one", { version: "nightly", back_to: "", at: stamp(now) }],
+        ["a back_to that is not a version", { version: "0.3.178009", back_to: "../../etc/shadow", at: stamp(now) }],
+        ["an instant no clock can vouch for", { version: "0.3.178009", back_to: "0.3.175008", at: "yesterday" }],
+        ["a list instead of a record", [1, 2]],
+      ] as any[]) {
+        doc({ fell_back: record, staged: null, boot: null, boot_chain: null, restart_owed: false });
+        view = await registered.handlers["updates.status"]({});
+        eq(what + " is no fallback", view.fell_back, null);
+      }
+      // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
+      doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });
+      view = await registered.handlers["updates.status"]({});
+      eq("a slice that never fell back is up to date, as before",
+        app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // A READ THAT NEVER ANSWERS (user-walk 2026-12-20 T064050Z, finding H3: on home.<slice> the
 // card's line arrived at 4.4-6 s and, on two slices, not at all in ten). The card already draws
 // its read state before a view (N2, #163), but a promise NOBODY ANSWERS is not a rejection:
