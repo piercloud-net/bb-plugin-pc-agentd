@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.46] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card stops claiming things it did not read. An update that just failed no longer hands you an Approve button unless your console says trying again can change the outcome: the card says "The update to version 0.3.183 did not install, and your piercloud's account has not said that approving it again would work." instead of inviting the same tap twice. The attempt a later one replaced keeps its release, its time and its reason on the card ("An earlier attempt to update to version 0.3.179 did not install (12/20/2026, 6:48:58 PM)." with the reason under it) instead of shrinking to a collapsed "An earlier attempt did not install.". While an install is running the card no longer calls the version you are leaving "the current release", and a load that lands while your piercloud is rewriting its own update record keeps the facts it read and says "Still reading your piercloud's updates…" rather than "We cannot show your piercloud's updates right now". The card now also says when its own last read happened ("This page last read your piercloud's updates at …"), which is a fact that moves on every load, and one press has one name everywhere: "Try again with your passkey".
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: an approve is drawn only where the console vouches for a retry, on the failure block and on the card's own offer (closes #244)
+- Updates: the attempt a later one superseded keeps its release, its instant and its reason, visible instead of collapsed (closes #246)
+- Updates: a load that lands while the update record is being rewritten keeps the last facts the card read and says it is reading again (closes #249)
+- Updates: no "current release" while the slice's own record says it is installing, the release named once, and a waiting package count that says what happens to those packages (closes #248)
+- Updates: the pane dates its own last read in every state, and the offer block names a retry a retry (closes #252)
+
 ## [0.2.45] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
