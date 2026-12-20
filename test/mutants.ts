@@ -2653,6 +2653,26 @@ const allMutants = [
     case: "updatesFellBack",
   },
   {
+    // THE RELEASE THE CONSOLE HAS TAKEN BACK (user walk run 59, NEW-59-A, 2026-12-20): 0.3.183
+    // was withdrawn, the console answered 404 "There is no update to offer this piercloud right
+    // now.", and this card drew "Update available: 0.3.175 -> 0.3.183" with a live Approve for
+    // nineteen minutes, because a non-200 was read as a read that did not happen.
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a withdrawn release is offered from the slice's own staged tree",
+    file: "src/app.ts",
+    from: '  if (platformSaysNoOffer(view) && view.own_machine !== true) {\n    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };\n  }',
+    to: '  if (false) {\n    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };\n  }',
+    case: "updatesPlatform",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the console's refusal is read as an offer it does not make",
+    file: "src/server.ts",
+    from: '        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };',
+    to: '        if (refused !== "" || true) return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };',
+    case: "updatesPlatform",
+  },
+  {
     claim: FELLBACK_CLAIM,
     name: "the release that did not take is offered again, over the door's own refusal",
     file: "src/server.ts",
