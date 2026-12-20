@@ -2454,7 +2454,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
     // the whole piercloud, and half of this one starts with software an update behind it.
     text = namedByNews ? chain : UPDATE_COPY.running(running) + " " + chain;
   } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
-    && platformUpdating(view) === null) {
+    && platformUpdating(view) === null && !sliceInstallRunning(view)) {
     text = namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running);
   } else {
     text = namedByNews ? "" : UPDATE_COPY.running(running);
@@ -2492,6 +2492,22 @@ export function releaseCheckLine(view: any = undefined) {
 //     a failed attempt, and for every other outcome it is the tool's log line.
 //     "restarting to finish the update" (pc-release-update's do_restart) sat
 //     under the restart toggle for exactly this reason (owner report 2026-12-18).
+// sliceInstallRunning is the SLICE'S OWN record of an install under way: the converge it is
+// running right now (converge_running, from the slice's own run record) and the root tool's
+// "applying". It exists because the platform's answer is not the only thing that knows a move
+// started, and it is the one that cannot lag one: user-walk run 63, 2026-12-20, on tutto -- the
+// console said "Your piercloud is installing this update now" at 22:23:16Z while the card read
+// "Your piercloud runs version 0.3.175. It is up to date." The updater rewrites its document
+// hourly, so during the first minutes of a move its state is still the one BEFORE the move, and
+// the only thing on the slice that knows otherwise is the converge's own record. "up to date" and
+// "the current release" are claims about the whole piercloud; neither may be drawn over one.
+export function sliceInstallRunning(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  if (updateInFlight(view)) return true;
+  return view.converge_running !== null && view.converge_running !== undefined
+    && typeof view.converge_running === "object";
+}
+
 export function updateLastLine(view: any = undefined, now: any = Date.now()) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
