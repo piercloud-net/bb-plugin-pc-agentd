@@ -1694,7 +1694,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // and with the one act a person has, and the last view that was read stays drawn
   // above it. It is NOT UPDATE_COPY.unreadable: that sentence is about an answer this
   // build cannot read, and this one is about no answer at all.
-  readStalled: "Your piercloud's updates have not answered for a while. Reload this page in a minute.",
+  // ... AND THE SAME RULE FOR A READ THAT HAS GONE QUIET (owner ruling 2026-12-20): the card
+  // reads again by itself, so this sentence says what it is doing instead of asking a person
+  // to do it for the page.
+  readStalled: "Your piercloud's updates have not answered for a while. This page keeps reading them by itself.",
   // AND WHEN THE READ FAILED BECAUSE THE AGENT IS NOT THERE (2026-12-18, the same
   // walk: with pc-agentd down the card still drew "We cannot show your piercloud's
   // updates right now", which is a claim about the piercloud's updates and not
@@ -1703,7 +1706,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // the person can do about it.
   agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
-  unreadable: "We cannot show your piercloud's updates right now. Reload this page in a minute.",
+  // ... AND NEVER AN INSTRUCTION TO RELOAD (owner ruling, restated after user-walk run 50 on
+  // tutto, 2026-12-20): the card reads by itself every minute, so telling a person to
+  // reload is advice that does nothing and blames them for a page that is already reading.
+  // The sentence says what could not be read and what the page does about it.
+  unreadable: "We cannot show all of your piercloud's updates right now. This page reads them again by itself in a minute.",
   // ... AND WHY, IN ITS OWN WORDS (2026-12-18: the console's own card on tutto said
   // the sentence above every time, and its advice -- reload -- is only true of one
   // of the five reasons. A record this page is not allowed to open will never be
@@ -1714,6 +1721,10 @@ export const UPDATE_COPY: Record<string, any> = {
     "not-a-file": "Your piercloud's update record is not a file this page can read.",
     "too-big": "Your piercloud's update record is bigger than this page can read.",
     "not-json": "Your piercloud is rewriting its update record. This page reads it again in a minute.",
+    // The two halves of a document that WAS read: the record carries its facts, and this
+    // line names exactly what this build could not vouch for. No reload, ever.
+    state: "This page cannot read the state your piercloud recorded for its updates. The facts it could read are below.",
+    offer: "This page cannot read the release your piercloud has ready for it. The facts it could read are below.",
   },
   // THE RELEASE IS WHAT IS CURRENT (owner report 2026-12-18: "It is up to date."
   // sat beside "39 other updates are waiting.", and on another piercloud beside
@@ -2376,7 +2387,7 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
     return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
-    return view.state === "failed" ? "" : UPDATE_COPY.lastFailed(last.version, when);
+    return attemptEnded(view) ? "" : UPDATE_COPY.lastFailed(last.version, when);
   }
   if (last.outcome === "restarting" || last.outcome === "restarted") {
     return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
@@ -2804,7 +2815,7 @@ function UpdatesSection() {
     updateFellBack(view) !== null
       ? h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, updateFellBackLine(view)))
-      : view.state === "failed"
+      : attemptEnded(view)
         ? h("div", { className: "flex flex-col gap-1" },
           h("p", { className: "font-medium" }, updateFailure(view)),
           updateFailureDetail(view) === "" ? null
@@ -3581,9 +3592,27 @@ export function updateFellBackLine(view: any = undefined) {
     : UPDATE_COPY.fellBack(fell.version, runs);
 }
 
+// attemptEnded: the document's last attempt ended without switching anything, WHATEVER this
+// build could vouch for around it. It reads the record, never the state word, because the
+// two shapes that mark a document unreadable (a state this build does not know, a staged
+// release it cannot raise) say nothing about the attempt: tutto's card was one bare
+// sentence over a record that named its own failed try (user-walk run 50, 2026-12-20).
+export function attemptEnded(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  if (view.state === "failed") return true;
+  if (view.state !== "unreadable") return false;
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  return last !== null && (last.outcome === "failed" || last.outcome === "interrupted");
+}
+
 export function updateAnswer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
-  if (view.state === "unreadable" || view.state === "never_checked") return null;
+  // A DOCUMENT THIS BUILD COULD NOT VOUCH FOR WHOLE STILL ANSWERS WITH WHAT IT READ (user-walk
+  // run 50, tutto): the arms below draw the attempt it recorded, the offer it carries and the
+  // release it runs; where none of them applies, the sentence names the half that did not
+  // read. What it never does is claim "up to date" -- that arm requires the document's own
+  // word, and an unreadable view does not have it.
+  if (view.state === "never_checked") return null;
   const running = typeof view.running === "string" ? view.running : "";
   const primary = primaryOffer(view);
   // The restart countdown comes first: the update is installed and the
@@ -3666,7 +3695,7 @@ export function updateAnswer(view: any = undefined) {
   // piercloud, so its page's press is the owner's, on the owner's own page). The retry below
   // keeps the tap when the slice's own updater is the door (tapHere) and draws NO approval
   // link when it is not, because that page cannot approve anything here.
-  if (view.state === "failed") {
+  if (attemptEnded(view)) {
     const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
     const attempted = last !== null && typeof last.version === "string" && last.version !== ""
       ? last.version : primary === null ? "" : primary.version;
@@ -3787,6 +3816,19 @@ export function updateAnswer(view: any = undefined) {
       action: null,
     };
   }
+  // ... AND NEVER "UP TO DATE" OVER A DOCUMENT THIS BUILD COULD NOT VOUCH FOR: the sentence
+  // names the half that did not read and says what the page does about it (it reads again
+  // by itself -- never "reload", owner ruling 2026-12-20).
+  // ... AND ONLY WHERE THE VIEW CARRIES SOMETHING TO STAND ON: a blank unreadable (a read
+  // that failed, nothing read at all) answers nothing, as it always did -- no surface
+  // invents an answer from a document it never read. A view that names its release, an
+  // attempt, an offer or its boot chain has facts, and the sentence says which half did not
+  // read rather than leaving the person with a blank card.
+  const carries = running !== "" || (Array.isArray(view.offers) && view.offers.length > 0)
+    || (view.last_result !== null && typeof view.last_result === "object")
+    || (view.boot_chain !== null && typeof view.boot_chain === "object")
+    || platformOffer(view) !== "";
+  if (view.state === "unreadable") return carries ? { headline: unreadableSays(view), action: null } : null;
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
