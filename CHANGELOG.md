@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.27] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Model settings page now asks which wallet first. **Subscription** holds the plans you already pay for -- Claude, ChatGPT, GitHub Copilot: sign in once and your agent runs on it. **API, pay per use** holds a key you paste -- Mistral, Google Gemini, or any provider in the full list -- and you pay for what you use rather than a plan. Below them, when your piercloud can serve one, confidential inference is featured as its own choice with the one sentence that matters: your prompt is encrypted on this machine, the proxy checks the enclave before it goes, and only that enclave can read it. A provider whose attestation nothing here checks is not offered there.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The Model page is two sections, Subscription and API, pay per use, so a choice says which wallet it spends (closes #137)
+- Confidential inference is featured as one choice, drawn from the row the relay serves through its own helper rather than from anything its name says (closes #137)
+- A row served through this release's own proxy says so in words, instead of telling you your key goes to 127.0.0.1 (closes #137)
+
+
 ## [0.2.26] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
