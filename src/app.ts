@@ -3293,6 +3293,18 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   // the two words on the page, and the link's label says what it opens.
   sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Pi (durable), Configuration, Model, then ask it to change a site.",
   sitesNoKeyLink: "Open the model settings",
+  // AN ADDRESS THIS SECTION HAS NO PAGE FOR (user-walk run 53, NEW-53-3, all three
+  // slices). pc-prefix-ok: the product's own panel route lives under /piercloud/.
+  // The nav row labelled "Security records" points at the section's "records" row, and
+  // "security-records" -- a plausible mistype, and the walk's own first guess -- answered
+  // 200 with the Updates pane, heading and all. A stale or mistyped deep link therefore
+  // landed a person on a different page with no notice, and a page that never says
+  // "there is nothing here" is a page that cannot be corrected. The address is named
+  // back, and the panes this piercloud really has are one click away, in the owner's order.
+  noPageTitle: "No such page",
+  noPageDescription: (path: any) => "There is no page at "
+    + (typeof path === "string" && path !== "" ? "/" + path : "that address")
+    + " on this piercloud. These are the pages it has:",
   badgeLabel: "An update waits for your piercloud",
   // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
   // THE BADGE'S OWN WORD (2026-12-20, the 03:48Z user walk's W4: home pier's sidebar
@@ -3414,19 +3426,61 @@ function SitesRow() {
     h("p", null, h("a", { href: sitesPanelHref(), className: "underline" }, copy.sitesOpen)));
 }
 
+// pc-prefix-ok: piercloudPanels and PiercloudSection are this file's existing names.
+// panelForSubPath is the row a sub path names, or null where it names none.
+//
+// NEW-53-3 (user-walk run 53, all three slices): this used to be
+// "panels.find(...) || panels[0]", so EVERY address under the section that was not a
+// row drew the Updates pane -- heading, description and all -- and answered 200. A
+// mistyped or stale deep link ("security-records" for the row called "Security
+// records") therefore landed a person on a different page with nothing to say the
+// address was wrong, and it could not be corrected because it never said so.
+//
+// "" and an absent sub path ARE the section's own landing: a link to the section
+// itself means its first row, which is the one place the fallback is the truth.
+export function panelForSubPath(subPath: any = undefined) {
+  const panels = piercloudPanels();
+  const wanted = typeof subPath === "string" ? subPath.trim() : "";
+  if (wanted === "") return panels[0];
+  return panels.find((panel: any) => panel.id === wanted) || null;
+}
+
+// quotedSubPath is the address a person asked for, drawn back to them, and "" where
+// it is not ONE plain segment this page can quote. It is the router's text, never
+// the card's: a path with slashes or a query in it is not a page name, and a page
+// does not print a stranger's whole URL as its own heading.
+export function quotedSubPath(subPath: any = undefined) {
+  const wanted = typeof subPath === "string" ? subPath.trim() : "";
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(wanted) ? wanted : "";
+}
+
+// NoSuchPagePane is the page for an address this section has none for: what was
+// asked for, and every row it does have, each a plain link with the same href the
+// sidebar draws, so this page cannot disagree with the navigation beside it.
+function NoSuchPagePane({ subPath }: any = undefined) {
+  const copy = PIERCLOUD_COPY;
+  const panels = piercloudPanels();
+  return h("div", { className: "flex flex-col gap-1" },
+    h("h2", { className: "text-base font-medium" }, copy.noPageTitle),
+    h("p", { className: "text-sm text-muted-foreground" }, copy.noPageDescription(quotedSubPath(subPath))),
+    h("ul", { className: "mt-1 flex flex-col gap-1 text-sm" },
+      panels.map((panel: any) => h("li", { key: panel.id },
+        h("a", { href: panelHref(panel.id), className: "underline" }, panel.title)))));
+}
+
 // The section's page body. bb gives a navPanel the full-bleed body below its own
 // title bar and no padding, so this is the scroll region and the column
 // everything in the section shares (frontend-core-slots.md, navPanel).
 function PiercloudSection({ subPath }: any = undefined) {
-  const panels = piercloudPanels();
-  const chosen = panels.find((panel) => panel.id === subPath) || panels[0];
-  const Body = chosen.render;
+  const chosen = panelForSubPath(subPath);
   return h("div", { className: "h-full overflow-auto" },
     h("div", { className: "mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-5" },
-      h("div", { className: "flex flex-col gap-1" },
-        h("h2", { className: "text-base font-medium" }, chosen.title),
-        chosen.description === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, chosen.description)),
-      h(Body)));
+      chosen === null
+        ? h(NoSuchPagePane, { subPath })
+        : h("div", { className: "flex flex-col gap-1" },
+          h("h2", { className: "text-base font-medium" }, chosen.title),
+          chosen.description === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, chosen.description)),
+      chosen === null ? null : h(chosen.render)));
 }
 
 // The panel's own sidebar: the section's rows, in the same order, drawn where
@@ -3434,15 +3488,21 @@ function PiercloudSection({ subPath }: any = undefined) {
 // useBbNavigate so bb owns the history, and on a compact screen bb closes the
 // drawer after it.
 function PiercloudSidebar({ subPath }: any = undefined) {
+  // pc-prefix-ok: piercloudPanels and PIERCLOUD_COPY are this file's existing names.
   const navigate = useBbNavigate();
   const panels = piercloudPanels();
-  const chosen = panels.find((panel) => panel.id === subPath) || panels[0];
+  // An address this section has no page for marks NO row as the current one
+  // (NEW-53-3): the sidebar used to fall back to the first row, so it pointed at
+  // Updates -- a page the person was not on -- while the pane beside it was Updates
+  // too, which is how a mistyped address read as a working link to the wrong page.
+  const chosen = panelForSubPath(subPath);
+  const current = chosen === null ? "" : chosen.id;
   return h("nav", { className: "flex flex-col gap-1 p-2", "aria-label": PIERCLOUD_COPY.title },
-    panels.map((panel) => h("a", {
+    panels.map((panel: any) => h("a", {
       key: panel.id,
       href: panelHref(panel.id),
-      "aria-current": panel.id === chosen.id ? "page" : undefined,
-      className: panel.id === chosen.id
+      "aria-current": panel.id === current ? "page" : undefined,
+      className: panel.id === current
         ? "rounded-md bg-surface-raised px-2 py-1.5 text-sm text-foreground"
         : "rounded-md px-2 py-1.5 text-sm text-muted-foreground",
       onClick: (event: any) => {
