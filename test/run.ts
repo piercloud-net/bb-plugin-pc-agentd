@@ -2606,6 +2606,52 @@ cases.app = async () => {
     platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: recorded } };
   eq("... an answer that names no offer draws no press either",
     [loaded.platformPressWithheld(nothingOfferedCard), loaded.updateAnswer(nothingOfferedCard)?.action], [true, null]);
+
+  // A RELEASE THAT JUST FAILED IS NOT AN INVITATION (NEW-58-B, user-walk runs 58 and 64, test and
+  // tutto, 2026-12-20): both hosted slices' 0.3.183 attempts stopped on the same platform step, the
+  // card printed that step, its instant and "It exited 2", and handed the person "Approve the
+  // update" again under it. The console's answer carries the one word that makes a press honest --
+  // last_attempt.retry, pc-control's own "whether a new tap can change the outcome" -- and the card
+  // drew the press whether that word said so or was not there at all. It is drawn only where the
+  // platform vouches for a retry; where the answer is silent no press stands and the block says so.
+  const failedStepCard = { state: "failed", running: "0.3.175", restart_owed: false,
+    offers: [{ ...releaseOffer, version: "0.3.183", kind: "release", signer: "platform" }],
+    last_result: { action: "apply", version: "0.3.183", at: "2026-12-20T22:26:22Z", outcome: "failed",
+      detail: "The release did not converge on your piercloud." } };
+  const answeredWith = (attempt: any) => ({ state: "available", from: "0.3.175", to: "0.3.183",
+    offer: "0.3.183", reason: "", attempt });
+  const silentAttempt = { state: "failed", to: "0.3.183", at: "2026-12-20T22:26:22Z", retry: null };
+  const silentCard = { ...failedStepCard, platform: answeredWith(silentAttempt) };
+  eq("a failed attempt on the release the platform still offers draws no press when the platform did not vouch for a retry",
+    [loaded.platformPressWithheld(silentCard), loaded.updateAnswer(silentCard)?.action], [true, null]);
+  eq("... and the answer that records no attempt at all is the same silence",
+    [loaded.platformPressWithheld({ ...failedStepCard, platform: answeredWith(null) }),
+      loaded.updateAnswer({ ...failedStepCard, platform: answeredWith(null) })?.action], [true, null]);
+  eq("... the release it withholds is the one the attempt named, at the block that names it",
+    [loaded.platformPressWithheld(silentCard, "0.3.183"), loaded.platformPressWithheld(silentCard, "0.3.182")],
+    [true, false]);
+  eq("... a retry the platform DOES vouch for keeps the press, and names it a retry",
+    [loaded.platformPressWithheld({ ...failedStepCard, platform: answeredWith({ ...silentAttempt, retry: true }) }),
+      loaded.updateAnswer({ ...failedStepCard, platform: answeredWith({ ...silentAttempt, retry: true }) })?.action?.kind,
+      loaded.approveLabel({ ...failedStepCard, platform: answeredWith({ ...silentAttempt, retry: true }) })],
+    [false, "approve", loaded.UPDATE_COPY.retryApprove]);
+  // ... AND THE SENTENCE UNDER A WITHHELD PRESS NEVER INVITES THE PRESS, which is the other half
+  // of the same failure: "approve it again and your piercloud tries once more" is a promise about
+  // a control the block does not draw.
+  eq("a platform that said a new tap cannot change the outcome says exactly that",
+    loaded.pressWithheldSays({ ...failedStepCard, platform: answeredWith({ ...silentAttempt, retry: false }) }, "0.3.183"),
+    loaded.UPDATE_COPY.nextNoRetry);
+  eq("... and a platform that said nothing gets the plain fact, never a promise",
+    loaded.pressWithheldSays(silentCard, "0.3.183"),
+    "The update to version 0.3.183 did not install, and your piercloud's account has not said that approving it again would work.");
+  check("... which names the release and carries no invitation",
+    !/approve it again|tries once more|try again/i.test(String(loaded.UPDATE_COPY.pressUnsaid("0.3.183"))),
+    String(loaded.UPDATE_COPY.pressUnsaid("0.3.183")));
+  eq("the next step over a release nobody vouched a retry for promises none",
+    loaded.updateNextAfterFailure(silentCard, "0.3.183"), loaded.UPDATE_COPY.nextWaiting);
+  eq("... while the platform's own yes keeps the document's promise",
+    loaded.updateNextAfterFailure({ ...failedStepCard, platform: answeredWith({ ...silentAttempt, retry: true }) }, "0.3.183"),
+    loaded.UPDATE_COPY.stillWaiting);
   eq("a readable failed attempt under a standing newer release names the one that stands",
     loaded.updateNextAfterFailure({ ...failedView, platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
     "Version 0.3.136 is ready for your approval.");
@@ -7378,7 +7424,12 @@ cases.run57Card = async () => {
       detail: "Assert Pocket ID is up before the unlock client is touched (slice_pocketid). It exited 2.",
       at: new Date(Date.now() - 600_000).toISOString() },
     window: null,
-    platform: { state: "available", from: "0.3.175", to: "0.3.182", offer: "0.3.182" },
+    // ... AND THE CONSOLE'S OWN WORD THAT A TAP CAN STILL CHANGE THE OUTCOME (NEW-58-B): the one
+    // press this case names exists only where the platform's answer vouches for a retry. A
+    // platform that offers the release an attempt just failed and says nothing about it draws no
+    // press at all (platformPressWithheld), and there is then no name to get wrong.
+    platform: { state: "available", from: "0.3.175", to: "0.3.182", offer: "0.3.182",
+      attempt: { state: "failed", to: "0.3.182", at: new Date(Date.now() - 600_000).toISOString(), retry: true } },
     own_machine: false,
     patch: null,
     updated: null,
@@ -9240,6 +9291,82 @@ cases.failedTurnWords = async () => {
 // the document are drawn at once (in the state that says they have not been read yet), only
 // the update block waits, and the waiting block stops calling itself a check after a few
 // seconds instead of prompting for minutes.
+// THE PRESS A FAILED RELEASE MAY NOT DRAW, AS A PAGE (NEW-58-B, user-walk runs 58 and 64): the
+// Updates page drew "Approve the update" inside its own offer block for a release whose attempt
+// the block above it had just described as failed, because that block never asked the platform's
+// own word about a retry. Two renders of the same page: the answer that vouches for a retry, and
+// the answer that says nothing.
+cases.updatesWithheldPress = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-withheld-press-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the updates page is the section this case renders", typeof section?.component === "function");
+    const page = (view: any) => {
+      // PiercloudSection calls no hooks, so the first state UpdatesSection asks for is its read.
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const card = (attempt: any) => ({
+      state: "failed", running: "0.3.175", own_machine: false, restart_owed: false, window: null,
+      offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+      last_result: { action: "apply", version: "0.3.183", at: "2026-12-20T22:26:22Z", outcome: "failed",
+        detail: "The release did not converge on your piercloud." },
+      patch: null,
+      platform: { state: "available", from: "0.3.175", to: "0.3.183", offer: "0.3.183", reason: "", attempt },
+    });
+    // THE OFFER BLOCK IS ITS OWN COMPONENT and the capture never calls it: the block is rendered
+    // here the way the page renders it, with the props the page hands it (UpdateOffer takes no
+    // hooks, so nothing else of its own state is involved).
+    const offerBlock = (body: any) => {
+      const element = elements(body).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdateOffer");
+      check("the page draws the offer block for the release it names", element !== undefined, text(body));
+      return element.type(element.props || {});
+    };
+    const approveLinks = (tree: any) => elements(tree).filter((node: any) => node.type === "a"
+      && /\/pc-update\/$/.test(String(node.props?.href)));
+    const vouched = offerBlock(page(card({ state: "failed", to: "0.3.183", at: "2026-12-20T22:26:22Z", retry: true })));
+    eq("the page draws the retry the platform vouched for, as its one link to the door",
+      approveLinks(vouched).length, 1);
+    const silentPage = page(card(null));
+    const silent = offerBlock(silentPage);
+    eq("... and a page whose platform said nothing about a retry draws no press at all",
+      [approveLinks(silent).length, text(silentPage).includes(loaded.UPDATE_COPY.bootApprove)], [0, false]);
+    check("... saying the fact in the block's own words instead of promising a control",
+      text(silent).includes(loaded.UPDATE_COPY.pressUnsaid("0.3.183")), text(silent));
+    check("... and never the approval sentence over a press it does not draw",
+      !text(silent).includes(loaded.UPDATE_COPY.approveBody), text(silent));
+    const refused = offerBlock(page(card({ state: "failed", to: "0.3.183", at: "2026-12-20T22:26:22Z", retry: false })));
+    check("... and the platform's own 'a tap cannot help' is the sentence that stands there",
+      text(refused).includes(loaded.UPDATE_COPY.nextNoRetry) && approveLinks(refused).length === 0, text(refused));
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesPendingPage = async () => {
   const { dir, loaded } = await loadAppInTemp("pc-updates-pending-", { captureTree: true });
   const elements = (node: any): any[] => {
