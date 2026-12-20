@@ -1574,10 +1574,18 @@ cases.app = async () => {
     // "ask your agent", said nothing. The page names the missing key, links the
     // door that sets it, and states it only when the status really says so.
     const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    // ... AND IT NAMES THE ROWS THE PAGE REALLY HAS (user-walk run 52, NEW-3, tutto): the page
+    // this advice opens renders "Configuration" and, under it, "Model"; there is no row called
+    // Model key anywhere on it (the slot this plugin registers is named that, and bb's plugin
+    // page draws its own labels), so a person following the sentence looked for a name that is
+    // not on the page.
     check("the Sites page carries the missing-key sentence",
-      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Model key, then ask it to change a site."'));
+      appSource.includes('sitesNoKey: "Your piercloud has no model key set, so your agent cannot answer. Set one in Settings, under Pi (durable), Configuration, Model, then ask it to change a site."'));
+    check("... naming the two rows the page renders, and not a name it has never shown",
+      appSource.includes("under Pi (durable), Configuration, Model")
+      && !/sitesNoKey: "[^"]*under Model key/.test(appSource));
     check("the Sites page's link is the one door",
-      appSource.includes('sitesNoKeyLink: "Open Model key"'));
+      appSource.includes('sitesNoKeyLink: "Open the model settings"'));
     check("the Sites page reads the key state from its own status",
       appSource.includes('rpc.call("model.status")') && appSource.includes("key_set === true"));
     check("the notice is drawn only when the key is really absent",
@@ -7176,6 +7184,128 @@ cases.homeCard = async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 };
+
+// pc-prefix-ok: "piercloud" below is the product's own name in prose, and the one path is the
+// plugin's existing panel route, quoted.
+// THE HOME CARD'S STATE LINE IS ALWAYS DRAWN (user-walk run 52, NEW-1, test and tutto,
+// 2026-12-20 18:38Z): both hosted cards read "Your piercloud" then "Open your piercloud" with
+// NOTHING between them, while pier's full card said "Everything is up to date.".
+//
+// The cause was not the state line's wording but the build: GET /api/v1/plugins on both slices
+// says provider-pi-durable **0.2.10**, and 0.2.10's home card has no read-state block at all --
+// it draws the answer's headline and nothing else, and the answer for the live body below is
+// empty. The same minutes gave that body up (a read-only call by another lane, 200,
+// byte-identical on test and tutto):
+//   {"state":"unreadable","running":"","offers":[],"generated_at":"", ...}
+// a status the plugin could not read at all. So this case pins both halves: the exact body the
+// two slices answered with draws one honest line (never the 0.2.34 reload sentence), and every
+// state of the card draws its own line exactly once -- which is what 0.2.30+ has and what this
+// release makes true in the two shapes that still said nothing or said it twice.
+cases.homeStateLine = async () => {
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("pc-home-line-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    check("the registered home section is the component this case renders", typeof home?.component === "function");
+    const render = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const read = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const OPEN = loaded.PIERCLOUD_COPY.open;
+    // The card's state text, with its own one link taken off: what is left is the line(s) above
+    // it, which is exactly what the walk measured as empty.
+    const stateText = (view: any) => {
+      const said = text(render(read(view)));
+      return said.endsWith(OPEN) ? said.slice(0, -OPEN.length) : said;
+    };
+    const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    // THE LIVE BODY, VERBATIM (see the header): a status this plugin could not read at all.
+    const LIVE = {
+      state: "unreadable", running: "", offers: [], window: null, window_set: null,
+      release_restart: false, release_restart_set: null, restart_owed: false, switched_off: [],
+      last_result: null, generated_at: "", patch: null, waiting: null, attempt_started: "",
+      restart: null, updated: null, phase: "", percent: 0, eta_seconds: 0,
+    };
+    // (1) THE EXACT BODY THE TWO SLICES ANSWERED WITH.
+    const live = stateText(LIVE);
+    check("the body the hosted slices answered with still draws a line", live.trim() !== "", text(render(read(LIVE))));
+    check("... the honest one, and never the 0.2.34 sentence that told a person to reload",
+      live.includes(loaded.UPDATE_COPY.unreadable) && !/reload/i.test(live), live);
+    check("... which is not the bare error the walk photographed",
+      live !== "We cannot show your piercloud's updates right now. Reload this page in a minute.", live);
+    // ... and the same sentence is said ONCE, whatever the document carries beside it: the card
+    // drew it twice when the answer carried a sentence of its own (a view naming its release).
+    const carried = stateText({ ...LIVE, running: "0.3.175" });
+    eq("a document that carries a release still says the unreadable sentence once",
+      carried.split(loaded.UPDATE_COPY.unreadable).length - 1, 1);
+
+    // (2) EVERY STATE SAYS SOMETHING, AND EACH SAYS ITS OWN THING.
+    const matrix: any[] = [
+      ["no answer yet", null, loaded.UPDATE_COPY.loading],
+      ["never checked", { state: "never_checked", offers: [] }, loaded.UPDATE_COPY.neverChecked],
+      ["a document nobody could read", LIVE, loaded.UPDATE_COPY.unreadable],
+      ["up to date", { state: "up_to_date", running: "0.3.175", offers: [], restart_owed: false },
+        loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175")],
+      // ... and an apply is NOT in this matrix: its line is the progress component's, which this
+      // harness does not evaluate -- (3) below reads that element instead (the same reason the
+      // homeCard case materializes the component by hand).
+      ["the update that went back", { state: "fell_back", phase: "fellback", running: "0.3.175",
+        fell_back: { version: "0.3.179", back_to: "0.3.175", at: now }, offers: [], restart_owed: false },
+        loaded.updateFellBackLine({ state: "fell_back", phase: "fellback", running: "0.3.175",
+          fell_back: { version: "0.3.179", back_to: "0.3.175", at: now }, offers: [], restart_owed: false })],
+      ["a restart owed", { state: "up_to_date", running: "0.3.175", offers: [], restart_owed: true },
+        loaded.UPDATE_COPY.restartHeadline],
+    ];
+    for (const [what, view, want] of matrix) {
+      const said = stateText(view);
+      check("the card says something in every state: " + what, said.trim() !== "", JSON.stringify(said));
+      check("... and it is the state's own sentence: " + what,
+        typeof want === "string" && want !== "" && said.includes(want), what + ": " + said + " wanted " + want);
+      check("... said once: " + what,
+        typeof want === "string" && want !== "" && said.split(want).length - 1 === 1, what + ": " + said);
+    }
+    // (3) THE BAR IS KEPT WHERE THE COMPONENT DRAWS IT, AND THE HEADLINE WHERE IT DOES NOT: the
+    // card asks for the bar when the document is applying with a phase the progress component
+    // knows, and drops its headline then, because the bar carries the phase and the count. A
+    // phase that component cannot draw is no bar at all -- and then the installing line stands
+    // alone rather than leaving an empty card.
+    const elements = (node: any): any[] => {
+      if (node === null || node === undefined || typeof node === "boolean") return [];
+      if (Array.isArray(node)) return node.flatMap(elements);
+      if (typeof node !== "object") return [];
+      return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+    };
+    const bar = (view: any) => elements(render(read(view))).find((node: any) =>
+      typeof node.type === "function" && node.type.name === "UpdateProgress" && node.props?.homeCard === true);
+    const applying = { state: "applying", phase: "installing", applying: "0.3.179", running: "0.3.175",
+      progress: { step: 9, of: 32, pass: 2, passes: 3 }, offers: [], restart_owed: false };
+    check("a counted apply draws the home bar", bar(applying) !== undefined);
+    check("... and drops the headline the bar already says",
+      !stateText(applying).includes(String(loaded.updateAnswer(applying)?.headline)), stateText(applying));
+    check("an apply with no count still draws the bar, which says its own phase", bar({ ...applying, progress: null }) !== undefined);
+    const oddPhase = { ...applying, phase: "tidying" };
+    check("a phase the progress component cannot draw is no bar at all", bar(oddPhase) === undefined);
+    check("... and the card says the installing line instead of nothing",
+      stateText(oddPhase).includes(String(loaded.updateAnswer(oddPhase)?.headline)), stateText(oddPhase));
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 
 cases.updatesConvergeEnded = async () => {
   // THE CONVERGE'S OWN END OUTRANKS THE DOCUMENT'S STALE "applying" (BYOH canary,
