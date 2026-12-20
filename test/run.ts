@@ -2584,6 +2584,10 @@ cases.app = async () => {
     [loaded.platformPressWithheld({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") }),
       loaded.updateAnswer({ ...unreadableCard, platform: platformCard({ ...recorded, retry: false }, "0.3.179") })?.action],
     [true, null]);
+  const nothingOfferedCard = { ...unreadableCard,
+    platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: recorded } };
+  eq("... an answer that names no offer draws no press either",
+    [loaded.platformPressWithheld(nothingOfferedCard), loaded.updateAnswer(nothingOfferedCard)?.action], [true, null]);
   eq("a readable failed attempt under a standing newer release names the one that stands",
     loaded.updateNextAfterFailure({ ...failedView, platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
     "Version 0.3.136 is ready for your approval.");
@@ -5933,8 +5937,8 @@ cases.updatesRestart = async () => {
       // record was written after it. The instant between them is the verdict's own — the
       // moment converge.failed was written — and it is the one moment on this card that is
       // the failure's (2026-12-20, lane plugin-stopped).
-      eq("... with the step its converge named, the instant it was written, and the status it exited with",
-        answer?.detail, "The update stopped at one step: converge. It failed at "
+      eq("... with the plain reason first, then the step its converge named, the instant it was written, and the status it exited with",
+        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. The update stopped at one step: converge. It failed at "
           + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ". It exited 2.");
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });

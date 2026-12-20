@@ -3859,8 +3859,14 @@ export function retryOfOffered(view: any = undefined) {
   // the outcome" is not a retry, whatever release it is chained to.
   const attempt = platformAttempt(view);
   if (attempt !== null && attempt.retry === false && attempt.to === release) return false;
-  const offered = platformOffer(view) !== "" ? platformOffer(view) : primaryOffer(view) === null ? "" : primaryOffer(view).version;
-  return offered === release;
+  // ONE FACT MAKES THE PRESS AN APPROVAL: a platform that answered with ANOTHER release, which
+  // is what its door will put in front of the person. Everywhere else the card's own sentence is
+  // "approve it again" (the document's stance, or the same release offered), so the word is the
+  // retry's -- and where the platform names nothing to approve, platformPressWithheld draws no
+  // press for this word to sit on.
+  const offered = platformOffer(view);
+  if (platformAnswered(view) && offered !== "" && offered !== release) return false;
+  return true;
 }
 
 // platformPressWithheld is the press this card does not draw: the platform says a tap on the
@@ -3869,10 +3875,12 @@ export function retryOfOffered(view: any = undefined) {
 // stop -- a page that invites a retry which cannot work (its words: "a tenant left to loop
 // through a retry that could not work", owner ruling 2026-12-14).
 export function platformPressWithheld(view: any = undefined) {
-  const attempt = platformAttempt(view);
-  if (attempt === null || attempt.retry !== false) return false;
   const offer = platformOffer(view);
-  return offer !== "" && offer === attempt.to;
+  const attempt = platformAttempt(view);
+  if (attempt !== null && attempt.retry === false && offer !== "" && offer === attempt.to) return true;
+  // ... AND AN ANSWER THAT NAMES NO OFFER: there is nothing there to approve, and a press drawn
+  // under "No update is ready for your approval right now." is the contradiction this lane is for.
+  return platformAnswered(view) && offer === "";
 }
 
 export function approveLabel(view: any = undefined) {
