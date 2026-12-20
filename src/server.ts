@@ -1389,9 +1389,31 @@ function updateFigures(view: any, progress: any, times: any, now: number = Date.
   return { phase: "", percent: 0, eta_seconds: 0 };
 }
 
+// THE RELEASE THE UPDATER HAS STOPPED TRYING BY ITSELF (2026-12-20, user-walk N6 on
+// Pier's own BYOH slice). pc-release-update's held_line writes "held": {version,
+// manifest_sha256, reason, at} the first time a clock refuses to relaunch a staged release,
+// and its reason word is the closed set below. It is the ONE fact that says a saved window
+// will NOT install the release by itself: the tool's own words are "an attempt ran against
+// this staged release and did not switch the slice, so no clock relaunches it: the next
+// attempt needs a new release staged or the owner's next press". Until this reader existed
+// the card promised "it installs by itself in your window" over exactly that record, and the
+// window's own attempt had already failed hours earlier.
+const UPDATE_HELD_REASONS = ["attempt-failed"];
+
+function updateHeld(value: any = undefined) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const version = updateVersion(value.version);
+  const reason = UPDATE_HELD_REASONS.includes(value.reason) ? value.reason : "";
+  const at = updateStamp(value.at);
+  // A hold the document cannot date or name is not one this card will draw: the reason and
+  // the release are the whole claim, and the instant is what tells this hold from the last one.
+  if (version === "" || reason === "" || at === "") return null;
+  return { version, reason, at };
+}
+
 function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
   const unreadable = {
-    state: "unreadable", running: "", offers: [], window: null, window_set: null,
+    state: "unreadable", running: "", offers: [], window: null, window_set: null, held: null,
     // This boot's own id, read where the snapshot was built: the card draws the
     // boot chain's live verdict only when it names this one. "" is a read that
     // failed (or a view built without one), and it matches no verdict.
@@ -1432,6 +1454,10 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     window: updateWindow(doc.window),
     window_set: doc.window_set !== null && typeof doc.window_set === "object" && !Array.isArray(doc.window_set)
       && updateStamp(doc.window_set.at) !== "" ? { at: updateStamp(doc.window_set.at) } : null,
+    // The release the updater stopped relaunching by itself, in its own words (updateHeld).
+    // A document that does not carry it answers null, which is "no such record", never "the
+    // window is still trying": the card says nothing it cannot read.
+    held: updateHeld(doc.held),
     // The owner's own answer to "restart for piercloud updates in my window"
     // . The document carries it only when it is ON, and the
     // absence is the answer: off. Nothing here defaults it to true.

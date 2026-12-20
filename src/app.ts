@@ -1487,6 +1487,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // shows what follows from the document.
   approveBody: "You approve it once, with your passkey on your piercloud's update page. Your piercloud then installs it, restarts and checks itself, without another tap.",
   approveWindow: "If you do not approve it, it installs by itself in your window.",
+  // ... AND WHAT THE WINDOW CANNOT DO (2026-12-20, user-walk N6, Pier's own BYOH slice).
+  // A window installs a staged release with nobody's press — ONCE. An attempt that ran and
+  // did not switch the slice is held by the slice's updater and no clock relaunches it
+  // (pc-release-update's held_line, reason=attempt-failed), so the sentence above was a
+  // promise about a release nothing would ever try again. The fact comes from the document's
+  // own held record (heldRelease); this is what the card says instead.
+  approveWindowHeld: "Your window tried it once and it did not finish, so the window will not install it by itself: the next attempt needs your approval.",
+  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
   // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
@@ -1968,6 +1976,39 @@ function approvalPageURL() {
   return scheme + "//id." + host.slice(dot + 1) + "/pc-update/";
 }
 
+// heldRelease is the release the slice's updater has STOPPED relaunching by itself, or "".
+//
+// A saved window is a standing authorisation to install a staged release with nobody's
+// press, and it is spent once: pc-release-update's attempt_answered_failed refuses to
+// relaunch a release an attempt ran against and did not switch, and held_line records that
+// as "held": {version, manifest_sha256, reason: "attempt-failed", at}. Measured on Pier's
+// own BYOH slice, 2026-12-20 (user-walk N6): the card promised "it installs by itself in
+// your window" and "Updates install by themselves every day at 04:00 for 1 h (Europe/Rome)"
+// over a release whose window attempt had failed at 04:00:52 local and nothing would try
+// again.
+//
+// TWO SPELLINGS, ONE FACT, and neither is a guess:
+//   - the document's held record, when it carries one (0.3.148+ writes it);
+//   - otherwise the same fact one field over, read exactly as the updater's own
+//     attempt_answered_failed reads it: a document in "staged" or "failed" whose last
+//     attempt was an apply of that release that came back failed. A document with neither
+//     answers "" — the card then keeps the promise it always made, because nothing here
+//     says the window stopped.
+export function heldRelease(view: any = undefined) {
+  if (view === null || typeof view !== "object") return "";
+  const version = (value: any) => typeof value === "string" && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(value) ? value : "";
+  const held = view.held !== null && typeof view.held === "object" && !Array.isArray(view.held) ? view.held : null;
+  if (held !== null && held.reason === "attempt-failed") {
+    const named = version(held.version);
+    if (named !== "") return named;
+  }
+  if (view.state !== "staged" && view.state !== "failed") return "";
+  const last = view.last_result !== null && typeof view.last_result === "object" && !Array.isArray(view.last_result)
+    ? view.last_result : null;
+  if (last === null || last.action !== "apply" || last.outcome !== "failed") return "";
+  return version(last.version);
+}
+
 // ownBuild answers whether a version is the OWNER's own build: a patch of 1000
 // or more is image/lib.sh's pc_release_cmp order (base = patch/1000, local =
 // patch%1000), and the platform never publishes such a number. Such a release is
@@ -2013,7 +2054,7 @@ export function signedLine(offer: any = undefined) {
   return "";
 }
 
-function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet, held, busy, onApply }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
@@ -2033,7 +2074,10 @@ function UpdateOffer({ offer, running, windowSet, busy, onApply }: any = undefin
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
     // unapproved update, so only then does the card say so.
-    windowSet ? h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.approveWindow) : null,
+    windowSet
+      ? h("p", { className: "text-xs text-muted-foreground" },
+        held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)
+      : null,
     // A platform update is the tenant's own tap (owner ruling 2026-12-12, ADR
     // 2026-12-17): its passkey's relying party is the piercloud's own identity
     // name, which only the piercloud's own page serves, so the action is a link
@@ -2213,6 +2257,11 @@ function UpdatesSection() {
   const primary = primaryOffer(view);
   const last = view.last_result;
   const window = view.window;
+  // The release the updater has stopped relaunching by itself (heldRelease), or "": the one
+  // fact that makes the window's promise false for the update this card is drawing. It is
+  // drawn only when it names the offer ON SCREEN -- a hold about another release is that
+  // release's history, and this card would be describing an update nobody is looking at.
+  const heldHere = heldRelease(view);
   const inFlight = updateInFlight(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
@@ -2281,6 +2330,9 @@ function UpdatesSection() {
       offer: primary,
       running,
       windowSet: window !== null && typeof window === "object",
+      // The window will not install THIS release by itself (heldRelease): a promise the
+      // updater's own hold has already answered otherwise.
+      held: heldHere !== "" && heldHere === primary.version,
       busy,
       // The owner's own build: the slice's own updater is the door (tapHere), and
       // this is the same request tap the home card's answer makes.
@@ -2360,6 +2412,13 @@ function UpdatesSection() {
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
           (saved ? UPDATE_COPY.windowPendingSave : ""));
       })(),
+      // ... AND THE ONE THING A WINDOW CANNOT DO (user-walk N6): a window installs a staged
+      // release once, and an attempt that did not finish is held by the updater, so nothing
+      // in this schedule will try it again. Said here, beside the schedule it belongs to,
+      // without repeating the attempt's own instant (the block above already carries it).
+      primary !== null && heldHere === primary.version
+        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
+        : null,
       // The restart the window carries, in one sentence, and only when there is a
       // window to carry it: with no window the line above already says an update
       // waits for the owner's approval, and nothing restarts by itself.

@@ -5580,6 +5580,96 @@ cases.updatesClock = async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 };
+// THE WINDOW THAT STOPPED TRYING (2026-12-20, user-walk N6, Pier's own BYOH slice).
+//
+// The card said "If you do not approve it, it installs by itself in your window" and
+// "Updates install by themselves every day at 04:00 for 1 h (Europe/Rome)" over a release
+// whose window attempt had failed at 04:00:52 local, and whose updater had held it: no clock
+// relaunches a staged release an attempt ran against and did not switch (pc-release-update's
+// attempt_answered_failed / held_line, reason=attempt-failed). The facts were in the document
+// twice -- the held record, and last_result's failed apply of the same version -- and this card
+// read neither, so it made a promise the slice had already answered otherwise.
+cases.updatesWindowHeld = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-window-held-"));
+  const statusPath = join(dir, "update-status.json");
+  const before = process.env.PC_UPDATE_STATUS_FILE;
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  const window = { slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "04:00", minutes: 60 }], timezone: "Europe/Rome" };
+  const staged = { version: "0.3.170002", severity: "low", security: false, summary: "", arrived_at: "2026-12-20T02:00:00Z" };
+  const failedApply = { action: "apply", version: "0.3.170002", outcome: "failed", at: "2026-12-20T03:00:52Z" };
+  const doc = (extra: any = undefined) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "failed", generated_at: "2026-12-20T03:59:00Z", running: { version: "0.3.154001" },
+    staged, window, last_result: failedApply, ...extra,
+  }));
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    // The slice's own hold record, read out of the document it is written in.
+    doc({ held: { version: "0.3.170002", manifest_sha256: "a".repeat(64), reason: "attempt-failed", at: "2026-12-20T03:05:00Z" } });
+    let view = await registered.handlers["updates.status"]({});
+    eq("the updater's hold is carried with the release it stopped",
+      [view.held?.version, view.held?.reason, view.held?.at],
+      ["0.3.170002", "attempt-failed", "2026-12-20T03:05:00Z"]);
+    // A hold the document cannot date or name is not one the card may draw.
+    doc({ held: { version: "0.3.170002", reason: "attempt-failed" } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a hold with no instant is no record this card reads", view.held, null);
+    doc({ held: { version: "0.3.170002", reason: "something-else", at: "2026-12-20T03:05:00Z" } });
+    view = await registered.handlers["updates.status"]({});
+    eq("a reason word outside the updater's own set is no hold", view.held, null);
+    // A document written before the field existed: the same fact is one field over.
+    doc();
+    view = await registered.handlers["updates.status"]({});
+    eq("a document with no held record carries none", view.held, null);
+    const app = await loadAppInTemp("pc-window-held-copy-");
+    try {
+      const { heldRelease, UPDATE_COPY } = app.loaded;
+      eq("the failed apply this document records is the release the window stopped trying",
+        heldRelease(view), "0.3.170002");
+      eq("... and the hold says the same thing where the document carries it",
+        heldRelease({ ...view, held: { version: "0.3.170002", reason: "attempt-failed", at: "2026-12-20T03:05:00Z" } }),
+        "0.3.170002");
+      // A hold that names ANOTHER release is not this card's: the offer on screen is the one
+      // the promise is about.
+      eq("a hold that names another release is not this one",
+        heldRelease({ ...view, held: { version: "0.3.169", reason: "attempt-failed", at: "2026-12-20T03:05:00Z" } }),
+        "0.3.169");
+      // NOTHING STOPS, NOTHING CHANGES: a slice with a window and no failed attempt keeps the
+      // sentence it always made (this is the arm that must not regress).
+      eq("a window over an attempt that did not run keeps the promise",
+        heldRelease({ ...view, state: "staged", last_result: null }), "");
+      eq("an attempt that APPLIED is not a hold",
+        heldRelease({ ...view, state: "up_to_date", last_result: { ...failedApply, outcome: "applied" } }), "");
+      check("the promise is said where the window still reaches the release",
+        typeof UPDATE_COPY.approveWindow === "string" && /it installs by itself in your window/.test(UPDATE_COPY.approveWindow));
+      check("and where it does not, the card says the attempt inside it did not finish",
+        /did not finish/.test(UPDATE_COPY.approveWindowHeld) && /needs your approval/.test(UPDATE_COPY.approveWindowHeld),
+        UPDATE_COPY.approveWindowHeld);
+      check("the window's own line says the schedule stopped trying this release",
+        /did not finish/.test(UPDATE_COPY.windowHeld) && /does not try it again/.test(UPDATE_COPY.windowHeld),
+        UPDATE_COPY.windowHeld);
+      // THE CARD, in its own bytes: both sentences are drawn on the state this test drives.
+      const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+      check("the offer draws the held sentence on the release the updater holds",
+        /held === true \? UPDATE_COPY\.approveWindowHeld : UPDATE_COPY\.approveWindow/.test(source));
+      check("the window block draws the held sentence beside the saved window",
+        /primary !== null && heldHere === primary\.version[\s\S]{0,120}?UPDATE_COPY\.windowHeld/.test(source));
+      check("the offer is told which release is held",
+        /held: heldHere !== "" && heldHere === primary\.version/.test(source));
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // The agent is not there (2026-12-18, the same walk as the Updates card): with
 // pc-agentd down the chat read "Command thread.start failed / pc-agentd
 // connection failed" -- the transport's words and the daemon's own name, neither
