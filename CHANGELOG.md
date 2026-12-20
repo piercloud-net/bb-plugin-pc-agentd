@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - The page draws what it last drew before it reads and its read is bounded (closes #178); records speaks the owner's clock (closes #179)
 - The approval link is drawn only where the door draws an approval (closes #181)
 - A card that draws an offer keeps reading it, at the sidebar door's own minute (closes #183) ([#184](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/184))
+- The card names the run it dates, and dates the piercloud's own check (closes #185)
 
 
 ## [0.2.30] - 2026-12-20
