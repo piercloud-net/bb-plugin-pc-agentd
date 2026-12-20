@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.40] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Three things the card said about itself are fixed. A press on an update your piercloud already tried now has one name everywhere: home said "Try again with your passkey" while the card said "Approve the update" for the same press, and both say the retry now. A card with no window set no longer blames "the attempt your window made" three lines under "No window is set". And the update mark on the sidebar, which a screen reader reads out on its own, now says "An update to 0.3.182 needs your approval" instead of "An update waits for your piercloud". The two lines on a page that is still reading now say what your piercloud has not been read for, instead of talking about the page itself, and the block that waits says it is busy until it has read.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Card: one label for one press (a release an attempt ended on is a retry, in the words pc-tenant's own page uses), the window's "the attempt your window made" sentence needs a window, the sidebar's accessible name names the release and the act, and the waiting paint speaks about the piercloud rather than the page, with aria-busy while it reads (closes #222)
+
 ## [0.2.39] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
