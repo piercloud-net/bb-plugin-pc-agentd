@@ -1683,9 +1683,22 @@ cases.app = async () => {
     // from a document it could not read.
     eq("an unreadable document answers nothing", loaded.updateAnswer({ state: "unreadable", offers: [] }), null);
     eq("a never-checked document answers nothing", loaded.updateAnswer({ state: "never_checked", offers: [] }), null);
-    eq("nothing waiting answers the one line",
+    // U9 (user-walk, 2026-12-20, pier-laptop's own build 0.3.170002): the home
+    // card read only "Everything is up to date." while the two hosted slices read
+    // "Updated to 0.3.170." and the card one click away named 0.3.170002. The one
+    // line a person reads to know what their piercloud runs named nothing -- on
+    // every slice, own builds included, because the sentence had no version in it
+    // and the hosted pair only carried one in the "Updated to" news, which the next
+    // document takes away. It names the release now, in the slice's own words.
+    eq("nothing waiting names the release it runs",
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
-      loaded.PIERCLOUD_COPY.homeUpToDate);
+      "Everything is up to date. Version 0.3.64.");
+    eq("... an own build's patch suffix is shown as the slice reports it",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.170002", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date. Version 0.3.170002.");
+    eq("... and a document that names no version keeps the plain sentence",
+      loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date.");
     // One approval, offer to running (ADR 2026-12-17): a PLATFORM offer's one
     // action is the passkey approval on the piercloud's own page, never an
     // in-place Update now that installs half of it.
