@@ -123,6 +123,18 @@ const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the n
 // what their piercloud runs named nothing at all. It names the release it runs now,
 // in the slice's own words, an own build's patch suffix included.
 const HOME_VERSION_CLAIM = "the home card names the release it runs when nothing is waiting, an own build's patch suffix included";
+// W4 (user-walk 2026-12-20, pier-laptop): the home's one line read "Everything is up
+// to date." while the Updates card, thirty seconds later, named 38 waiting operating
+// system packages. "Everything" is a claim about the machine; the release was current
+// and the machine was waiting.
+const HOME_PACKAGES_CLAIM = "the home's one line never says everything is up to date over packages that are waiting, and its count is the Updates card's own sentence";
+// W2 (user-walk 2026-12-20, all three slices): the Sites tab promised "what the last
+// check saw of each one" and drew a sentence and a button. The list is the sites app's
+// read of the receiver's snapshot, and this page keeps no copy of it.
+const SITES_HANDOFF_CLAIM = "the Sites tab promises the way to the list it hands off to, and says where each site and its last check are";
+// W3 (user-walk 2026-12-20, tutto and test): a node the check could not read sat at the
+// end of the list of nodes it HAD read, under "Checked 12/20/2026, 7:51:21 AM".
+const CERT_UNREAD_CLAIM = "a node or a log the check could not read is its own list, and the check's time is said about the run";
 const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a sentence about the piercloud";
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
@@ -267,6 +279,26 @@ const allMutants = [
     file: "src/app.ts",
     from: "    keySet === false",
     to: "    keySet !== undefined",
+    case: "app",
+  },
+  {
+    // The old promise, back: a tab that says what the last check saw of each site and
+    // draws no list, no check time and no site.
+    claim: SITES_HANDOFF_CLAIM,
+    name: "the Sites tab promises the list again and hands off to nowhere",
+    file: "src/app.ts",
+    from: '  sitesDescription: "Your websites, and where to see what the last check saw of each one.",',
+    to: '  sitesDescription: "Your websites, and what the last check saw of each one.",',
+    case: "app",
+  },
+  {
+    // The row loses the sentence that says where the list is, so the tab is a promise
+    // and a button again.
+    claim: SITES_HANDOFF_CLAIM,
+    name: "the row stops saying where the list is, so the tab is a button again",
+    file: "src/app.ts",
+    from: '    h("p", { className: "text-muted-foreground" }, copy.sitesHere),',
+    to: "    null,",
     case: "app",
   },
   {
@@ -772,8 +804,31 @@ const allMutants = [
     claim: NODE_SENTENCE_CLAIM,
     name: "an edge name's unpinned reads as a pin",
     file: "src/app.ts",
-    from: '  if (verdict !== "ok" && verdict !== "unpinned") {',
+    from: '  if (verdict !== "ok" && verdict !== "unpinned" && verdict !== "drift") {',
     to: '  if (verdict !== "ok") {',
+    case: "app",
+  },
+  {
+    // The split that stops a finished check's own time from sitting over a question
+    // no read answered: drift is a READ (the record was read and names another
+    // account), so a rule that called it unread would put a finding about a real
+    // record into the list of things nobody looked at.
+    claim: CERT_UNREAD_CLAIM,
+    name: "a drifting node is drawn among the nodes no read answered",
+    file: "src/app.ts",
+    from: '  return verdict !== "ok" && verdict !== "unpinned" && verdict !== "drift";',
+    to: '  return verdict !== "ok" && verdict !== "unpinned";',
+    case: "app",
+  },
+  {
+    // The date line's two forms: a check that read everything says "Checked", and one
+    // that did not says what happened to the RUN. Collapsed, the page dates readings it
+    // does not have.
+    claim: CERT_UNREAD_CLAIM,
+    name: "a check with something unread still dates itself as the reading",
+    file: "src/app.ts",
+    from: '  const lead = count === 0\n    ? (at === "" ? CERT_COPY.checkedReadUnknown : CERT_COPY.checkedRead + at)\n    : (at === "" ? CERT_COPY.checkedUnreadUnknown : CERT_COPY.checkedUnread + at);',
+    to: '  const lead = at === "" ? CERT_COPY.checkedReadUnknown : CERT_COPY.checkedRead + at;',
     case: "app",
   },
   {
@@ -945,6 +1000,26 @@ const allMutants = [
     file: "src/app.ts",
     from: '    if (unattended === false) return head;',
     to: '    if (unattended === false) return head + " Your piercloud installs them by itself, usually within a day.";',
+    case: "app",
+  },
+  {
+    // W4: the pill's own answer. With the waiting detail taken away the headline is all
+    // the home has, and it says "everything" over a machine that is waiting.
+    claim: HOME_PACKAGES_CLAIM,
+    name: "the packages waiting are dropped, so the pill says everything is up to date",
+    file: "src/app.ts",
+    from: "  const waiting = patchWaitingLines(view.patch);",
+    to: "  const waiting: string[] = [];",
+    case: "app",
+  },
+  {
+    // ... and with the count on its own it is the pill's sentence, not the card's: two
+    // surfaces for one fact is exactly what the owner reported on 2026-12-18.
+    claim: HOME_PACKAGES_CLAIM,
+    name: "the pill invents its own sentence for the count the card draws",
+    file: "src/app.ts",
+    from: "      detail: waiting.join(\" \"),",
+    to: "      detail: \"Some updates are waiting.\",",
     case: "app",
   },
   {
@@ -2143,8 +2218,8 @@ const allMutants = [
     claim: LAST_RUN_CLAIM,
     name: "a run whose instant is not printable reads as up to date",
     file: "src/app.ts",
-    from: "    else if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
-    to: "    else if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    from: "      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    to: "      if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
     case: "updatesClock",
   },
 ];

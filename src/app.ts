@@ -1177,8 +1177,15 @@ export function caaSentence(node: any = undefined) {
   if (verdict === "drift") {
     return "Another account can still get a certificate for this name, and your piercloud keeps reporting it until the record is tightened.";
   }
-  if (verdict !== "ok" && verdict !== "unpinned") {
-    return "The last check could not read the record that decides this. Nothing needs doing: the next check reads it again.";
+  if (verdict !== "ok" && verdict !== "unpinned" && verdict !== "drift") {
+    // WHAT AN UNREAD NODE SAYS (W3, user-walk 2026-12-20): the old live build
+    // printed "not checked yet" as the last item of the list of nodes the check HAD
+    // read, under "Checked 12/20/2026, 7:51:21 AM" -- a finished-check date over an
+    // unanswered question. The sentence stays about the record it could not read; the
+    // "nothing needs doing, it is read again" half is the block's own line now
+    // (CERT_COPY.unreadLead), said once for every row that is not a read, so it is not
+    // repeated per node and cannot be read as a promise about a node still listed above.
+    return "The last check could not read the record that decides this.";
   }
   if (kind === "edge" || verdict === "unpinned") {
     return "Any certificate authority may get a certificate for this name. The platform's own edge serves it and obtains the certificate, so nothing needs doing here.";
@@ -1193,6 +1200,77 @@ export function caaSentence(node: any = undefined) {
     return "No certificate authority may get a certificate for the bare name itself. That is on purpose: nothing is served there.";
   }
   return "";
+}
+
+// WHAT THE CHECK DID NOT READ IS ITS OWN LIST (W3, user-walk 2026-12-20, tutto and
+// test): the card drew one list of "CAA at <node>: …" rows and then dated it. One of
+// those rows was an unread node -- on the live build, "not checked yet" -- so a
+// finished check's own time sat under a question no read had answered, and nothing on
+// the page said which list the time covered. The rows are split by whether the check
+// read the node at all: the graded ones stay with the facts, and the unread ones join
+// the certificate logs the check could not read, under a heading that says so.
+//
+// caaUnreadVerdict is the one rule both halves read: a node the check did not read.
+// "drift" is a read (the record was read and names another account), and "ok" and
+// "unpinned" are reads too, so only the rest -- witness "unread", and anything a
+// future document writes that this build does not grade -- is not one.
+export function caaUnreadVerdict(node: any = undefined) {
+  const verdict = node !== null && typeof node === "object" ? node.verdict : "";
+  return verdict !== "ok" && verdict !== "unpinned" && verdict !== "drift";
+}
+
+// caaGraded is the nodes whose record the check read, in the witness's own order: the
+// nodes drawn beside the findings, above the check's time.
+export function caaGraded(caa: any[] = []) {
+  return (Array.isArray(caa) ? caa : [])
+    .filter((node) => caaSentence(node) !== "" && !caaUnreadVerdict(node));
+}
+
+// caaUnread is the nodes it did not read: the ones the page must not date, and must
+// not let a reader think are covered by "Checked <instant>".
+export function caaUnread(caa: any[] = []) {
+  return (Array.isArray(caa) ? caa : [])
+    .filter((node) => caaSentence(node) !== "" && caaUnreadVerdict(node));
+}
+
+// caaLabel is the node's name as a person reads it: the witness's own two words for the
+// nodes that have no name of their own, and the name itself for the rest.
+export function caaLabel(node: any = undefined) {
+  const name = node !== null && typeof node === "object" ? node.name : "";
+  if (name === "wildcard") return "the wildcard node";
+  if (name === "base") return "the name itself";
+  return typeof name === "string" ? name : "";
+}
+
+// CERT_COPY is the card's own words for the half of the page that is not a reading:
+// the heading over what the check could not read, and the one sentence about what
+// follows from that. It says "nothing here needs doing" ONCE, for the whole list, so
+// no per-node sentence has to repeat it and no node can look like a standing task.
+export const CERT_COPY: Record<string, any> = {
+  unreadTitle: "What the last check could not read",
+  unreadLead: "Nothing in this list needs doing: the check reads it again the next time it runs.",
+  checkedUnread: "The check ran at ",
+  checkedUnreadUnknown: "The check ran, but the time of that run is not known",
+  checkedRead: "Checked ",
+  checkedReadUnknown: "Checked at an unknown time",
+  audience: ". Anyone with these names can see the records above.",
+  stale: ". This check is outside the watch's freshness window, so what is above may be out of date",
+};
+
+// certCheckedLine is the card's date line, in the one form the page can stand behind:
+// where the check read everything it printed, the line says "Checked <instant>"; where
+// it did not, the line is about the RUN ("The check ran at <instant>") and the sentence
+// about what it could not read is the list above it. The two are never interchanged, so
+// a finished check's own time can no longer be read as covering a node no read answered
+// (W3, user-walk 2026-12-20). An instant the document does not carry is said as missing
+// rather than printed as a time.
+export function certCheckedLine(generatedAt: any = undefined, unread: any = undefined, fresh: any = undefined) {
+  const count = Number.isInteger(unread) && unread > 0 ? unread : 0;
+  const at = typeof generatedAt === "string" && generatedAt !== "" ? when(generatedAt) : "";
+  const lead = count === 0
+    ? (at === "" ? CERT_COPY.checkedReadUnknown : CERT_COPY.checkedRead + at)
+    : (at === "" ? CERT_COPY.checkedUnreadUnknown : CERT_COPY.checkedUnread + at);
+  return lead + (fresh === true ? "" : CERT_COPY.stale) + CERT_COPY.audience;
 }
 
 // caaAllPinned is the claim's CAA half: every node the platform pins reads ok.
@@ -1222,24 +1300,39 @@ export function sourceReason(source: any = undefined) {
 // sourcesLines replaces "Watching: certspotter delayed, crtsh delayed", which
 // told a tenant neither what was wrong nor whether anything was: no log could be
 // read means a new certificate would not show yet, and each source says why.
-export function sourcesLines(sources: any[] = []) {
+//
+// THE TWO HALVES ARE DRAWN IN TWO PLACES (W3, user-walk 2026-12-20): what the check
+// READ belongs with the facts it read, and what it could NOT read belongs in its own
+// list under the check's own time, never mixed into the list of things that were
+// checked. sourcesRead and sourcesUnread are those halves, and sourcesLines is the
+// two in the order this card drew them before the split (kept whole for the suite and
+// for any reader that wants the paragraph in one piece).
+export function sourcesRead(sources: any[] = []) {
   const rows = (Array.isArray(sources) ? sources : [])
     .filter((row) => row !== null && typeof row === "object" && row.id !== "");
-  if (rows.length === 0) return [];
   const read = rows.filter((row) => row.state === "ok");
+  if (read.length === 0) return "";
+  if (read.length === rows.length) return "Every certificate log was read this check.";
+  return "Certificate logs read this check: " + read.map((row) => row.id).join(", ") + ".";
+}
+
+export function sourcesUnread(sources: any[] = []) {
+  const rows = (Array.isArray(sources) ? sources : [])
+    .filter((row) => row !== null && typeof row === "object" && row.id !== "");
   const lines: string[] = [];
-  if (read.length === 0) {
+  if (rows.length > 0 && rows.every((row) => row.state !== "ok")) {
     lines.push("No certificate log could be read this check, so a new certificate for these names would not show here yet.");
-  } else if (read.length === rows.length) {
-    lines.push("Every certificate log was read this check.");
-  } else {
-    lines.push("Certificate logs read this check: " + read.map((row) => row.id).join(", ") + ".");
   }
   for (const row of rows) {
     if (row.state === "ok") continue;
     lines.push(row.id + ": " + sourceReason(row));
   }
   return lines;
+}
+
+export function sourcesLines(sources: any[] = []) {
+  const read = sourcesRead(sources);
+  return (read === "" ? [] : [read]).concat(sourcesUnread(sources));
 }
 
 export function when(value: any = undefined) {
@@ -1325,19 +1418,31 @@ function CertificatesSection() {
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
-        caa.filter((node: any) => caaSentence(node) !== "").length > 0
+        caaGraded(caa).length > 0
           ? h("ul", { className: "flex flex-col gap-1" },
-            caa.filter((node: any) => caaSentence(node) !== "").map((node: any) => h("li", {
+            caaGraded(caa).map((node: any) => h("li", {
               key: "caa-" + node.name, className: "text-muted-foreground",
             },
-            "CAA at " + (node.name === "wildcard" ? "the wildcard node" : node.name === "base" ? "the name itself" : node.name) + ": " +
+            "CAA at " + caaLabel(node) + ": " +
             caaSentence(node) +
             (node.verdict === "drift" && node.detail !== "" ? " (" + node.detail + ")" : ""))))
           : null,
-        sourcesLines(sources).length > 0
-          ? h("div", { className: "flex flex-col gap-1" },
-            sourcesLines(sources).map((line: string) => h("p", { key: line, className: "text-muted-foreground" }, line)))
-          : null,
+        sourcesRead(sources) === ""
+          ? null
+          : h("p", { className: "text-muted-foreground" }, sourcesRead(sources)),
+        // W3: the nodes and the logs the check did NOT read are one list, under their
+        // own heading, and the check's own time comes after it. A node that could not be
+        // read is never printed among the ones that were, so no date can be read as
+        // covering it.
+        caaUnread(caa).length + sourcesUnread(sources).length === 0
+          ? null
+          : h("div", { className: "flex flex-col gap-1" },
+            h("p", { className: "font-medium" }, CERT_COPY.unreadTitle),
+            h("p", { className: "text-muted-foreground" }, CERT_COPY.unreadLead),
+            caaUnread(caa).map((node: any) => h("p", {
+              key: "caa-unread-" + node.name, className: "text-muted-foreground",
+            }, "CAA at " + caaLabel(node) + ": " + caaSentence(node))),
+            sourcesUnread(sources).map((line: string) => h("p", { key: line, className: "text-muted-foreground" }, line))),
         h("p", { className: "text-muted-foreground" },
           status.ledger.readable
             ? status.ledger.entries + " certificate" + (status.ledger.entries === 1 ? "" : "s") +
@@ -1354,9 +1459,7 @@ function CertificatesSection() {
           ? h("p", { className: "text-muted-foreground" }, status.ntfy.detail)
           : null,
         h("p", { className: "text-muted-foreground" },
-          "Checked " + (status.generated_at !== "" ? when(status.generated_at) : "at an unknown time") +
-          (fresh ? "" : ". This check is outside the watch's freshness window, so what is above may be out of date") +
-          ". Anyone with these names can see the records above."),
+          certCheckedLine(status.generated_at, caaUnread(caa).length + sourcesUnread(sources).length, fresh)),
       ),
     problems.length > 0 ? h("p", { className: "text-muted-foreground" }, problems.join(" ")) : null,
     message !== "" ? h("p", { className: "text-muted-foreground" }, message) : null,
@@ -1425,6 +1528,13 @@ export const UPDATE_COPY: Record<string, any> = {
   // breath: this sentence is about the piercloud RELEASE, and the operating
   // system's own packages are a separate fact, drawn below it.
   upToDate: (version: any) => "Your piercloud runs version " + version + ", the current release. Operating system packages are a separate thing.",
+  // THE RELEASE FACT ALONE, for the one surface with no room for the hedge
+  // (2026-12-20, user-walk W4 on pier): the home's one line read "Everything is up to
+  // date." while the Updates card, thirty seconds later, named 38 waiting operating
+  // system packages. "Everything" is a claim about the whole machine and it was false;
+  // this sentence is about the RELEASE and stays true while packages wait, so the pill
+  // can say it and then name the count in the card's own words (patchWaitingLines).
+  currentRelease: (version: any) => "Your piercloud runs version " + version + ", the current release.",
   restartHeadline: "An update is installed. A restart finishes it.",
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
@@ -2611,6 +2721,26 @@ export function patchRebootClaim(patch: any = undefined, inFlight: any = false, 
   return text === "" ? UPDATE_COPY.patchRebootWindowNoWindow : UPDATE_COPY.patchRebootWindowAt(text);
 }
 
+// patchWaitingLines is the waiting-count sentences, in this file's ONE place
+// (2026-12-20, user-walk W4 on pier): the Updates card drew "38 other updates are
+// waiting. ..." and the home's one line, thirty seconds earlier, said "Everything is
+// up to date." The count's words were already the card's; what was missing is the same
+// words on the one surface that contradicted them. Both callers read this function, so
+// the pill and the card cannot drift apart again, and the numbers stay the document's
+// (the security archive's own count and every upgradable package, never a sum this
+// file invents).
+export function patchWaitingLines(patch: any = undefined) {
+  if (patch === null || typeof patch !== "object") return [];
+  const lines: string[] = [];
+  const security = patch.pending_security;
+  if (Number.isInteger(security) && security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended));
+  const pending = patch.pending;
+  if (Number.isInteger(security) && Number.isInteger(pending) && pending > security) {
+    lines.push(UPDATE_COPY.patchWaiting(pending - security, false, patch.unattended));
+  }
+  return lines;
+}
+
 // patchLines is the sentences PatchLines draws, as sentences: the words are the
 // page's own claim, so they are buildable (and testable) without a renderer.
 // Everything a reader sees under "Security updates" comes from here.
@@ -2630,10 +2760,16 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
     // This is the one surface that says whether the security patches install by
     // themselves: the home draws a single line now (day/bb-section), so the sentence
     // that used to sit under the home card lives here, above the facts.
-    if (security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended));
-    else if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);
-    else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(lastRun));
-    if (Number.isInteger(patch.pending) && patch.pending > security) lines.push(UPDATE_COPY.patchWaiting(patch.pending - security, false, patch.unattended));
+    //
+    // The waiting counts are patchWaitingLines' own words (2026-12-20): the home's one
+    // line reads the same function, so the two surfaces say one thing about 38 packages.
+    const waiting = patchWaitingLines(patch);
+    if (security > 0) lines.push(...waiting);
+    else {
+      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);
+      else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary(lastRun));
+      lines.push(...waiting);
+    }
     const parts = severityParts(patch.severity_counts);
     if (security > 0 && parts !== "") lines.push(UPDATE_COPY.patchSeverity(parts));
     if (security > 0) {
@@ -2703,6 +2839,11 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   homeUpToDate: (version: any) => typeof version === "string" && version !== ""
     ? "Everything is up to date. Version " + version + "."
     : "Everything is up to date.",
+  // The same answer for a document that names no version AND has packages waiting
+  // (see updateAnswer): the release state is the document's own up_to_date, said
+  // without a version rather than with one this card does not have.
+  // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+  homeCurrentRelease: "Your piercloud runs the current release.",
   // The section's rows, in the owner's order (Updates, Certificates and names,
   // Access, Security records, Sites).
   updatesTitle: "Updates",
@@ -2714,7 +2855,16 @@ export const PIERCLOUD_COPY: Record<string, any> = {
   recordsTitle: "Security records",
   recordsDescription: "Requests to your sites that the shared rate limit blocked.",
   sitesTitle: "Sites",
-  sitesDescription: "Your websites, and what the last check saw of each one.",
+  // W2 (user-walk 2026-12-20, all three slices): this tab promised "what the last
+  // check saw of each one" and drew that promise and a button -- no list, no check
+  // time -- while the tab beside it lists its own facts. The list is the sites app's
+  // read of the receiver's snapshot, and V9's rule is one reader per snapshot in the
+  // plugin that owns it: this page cannot draw that list without becoming a second
+  // reader of a file its own plugin guards. So the tab promises the way to the list,
+  // and the row says where the list is and what it shows. Nothing here claims a site,
+  // a state or a check time this page never read.
+  sitesDescription: "Your websites, and where to see what the last check saw of each one.",
+  sitesHere: "Your sites app lists every site, its address, and what the last check saw of it. This page opens it instead of keeping a second copy.",
   sitesOpen: "Open your sites",
   // U4 (owner report 2026-12-18): after a reinstall took the model key with it,
   // the agent said so in a thread while this page (the one whose advice is "ask
@@ -2840,6 +2990,7 @@ function SitesRow() {
         h("p", { className: "font-medium" }, copy.sitesNoKey),
         h("p", null, h("a", { href: providersHref(), className: "underline" }, copy.sitesNoKeyLink)))
       : null,
+    h("p", { className: "text-muted-foreground" }, copy.sitesHere),
     h("p", null, h("a", { href: sitesPanelHref(), className: "underline" }, copy.sitesOpen)));
 }
 
@@ -3162,6 +3313,25 @@ export function updateAnswer(view: any = undefined) {
   }
   // ... and it names the release it runs, which is the one fact the hosted
   // cards' "Updated to" news carried only for as long as the record was news.
+  //
+  // AND IT NEVER SAYS "EVERYTHING" OVER A MACHINE THAT IS WAITING (2026-12-20,
+  // user-walk W4, pier): the pill read "Everything is up to date." while this card's
+  // own Details, thirty seconds later, named 38 waiting operating system packages. The
+  // count is the document's, and so are the words: patchWaitingLines is the function
+  // PatchLines draws, so the pill and the card say one thing. The headline falls back to
+  // the RELEASE fact -- "up to date" is true of the release and false of the machine --
+  // and a document that names no version says the release is current without inventing
+  // one (V9).
+  const waiting = patchWaitingLines(view.patch);
+  if (waiting.length > 0) {
+    return {
+      headline: running === ""
+        ? PIERCLOUD_COPY.homeCurrentRelease
+        : UPDATE_COPY.currentRelease(running),
+      detail: waiting.join(" "),
+      action: null,
+    };
+  }
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
