@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The card names the task the pass stopped at and the instant it failed, never the class or the press (closes #168)
+- A read that never answers is refused and retried, the OS count says what happens to it, and only in-window instants are printed (closes #170)
 
 
 ## [0.2.29] - 2026-12-20
