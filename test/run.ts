@@ -1584,6 +1584,17 @@ cases.app = async () => {
     check("the door is one page flag and one page event, and nothing else",
       loaded.UPDATE_DOOR_FLAG === "__pcPiercloudUpdateOffered"
       && loaded.UPDATE_DOOR_EVENT === "pc-piercloud-update-offered");
+    // pc-prefix-ok: PIERCLOUD_COPY is the copy table's own name.
+    // W4 (2026-12-20 user walk, 03:48Z): home pier's sidebar carried a button whose
+    // whole visible text was "1" — this hook's count badge with nothing beside it, so a
+    // reader saw a number where the fact ("an update waits") could only be heard, never
+    // read. bb's badge takes a word of up to eight graphemes, and this plugin's answer is
+    // never a how-many: it is "there is an update" or nothing.
+    check("the badge marks an update in a WORD, not a bare count",
+      appSource.includes('badgeText: "Update"')
+      && appSource.includes("{ text: PIERCLOUD_COPY.badgeText, tone:"));
+    check("the bare count the walk read is gone",
+      !appSource.includes("count: 1, tone:"));
     check("the badge hook publishes the door answer from the same read as its dot",
       appSource.includes("publishUpdateDoor(updateDoorOffered(view))"));
     check("a read that failed publishes no door",
