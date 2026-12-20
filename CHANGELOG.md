@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A release the console has taken back is not an offer, and a 404 that says so is an answer (closes #241)
+
+
 ## [0.2.44] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
