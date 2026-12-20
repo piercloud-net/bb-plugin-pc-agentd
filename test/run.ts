@@ -2591,6 +2591,13 @@ cases.app = async () => {
   eq("a readable failed attempt under a standing newer release names the one that stands",
     loaded.updateNextAfterFailure({ ...failedView, platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
     "Version 0.3.136 is ready for your approval.");
+  // THE CONSOLE NEVER OFFERS A RELEASE TO A MACHINE OF THE OWNER'S OWN (pc-tenant #3418), so its
+  // "another release is ready" there is not about the build the slice staged: the document's
+  // words stand. The mutant that lifts this guard must go red on this line.
+  eq("a machine of the person's own keeps the document's own words, whatever a console says",
+    loaded.updateNextAfterFailure({ ...failedView, own_machine: true,
+      platform: platformCard({ ...recorded, to: "0.3.135" }, "0.3.136") }, "0.3.135"),
+    loaded.UPDATE_COPY.stillWaiting);
   eq("... a platform that did not answer leaves the document's own words standing",
     loaded.updateNextAfterFailure({ ...failedView,
       platform: { state: "unknown", from: "", to: "", offer: "", reason: "", attempt: null } }, "0.3.135"),
