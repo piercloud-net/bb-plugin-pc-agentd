@@ -218,6 +218,12 @@ const SIDE_CHAT_CLAIM = "a side chat opens through bb's plugin SDK, in a project
 // on the owner's own run, so both are claims with a mutant each.
 const SITES_NO_KEY_CLAIM = "the Sites page names a missing model key, so its own advice is not a dead end";
 const SAVE_CONFIRM_CLAIM = "the key form's answer to Save sits under the buttons as a status and to a failure as an alert";
+// user-walk run 43 (2026-12-20 15:38Z, tutto on 0.3.175): the home banner's own
+// button landed on the Model key page, which said neither word and drew a BLANK
+// slot where a piercloud with a key draws its connected line. An empty slot is
+// not an empty state, so the missing key is a sentence with an arm each way: it
+// is drawn when the key is absent, and it is NOT drawn when the key is set.
+const MODEL_KEY_EMPTY_CLAIM = "the Model key page says a key is missing instead of drawing a blank slot, and says it only when one is";
 // Owner, 2026-12-18 (twice): the download icon below bb's thread list is drawn
 // only while this piercloud really has an update to get, and nothing a person
 // can read is a second switch for restarts.
@@ -309,6 +315,26 @@ const allMutants = [
     file: "src/app.ts",
     from: "    keySet === false",
     to: "    keySet !== undefined",
+    case: "app",
+  },
+  {
+    // The blank slot, back: the page answers no key with nothing at all, which is
+    // exactly what run 43 photographed on tutto.
+    claim: MODEL_KEY_EMPTY_CLAIM,
+    name: "the no-key state is a blank slot again",
+    file: "src/app.ts",
+    from: '  if (empty !== "") return [{ kind: "none", text: empty }];',
+    to: '  if (empty !== "") return [];',
+    case: "app",
+  },
+  {
+    // The other way to be wrong: the page accuses a piercloud that has a key,
+    // and hides the connected line it should print instead.
+    claim: MODEL_KEY_EMPTY_CLAIM,
+    name: "a piercloud with a key is told it has none",
+    file: "src/app.ts",
+    from: '  if (!status || status.key_set) return "";',
+    to: '  if (!status) return "";',
     case: "app",
   },
   {
