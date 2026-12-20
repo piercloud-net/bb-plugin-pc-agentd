@@ -1111,14 +1111,39 @@ function convergeProgress() {
 //   /var/lib/pc-slice/converge.reason  "PCCONVERGE-FAIL reason=<class> [k=v...]",
 //                                       the pass's own one-line account of why,
 //                                       removed at the START of every run.
+//   /var/lib/pc-slice/converge.stopped "PCCONVERGE-STOPPED phase=<identity|full|
+//                                       image> rc=<n> task=<role> : <name>", WHERE
+//                                       the pass stopped, by name, in the ring's
+//                                       own "<role> : <name>" (pc-tenant #3472).
 //
 // Neither is a fact this build may invent: absent, oversized, another shape, or a
 // path this process cannot read (the state dir is root's, 0750 in the seed) are
 // all "no step", and the card then says only what the document says.
 const CONVERGE_FAILED_FILE = process.env.PC_CONVERGE_FAILED_FILE || "/var/lib/pc-slice/converge.failed";
 const CONVERGE_REASON_FILE = process.env.PC_CONVERGE_REASON_FILE || "/var/lib/pc-slice/converge.reason";
+// THE TASK THAT STOPPED IS A RECORD OF ITS OWN (pc-tenant #3472, 1c3e377c, lane
+// update-fail-cause; the standing BYOH canary, arm64 0.3.172002 on byohcanary1218, that
+// slice's own 06:04Z update). Its card said "The update stopped at one step: converge":
+// the class in converge.reason -- the executor's whole switch -- over a pass that had
+// stopped at slice_browser's "Push the compiled AppArmor profile into the dev zone". The
+// task's name had lived on the console ring and nowhere a card can read, because
+// converge.failed carries a phase, an exit status and a release and converge.reason
+// carries a class; so the pass writes the name in a third record, in the ring's own
+// words, and this is the reader that turns it into the sentence a person acts on.
+//
+// THE DIRECTORY IS THE READER'S, NOT THE STATE DIR'S: /var/lib/pc-slice is 0750 root:root
+// on purpose (the restic passphrase and the unlock key live beside these files), so
+// scripts/002-converge publishes a copy of each record into /var/lib/pc-slice/status
+// (0640, in a 2750 root:pc-bb directory, status_publish) and the card, which runs as
+// pc-bb, reads THAT. pc-tenant #2572 did it for the first two records and pc-bb.service
+// names their copies with PC_CONVERGE_FAILED_FILE/PC_CONVERGE_REASON_FILE; this record is
+// published by the same function (002-converge's status_publish converge.stopped), so the
+// default here is already the readable path, and the unit's PC_CONVERGE_STOPPED_FILE (when
+// it exports one) can only name the same file.
+const CONVERGE_STOPPED_FILE = process.env.PC_CONVERGE_STOPPED_FILE || "/var/lib/pc-slice/status/converge.stopped";
 const CONVERGE_FAILED_MAX = 256;
 const CONVERGE_REASON_MAX = 512;
+const CONVERGE_STOPPED_MAX = 400;
 // THE PATCH MAY CARRY SIX DIGITS, BECAUSE A SELF-BUILT RELEASE IS ONE (Pier's own
 // BYOH slice, home.pier.piercloud.net, 2026-12-19). image/byoh-build.sh numbers a
 // piercloud's own build X.Y.(base*1000+local), so the release that slice applies is
@@ -1132,6 +1157,15 @@ const CONVERGE_REASON_MAX = 512;
 const CONVERGE_FAILED_RE = /^PCCONVERGE-FAIL phase=(?:identity|full) rc=([0-9]{1,3}) release=([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,6})\n?$/;
 const CONVERGE_REASON_RE = /^PCCONVERGE-FAIL reason=([a-z][a-z0-9-]{0,39})((?: [a-z][a-z0-9-]{0,20}=[^ \n]{1,40})*)\n?$/;
 const CONVERGE_PAIRS = 8;
+// pc-tenant's own grammar for the task record, line for line (update_serve.go's
+// updateConvergeStoppedRE): the beacon's opening token, the phase, the pass's status, and
+// the task -- a role and a name exactly as the ring's task= carries them, one line,
+// printable ASCII. It is a whole-line match for the reason every reader here is: a record
+// this build cannot read exactly is no record, and the card then names no step rather than
+// a sentence it cannot stand behind. The task is a FREE STRING and not a token -- ansible's
+// task names are sentences ("Push the compiled AppArmor profile into the dev zone") -- and
+// a grammar that refused one would refuse the very account this record exists for.
+const CONVERGE_STOPPED_RE = /^PCCONVERGE-STOPPED phase=(?:identity|full|image) rc=([0-9]{1,3}) task=([ -~]{1,200})\n?$/;
 
 // convergeText reads one record under the same discipline as the status document
 // itself: O_NOFOLLOW, O_NONBLOCK (a FIFO parked there must never hold a renderer
@@ -1154,25 +1188,53 @@ async function convergeText(path: any = undefined, cap: any = undefined) {
   }
 }
 
+// convergeTaskSplit is the task record's "<role> : <name>" in the two words the card
+// draws, exactly as pc-tenant's page splits it (updateConvergeStopped's caller uses
+// lastIndexOf, so a name that contains " : " keeps its own). A record with no separator is
+// a name with no role, which is what a task outside a role looks like.
+function convergeTaskSplit(task: any = undefined) {
+  const text = typeof task === "string" ? task.trim() : "";
+  const at = text.lastIndexOf(" : ");
+  if (at < 0) return { task: text, role: "" };
+  return { task: text.slice(at + 3).trim(), role: text.slice(0, at).trim() };
+}
+
 // convergeStep is the one step the converge's own record names, or null.
 //   - converge.failed is the run's verdict and it names the release it was
 //     applying, so a record about ANOTHER release is history and draws nothing
 //     (pc-tenant's own rule: "the failure is history and the offer moved on"). A
 //     record this build cannot read says nothing about a release -- the root-room
-//     preflight writes "release=-" -- and then the reason below still stands.
-//   - converge.reason is the pass's own account of why it stopped. Its class is
-//     QUOTED, never interpreted (this build knows no class, and pc-tenant's page
-//     is where a class is taught a sentence), and the role it names, when it
-//     names one, is the parenthesis beside it.
+//     preflight writes "release=-" -- and then the records below still stand.
+//   - converge.stopped is WHERE the pass stopped, by name (pc-tenant #3472): its task is
+//     drawn as the step, and the role it names with it is the parenthesis beside it. Where
+//     that record is present, it IS the answer -- a record that says "unknown" says the
+//     play log carried no task at all, and standing the reason's class in for it is the
+//     defect the record exists to end.
+//   - converge.reason is the fallback, for a release whose converge predates the task
+//     record: its class QUOTED, never interpreted (this build knows no class, and
+//     pc-tenant's page is where a class is taught a sentence), with the role it names.
 async function convergeStep(version: any = undefined) {
   const failed = CONVERGE_FAILED_RE.exec(await convergeText(CONVERGE_FAILED_FILE, CONVERGE_FAILED_MAX));
   if (failed !== null && version !== "" && [failed[2], failed[3], failed[4]].join(".") !== version) return null;
+  const stopped = CONVERGE_STOPPED_RE.exec(await convergeText(CONVERGE_STOPPED_FILE, CONVERGE_STOPPED_MAX));
   const reason = CONVERGE_REASON_RE.exec(await convergeText(CONVERGE_REASON_FILE, CONVERGE_REASON_MAX));
-  if (reason === null) return null;
+  // NOTHING THIS BUILD CAN READ IS NO STEP AT ALL: the view keeps its old shape (null) for
+  // a slice that never stopped, and the card says only what the document says.
+  if (stopped === null && reason === null && failed === null) return null;
+  let task = "";
   let role = "";
-  for (const token of (reason[2].match(/ [a-z][a-z0-9-]{0,20}=[^ \n]{1,40}/g) ?? []).slice(0, CONVERGE_PAIRS)) {
-    const at = token.indexOf("=");
-    if (role === "" && token.slice(1, at) === "role") role = token.slice(at + 1);
+  if (stopped !== null) {
+    // "unknown" IS NOT A TASK (pc-tenant's own refusal): the beacon writes it where the play
+    // log carried no task header for the run -- a converge refused before its play, a log
+    // that was cut -- and its guard arms write a parenthesised reason beside it. Both name
+    // the ABSENCE of a task, so a card that drew one would name a step no run ever reached.
+    if (!stopped[2].trim().startsWith("unknown")) ({ task, role } = convergeTaskSplit(stopped[2]));
+  } else if (reason !== null) {
+    task = reason[1];
+    for (const token of (reason[2].match(/ [a-z][a-z0-9-]{0,20}=[^ \n]{1,40}/g) ?? []).slice(0, CONVERGE_PAIRS)) {
+      const at = token.indexOf("=");
+      if (role === "" && token.slice(1, at) === "role") role = token.slice(at + 1);
+    }
   }
   // WHAT THE RECORD ITSELF DATES AND WHAT THE PASS EXITED WITH (W1, lane byoh-approve-b,
   // user-walk 2026-12-20T03:38Z on pier's own BYOH slice). The document's last_result is
@@ -1184,8 +1246,14 @@ async function convergeStep(version: any = undefined) {
   // mtime: the two facts that let the card say what ACTUALLY stopped last instead of what the
   // document last recorded. A record that cannot be read keeps them empty, and the card then
   // says only what the document says, as before.
+  //
+  // AND THE INSTANT IS THE FAILURE'S OWN, from the record that IS the verdict: pc-tenant
+  // dates a stop with converge.failed's mtime (updateConvergeFailureAt) and serves that same
+  // instant as /pc-update/progress's stopped.at, so two surfaces cannot name one stop two
+  // ways. A record this build cannot read whole dates nothing -- an mtime with no line to
+  // vouch for it is not a fact about a failure.
   const rc = failed === null ? 0 : Number(failed[1]);
-  return { task: reason[1], role, rc: rc >= 1 && rc <= 255 ? rc : 0, at: convergeAt(CONVERGE_FAILED_FILE) };
+  return { task, role, rc: rc >= 1 && rc <= 255 ? rc : 0, at: failed === null ? "" : convergeAt(CONVERGE_FAILED_FILE) };
 }
 
 // convergeAt is the instant a converge record was written, from the file itself, or "".

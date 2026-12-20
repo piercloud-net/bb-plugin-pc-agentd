@@ -1995,14 +1995,23 @@ cases.app = async () => {
     const failedRecord = { outcome: "failed", version: "0.3.126001", at: "2026-12-17T23:31:52Z",
       detail: "The new version could not be set up on your piercloud, so it was not switched to it." };
     const failedAnswer = loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [releaseOffer], restart_owed: false, last_result: failedRecord });
+    // NO INSTANT IN THE HEADLINE ANY MORE (2026-12-20, lane plugin-stopped): the moment it
+    // carried was the press that began the attempt (pc-release-update writes last_result.at
+    // as iso(when)), drawn under "did not finish" as if it were the failure. The instant is
+    // the detail's now, and it says which one it is.
     eq("a failed update is the card's headline, not an offer", failedAnswer?.headline,
-      loaded.UPDATE_COPY.failed("0.3.126001", new Date(Date.parse(failedRecord.at)).toLocaleString(), "0.3.95"));
+      loaded.UPDATE_COPY.failed("0.3.126001", "0.3.95"));
     check("... it says the update did not finish", /did not finish/.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... it says nothing changed and what still runs",
       /Nothing changed: your piercloud still runs version 0\.3\.95\./.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
-    eq("the reason is the root tool's own sentence", failedAnswer?.detail, failedRecord.detail);
+    // AND WHERE ONLY THE START IS KNOWN IT IS SAID AS THE START: this document records no
+    // pass that stopped (the slice's own converge records are absent here), so the one
+    // instant the card has is the attempt's own, and the sentence names it.
+    eq("the reason is the root tool's own sentence, with the one instant it has, named for what it is",
+      failedAnswer?.detail,
+      failedRecord.detail + " It started at " + new Date(Date.parse(failedRecord.at)).toLocaleString() + ".");
     // THE SAME DOOR, SAID FOR WHAT IT IS (2026-12-19, #110). The failed arm's action
     // is the same press a first offer's is -- the passkey approval on the
     // piercloud's own page -- and the label is the only thing that says which of the
@@ -2015,7 +2024,7 @@ cases.app = async () => {
       failedAnswer?.action?.label !== loaded.UPDATE_COPY.bootApprove, failedAnswer?.action?.label);
     eq("a failure the document cannot name still says it did not finish",
       loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
-      loaded.UPDATE_COPY.failed("", "", "0.3.95"));
+      loaded.UPDATE_COPY.failed("", "0.3.95"));
     // (10) A TAP'S PROMISE ABOUT THE PIERCLOUD STOPS WITH THE DOCUMENT IT WAS
     // MADE AGAINST: pier's card still read "Your piercloud is installing the
     // update" minutes after the run it named had stopped (pier-0125).
@@ -2192,9 +2201,9 @@ cases.app = async () => {
   // two surfaces a tenant reads describe one state in one vocabulary
   // (2026-12-18).
   check("a failed update says nothing was changed and the next press retries it",
-    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116")
-      === "The update to version 0.3.117 did not finish (12/17/2026, 3:21:47 PM). Nothing changed: your piercloud still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
-    loaded.UPDATE_COPY.failed("0.3.117", "12/17/2026, 3:21:47 PM", "0.3.116"));
+    loaded.UPDATE_COPY.failed("0.3.117", "0.3.116")
+      === "The update to version 0.3.117 did not finish. Nothing changed: your piercloud still runs version 0.3.116. The update is still waiting: approve it again and your piercloud tries once more.",
+    loaded.UPDATE_COPY.failed("0.3.117", "0.3.116"));
 
   // DEFECT A (2026-12-18, home.pier.piercloud.net, release 0.3.134 while 0.3.135
   // installed): a read that REJECTED is not a sentence about the piercloud. The
@@ -2241,17 +2250,26 @@ cases.app = async () => {
   eq("no record, no step claim", loaded.updateStep({ ...failedView, converge: null }), "");
   eq("a record with no word in it is no record", loaded.updateStep({ ...failedView, converge: { task: "", role: "slice_bb" } }), "");
   const failedWhen = new Date(Date.parse("2026-12-18T06:25:00Z")).toLocaleString();
-  eq("the failed sentence is the four things, unchanged",
+  // THE FOUR THINGS, AND NO INSTANT AMONG THEM (2026-12-20, lane plugin-stopped): the moment
+  // the parenthesis carried is last_result.at, the run's own start, and it read as the
+  // failure's. The failure's own instant is the detail's now, or the start's, said as such.
+  eq("the failed sentence is the four things, and it carries no instant of its own",
     loaded.updateFailure(failedView),
-    "The update to version 0.3.135 did not finish (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
+    "The update to version 0.3.135 did not finish. Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
   eq("an attempt whose run was killed says so, with the same pledge",
     loaded.updateFailure({ ...failedView, last_result: { ...failedView.last_result, outcome: "interrupted" } }),
     "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
-  eq("the home card's failed line is the same sentence, with the step as its detail",
+  // ... and the instant the record dates (none here: this fixture's converge names a step and
+  // no instant, so the attempt's own start is the one moment there is, said as the start).
+  eq("the home card's failed line is the same sentence, with the step and the one instant as its detail",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
-    [loaded.updateFailure(failedView), "The update stopped at one step: root-full (slice_openbao)."]);
+    [loaded.updateFailure(failedView),
+      "The update stopped at one step: root-full (slice_openbao). It started at " + failedWhen + "."]);
+  // The root tool's sentence is a whole one in the document (pc-release-update writes it with
+  // its own full stop); this fixture's is a fragment, which is why the join reads as it does.
   eq("... and without a step it falls back to the root tool's own sentence",
-    loaded.updateAnswer({ ...failedView, converge: null })?.detail, "the converge did not finish");
+    loaded.updateAnswer({ ...failedView, converge: null })?.detail,
+    "the converge did not finish It started at " + failedWhen + ".");
 
   // AND THE ONE CAUSE THE CARD CAN NAME (2026-12-18, the same walk): with the
   // agent down the read rejects with the bridge's own class, and the card says
@@ -5206,15 +5224,19 @@ cases.updatesRestart = async () => {
   const spool = join(dir, "spool");
   mkdirSync(spool);
   const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
-    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE };
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_SPOOL = spool;
-  // The converge's own two records (defect B): the server artifact reads them from
+  // The converge's own records (defect B): the server artifact reads them from
   // the paths the slice has, so the case names them before the module loads.
   const convergeFailed = join(dir, "converge.failed");
   const convergeReason = join(dir, "converge.reason");
   process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
   process.env.PC_CONVERGE_REASON_FILE = convergeReason;
+  // ... and the task record (2026-12-20, lane plugin-stopped), absent in this case: a
+  // release whose converge predates it is exactly what this case's step sentence is.
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   try {
     const server = await loadServer(undefined);
@@ -5426,7 +5448,11 @@ cases.updatesRestart = async () => {
       check("a failed converge is the home card's line, not an install",
         /did not finish/.test(answer?.headline) && !/[Ii]nstalling/.test(answer?.headline), answer?.headline);
       check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
-      eq("... with the attempt's own reason", answer?.detail, "the converge did not finish");
+      // ... AND THE ONE INSTANT THE DOCUMENT ITSELF DATES, NAMED AS THE START (2026-12-20,
+      // lane plugin-stopped): the failed arm's last_result.at is the run's own start, and
+      // with no converge record on this slice it is the only moment there is.
+      eq("... with the attempt's own reason, and its start named as the start", answer?.detail,
+        "the converge did not finish It started at " + new Date(Date.parse(String(view.last_result?.at))).toLocaleString() + ".");
       eq("... and the same one act as any offer", answer?.action?.kind, "approve");
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
@@ -5455,12 +5481,20 @@ cases.updatesRestart = async () => {
     view = await registered.handlers["updates.status"]({});
     eq("... and one about this release keeps it",
       [view.converge.task, view.converge.role, view.converge.rc], ["store-not-restored", "slice_openbao", 2]);
+    // A REASON THIS BUILD CANNOT READ NAMES NO STEP — and the run's verdict is a fact of
+    // its own (2026-12-20, lane plugin-stopped): converge.failed is the release, the exit
+    // status and the instant, and pc-tenant's own reader draws the instant where it has no
+    // task at all ("the task is optional and the instant is not"), so the record is not
+    // thrown away with the class beside it.
     writeFileSync(convergeReason, "the converge was sad\n");
     view = await registered.handlers["updates.status"]({});
-    eq("a reason line this build cannot read exactly is no reason", view.converge, null);
+    eq("a reason line this build cannot read exactly names no step",
+      [view.converge.task, view.converge.role, view.converge.rc], ["", "", 2]);
+    check("... and keeps the instant the verdict itself was written", /^\d{4}-\d{2}-\d{2}T/.test(String(view.converge.at)));
     writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=" + "a".repeat(600) + "\n");
     view = await registered.handlers["updates.status"]({});
-    eq("a reason past its cap is no reason", view.converge, null);
+    eq("a reason past its cap names no step either",
+      [view.converge.task, view.converge.rc], ["", 2]);
     // THE RUN UNDER WAY IS NOT THE RUN A FAILURE RECORD CAN BE ABOUT.
     writeFileSync(convergeReason, "PCCONVERGE-FAIL reason=converge rc=2\n");
     writeFileSync(statusPath, JSON.stringify({
@@ -5512,9 +5546,12 @@ cases.updatesRestart = async () => {
       check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
       // The pass's own exit status rides beside the step where the slice's record is the
       // newer of the two accounts (W1): this fixture's document dates the attempt and the
-      // record was written after it.
-      eq("... with the step its converge named, and the status it exited with",
-        answer?.detail, "The update stopped at one step: converge. It exited 2.");
+      // record was written after it. The instant between them is the verdict's own — the
+      // moment converge.failed was written — and it is the one moment on this card that is
+      // the failure's (2026-12-20, lane plugin-stopped).
+      eq("... with the step its converge named, the instant it was written, and the status it exited with",
+        answer?.detail, "The update stopped at one step: converge. It failed at "
+          + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ". It exited 2.");
     } finally {
       rmSync(cut.dir, { recursive: true, force: true });
     }
@@ -5601,6 +5638,7 @@ cases.updatesRestart = async () => {
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
     if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
     if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     rmSync(dir, { recursive: true, force: true });
   }
 };
@@ -5815,7 +5853,7 @@ cases.updatesOfferStale = async () => {
   mkdirSync(spool);
   const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
     failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
-    running: process.env.PC_CONVERGE_RUNNING_FILE };
+    running: process.env.PC_CONVERGE_RUNNING_FILE, stopped: process.env.PC_CONVERGE_STOPPED_FILE };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_SPOOL = spool;
   const convergeFailed = join(dir, "converge.failed");
@@ -5824,6 +5862,7 @@ cases.updatesOfferStale = async () => {
   process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
   process.env.PC_CONVERGE_REASON_FILE = convergeReason;
   process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const failedAt = Date.now() - 9 * 3600_000;
   try {
@@ -5895,7 +5934,7 @@ cases.updatesOfferStale = async () => {
   } finally {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_CONVERGE_FAILED_FILE: before.failed, PC_CONVERGE_REASON_FILE: before.reason,
-      PC_CONVERGE_RUNNING_FILE: before.running };
+      PC_CONVERGE_RUNNING_FILE: before.running, PC_CONVERGE_STOPPED_FILE: before.stopped };
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }
@@ -6435,7 +6474,7 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
   const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
     current: process.env.PC_RELEASE_CURRENT_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
     progress: process.env.PC_CONVERGE_PROGRESS_FILE, failed: process.env.PC_CONVERGE_FAILED_FILE,
-    reason: process.env.PC_CONVERGE_REASON_FILE };
+    reason: process.env.PC_CONVERGE_REASON_FILE, stopped: process.env.PC_CONVERGE_STOPPED_FILE };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_SPOOL = spool;
   process.env.PC_RELEASE_CURRENT_FILE = join(dir, "release.current");
@@ -6443,6 +6482,7 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
   process.env.PC_CONVERGE_PROGRESS_FILE = join(dir, "converge-progress");
   process.env.PC_CONVERGE_FAILED_FILE = failedPath;
   process.env.PC_CONVERGE_REASON_FILE = reasonPath;
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const documentAt = Date.now() - 3_600_000;
   try {
@@ -6501,7 +6541,160 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
       PC_RELEASE_CURRENT_FILE: before.current, PC_CONVERGE_RUNNING_FILE: before.running,
       PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_FAILED_FILE: before.failed,
-      PC_CONVERGE_REASON_FILE: before.reason };
+      PC_CONVERGE_REASON_FILE: before.reason, PC_CONVERGE_STOPPED_FILE: before.stopped };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// pc-prefix-ok: the assertions quote the product own sentences; no identifier, path, unit,
+// env var or CN in this case carries the token.
+cases.updatesStoppedTask = async () => {
+  // WHERE THE PASS STOPPED, AND WHEN IT STOPPED (pc-tenant #3472/#3473, 1c3e377c; the
+  // standing BYOH canary, arm64 0.3.172002 on byohcanary1218, that slice's own 06:04Z
+  // update). The card said, in one breath:
+  //
+  //   The update to version 0.3.172002 did not finish (12/20/2026, 7:04:45 AM). ...
+  //   The update stopped at one step: converge.
+  //
+  // Two defects on one line. (a) The step it names is the CLASS the pass wrote in
+  // converge.reason -- "converge", the executor's whole switch -- while the pass really
+  // stopped at slice_browser's "Push the compiled AppArmor profile into the dev zone".
+  // (b) The only instant on it is the moment the update STARTED: pc-release-update writes
+  // last_result.at as iso(when), the run's own start, and the pass ended eight minutes
+  // later. Both facts are the pass's own: 002-converge writes the task in
+  // converge.stopped ("PCCONVERGE-STOPPED phase=<p> rc=<n> task=<role> : <name>") and
+  // dates a failure with converge.failed's own mtime, which is the instant
+  // /pc-update/progress serves as stopped{version,task,at}. This case reads the records
+  // the slice writes and the card that quotes them.
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-stopped-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const failedPath = join(dir, "converge.failed");
+  const reasonPath = join(dir, "converge.reason");
+  const stoppedPath = join(dir, "converge.stopped");
+  const before: any = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = failedPath;
+  process.env.PC_CONVERGE_REASON_FILE = reasonPath;
+  process.env.PC_CONVERGE_STOPPED_FILE = stoppedPath;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const when = (ms: number) => new Date(ms).toLocaleString();
+  // THE CANARY'S OWN FACTS: the task the pass stopped at, the press that bought the
+  // attempt, and the instant the pass ended, eight minutes later.
+  const CANARY_TASK = "slice_browser : Push the compiled AppArmor profile into the dev zone";
+  const CANARY_NAME = "Push the compiled AppArmor profile into the dev zone";
+  const press = Date.now() - 8 * 60_000;
+  const stopped = Date.now() - 20_000;
+  const stoppedLine = "PCCONVERGE-STOPPED phase=full rc=2 task=" + CANARY_TASK + "\n";
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const writeDocument = (at: number) => writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(at), running: { version: "0.3.169002" },
+      staged: { version: "0.3.172002", severity: "medium", security: false, summary: "An update.", signer: "",
+        arrived_at: stamp(at - 600_000) },
+      attempt: { version: "0.3.172002", started_at: stamp(at), outcome: "failed" },
+      last_result: { version: "0.3.172002", action: "apply", at: stamp(at), outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+    }));
+    writeDocument(press);
+    writeFileSync(failedPath, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.172002\n");
+    utimesSync(failedPath, new Date(stopped), new Date(stopped));
+    writeFileSync(reasonPath, "PCCONVERGE-FAIL reason=converge role=slice_browser\n");
+    writeFileSync(stoppedPath, stoppedLine);
+    let view = await registered.handlers["updates.status"]({});
+    // (a) WHICH PART STOPPED: the task's own name, with the role it was reached in beside
+    // it -- and never the class the reason file carries, which is the whole switch.
+    eq("the pass's own record names the task it stopped at, split from the role it names with it",
+      [view.converge?.task, view.converge?.role], [CANARY_NAME, "slice_browser"]);
+    check("... and not the class that names the switch", view.converge?.task !== "converge", String(view.converge?.task));
+    // (b) WHEN IT STOPPED: the failure record's own mtime, the instant the run ended and
+    // the same one pc-tenant serves as stopped.at.
+    eq("... dated by the instant the failure itself was recorded", view.converge?.at, stamp(stopped));
+    const app = await loadAppInTemp("pc-updates-stopped-app-");
+    try {
+      eq("the card names the task that stopped, in the piercloud's own page's words",
+        app.loaded.updateFailureDetail(view),
+        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+      check("... and never the moment the update started, dressed as the failure",
+        !/It started at/.test(app.loaded.updateFailureDetail(view))
+          && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
+        app.loaded.updateFailureDetail(view));
+      check("... with the line above it the failure sentence the card always drew, carrying no instant of its own",
+        /did not finish/.test(String(app.loaded.updateAnswer(view)?.headline))
+          && !String(app.loaded.updateAnswer(view)?.headline).includes(when(press)),
+        String(app.loaded.updateAnswer(view)?.headline));
+      // (c) AN OLDER RELEASE: a converge that wrote no converge.stopped still wrote the
+      // failure and the class, so the step keeps today's sentence and the instant is the
+      // failure's, which THAT record already carries.
+      rmSync(stoppedPath, { force: true });
+      view = await registered.handlers["updates.status"]({});
+      eq("a release whose converge wrote no stopped record keeps today's step sentence",
+        app.loaded.updateFailureDetail(view),
+        "The update stopped at one step: converge (slice_browser). It failed at " + when(stopped) + ". It exited 2.");
+      // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
+      // only for the attempt this card is showing, and where it cannot be, the card says
+      // which instant it IS drawing.
+      writeFileSync(stoppedPath, stoppedLine);
+      utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
+      view = await registered.handlers["updates.status"]({});
+      eq("where the slice's record predates the attempt, the card names the step and says when it started",
+        app.loaded.updateFailureDetail(view),
+        "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It started at " + when(press) + ".");
+      // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
+      // this build cannot read exactly names no step -- and with no reason record beside it
+      // there is no class to stand in either -- while the failure's own instant stands.
+      utimesSync(failedPath, new Date(stopped), new Date(stopped));
+      rmSync(reasonPath, { force: true });
+      writeFileSync(stoppedPath, "PCCONVERGE-STOPPED something else\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("a stopped record this build cannot read names no step, and the instant it was written still stands",
+        [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
+      eq("... so the card keeps the root tool's sentence and adds the failure's own instant",
+        app.loaded.updateFailureDetail(view),
+        "The new version could not be set up on your piercloud, so it was not switched to it. It failed at " + when(stopped) + ". It exited 2.");
+      // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
+      // it where the play log carried no task header at all, so a record that READS and names
+      // nothing names no step -- it does not borrow the class standing beside it, which is
+      // the defect this record exists to end.
+      writeFileSync(reasonPath, "PCCONVERGE-FAIL reason=converge role=slice_browser\n");
+      writeFileSync(stoppedPath, "PCCONVERGE-STOPPED phase=full rc=2 task=unknown\n");
+      view = await registered.handlers["updates.status"]({});
+      eq("a task nobody named is no task, and the class is not stood in for it",
+        [view.converge?.task, app.loaded.updateStep(view)], ["", ""]);
+      // (g) AND THE ONE ARM THAT MUST NOT MOVE: a document this reader cannot date a move
+      // by keeps the sentence it had, because an instant it cannot place is one it does not
+      // draw (the record's own rule, and pc-tenant's).
+      writeFileSync(stoppedPath, stoppedLine);
+      writeFileSync(statusPath, JSON.stringify({
+        v: 1, state: "failed", generated_at: stamp(press), running: { version: "0.3.169002" },
+        staged: { version: "0.3.172002", severity: "medium", security: false, summary: "An update.", arrived_at: stamp(press) },
+        last_result: { version: "0.3.172002", action: "apply", outcome: "failed",
+          detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+      }));
+      view = await registered.handlers["updates.status"]({});
+      eq("an attempt this build cannot date is dated by nothing",
+        [view.converge?.task, app.loaded.updateFailureDetail(view)],
+        [CANARY_NAME, "The update stopped at one step: " + CANARY_NAME + " (slice_browser). It exited 2."]);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_FAILED_FILE: before.failed, PC_CONVERGE_REASON_FILE: before.reason,
+      PC_CONVERGE_STOPPED_FILE: before.stopped };
     for (const key of Object.keys(restore)) {
       if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
     }
