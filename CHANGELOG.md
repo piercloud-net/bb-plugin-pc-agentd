@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.44] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+The card and the home page now name the release your piercloud runs and the boot chain it starts with as two separate things, in the same words your piercloud's own update page uses. On a piercloud an earlier update left half done (its userspace on a newer release, the signed files that start and unlock it still on the older one) the card reads "Your piercloud runs version 0.3.178009. The screens that start and unlock your piercloud are still from version 0.3.175008; they move with a later update." instead of calling one of them "the current release" and saying nothing about the other. The home page says the same two sentences in place of "Everything is up to date", and an update that did not take is drawn in its own words: what did not take, the chain it starts with, and the promise that the next release is the one that moves it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the release that runs and the boot chain that starts it are two layers with one sentence each, the chain's sentence is your piercloud's own page's words, and neither "the current release" nor "up to date" is drawn over a chain an update behind (closes #238)
+
 ## [0.2.43] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
