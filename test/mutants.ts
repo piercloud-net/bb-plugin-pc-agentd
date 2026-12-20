@@ -140,18 +140,16 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // one platform step and the card handed the person "Approve the update" again under it. The press is
 // a claim that a tap can change the outcome, and the console's answer is where that claim comes
 // from; where it does not vouch for a retry, no press is drawn and the sentence says the fact.
-<<<<<<< HEAD
-// NEW-63-1 (user-walk run 63, tutto, 22:18-22:22Z): five of six loads during an install drew the dead pane
-// and healed six seconds later -- an install rewrites the update record as it runs, and a read that lands
-// mid-write is a gap in the plumbing, never a verdict about the piercloud.
-const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of the update record keeps the last facts the card read, says it is reading again, and is never a verdict about the piercloud";
-=======
 // NEW-63-3 / NEW-58-D (user-walk runs 58, 63 and 64): the failure a later attempt superseded was a
 // collapsed <details> whose whole summary was "An earlier attempt did not install." -- the release,
 // the instant and the reason of the attempt that failed vanished from the card exactly when a new
 // attempt started. They stay readable until a later attempt succeeds.
 const SUPERSEDED_FAILURE_CLAIM = "an attempt a later one superseded keeps its release, its instant and its reason on the card, and is never collapsed behind a tap";
->>>>>>> origin/main
+
+// NEW-63-1 (user-walk run 63, tutto, 22:18-22:22Z): five of six loads during an install drew the dead pane
+// and healed six seconds later -- an install rewrites the update record as it runs, and a read that lands
+// mid-write is a gap in the plumbing, never a verdict about the piercloud.
+const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of the update record keeps the last facts the card read, says it is reading again, and is never a verdict about the piercloud";
 
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
@@ -334,6 +332,14 @@ const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and d
 // quoting of an address that is not a page name.
 const PANE_ROUTE_CLAIM = "an address the section has no page for says so and offers the pages it has, and never draws another row's page";
 const allMutants = [
+  {
+    claim: REWRITE_READ_CLAIM,
+    name: "a record caught mid-rewrite becomes a verdict about the piercloud",
+    file: "src/app.ts",
+    from: '    && (doc.unreadable_reason === "not-json" || doc.unreadable_reason === "unreadable");',
+    to: '    && doc.unreadable_reason === "denied";',
+    case: "updatesRewriteRead",
+  },
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
     // has no projects/threads, so EVERY open answered HTTP 500 "Cannot read
@@ -2585,22 +2591,6 @@ const allMutants = [
     case: "platformUpdating",
   },
   {
-<<<<<<< HEAD
-    claim: REWRITE_READ_CLAIM,
-    name: "a record caught mid-rewrite becomes a verdict about the piercloud",
-    file: "src/app.ts",
-    from: '    && (doc.unreadable_reason === "not-json" || doc.unreadable_reason === "unreadable");',
-    to: '    && doc.unreadable_reason === "denied";',
-    case: "updatesRewriteRead",
-  },
-  {
-    claim: REWRITE_READ_CLAIM,
-    name: "the card keeps the rewrite's own view instead of the facts it last read",
-    file: "src/app.ts",
-    from: '    return { view: had.known, known: had.known, reading: true, failure: "",',
-    to: '    return { view: doc, known: had.known, reading: true, failure: "",',
-    case: "updatesRewriteRead",
-=======
     claim: SUPERSEDED_FAILURE_CLAIM,
     name: "the superseded attempt loses the release and the instant it names",
     file: "src/app.ts",
@@ -2655,7 +2645,30 @@ const allMutants = [
     from: "            : withheld === true",
     to: "            : withheld === false",
     case: "updatesWithheldPress",
->>>>>>> origin/main
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a failed attempt on the offered release invites its press again when the platform said nothing",
+    file: "src/app.ts",
+    from: "  return attempt === null || attempt.retry !== true;",
+    to: "  return attempt !== null && attempt.retry === false;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the retry the platform vouches for loses the document's promise",
+    file: "src/app.ts",
+    from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
+    to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the updates page's offer block draws the approve link over a press the platform did not vouch for",
+    file: "src/app.ts",
+    from: "      withheld: platformPressWithheld(view, primary.version),",
+    to: "      withheld: false,",
+    case: "updatesWithheldPress",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
