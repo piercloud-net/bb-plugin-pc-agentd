@@ -176,6 +176,16 @@ const PI_SOURCE_CLAIM = "a pi package source is one registry package at one exac
 const PI_HELPER_CLAIM = "an approved pi package installs through the root helper or installs nothing, and the answer says which";
 const PI_CARD_CLAIM = "the pi package card is raised and returned, then polled in short calls, and one request is one card";
 const PI_EXECUTE_CLAIM = "the install helper is invoked the way the slice's grant is written: no argv, the card's five fields on stdin, and its own refusals passed through as they stand";
+// The model page's two sections (owner, 2026-12-20): the split is the wallet, so
+// a key billed per use is never filed under the plan a person already pays for.
+const CONNECT_SECTIONS_CLAIM = "the model page has two sections, and a card is under the wallet it spends from";
+// The Helium shape (pc-tenant #3039): a confidential row is featured by the
+// release's own fact — the helper it is served through — and never by its label.
+const CONFIDENTIAL_CLAIM = "a confidential row is featured by the helper this release serves it through, never by what its label says";
+// #3039 item 3: the sentence says who checks the enclave, and it is this machine.
+const CONFIDENTIAL_WHERE_CLAIM = "the featured block says the proxy on this machine checks the enclave";
+// The view hands the page a NAME (the release's helper), never an address.
+const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, never an address";
 const mutants = [
   {
     // The side chat read bb's API root instead of bb.sdk: on bb 0.51.1 that root
@@ -1781,6 +1791,67 @@ const mutants = [
     from: '  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",',
     to: '  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",',
     case: "app",
+  },
+  {
+    // THE TWO SECTIONS ARE THE WALLET: a key billed per use filed under the plan
+    // would tell a person their Mistral key spends a plan it does not spend.
+    claim: CONNECT_SECTIONS_CLAIM,
+    name: "a per-use key is filed under the subscription section",
+    file: "src/app.ts",
+    from: '  { id: "mistral", section: "api", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",',
+    to: '  { id: "mistral", section: "subscription", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",',
+    case: "app",
+  },
+  {
+    // THE FEATURED ROW IS THE ROW'S OWN FACT: matching on the label would feature
+    // a provider whose attestation this slice never checks (Tinfoil's own label
+    // says so), which is the one claim #3039 forbids.
+    claim: CONFIDENTIAL_CLAIM,
+    name: "a confidential row is featured by its label",
+    file: "src/app.ts",
+    from: '    .filter((row: any) => row !== null && typeof row === "object" && typeof row.managed_proxy === "string" && row.managed_proxy !== "");',
+    to: '    .filter((row: any) => row !== null && typeof row === "object" && /confidential/i.test(String(row.label)));',
+    case: "app",
+  },
+  {
+    // WHO CHECKS: the sentence may not move the check to the provider's word.
+    claim: CONFIDENTIAL_WHERE_CLAIM,
+    name: "the featured block lets the provider vouch for itself",
+    file: "src/app.ts",
+    from: '  "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.";',
+    to: '  "Your prompt is encrypted, and the provider checks its own enclave before it goes. Your prompt cannot be read by anyone.";',
+    case: "app",
+  },
+  {
+    // THE PAGE'S GROUPING IS A FUNCTION THE RENDER ASKS (a reviewer's finding):
+    // a filter that ignores the section would draw every card under both
+    // headings while every claim about CONNECT_CARDS stayed true.
+    claim: CONNECT_SECTIONS_CLAIM,
+    name: "the page draws every card under each section",
+    file: "src/app.ts",
+    from: '  return CONNECT_CARDS.filter((card: any) => card.section === section);',
+    to: '  return CONNECT_CARDS.filter((card: any) => card.section !== section || card.section === section);',
+    case: "app",
+  },
+  {
+    // AND THE BLOCK IS DRAWN ONLY WHEN A ROW CAN FILL IT: an empty box with a
+    // claim in it is what an older relay would get.
+    claim: CONFIDENTIAL_CLAIM,
+    name: "the block is drawn with no featured row to put in it",
+    file: "src/app.ts",
+    from: '  return featuredRows(rows).length > 0;',
+    to: '  return featuredRows(rows).length >= 0;',
+    case: "app",
+  },
+  {
+    // A NAME, NOT AN ADDRESS: the relay's view is an allowlist, and a helper
+    // field carrying an address would put the slice's own socket on a page.
+    claim: HELPER_NAME_CLAIM,
+    name: "the provider view passes whatever the row says its helper is",
+    file: "src/server.ts",
+    from: '      managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",',
+    to: '      managed_proxy: typeof row.managed_proxy === "string" ? row.managed_proxy : "",',
+    case: "server",
   },
 ];
 

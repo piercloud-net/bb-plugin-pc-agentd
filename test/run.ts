@@ -1060,19 +1060,26 @@ cases.server = async () => {
   eq("status key_set", status.key_set, true);
   eq("status provider", status.provider, "mistral");
   eq("status providers carries the offered ids",
-    status.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
+    status.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
   check("a key field in the relay status is not passed through", !JSON.stringify(status).includes("leak-value"));
   check("status has no key field", !Object.keys(status).includes("key"));
   check("status value carries no key", !JSON.stringify(status).includes(secret));
   const listed = await registered.handlers["provider.list"]({});
-  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go"]);
+  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
   // Two additions since the lane classifier-models: account_required (the key
   // form draws the account id for exactly these rows) and role (a classifier is
   // shown as one). A PRESET still carries no editable row: only the tenant's own
   // rows are theirs to edit.
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, role: "" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", role: "" });
+  // The confidential block's whole input (pc-tenant #3039): the helper name the
+  // release serves the row through, and nothing else about it. A row whose
+  // helper field is not a name is read as a row with no helper rather than
+  // passed through — it reaches a page, and a page prints what it is given.
+  eq("a row the release serves through its own helper says so", listed.providers[2].managed_proxy, "maple");
+  eq("a row with no helper says that", listed.providers[0].managed_proxy, "");
+  eq("a helper that is an address, not a name, is read as no helper", listed.providers[1].managed_proxy, "");
   eq("a relay that predates the display name lists it as empty", listed.providers[1].default_model_name, "");
   eq("provider.list names only the sign-ins this plugin knows", listed.logins, ["anthropic", "openai-codex", "github-copilot"]);
   check("a row field in the relay table is not passed through", !JSON.stringify(listed).includes("row-leak-value"));
@@ -1357,16 +1364,89 @@ cases.app = async () => {
     const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
     eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
     check("the guide section has a component", typeof guide?.component === "function");
-    eq("the cards are the six choices, in order",
+    eq("the cards are the seven choices, in order",
       loaded.CONNECT_CARDS.map((card: any) => card.title).concat(["Not now"]),
-      ["Claude", "ChatGPT", "GitHub Copilot", "Google Gemini", "I have an API key", "Not now"]);
+      ["Claude", "ChatGPT", "GitHub Copilot", "Mistral", "Google Gemini", "I have an API key", "Not now"]);
     eq("each sign-in card names a relay sign-in row",
       loaded.CONNECT_CARDS.filter((card: any) => card.kind !== "key").map((card: any) => [card.provider, card.kind]),
       [["anthropic", "paste"], ["openai-codex", "device"], ["github-copilot", "device"]]);
     eq("a sign-in card is offered only when the relay can run it",
-      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, ["anthropic"])), [true, false, false, true, true]);
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, ["anthropic"])), [true, false, false, true, true, true]);
     eq("an older relay offers the key cards only",
-      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, undefined)), [false, false, false, true, true]);
+      loaded.CONNECT_CARDS.map((card: any) => loaded.cardAvailable(card, undefined)), [false, false, false, true, true, true]);
+    // The owner's two sections (2026-12-20): "It should be two sections, api
+    // pricing and sub pricing." A card belongs to exactly one, and the split is
+    // the wallet: a plan they already pay for, or a key billed per use.
+    //
+    // These read cardsInSection(), which is the function the render asks for
+    // each section's cards: a grouping the page does not use would pass a test
+    // about CONNECT_CARDS alone (a reviewer's finding, 2026-12-20), so the
+    // grouping is a named function and this is where it is held.
+    eq("there are two sections, subscription and API", loaded.CONNECT_SECTIONS.map((section: any) => section.title),
+      ["Subscription", "API, pay per use"]);
+    eq("every card belongs to one of the two sections",
+      loaded.CONNECT_CARDS.filter((card: any) => !loaded.CONNECT_SECTIONS.some((section: any) => section.id === card.section)).length, 0);
+    eq("the page draws the plans under Subscription, nothing else",
+      loaded.cardsInSection("subscription").map((card: any) => card.title),
+      ["Claude", "ChatGPT", "GitHub Copilot"]);
+    eq("the page draws the keys under API, pay per use, and the picker last",
+      loaded.cardsInSection("api").map((card: any) => card.title),
+      ["Mistral", "Google Gemini", "I have an API key"]);
+    eq("no card is drawn twice and no card is drawn nowhere",
+      loaded.CONNECT_SECTIONS.flatMap((section: any) => loaded.cardsInSection(section.id)).length, loaded.CONNECT_CARDS.length);
+    eq("a section nothing is filed under draws no card", loaded.cardsInSection("nonsense"), []);
+    eq("every subscription card is a sign-in, and no sign-in is in the API section",
+      loaded.CONNECT_CARDS.filter((card: any) => (card.section === "subscription") !== (card.kind !== "key")).length, 0);
+    eq("the Mistral card is the relay's own row, on the API side", [
+      loaded.CONNECT_CARDS.find((card: any) => card.id === "mistral").provider,
+      loaded.CONNECT_CARDS.find((card: any) => card.id === "mistral").kind,
+    ], ["mistral", "key"]);
+    // The Helium shape (owner, 2026-12-19): the confidential rows are featured
+    // by the row's OWN fact — the helper the release serves it through — and a
+    // row without one is never featured, whatever its label says.
+    eq("a row the release serves through its helper is featured",
+      loaded.featuredRows([
+        { id: "mistral" },
+        { id: "maple", label: "Maple (confidential inference, attested by the local proxy)", managed_proxy: "maple" },
+        // A row whose LABEL says confidential and which nothing here can check
+        // (Tinfoil's own wording): it stays in the plain list, because the
+        // featured block is for what this slice attests, not for a claim.
+        { id: "tinfoil", label: "Tinfoil (confidential inference, attestation not checked here)" },
+      ]).map((row: any) => row.id), ["maple"]);
+    eq("no relay, no featured rows", loaded.featuredRows(undefined), []);
+    eq("a label with a note is read as a name and a note, the note on its own line",
+      loaded.featuredLabel({ id: "maple", label: "Maple (confidential inference, attested by the local proxy)" }),
+      { name: "Maple", note: "Confidential inference, attested by the local proxy" });
+    eq("a label with no note stays whole",
+      loaded.featuredLabel({ id: "x", label: "Tinfoil" }), { name: "Tinfoil", note: "" });
+    // The key form's description line, on the two shapes: an ordinary row names
+    // the host the key goes to, and a row served through the release's helper
+    // names the helper — the address on this machine is not something a person
+    // reads, and it is not a destination they chose.
+    eq("an ordinary row's line names the host its key goes to",
+      loaded.describeRow([{ id: "google", label: "Google", default_model: "gemini-4-argon", thinking_level: "high", host: "generativelanguage.googleapis.com" }], "google"),
+      "Google serves model gemini-4-argon (thinking high). Your key will be sent to generativelanguage.googleapis.com.");
+    // The shipped shape of the row, parenthetical and all: a short name here
+    // would leave the sentence the page really prints untested.
+    eq("a helper-served row's line names the helper, never the address",
+      loaded.describeRow([{ id: "maple", label: "Maple (confidential inference, attested by the local proxy)", default_model: "deepseek-v4-1-flash", thinking_level: "max", host: "127.0.0.1:8080", managed_proxy: "maple" }], "maple"),
+      "Maple (confidential inference, attested by the local proxy) serves model deepseek-v4-1-flash (thinking max). The maple proxy this piercloud installs serves it: it checks the enclave, then sends your prompt, encrypted.");
+    check("a helper-served row's line never prints the helper's address",
+      !loaded.describeRow([{ id: "maple", label: "Maple", default_model: "m", thinking_level: "max", host: "127.0.0.1:8080", managed_proxy: "maple" }], "maple").includes("127.0.0.1"));
+    // The block's one line, two ways: the claim it must not make (the enclave
+    // reads the prompt, so "the provider cannot read it" is a promise this
+    // slice cannot keep), and the pin that says the sentence is this one.
+    check("the block's line never says the provider cannot read the prompt",
+      !/cannot read/i.test(loaded.CONFIDENTIAL_LINE) && /only that enclave can read it/i.test(loaded.CONFIDENTIAL_LINE));
+    eq("the block's line is the one sentence (a pin: rewording it is a copy decision)",
+      loaded.CONFIDENTIAL_LINE,
+      "Your prompt is encrypted on this machine, and the proxy checks the enclave before it goes. Only that enclave can read it.");
+    // The block's own condition: a relay with no helper-served row draws no box
+    // at all, never a box with a claim and nothing in it.
+    eq("no helper-served row, no block", [loaded.hasFeatured(undefined), loaded.hasFeatured([]),
+      loaded.hasFeatured([{ id: "mistral" }, { id: "tinfoil", label: "Tinfoil (confidential inference, attestation not checked here)" }])],
+      [false, false, false]);
+    eq("one helper-served row, the block", loaded.hasFeatured([{ id: "maple", managed_proxy: "maple" }]), true);
     eq("a sign-in reads as connected with its account",
       loaded.connectedLine({ key_set: true, provider: "openai-codex", auth: "subscription", account: "pier@example.com", providers: [{ id: "openai-codex", label: "ChatGPT" }] },
         [{ id: "openai-codex", default_model: "gpt-5.5" }]),
