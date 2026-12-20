@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The model page asks which wallet first, and features confidential inference (closes #137)
+
+
 ## [0.2.26] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
