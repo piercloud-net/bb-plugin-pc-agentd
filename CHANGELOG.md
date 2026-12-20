@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.30] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card now says what actually happened. When a pass stops, the card names the task the pass stopped at, with the role it was reached in beside it, and dates the failure by the moment it failed rather than by the press that started it; where only the start is known, it says so instead of drawing the start as the failure. A read that never answers no longer leaves your card on "Checking for updates…" for ever: one read is bounded at ten seconds, a timeout is counted as a failed reading and retried, so the card either answers or says it is still waiting. The count of packages waiting that are not security fixes now says where they come from, because they arrive with the release image and nothing on your piercloud installs them. And no card prints an instant outside 2026 to 2100 as a date, whichever clock wrote it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates card: the step that stopped is the task the pass stopped at, with the role it was reached in beside it, and the failure is dated by its own instant; an older release's class is the fallback, a start is never drawn as a failure, and a task record that names nothing names no step (closes #168)
+- Home card: one read is bounded at 10 s and a timeout is counted and retried, the count of non-security packages says where those packages come from, and no instant outside 2026..2100 is printed as a date, whichever clock wrote it (closes #170)
+
 ## [0.2.29] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->
