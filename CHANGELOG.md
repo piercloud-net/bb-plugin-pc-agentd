@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.29] - 2026-12-20
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card can now take a maintenance window back. A window is a standing permission: while its hour is open, a release your piercloud has staged and checked installs itself with nobody's press, which is what you asked for when you set it. There was a way to save one and none to remove one, so a window you tried once stayed for good and the only way out was a hand edit on the machine. **Remove window** now sits beside **Save window**, and it takes a tap — there is nothing to confirm, because removing a window can only make your piercloud wait for your approval again. The card also stops contradicting itself: after you save or remove a window it says what it has just saved while your piercloud catches up on its next update check, instead of reading "No window is set" over a window your piercloud already carries.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: Remove window, beside Save window — the clear goes to the root updater as clear-window, a request that names no version (pc-tenant #3380), and the window line no longer denies a save it has just taken (roll-0170) (closes #147)
+
 ## [0.2.28] - 2026-12-20
 
 <!-- USER-EDITABLE SECTION START -->

@@ -732,13 +732,13 @@ const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // after an approved update (apple-update, ADR 2026-12-17 amendment): the
 // approval already covers the restart, so these move its instant and nothing
 // else, and the root tool refuses one for a release that is not counting down.
-// NO "set-release-restart" (owner, 2026-12-18: the Updates page has no "Restart
-// for updates by itself" switch, so nothing writes the setting any more). The
-// slice still publishes patch.release_restart, and its answer is now the window:
-// a piercloud with a window restarts inside it (pc-tenant's pc-release-update).
-// This list stays an allowlist of the taps a person can make, and a setting
-// nobody can choose is not one of them.
-const UPDATE_ACTIONS = ["apply", "restart", "set-window", "restart-now", "restart-later"];
+// clear-window is set-window's inverse (Pier's own BYOH slice, 2026-12-20): a saved chair
+// window is a standing authorisation to install a staged release with nobody's press, and
+// the card had no way to take it back — the only route left was a hand edit on the slice.
+// It carries NO version: a window is a schedule, and the state it clears exists whether or
+// not a release is staged, so `version` is left out of the request entirely (the root
+// tool's clear-window shape is exactly {"v":1,"action":"clear-window"}).
+const UPDATE_ACTIONS = ["apply", "restart", "set-release-restart", "set-window", "clear-window", "restart-now", "restart-later"];
 const RESTART_LATER = ["hour", "window"];
 // WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
 // root tool would refuse is refused here first, so a tap that cannot land is a
@@ -2813,6 +2813,8 @@ const contract = {
   "updates.apply": { input: tapInput, output: tapOutput },
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
+  "updates.clearWindow": { input: emptyInput, output: tapOutput },
+  "updates.setReleaseRestart": { input: releaseRestartInput, output: tapOutput },
   "updates.restartNow": { input: tapInput, output: tapOutput },
   "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
@@ -3113,6 +3115,11 @@ function handlers(bb: any = undefined) {
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
     "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
     "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
+    // No version, by construction: tapRequest drops an undefined version from the
+    // request, which is what makes the file the root tool reads exactly the shape its
+    // close-window action declares.
+    "updates.clearWindow": async () => tapRequest("clear-window"),
+    "updates.setReleaseRestart": async (input: any) => tapRequest("set-release-restart", "", null, input.enabled),
     "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
     "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No
