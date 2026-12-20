@@ -1848,6 +1848,17 @@ export const UPDATE_COPY: Record<string, any> = {
   offerWithdrawn: (version: any) => String(version) === ""
     ? "There is no update to offer your piercloud right now."
     : "There is no update to offer your piercloud right now: version " + version + " was taken back, so there is nothing here to press.",
+  // THE PRESS NOBODY SAID WOULD WORK (NEW-58-B, user-walk runs 58 and 64, 2026-12-20): test's
+  // and tutto's 0.3.183 attempts both stopped on the same platform step, the card printed that
+  // step, its instant and "It exited 2", and then handed the person "Approve the update" again
+  // under it. An approval IS a promise that a tap can change the outcome; the console's own
+  // answer carries that word (last_attempt.retry, pc-control's "whether a new tap can change
+  // the outcome") and this card drew the press whether the answer said so or said nothing. An
+  // attempt that failed on the release standing on offer is not an invitation: the press is
+  // drawn only where the platform's answer vouches for a retry, and everywhere else the block
+  // says the fact instead (pressWithheldSays).
+  pressUnsaid: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)
+    + " did not install, and your piercloud's account has not said that approving it again would work.",
   retryInstall: "Try again",
   // NOTHING RESTARTS ITSELF ON THIS PATH (F3, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, release 0.3.168002 updated from 0.3.167002 off an
@@ -2639,7 +2650,7 @@ export function signedLine(offer: any = undefined) {
   return "";
 }
 
-function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine, withheld, withheldSays }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
@@ -2658,7 +2669,12 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
           ? UPDATE_COPY.ownMachineNothingToApprove
           : here
             ? UPDATE_COPY.installBody
-            : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
+            // ... AND A PRESS THIS BLOCK DOES NOT DRAW IS NOT EXPLAINED AS IF IT WERE HERE
+            // (NEW-58-B): the platform did not vouch for a retry on the release this block names,
+            // so the body is the reason there is no control instead of the approval sentence.
+            : withheld === true
+              ? (typeof withheldSays === "string" && withheldSays !== "" ? withheldSays : UPDATE_COPY.pressUnsaid(offer.version))
+              : (offer.kind === "boot-image" ? UPDATE_COPY.bootBody : UPDATE_COPY.body) + " " + UPDATE_COPY.approveBody),
     // The offer's install-by date is not printed: with no window it read as a
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
@@ -2684,7 +2700,10 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
           className: "rounded-md border border-border px-3 py-2 text-sm",
           onClick: () => { void onApply(offer.version); },
         }, busy ? UPDATE_COPY.startInstall : UPDATE_COPY.install)
-        : ownMachine === true || ownChainMove(offer)
+        // ... AND NEVER THE PRESS THE PLATFORM DID NOT VOUCH FOR (NEW-58-B): the block used to
+        // draw "Approve the update" for any staged platform release, whatever the attempt on
+        // that same release had just been -- the pane's failure block sat right above it.
+        : ownMachine === true || ownChainMove(offer) || withheld === true
           ? null
           : h("a", {
             href: approvalPageURL(),
@@ -3093,7 +3112,11 @@ function UpdatesSection() {
     },
     h("p", { className: "font-medium" },
       running === "" ? UPDATE_COPY.availableNoRunning(platformOffer(view)) : UPDATE_COPY.available(running, platformOffer(view))),
-    h("p", { className: "text-muted-foreground" }, UPDATE_COPY.approveBody),
+    // ... AND THE BODY IS THE ONE SENTENCE TRUE OF WHAT THE BLOCK DRAWS (NEW-58-B): where the
+    // press is withheld, "You approve it once, with your passkey" promises a control that is
+    // not on the page, so the block says why there is none instead.
+    h("p", { className: "text-muted-foreground" },
+      platformPressWithheld(view) ? pressWithheldSays(view, platformOffer(view)) : UPDATE_COPY.approveBody),
     // ... AND NOTHING ON A MACHINE OF THE PERSON'S OWN: the console never offers a release
     // to it (pc-tenant #3418), so that page can only refuse. The sentence above already
     // says where an approval lives; the link would name a door that draws nothing.
@@ -3114,6 +3137,12 @@ function UpdatesSection() {
       // The window will not install THIS release by itself (heldRelease): a promise the
       // updater's own hold has already answered otherwise.
       held: heldHere !== "" && heldHere === primary.version,
+      // THE PRESS THIS BLOCK MAY NOT DRAW (NEW-58-B, and NEW-59-A's own second half): the
+      // release it names is the one an attempt just failed on, and the platform's answer does
+      // not vouch for a retry. The version is the one THIS block names, because a press is
+      // about the release printed beside it.
+      withheld: platformPressWithheld(view, primary.version),
+      withheldSays: pressWithheldSays(view, primary.version),
       busy,
       // The owner's own build: the slice's own updater is the door (tapHere), and
       // this is the same request tap the home card's answer makes.
@@ -3850,8 +3879,13 @@ export function updateNextAfterFailure(view: any = undefined, attempted: any = "
   // nothing about the attempt the card is drawing.
   const about = attempt !== null && attempt.to === attempted ? attempt : null;
   if (about !== null && about.retry === false) return UPDATE_COPY.nextNoRetry;
-  if (about !== null && about.retry === null) return UPDATE_COPY.nextWaiting;
-  return UPDATE_COPY.stillWaiting;
+  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;
+  // AND WHERE THE PLATFORM DID NOT VOUCH FOR A RETRY the sentence promises none (NEW-58-B): the
+  // card draws no press over the release that just failed (platformPressWithheld), so it may
+  // not say "approve it again and your piercloud tries once more" over it either. The same
+  // sentence covers the platform that recorded the attempt and said nothing and the one that
+  // recorded no attempt at all: both leave the release standing and neither promises a retry.
+  return UPDATE_COPY.nextWaiting;
 }
 
 // updatePlatformFailure is the attempt itself, drawn where the slice's own document could not
@@ -3918,13 +3952,48 @@ export function retryOfOffered(view: any = undefined) {
 // retry:false). Drawing the link anyway is the loop pc-control's own attempt view exists to
 // stop -- a page that invites a retry which cannot work (its words: "a tenant left to loop
 // through a retry that could not work", owner ruling 2026-12-14).
-export function platformPressWithheld(view: any = undefined) {
-  const offer = platformOffer(view);
-  const attempt = platformAttempt(view);
-  if (attempt !== null && attempt.retry === false && offer !== "" && offer === attempt.to) return true;
+//
+// ... AND A RELEASE THAT JUST FAILED IS NOT AN INVITATION ON ITS OWN (NEW-58-B, user-walk run 58):
+// the rule used to be the platform's negative word alone (retry:false), so the answer that
+// recorded the failed attempt and said nothing about a retry -- which is what test's and tutto's
+// 0.3.183 answers were -- drew the press again under the failure it had just described. The press
+// is drawn only where the platform's answer VOUCHES FOR A RETRY (retry:true), and the release it
+// is about is the one this card would approve: the platform's offer where it makes one, the
+// slice's own staged release at the block that names it (the version argument), or the release
+// the attempt named. A platform that did not answer makes no claim either way, so the press the
+// card always drew stays -- the absence of a read is not a refusal (updateIntentUnknown's rule).
+export function pressTarget(view: any = undefined) {
+  const offered = platformOffer(view);
+  if (offered !== "") return offered;
+  const primary = primaryOffer(view);
+  const version = primary !== null && typeof primary.version === "string" ? primary.version : "";
+  return RELEASE_RE.test(version) ? version : "";
+}
+
+export function platformPressWithheld(view: any = undefined, version: any = undefined) {
   // ... AND AN ANSWER THAT NAMES NO OFFER: there is nothing there to approve, and a press drawn
   // under "No update is ready for your approval right now." is the contradiction this lane is for.
-  return platformAnswered(view) && offer === "";
+  if (platformAnswered(view) && platformOffer(view) === "") return true;
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  if (view.own_machine === true) return false;
+  const target = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
+  const release = failedRelease(view);
+  if (target === "" || release === "" || target !== release) return false;
+  if (!platformAnswered(view)) return false;
+  const attempt = platformAttempt(view);
+  return attempt === null || attempt.retry !== true;
+}
+
+// pressWithheldSays is the sentence a withheld press draws in its place, and it is the platform's
+// own answer wherever the answer has words for it: the console's refusal when it names no offer,
+// its "a new tap cannot change the outcome" where it said so, and the plain fact of the failed
+// attempt where it said nothing (pushUnsaid). It never names a control the block does not draw.
+export function pressWithheldSays(view: any = undefined, version: any = undefined) {
+  if (platformSaysNoOffer(view) && view.own_machine !== true) return UPDATE_COPY.offerWithdrawn(version);
+  const named = String(typeof version === "string" ? version : "");
+  const attempt = platformAttempt(view);
+  if (attempt !== null && attempt.retry === false && (named === "" || attempt.to === named)) return UPDATE_COPY.nextNoRetry;
+  return UPDATE_COPY.pressUnsaid(named);
 }
 
 export function approveLabel(view: any = undefined) {
@@ -4191,7 +4260,7 @@ export function updateAnswer(view: any = undefined) {
       detail,
       // The action says what the press IS: a retry of the offered release, or the approval of a
       // release that is not the one that failed (approveLabel, from retryOfOffered).
-      action: platformPressWithheld(view)
+      action: platformPressWithheld(view, attempted)
         ? null
         : retryHere
           ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }

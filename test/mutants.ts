@@ -136,6 +136,10 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // slice_browser's AppArmor push, dated by the moment the update STARTED. pc-tenant #3472 wrote
 // the task and the instant down (converge.stopped, and converge.failed's own mtime served as
 // /pc-update/progress's stopped.at) and this is the card that reads them.
+// NEW-58-B (user-walk runs 58 and 64, 2026-12-20): both hosted slices' 0.3.183 attempts stopped on
+// one platform step and the card handed the person "Approve the update" again under it. The press is
+// a claim that a tap can change the outcome, and the console's answer is where that claim comes
+// from; where it does not vouch for a retry, no press is drawn and the sentence says the fact.
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
@@ -2566,6 +2570,38 @@ const allMutants = [
     from: '        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";',
     to: '        const wanted = answer !== null && answer.action !== null;',
     case: "platformUpdating",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "a failed attempt on the offered release invites its press again when the platform said nothing",
+    file: "src/app.ts",
+    from: "  return attempt === null || attempt.retry !== true;",
+    to: "  return attempt !== null && attempt.retry === false;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the retry the platform vouches for loses the document's promise",
+    file: "src/app.ts",
+    from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
+    to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
+    case: "app",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the updates page's offer block draws the approve link over a press the platform did not vouch for",
+    file: "src/app.ts",
+    from: "      withheld: platformPressWithheld(view, primary.version),",
+    to: "      withheld: false,",
+    case: "updatesWithheldPress",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
+    name: "the offer block explains a press it does not draw with the approval sentence",
+    file: "src/app.ts",
+    from: "            : withheld === true",
+    to: "            : withheld === false",
+    case: "updatesWithheldPress",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
