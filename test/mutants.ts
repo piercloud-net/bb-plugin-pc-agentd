@@ -140,6 +140,11 @@ const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in th
 // one platform step and the card handed the person "Approve the update" again under it. The press is
 // a claim that a tap can change the outcome, and the console's answer is where that claim comes
 // from; where it does not vouch for a retry, no press is drawn and the sentence says the fact.
+// NEW-63-1 (user-walk run 63, tutto, 22:18-22:22Z): five of six loads during an install drew the dead pane
+// and healed six seconds later -- an install rewrites the update record as it runs, and a read that lands
+// mid-write is a gap in the plumbing, never a verdict about the piercloud.
+const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of the update record keeps the last facts the card read, says it is reading again, and is never a verdict about the piercloud";
+
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 // Run 56, NEW-56-1: the console's fourth state is a move under way, and the slice was
 // silent about it on every surface for the whole walk.
@@ -2570,6 +2575,22 @@ const allMutants = [
     from: '        const wanted = answer !== null && answer.action !== null && answer.action.kind !== "link";',
     to: '        const wanted = answer !== null && answer.action !== null;',
     case: "platformUpdating",
+  },
+  {
+    claim: REWRITE_READ_CLAIM,
+    name: "a record caught mid-rewrite becomes a verdict about the piercloud",
+    file: "src/app.ts",
+    from: '    && (doc.unreadable_reason === "not-json" || doc.unreadable_reason === "unreadable");',
+    to: '    && doc.unreadable_reason === "denied";',
+    case: "updatesRewriteRead",
+  },
+  {
+    claim: REWRITE_READ_CLAIM,
+    name: "the card keeps the rewrite's own view instead of the facts it last read",
+    file: "src/app.ts",
+    from: '    return { view: had.known, known: had.known, reading: true, failure: "",',
+    to: '    return { view: doc, known: had.known, reading: true, failure: "",',
+    case: "updatesRewriteRead",
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
