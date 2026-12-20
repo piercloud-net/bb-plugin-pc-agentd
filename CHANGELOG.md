@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - No Approve over a release whose attempt just failed, unless the platform vouches for a retry (closes #244)
 - The failure a later attempt superseded keeps its release, its instant and its reason (closes #246)
+- A record caught mid-rewrite is not a verdict about the piercloud (closes #249)
 
 
 ## [0.2.45] - 2026-12-20
