@@ -1634,9 +1634,18 @@ export const UPDATE_COPY: Record<string, any> = {
   // past — the owner was told the update stopped because HE had not approved it. Where the
   // slice's own record is the later one, the card says what that record says and asks for
   // nothing (recorded).
-  failed: (version: any, when: any, running: any, recorded: any = false) => "The update to "
+  //
+  // NO INSTANT IN THIS SENTENCE, AND THAT IS THE FIX (2026-12-20, lane plugin-stopped; the
+  // standing BYOH canary). It read "did not finish (12/20/2026, 7:04:45 AM)" and 7:04:45 was
+  // when the update STARTED -- pc-release-update writes last_result.at as iso(when), the
+  // run's own start -- while the pass that stopped ended at 7:12:41Z. A moment attached to
+  // "did not finish" is read as the failure's, so the start left this sentence and the one
+  // instant the card draws is the labelled one the pass's own record dates (failureInstant
+  // in the detail: "It failed at ...", or "It started at ..." where that is all the slice
+  // knows). The interrupted arm below keeps its parenthesis: there last.at is the instant
+  // settle_applying found the run gone, which IS when the interruption was recorded.
+  failed: (version: any, running: any, recorded: any = false) => "The update to "
     + (version === "" ? "the new version" : "version " + version) + " did not finish"
-    + (when === "" ? "" : " (" + when + ")")
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + (recorded === true
       ? ". A later try stopped inside your piercloud; what it said is below."
@@ -1652,10 +1661,14 @@ export const UPDATE_COPY: Record<string, any> = {
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + ". The update is still waiting: approve it again and your piercloud tries once more.",
   // THE STEP IT STOPPED AT, quoted from the converge's own record and never
-  // invented (server.ts's convergeStep reads /var/lib/pc-slice/converge.reason
-  // and converge.failed): the class word the stopped pass wrote, and the role it
-  // named when it named one. The words are pc-tenant's own update page's, so the
-  // two surfaces a tenant reads describe one failure in one vocabulary.
+  // invented (server.ts's convergeStep reads converge.stopped, converge.reason and
+  // converge.failed): the TASK the pass stopped at, with the role it was reached in
+  // when the record names one (pc-tenant #3472, 1c3e377c -- before that record this
+  // sentence could only name the CLASS the reason file carries, which for every
+  // update is "converge", the executor's whole switch). A release whose converge
+  // predates the task record still reads that class, so the sentence keeps the shape
+  // pc-tenant's own update page draws for it: the two surfaces a tenant reads
+  // describe one failure in one vocabulary.
   stoppedAt: (task: any, role: any) => "The update stopped at one step: " + task
     + (role === "" ? "" : " (" + role + ")") + ".",
   // QUOTED, NEVER INTERPRETED: the pass's own exit status, and only where the record is
@@ -1663,6 +1676,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // over a watchdog SIGKILL and named the owner's silence instead of a number the slice had
   // written (W1).
   stoppedRc: (rc: any) => "It exited " + rc + ".",
+  // WHEN IT STOPPED, WHICH IS NOT WHEN IT STARTED (2026-12-20, lane plugin-stopped; the
+  // standing BYOH canary, arm64 0.3.172002 on byohcanary1218, that slice's own 06:04Z
+  // update). pc-tenant's own page draws this pair of sentences and this is that pair, line
+  // for line (update_page.html's stoppedWhen and attemptWhen): the failure's own instant
+  // where the slice records one, and where it does not, the start said for what it is. The
+  // two are never interchanged: a card that dated a failure by the moment the update began
+  // told its owner the machine had stopped eight minutes before it did.
+  failedAt: (when: any) => "It failed at " + when + ".",
+  startedAt: (when: any) => "It started at " + when + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -2857,10 +2879,57 @@ export function convergeRecordedLater(view: any = undefined) {
   return !Number.isFinite(lastAt) || at > lastAt;
 }
 
+// convergeFailureAt is WHEN the attempt the card is showing failed, in the slice's own
+// record, or "" where that record is not this move's.
+//
+// THE FAILURE'S OWN INSTANT FIRST (2026-12-20, lane plugin-stopped; the standing BYOH
+// canary). convergeStep dates the stop with converge.failed's own mtime — the moment the
+// pass ended, which pc-tenant serves as /pc-update/progress's stopped.at -- and it is drawn
+// only where it is THIS move's: at or after the attempt's own instant in the document.
+// pc-release-update writes last_result.at as iso(when) in the failed arm, which is when the
+// run BEGAN, so it is the floor a stopped record has to clear, and a record at or before it
+// belongs to an earlier move (the same order rule convergeRecordedLater applies, one
+// strictness looser: a record written the same second as the press is this move's).
+// No floor, no claim: an instant this card cannot place is one it does not draw.
+export function convergeFailureAt(view: any = undefined) {
+  const object = view !== null && view !== undefined && typeof view === "object";
+  const converge = object && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
+  const at = converge !== null && typeof converge.at === "string" && converge.at !== "" ? Date.parse(converge.at) : NaN;
+  if (!Number.isFinite(at)) return "";
+  const last = object && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const pressed = last !== null && typeof last.at === "string" && last.at !== "" ? Date.parse(last.at) : NaN;
+  if (!Number.isFinite(pressed) || at < pressed) return "";
+  return typeof converge.at === "string" ? converge.at : "";
+}
+
+// failureInstant is the one sentence that dates the failure, and it says WHICH instant it
+// is drawing. Two arms, and the second is the whole point of this function:
+//   - the slice's own record dates the stop: "It failed at <t>.";
+//   - only the start is known (the document's own at on a FAILED attempt, which is the run's
+//     own start): "It started at <t>." -- never the same words as the first. Before this the
+//     parenthetical on the headline drew that start under "did not finish", so the card
+//     dated a failure by the press that began it.
+// The interrupted arm is deliberately not here: settle_applying stamps last_result.at at
+// the tick that found the run gone, which is neither the start nor a failure's instant, so
+// that arm keeps the parenthesis its headline always had.
+export function failureInstant(view: any = undefined) {
+  const failedAt = convergeFailureAt(view);
+  if (failedAt !== "") {
+    const said = updateWhen(failedAt);
+    return said === "" ? "" : UPDATE_COPY.failedAt(said);
+  }
+  const last = view !== null && view !== undefined && typeof view === "object"
+    && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (last === null || last.outcome !== "failed" || typeof last.at !== "string" || last.at === "") return "";
+  const said = updateWhen(last.at);
+  return said === "" ? "" : UPDATE_COPY.startedAt(said);
+}
+
 // updateFailureDetail is the muted sentence under a failed attempt's headline: the step
 // the converge's own record names when this build could vouch for it, else the root
-// tool's sentence, and — where that record is the LATER of the two — the exit status it
-// carries. One function, so the home line and the section cannot disagree.
+// tool's sentence, then the one instant that is the failure's own (failureInstant), and —
+// where the slice's record is the LATER of the two accounts — the exit status it carries.
+// One function, so the home line and the section cannot disagree.
 export function updateFailureDetail(view: any = undefined) {
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
@@ -2870,8 +2939,9 @@ export function updateFailureDetail(view: any = undefined) {
     && view.converge !== null && typeof view.converge === "object" ? view.converge : null;
   const rc = converge !== null && Number.isInteger(converge.rc) && converge.rc >= 1 && converge.rc <= 255
     ? converge.rc : 0;
-  if (!convergeRecordedLater(view) || rc === 0) return said;
-  return said === "" ? UPDATE_COPY.stoppedRc(rc) : said + " " + UPDATE_COPY.stoppedRc(rc);
+  const parts = [said, failureInstant(view)].filter((part: any) => part !== "");
+  if (!convergeRecordedLater(view) || rc === 0) return parts.join(" ");
+  return parts.concat([UPDATE_COPY.stoppedRc(rc)]).join(" ");
 }
 
 export function updateFailure(view: any = undefined) {
@@ -2884,15 +2954,16 @@ export function updateFailure(view: any = undefined) {
   const when = last !== null && typeof last.at === "string" ? updateWhen(last.at) : "";
   return last !== null && last.outcome === "interrupted"
     ? UPDATE_COPY.interrupted(attempted, when, running)
-    : UPDATE_COPY.failed(attempted, when, running, convergeRecordedLater(view));
+    : UPDATE_COPY.failed(attempted, running, convergeRecordedLater(view));
 }
 
 // updateStep: the one step the converge's own record says the attempt stopped
 // at, or "" where the slice has no record this build can vouch for. The server
-// artifact reads and normalizes the two files (convergeStep) and this only puts
+// artifact reads and normalizes the three files (convergeStep) and this only puts
 // the answer in the card's words: an absent, oversized or unreadable record, one
-// about another release, or one whose shape this build does not know is NOT a
-// step, and the card then says only what the document says.
+// about another release, one whose shape this build does not know, or a task record
+// that says "unknown" is NOT a step, and the card then says only what the document
+// says.
 export function updateStep(view: any = undefined) {
   const converge = view !== null && view !== undefined && typeof view === "object"
     && view.converge !== null && typeof view.converge === "object" ? view.converge : null;

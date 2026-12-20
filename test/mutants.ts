@@ -102,6 +102,12 @@ const COPY_CLAIM = "no em dash in any tenant string literal (V10)";
 // failure that followed did not say the step it stopped at.
 const READ_GAP_CLAIM = "a read that failed is never a sentence about the piercloud, and the tick outlives a document this build cannot read";
 const FAILED_STEP_CLAIM = "an attempt that did not switch anything names the step its own converge stopped at, and only that";
+// The standing BYOH canary (2026-12-20, arm64 0.3.172002 on byohcanary1218, that slice's own
+// 06:04Z update): "The update stopped at one step: converge" over a pass that had stopped at
+// slice_browser's AppArmor push, dated by the moment the update STARTED. pc-tenant #3472 wrote
+// the task and the instant down (converge.stopped, and converge.failed's own mtime served as
+// /pc-update/progress's stopped.at) and this is the card that reads them.
+const STOPPED_TASK_CLAIM = "the card names the task the pass stopped at and the instant it failed, never the class and never the press";
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is";
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
@@ -882,6 +888,38 @@ const allMutants = [
     from: '      outcome: ["applied", "failed", "interrupted", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
     to: '      outcome: ["applied", "failed", "restarted", "restarting"].includes(lastRaw.outcome) ? lastRaw.outcome : "",',
     case: "updatesRestart",
+  },
+  {
+    claim: STOPPED_TASK_CLAIM,
+    name: "the class the reason file carries is drawn as the step over the task the pass named",
+    file: "src/server.ts",
+    from: "  if (stopped !== null) {",
+    to: "  if (stopped !== null && reason === null) {",
+    case: "updatesStoppedTask",
+  },
+  {
+    claim: STOPPED_TASK_CLAIM,
+    name: "the only instant the card has is the start, and it is drawn as the failure",
+    file: "src/app.ts",
+    from: '  return said === "" ? "" : UPDATE_COPY.startedAt(said);',
+    to: '  return said === "" ? "" : UPDATE_COPY.failedAt(said);',
+    case: "updatesStoppedTask",
+  },
+  {
+    claim: STOPPED_TASK_CLAIM,
+    name: "a stop recorded before the attempt began is drawn under this attempt",
+    file: "src/app.ts",
+    from: "  if (!Number.isFinite(pressed) || at < pressed) return \"\";",
+    to: "  if (!Number.isFinite(pressed)) return \"\";",
+    case: "updatesStoppedTask",
+  },
+  {
+    claim: STOPPED_TASK_CLAIM,
+    name: "a record that names no task borrows the class standing beside it",
+    file: "src/server.ts",
+    from: '    if (!stopped[2].trim().startsWith("unknown")) ({ task, role } = convergeTaskSplit(stopped[2]));',
+    to: '    if (!stopped[2].trim().startsWith("unknown") || reason !== null) ({ task, role } = convergeTaskSplit(stopped[2]));',
+    case: "updatesStoppedTask",
   },
   {
     claim: FAILED_STEP_CLAIM,
