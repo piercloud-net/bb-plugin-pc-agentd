@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.69] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+In a shared space, each message reaches your agent framed by the sender's authenticated member name, so the model knows which member is speaking instead of calling everyone the piercloud's owner. A dedicated slice is unchanged.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
