@@ -2528,6 +2528,15 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
     ? view.updated : null;
   let at = "";
   let summary = "";
+  // WHICH RECORD THE SENTENCE'S INSTANT CAME FROM, because its "from" must come from
+  // that same one (user walk run 83, NEW-83-B, tutto, 2026-12-21). The finished update
+  // is written when a restart SPENDS the countdown, so between the apply and the
+  // restart `updated` is still the PREVIOUS update's record; the instant below is
+  // then last_result's. Taking the "from" from `updated` regardless paired a fresh
+  // apply with an older update's from, and tutto's card read "Updated to 0.3.186 today
+  // at 06:17, from 0.3.170" over a slice the same card had said ran 0.3.175
+  // thirty-nine minutes earlier -- 0.3.170 being what the update BEFORE it came from.
+  let instantFromFinished = false;
   if (updated !== null && updated.version === running) {
     // "UPDATED TO" IS A CLAIM ABOUT THE BOOT, and pc-tenant's own page makes it
     // for one word only: chain "confirmed" (the chain this piercloud came from
@@ -2537,6 +2546,7 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
     // update those two records are about.
     if (updated.chain !== "confirmed") return null;
     at = updated.at;
+    instantFromFinished = true;
     summary = typeof updated.summary === "string" ? updated.summary : "";
   } else if (last !== null && last.version === running && last.outcome === "applied") {
     at = last.at;
@@ -2550,9 +2560,13 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   if (age < -60_000 || age > UPDATE_NEWS_KEEP_MS) return null;
   const restart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
     ? view.restart : null;
-  // The release it came from: the finished update's own record first (it is the
-  // one a restart leaves behind), the countdown's while that still stands.
-  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""
+  // The release it came from, FROM THE RECORD THE INSTANT CAME FROM: the finished
+  // update's own name for the sentence it dates (it is the record a restart leaves
+  // behind), the countdown's while that is the one still standing -- pc-tenant serves
+  // it on the countdown for exactly this window (its #4032). A record that names no
+  // from, and one from an updater older than the field, claims none: the card says the
+  // version without one rather than naming a release nobody recorded.
+  const namedFrom = instantFromFinished && typeof updated.from_version === "string" && updated.from_version !== ""
     ? updated.from_version
     : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";
   const from = namedFrom;

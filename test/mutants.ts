@@ -203,6 +203,10 @@ const CHECK_AGE_CLAIM = "the check line says how old the check is, and invents n
 const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document this build could read, and over one it could not it says so in one line";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
+// Run 83, NEW-83-B (tutto, 2026-12-21): the card said an update came "from 0.3.170" over a slice
+// it had said ran 0.3.175 thirty-nine minutes earlier, because the finished update beside a fresh
+// apply is still the PREVIOUS update's record. The from rides the record the instant came from.
+const FROM_RECORD_CLAIM = "a release an update came from is named from the record its instant came from, never from the update before it";
 // The name left the sentence (NEW-61, 2026-12-20) and the instant stayed: the claim is the
 // half a person can act on, and the half the card must never invent.
 const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and never the class that names the switch, another move's record, or the press";
@@ -1468,7 +1472,7 @@ const allMutants = [
     claim: CHAIN_CLAIM,
     name: "the finished update's own from is ignored in favour of nothing",
     file: "src/app.ts",
-    from: '  const namedFrom = updated !== null && typeof updated.from_version === "string" && updated.from_version !== ""\n    ? updated.from_version\n    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
+    from: '  const namedFrom = instantFromFinished && typeof updated.from_version === "string" && updated.from_version !== ""\n    ? updated.from_version\n    : restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
     to: '  const namedFrom = restart !== null && typeof restart.from_version === "string" ? restart.from_version : "";',
     case: "app",
   },
@@ -3593,6 +3597,17 @@ const allMutants = [
     from: '  return /^[a-z0-9-]+$/.test(reason) ? reason : "";',
     to: "  return reason;",
     case: "updatesRunEnded",
+  },
+  {
+    // The defect of run 83 as it shipped: the "from" taken from the finished update whether or
+    // not the finished update is the record the sentence's instant came from, so a countdown
+    // being finished by a fresh apply named the release the update BEFORE it came from.
+    claim: FROM_RECORD_CLAIM,
+    name: "the from of the update before this one is named as this update's",
+    file: "src/app.ts",
+    from: '  const namedFrom = instantFromFinished && typeof updated.from_version === "string" && updated.from_version !== ""',
+    to: '  const namedFrom = typeof updated.from_version === "string" && updated.from_version !== ""',
+    case: "app",
   },
 ];
 

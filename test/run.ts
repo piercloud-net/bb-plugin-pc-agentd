@@ -2797,6 +2797,27 @@ cases.app = async () => {
       restart: { version: "0.3.147001", from_version: "0.3.144001", due_at: atISO, set_by: "default",
         unlock: "auto", remaining_seconds: 30 } }), justAfter),
     { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+  // ... AND A FROM COMES FROM THE RECORD ITS INSTANT CAME FROM (user walk run 83,
+  // NEW-83-B, tutto, 2026-12-21). The finished update beside a fresh apply is still the
+  // PREVIOUS update's record -- it is written when a countdown is spent -- so its
+  // from_version names the release the update BEFORE this one came from, and pairing
+  // it with the apply's instant is how tutto's card read "Updated to 0.3.186 today at
+  // 06:17, from 0.3.170" over a slice the same card had said ran 0.3.175 thirty-nine
+  // minutes earlier.
+  const previousUpdate = { version: "0.3.175", at: "2026-12-20T14:41:05Z", summary: "", chain: "confirmed",
+    from_version: "0.3.170" };
+  const countdownFor186 = { version: "0.3.186", from_version: "0.3.175", due_at: atISO, set_by: "default",
+    unlock: "passkey", remaining_seconds: 30 };
+  const applied186 = { action: "apply", version: "0.3.186", at: atISO, outcome: "applied",
+    detail: "updated to 0.3.186; a restart finishes it" };
+  eq("the from of the update a countdown is finishing is not taken from the update before it",
+    loaded.updateNews(newsView({ running: "0.3.186", updated: previousUpdate,
+      last_result: applied186, restart: countdownFor186 }), justAfter),
+    { text: "Updated to 0.3.186 today at 21:02, from 0.3.175.", at: atISO, summary: "" });
+  eq("... and where the countdown names none, the record behind it is not borrowed either",
+    loaded.updateNews(newsView({ running: "0.3.186", updated: previousUpdate,
+      last_result: applied186, restart: { ...countdownFor186, from_version: "" } }), justAfter),
+    { text: "Updated to 0.3.186 today at 21:02.", at: atISO, summary: "" });
   // The attempt as a release the platform installed leaves it: an APPLY that
   // converged, before any restart, and no "updated" record (only the consent
   // path writes one).
