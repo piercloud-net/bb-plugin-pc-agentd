@@ -171,6 +171,13 @@ const REWRITE_READ_CLAIM = "a read caught between the truncate and the write of 
 
 const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and routes it to the door, and no line claims the current release over it";
 
+// NEW-74-B (user walk run 74, tenant test, 2026-12-21 03:00Z): the platform's offer was drawn as a
+// headline, a body and a live "Approve the update" with no word about who signed the release that
+// approval installs, while the STAGED block beside it said "Signed by piercloud." for the same
+// fact. The console's own answer carries it (pc-control's updateSignedByPlatform, "piercloud"),
+// and this plugin's reader rebuilt the answer without it.
+const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts the console stated: the signer it named, and what an update keeps";
+
 // NEW-67-A (user-walk run 67, tutto, 2026-12-20 23:39-23:53Z): the card offered 0.3.183 with a live
 // Approve while the console's intent said 0.3.184 was the release on offer -- 0.3.183 was the release
 // whose own attempt had failed and which the platform had already replaced. The slice's staged tree is
@@ -3250,7 +3257,42 @@ const allMutants = [
 // each selected mutant still gets its own copy and the exact run.ts case.
 const onlyCaseIndex = process.argv.indexOf("--case");
 const onlyCase = onlyCaseIndex < 0 ? null : process.argv[onlyCaseIndex + 1];
-const mutants = onlyCase === null ? allMutants : allMutants.filter((mutant) => mutant.case === onlyCase);
+const PROVENANCE_MUTANTS = [
+  {
+    claim: PLATFORM_PROVENANCE_CLAIM,
+    name: "the platform's offer is drawn without the signer the console named",
+    file: "src/app.ts",
+    from: '  if (platform.signed_by === "piercloud") return UPDATE_COPY.signedPlatform;',
+    to: '  if (platform.signed_by === "never") return UPDATE_COPY.signedPlatform;',
+    case: "platformOfferProvenance",
+  },
+  {
+    claim: PLATFORM_PROVENANCE_CLAIM,
+    name: "a signer this build was not taught is drawn as the platform's key",
+    file: "src/app.ts",
+    from: '  if (platform.signed_by === "piercloud") return UPDATE_COPY.signedPlatform;',
+    to: '  if (typeof platform.signed_by === "string") return UPDATE_COPY.signedPlatform;',
+    case: "platformOfferProvenance",
+  },
+  {
+    claim: PLATFORM_PROVENANCE_CLAIM,
+    name: "the platform's offer drops what an update keeps",
+    file: "src/app.ts",
+    from: '      UPDATE_COPY.body + " " +',
+    to: '      "" +',
+    case: "platformOfferProvenance",
+  },
+  {
+    claim: PLATFORM_PROVENANCE_CLAIM,
+    name: "the console's answer is read for any signer word at all",
+    file: "src/server.ts",
+    from: '    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "" };',
+    to: '    signed_by: raw.state === "available" ? raw.signed_by : "" };',
+    case: "updatesPlatform",
+  },
+];
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any);
+const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
   process.exit(2);
