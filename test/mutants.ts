@@ -327,7 +327,7 @@ const BOOT_CHAIN_CLAIM = "a boot chain's verdict is drawn only for the boot it w
 // wanted "step=N of=M" alone, and the card showed no progress at all for 222 s while
 // 384 tasks ran. The grammar is pc-tenant's own, and a pair that is not a coherent
 // count is dropped rather than invented.
-const CONVERGE_PROGRESS_CLAIM = "the converge's whole progress line is read, pass pair and all, and a pair that is not a coherent count is dropped rather than invented";
+const CONVERGE_PROGRESS_CLAIM = "the converge's whole progress line is read, pass pair and part pair and all, and a pair that is not a coherent count is dropped rather than invented";
 // The same walk's other half: one pass's count drawn as the whole run's loses two
 // thirds of the bar at the boundary (32 of 32, then 11 of 32), says "about 0 minutes
 // left" over the roles a second pass still has to run, and leaves the reader with a
@@ -2317,7 +2317,7 @@ const allMutants = [
     claim: CONVERGE_PROGRESS_CLAIM,
     name: "the progress line is matched without its pass pair, so a two-pass converge draws nothing",
     file: "src/server.ts",
-    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\\n?$/;",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\\n?$/;",
     to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})\\n?$/;",
     case: "updatesProgress",
   },
@@ -2337,8 +2337,8 @@ const allMutants = [
     claim: CONVERGE_PASS_CLAIM,
     name: "the bar counts one pass, so it runs backwards when the second one starts",
     file: "src/server.ts",
-    from: "    const done = paired ? (progress.pass - 1) * progress.of + progress.step - 1 : progress.step - 1;",
-    to: "    const done = progress.step - 1;",
+    from: "    const done = half ? (progress.part - 1) * progress.of + progress.step - 1\n      : paired ? (progress.pass - 1) * progress.of + progress.step - 1\n        : progress.step - 1;\n    const total = half ? progress.parts * progress.of : paired ? progress.passes * progress.of : progress.of;",
+    to: "    const done = progress.step - 1;\n    const total = progress.of;",
     case: "updatesProgress",
   },
   {
@@ -2360,6 +2360,30 @@ const allMutants = [
     from: '      ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";',
     to: '      ? "" : "";',
     case: "updatesProgress",
+  },
+  {
+    // THE HALF OF A FULL PASS IS ON THE LINE, AND A READER THAT WANTED THE COUNT
+    // ALONE SAW NO PROGRESS AT ALL (user walk run 102, NEW-102-D): the slice's own
+    // page counted "part 2 of 2, step 15 of 33" while the card said "Preparing
+    // 0.3.192" with no position, because the regexp dropped the whole line the half
+    // is on. Same defect as the pass pair, one field later.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "the progress line is matched without its part pair, so a two-half converge draws nothing",
+    file: "src/server.ts",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\\n?$/;",
+    to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\\n?$/;",
+    case: "updatesPosition",
+  },
+  {
+    // THE BAR COUNTS THE HALF TOO, OR IT IS A SECOND FIGURE FOR ONE INSTALL: read as
+    // a count on its own, "part 2 of 2, step 15 of 33" is 14 of 33 done while the
+    // piercloud's own page draws 47 of 66.
+    claim: CONVERGE_PROGRESS_CLAIM,
+    name: "the card's bar counts the count alone while the page counts the half",
+    file: "src/app.ts",
+    from: "  const done = parts > 1\n    ? (part - 1) * progress.of + progress.step - 1\n    : (pass - 1) * progress.of + progress.step - 1;",
+    to: "  const done = (pass - 1) * progress.of + progress.step - 1;",
+    case: "updatesPosition",
   },
   {
     // A PAGE THAT ADMITS IT IS GUESSING, FOR EVER (F6): the sentence never changes,

@@ -7567,7 +7567,7 @@ cases.updatesProgress = async () => {
     };
     let view = await progress("step=10 of=32 pass=1 passes=2\n");
     eq("the line the converge wrote on the canary is read whole, pass pair and all",
-      view.progress, { step: 10, of: 32, pass: 1, passes: 2 });
+      view.progress, { step: 10, of: 32, pass: 1, passes: 2, part: 0, parts: 0 });
     eq("... and the bar counts the finished roles, so it is not stuck at nothing",
       [view.phase, view.percent], ["installing", 14]);
     // THE BAR DOES NOT RUN BACKWARDS ACROSS THE PASS BOUNDARY. The converge finished
@@ -7583,7 +7583,7 @@ cases.updatesProgress = async () => {
       view.eta_seconds > 30, String(view.eta_seconds));
     view = await progress("step=11 of=32 pass=2 passes=2\n");
     eq("... and the second pass carries the count on instead of restarting it",
-      [view.progress, view.percent], [{ step: 11, of: 32, pass: 2, passes: 2 }, 65]);
+      [view.progress, view.percent], [{ step: 11, of: 32, pass: 2, passes: 2, part: 0, parts: 0 }, 65]);
     check("... which is forward of where the first pass ended", view.percent > firstPassEnd,
       String(view.percent) + " after " + String(firstPassEnd));
     const app = await loadAppInTemp("pc-updates-progress-app-");
@@ -7602,13 +7602,13 @@ cases.updatesProgress = async () => {
       // optional on the line, and the card promised nothing it cannot read.
       view = await progress("step=3 of=24\n");
       eq("a line with no pass pair is read as it always was",
-        [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0 }, "installing", 8]);
+        [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0, part: 0, parts: 0 }, "installing", 8]);
       eq("... and the card's sentence is the one it has always said",
         app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
         "Installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
       // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
       view = await progress("step=3 of=24 pass=1 passes=1\n");
-      eq("a single-pass line carries no pass word in the card", view.progress, { step: 3, of: 24, pass: 1, passes: 1 });
+      eq("a single-pass line carries no pass word in the card", view.progress, { step: 3, of: 24, pass: 1, passes: 1, part: 0, parts: 0 });
       eq("... and its sentence is the same one", app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, ""),
         "Installing 0.3.168002: step 3 of 24. Your piercloud keeps working while it runs.");
     } finally {
@@ -7621,9 +7621,9 @@ cases.updatesProgress = async () => {
     for (const [why, line, want] of [
       ["only half of the pass pair", "step=10 of=32 pass=1\n", null],
       ["only the other half", "step=10 of=32 passes=2\n", null],
-      ["a pass beyond its own bound", "step=10 of=32 pass=3 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
-      ["a pass below one", "step=10 of=32 pass=0 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0 }],
-      ["no passes at all", "step=10 of=32 pass=1 passes=0\n", { step: 10, of: 32, pass: 0, passes: 0 }],
+      ["a pass beyond its own bound", "step=10 of=32 pass=3 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0, part: 0, parts: 0 }],
+      ["a pass below one", "step=10 of=32 pass=0 passes=2\n", { step: 10, of: 32, pass: 0, passes: 0, part: 0, parts: 0 }],
+      ["no passes at all", "step=10 of=32 pass=1 passes=0\n", { step: 10, of: 32, pass: 0, passes: 0, part: 0, parts: 0 }],
       ["an unknown key on the line", "step=10 of=32 pass=1 passes=2 s=30\n", null],
       ["two lines", "step=10 of=32 pass=1 passes=2\nstep=11 of=32 pass=1 passes=2\n", null],
       ["a step of zero", "step=0 of=32\n", null],
@@ -7635,6 +7635,142 @@ cases.updatesProgress = async () => {
     }
     view = await progress("step=10 of=32 pass=1 passes=2 s=30\n");
     eq("... and a line the card cannot read is the state the canary was frozen in",
+      [view.phase, view.percent], ["preparing", 0]);
+  } finally {
+    const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
+      PC_CONVERGE_PROGRESS_FILE: before.progress, PC_CONVERGE_RUNNING_FILE: before.running };
+    for (const key of Object.keys(restore)) {
+      if (restore[key] === undefined) delete process.env[key]; else process.env[key] = restore[key];
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.updatesPosition: THE CONVERGE NAMES WHICH HALF OF A FULL PASS IT IS ON,
+// AND THE CARD SAID "Preparing" OVER IT (user walk run 102, NEW-102-D, 2026-12-21
+// 11:38-11:53Z on tenants test and tutto, both mid-install of 0.3.192).
+//
+// test's own update page read "Installing 0.3.192: part 2 of 2, step 15 of 33, 12
+// minutes so far … about 4 minutes left", and the home card of the SAME slice read
+// "Preparing 0.3.192 / Your piercloud keeps working while it installs" -- no step, no
+// part, no estimate -- so a person reading the card thought the install had not
+// started while the page counted two thirds of it.
+//
+// The cause is the canary's cause one field later (cases.updatesProgress is the
+// first). A full converge pass is two ansible invocations, each counting its steps
+// from 1, and the line now names its half: "step=15 of=33 part=2 parts=2". Every
+// such line fails this reader's whole-line match, so view.progress is null,
+// updateFigures says "preparing" at 0 %, and the card has no position to draw. The
+// grammar below is pc-install's again (update_serve.go's updateConvergeProgressRE,
+// which took the part pair in pc-tenant ce01ccd17): optional, all-or-nothing, after
+// the pass pair, and a pair this build cannot stand behind (part 0, parts < 2,
+// part > parts) loses the part and never the count.
+//
+// THE WORDS ARE THE PAGE'S, because it is the one record both surfaces read: "part 2
+// of 2, step 15 of 33" -- the half before the count, in that order (update_page.html's
+// partWord), and only where the part is a real position (part >= 2).
+cases.updatesPosition = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-position-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const convergeProgress = join(dir, "converge-progress");
+  const convergeRunning = join(dir, "converge-running");
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // test's own instant: 12 minutes into the install when the card was read.
+  const startedAt = Date.now() - 12 * 60_000;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.181" },
+      staged: { version: "0.3.192", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 900_000) },
+      attempt: { version: "0.3.192", started_at: stamp(startedAt), outcome: "running" },
+    }));
+    writeFileSync(convergeRunning, "release=0.3.192 started=" + stamp(startedAt) + "\n");
+    const progress = async (line: any) => {
+      writeFileSync(convergeProgress, line);
+      return await registered.handlers["updates.status"]({});
+    };
+    // THE WALK'S OWN LINE, verbatim: the count is the second half's, and the half is
+    // named on the line.
+    let view = await progress("step=15 of=33 part=2 parts=2\n");
+    eq("the line the converge wrote mid-install is read whole, part pair and all",
+      view.progress, { step: 15, of: 33, pass: 0, passes: 0, part: 2, parts: 2 });
+    eq("... so the card is installing and not preparing, which is what the walk read",
+      view.phase, "installing");
+    eq("... and the bar spans both halves of the pass, as the page's own bar does",
+      view.percent, 71);
+    const app = await loadAppInTemp("pc-updates-position-app-", { captureTree: true });
+    try {
+      // THE CARD'S ONE LINE, in the page's own words and order.
+      eq("the card's sentence is the page's sentence",
+        app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt)),
+        "Installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago. Your piercloud keeps working while it runs.");
+      check("... and the headline the card draws is that sentence",
+        /^Installing 0\.3\.192: part 2 of 2, step 15 of 33, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
+        app.loaded.updateAnswer(view)?.headline);
+      // THE LINE UNDER THE BAR IS THE SAME ONE, and it is where the walk read
+      // "Preparing 0.3.192": the card's phase word may not say "Preparing" over a
+      // count the piercloud has written.
+      const drawn = app.loaded.updateProgressLine(view, true);
+      eq("the line under the bar names the phase, the release and the half",
+        drawn, "Installing 0.3.192: part 2 of 2, step 15 of 33");
+      check("... and never says Preparing over an install that is counting",
+        !/Preparing/.test(drawn), drawn);
+      // THE BAR IS THE PAGE'S FIGURE TOO: the piercloud's own bar counts the halves
+      // (47 of 66 roles behind the line), and a card counting the count alone would
+      // draw 14 of 33 — two figures for one install, the defect this case is about.
+      const barNode = (function find(node: any): any {
+        if (node === null || node === undefined || typeof node !== "object") return null;
+        if (node.type === "progress") return node;
+        const kids = Array.isArray(node.children) ? node.children : [];
+        for (const kid of kids) { const hit = find(kid); if (hit !== null) return hit; }
+        return null;
+      })(app.loaded.UpdateProgress({ view, homeCard: true }));
+      eq("... and its bar is the page's own figure, not the count read on its own",
+        barNode?.props?.value, 71);
+      // A LINE WITH A PASS AND A PART: the part is the position the page draws, and
+      // the bar counts the halves (a part is not a retry and buys no new estimate).
+      view = await progress("step=15 of=33 pass=2 passes=2 part=2 parts=2\n");
+      eq("... and a retry pass rides beside the half, each word its own fact",
+        app.loaded.updateProgressLine(view, true), "Installing 0.3.192: part 2 of 2, step 15 of 33, pass 2 of 2");
+      eq("... and the bar counts the halves, not the passes", view.percent, 71);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+    // THE MALFORMED SHAPES: the part pair is all-or-nothing and never repaired, and
+    // a part pair that is not a position loses the part and keeps the count.
+    for (const [why, line, want] of [
+      ["only half of the part pair", "step=15 of=33 part=2\n", null],
+      ["only the other half", "step=15 of=33 parts=2\n", null],
+      ["a part beyond its own bound", "step=15 of=33 part=3 parts=2\n",
+        { step: 15, of: 33, pass: 0, passes: 0, part: 0, parts: 0 }],
+      ["a part below one", "step=15 of=33 part=0 parts=2\n",
+        { step: 15, of: 33, pass: 0, passes: 0, part: 0, parts: 0 }],
+      ["a single half", "step=15 of=33 part=1 parts=1\n",
+        { step: 15, of: 33, pass: 0, passes: 0, part: 0, parts: 0 }],
+      ["a key this build does not know", "step=15 of=33 part=2 parts=2 s=30\n", null],
+      ["the pair before the pass pair", "step=15 of=33 part=2 parts=2 pass=1 passes=2\n", null],
+    ] as any) {
+      view = await progress(line);
+      eq("a progress line with " + why + " reads as " +
+        (want === null ? "no progress at all" : "a count with no part"), view.progress, want);
+    }
+    view = await progress("step=15 of=33 part=2 parts=2 s=30\n");
+    eq("... and a line the card cannot read is the state the walk was frozen in",
       [view.phase, view.percent], ["preparing", 0]);
   } finally {
     const restore: any = { PC_UPDATE_STATUS_FILE: before.status, PC_UPDATE_SPOOL: before.spool,
