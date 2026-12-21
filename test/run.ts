@@ -10291,9 +10291,15 @@ cases.updatesPendingPage = async () => {
       said.includes(loaded.UPDATE_COPY.patchTitle), said);
     check("... and says that section has not been read yet",
       said.includes(loaded.UPDATE_COPY.patchReading), said);
-    check("... still draws the window form and its title",
+    // ... AND THE TITLE, BUT NOT THE FORM (NEW-88-A, user walk run 88, pier, 2026-12-21): the
+    // controls were drawn disabled over a window nobody had read, and a disabled select still
+    // shows this component's defaults — Every day, 04:00, 1 h, Europe/Rome — beside the sentence
+    // that says the window was not read, while the console said the window WAS set. The title and
+    // the wait are words; the form's values are claims.
+    check("... still draws the window's title and its wait, and no form at all",
       said.includes(loaded.UPDATE_COPY.windowTitle)
-      && elements(body).some((node: any) => node.type === "select"), said);
+      && said.includes(loaded.UPDATE_COPY.windowReading)
+      && !elements(body).some((node: any) => node.type === "select" || node.type === "input"), said);
     check("... and says the window has not been read yet",
       said.includes(loaded.UPDATE_COPY.windowReading), said);
     check("... never claiming a window or a patch state it has never read",
@@ -10305,11 +10311,15 @@ cases.updatesPendingPage = async () => {
       && said.length > 189, said);
     // ... AND THE FORM IS NOT LIVE OVER A WINDOW NOBODY HAS READ: Save would write this
     // browser's own defaults over the window the piercloud really set.
+    // ... AND THERE ARE NO CONTROLS TO MISTAKE FOR THE PIERCLOUD'S OWN SETTING: the predicate is
+    // one function, and it is false for the page that has read nothing and for the document this
+    // build could not vouch for.
     const controls = elements(body).filter((node: any) => node.type === "select" || node.type === "input");
-    check("the waiting page draws the form's own controls", controls.length > 0, String(controls.length));
-    check("... every one of them off until the window is read",
-      controls.every((node: any) => node.props !== undefined && node.props.disabled === true),
-      JSON.stringify(controls.map((node: any) => node.props)));
+    eq("the waiting page draws no window controls", controls.length, 0);
+    eq("... nor does the page holding a document this build cannot read",
+      [loaded.windowFormDrawn(null, false), loaded.windowFormDrawn(null, true),
+        loaded.windowFormDrawn({ state: "unreadable" }, true), loaded.windowFormDrawn({ state: "up_to_date" }, true)],
+      [false, false, false, true]);
     // ... and the page arms its own clock, so the line turns without a reload, a press or a
     // read ever answering (the walk's 100 s dead end).
     const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");

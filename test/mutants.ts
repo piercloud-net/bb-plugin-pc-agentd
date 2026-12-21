@@ -126,7 +126,10 @@ const HOME_STATE_LINE_CLAIM = "the home card always carries exactly one truthful
 // page drew ONE line over the whole pane -- "Checking for updates…", 189 characters of page --
 // with the window form, the restart sentence and the whole security section gone, still there
 // at 3.44 s, and the same URL drew the dead error a hundred seconds later.
-const UPDATES_PENDING_CLAIM = "an Updates page whose read is still out draws its window form and its security section at once, says of both that they have not been read yet, keeps the form's controls off until it has read them, and stops calling itself a check after a few seconds";
+// ... AND SINCE RUN 88 THE WINDOW'S CONTROLS ARE NOT DRAWN AT ALL UNTIL THE WINDOW IS READ
+// (NEW-88-A: disabled controls still show this component's defaults, and a first option is a guess).
+// The claim the page is held to is the words, not a form nobody could have read.
+const UPDATES_PENDING_CLAIM = "an Updates page whose read is still out draws its security section and the window's title at once, says of both that they have not been read yet, draws no window controls at all, and stops calling itself a check after a few seconds";
 // NEW-61 (main's ruling, 2026-12-20): the step sentence left owner copy. The claim is what the
 // card owes instead -- the console's own words for a pass that ran and stopped, and the plain
 // reason with the failure's instant under it, with no task, role or exit status anywhere.
@@ -215,6 +218,11 @@ const NEWER_OFFER_CLAIM = "an offer newer than a standing restart is the card's 
 // replayed approval leaves the slice's due_at byte-identical, so the frozen "Restart in 41 s"
 // the walk measured is this card's own clock). NEW-87-A, user walk run 87.
 const COUNTDOWN_FROM_DUE_CLAIM = "the restart countdown is the slice's own instant minus the reader's clock, so a reload, a poll, a re-mounted card and a second surface show the same seconds and none of them starts it over";
+// THE DEFAULTS ARE NOT FACTS (NEW-88-A, user walk run 88, 2026-12-21, pier): a card that could not
+// read the slice drew its own window form over the sentence that said so, and the form's disabled
+// first options (Every day, 1 h, Europe/Rome) read as the piercloud's setting while the console
+// said the window was set.
+const WINDOW_NOT_READ_CLAIM = "a page that has not read the window draws no window controls at all, so this component's defaults are never read as the piercloud's own setting";
 // The name left the sentence (NEW-61, 2026-12-20) and the instant stayed: the claim is the
 // half a person can act on, and the half the card must never invent.
 const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and never the class that names the switch, another move's record, or the press";
@@ -3263,14 +3271,9 @@ const allMutants = [
     to: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))\n      : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
     case: "updatesPendingPage",
   },
-  {
-    claim: UPDATES_PENDING_CLAIM,
-    name: "the form is live over a window nobody has read, so Save writes this browser's defaults",
-    file: "src/app.ts",
-    from: "  const windowFormOff = busy || !windowReadable;",
-    to: "  const windowFormOff = busy;",
-    case: "updatesPendingPage",
-  },
+  // ... and the mutant that used to sit here ("the form is live over a window nobody has read")
+  // mutated `windowFormOff`, and a disabled control no longer exists to enable: the form is not
+  // drawn. WINDOW_NOT_READ_CLAIM's mutant covers the defect it was written for.
   {
     claim: HOME_STATE_LINE_CLAIM,
     name: "the home card drops its own read-state line and falls back to an empty title",
@@ -3647,6 +3650,14 @@ const allMutants = [
     from: "  if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {",
     to: "  if (countedRestart) {",
     case: "app",
+  },
+  {
+    claim: WINDOW_NOT_READ_CLAIM,
+    name: "the window form is drawn over a window nobody has read",
+    file: "src/app.ts",
+    from: "  return haveDoc === true && windowFormReadable(view);",
+    to: "  return true;",
+    case: "updatesPendingPage",
   },
   {
     // The defect of run 87 as it shipped: the countdown was the seconds the server read PLUS the
