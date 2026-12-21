@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The pins this repository carries get a config (closes #290)
+- A failed update is ONE sentence in the piercloud's own page's bytes, and the updater's second telling under it is gone (closes #294)
 
 
 ## [0.2.53] - 2026-12-21
