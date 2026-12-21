@@ -11227,6 +11227,427 @@ cases.updatesRunEndPersisted = async () => {
   }
 };
 
+// THE ONE STORY THE DECIDER SERVES, ON BOTH SURFACES OF THE CARD (main's ruling
+// 2026-12-21; door-stale-approval's /pc-update/progress story persisted beside the
+// record as /var/lib/pc-update/story.json).
+//
+// Pier's own laptop slice, 2026-12-21 16:0xZ: the card said "The update is installed,
+// and its new boot chain is waiting for your approval" while the slice ran 0.3.194001,
+// the ring said PCREL-NOT-APPLIED 0.3.195001 staged reason=chain-not-approved, and the
+// Updates pane said "there is nothing to approve here" right above "Approve it with
+// your passkey to install both" and a live Update now. ONE fixture, the decider's own
+// story object; both card surfaces render headline + sentences verbatim and at most one
+// control from action. No local state logic, no facts rendered, fail closed on a file
+// this reader cannot vouch for.
+cases.updatesStoryDecider = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-story-"));
+  const statusPath = join(dir, "update-status.json");
+  const storyPath = join(dir, "story.json");
+  const runEndPath = join(dir, "run-end.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    runEnd: process.env.PC_UPDATE_RUN_END_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = storyPath;
+  process.env.PC_UPDATE_RUN_END_FILE = runEndPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const writeDoc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "staged", generated_at: stamp(now), running: { version: "0.3.194001" },
+    staged: { version: "0.3.195002", severity: "low", security: false, summary: "",
+      arrived_at: stamp(now - 60_000), cap_seconds: 0, deadline_reached: false, signer: "own" },
+    boot_chain: { version: "0.3.195002", outcome: "awaiting-consent", detail: "" },
+    own_machine: true, ...extra,
+  }));
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const rawElements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(rawElements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(rawElements) : [])];
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    if (typeof node.type === "function") return elements(node.type(node.props || {}));
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node === "object" && typeof node.type === "function") return text(node.type(node.props || {}));
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-updates-story-app-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.pier.example", protocol: "https:" } };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the home card is the registered section this case renders", typeof home?.component === "function");
+    check("the updates pane is the registered section this case renders", typeof section?.component === "function");
+    const readState = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const renderHome = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const renderPane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = rawElements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    writeDoc();
+    // THE FIXTURE, exactly the story object door-stale-approval's decider serves.
+    const story = {
+      state: "staged",
+      version: "0.3.195002",
+      headline: "Version 0.3.195002 is ready to install",
+      sentences: [
+        "Your piercloud runs version 0.3.194001.",
+        "An earlier approval for 0.3.195001 was not used.",
+      ],
+      action: { kind: "chain", label: "Approve with your passkey", version: "0.3.195002" },
+      facts: {
+        state: "staged", running: "0.3.194001", staged: "0.3.195002",
+        boot_outcome: "awaiting-consent", approved: "", approval_unused: "0.3.195001",
+        applying: "", not_applied: { version: "0.3.195002", reason: "waiting-approval" },
+        marker: "FACTS-ONLY-9f2",
+      },
+    };
+    writeFileSync(storyPath, JSON.stringify(story) + "\n");
+    const view = await read();
+    eq("the story file is read verbatim onto the view", view.story, story);
+    for (const [surface, rendered] of [["home card", renderHome(view)], ["Updates pane", renderPane(view)]] as any[]) {
+      const t = text(rendered);
+      check(surface + " draws the decider's headline verbatim", t.includes(story.headline), t);
+      const places = story.sentences.map((line: string) => t.indexOf(line));
+      check(surface + " draws every story sentence verbatim in order",
+        places.every((at: number) => at >= 0) && places.every((at: number, i: number) => i === 0 || at > places[i - 1]), t);
+      check(surface + " never renders the diagnostic facts", !t.includes("FACTS-ONLY-9f2") && !t.includes("waiting-approval"), t);
+      const actionEls = elements(rendered).filter((node: any) => (node.type === "a" || node.type === "button")
+        && text(node) === story.action.label);
+      eq(surface + " has exactly one action control", actionEls.length, 1);
+      check(surface + " action is the approval link to the piercloud's page",
+        actionEls[0].type === "a" && actionEls[0].props?.href === "https://id.pier.example/pc-update/",
+        JSON.stringify(actionEls[0]?.props));
+      for (const old of [
+        "The update is installed", "nothing to approve here", "also updates the software",
+        "Update now", "Nothing has changed until you do", "Approve the update",
+      ]) {
+        check(surface + " never draws the old contradictory copy: " + old, !t.includes(old), t);
+      }
+    }
+    // RUN 120, THE SAME PIER STATE FIFTEEN MINUTES LATER: staged 0.3.195001,
+    // approval on disk the decider cleared, boot awaiting consent. The sidebar
+    // aria-label is the story's headline verbatim, not a locally composed state
+    // word, and no legacy "Updated to"/"Ready to restart" line rides beside it.
+    const story120 = {
+      state: "staged",
+      version: "0.3.195001",
+      headline: "Version 0.3.195001 is ready to install",
+      sentences: [
+        "Your piercloud runs version 0.3.194001.",
+        "Version 0.3.195001 also updates the software your piercloud starts with. Approve it with your passkey to install both.",
+      ],
+      action: { kind: "chain", label: "Approve with your passkey", version: "0.3.195001" },
+      facts: { state: "staged", running: "0.3.194001", staged: "0.3.195001", boot_outcome: "awaiting-consent", approved: "" },
+    };
+    writeFileSync(storyPath, JSON.stringify(story120) + "\n");
+    const view120 = await read();
+    eq("run 120's story rides the view verbatim", view120.story, story120);
+    eq("the sidebar label is the story's headline verbatim", loaded.updateBadgeLabel(view120), story120.headline);
+    for (const [surface, rendered] of [["home card", renderHome(view120)], ["Updates pane", renderPane(view120)]] as any[]) {
+      const t = text(rendered);
+      check(surface + " draws run 120's headline", t.includes(story120.headline), t);
+      check(surface + " draws run 120's sentences", t.includes(story120.sentences[1]), t);
+      for (const old of [
+        "Updated to 0.3.194001", "Ready to restart 0.3.194001", "The update is installed",
+        "An update needs your approval", "Approve the update", "Update now", "nothing to approve here",
+      ]) {
+        check(surface + " draws no legacy story beside run 120's: " + old, !t.includes(old), t);
+      }
+      check(surface + " adds no positional word", !/\b(above|below)\b/i.test(t), t);
+    }
+    // THE INSTALL KIND: a staged release approved on the slice maps to the same
+    // piercloud approval page anchor as chain, with the decider's label verbatim.
+    const installStory = {
+      ...story120,
+      headline: "Version 0.3.195001 is approved and ready to install",
+      sentences: ["Your piercloud runs version 0.3.194001."],
+      action: { kind: "install", label: "Install it", version: "0.3.195001" },
+    };
+    writeFileSync(storyPath, JSON.stringify(installStory) + "\n");
+    const installView = await read();
+    eq("an install story rides the view", installView.story?.action?.kind, "install");
+    eq("the install action is the piercloud approval page anchor", loaded.updateAnswer(installView)?.action,
+      { kind: "approve", href: "https://id.pier.example/pc-update/", label: "Install it", version: "0.3.195001" });
+    for (const [surface, rendered] of [["home card", renderHome(installView)], ["Updates pane", renderPane(installView)]] as any[]) {
+      const link = elements(rendered).find((node: any) => node.type === "a" && text(node) === "Install it");
+      check(surface + " draws one install anchor labelled verbatim", link !== undefined, text(rendered));
+      eq(surface + " install anchor points at the piercloud's page", link?.props?.href, "https://id.pier.example/pc-update/");
+    }
+    check("an install story is an offer the sidebar door stands for", loaded.updateDoorOffered(installView), true);
+    eq("... and the card's next step is the offer", loaded.updateNextStep(installView), "offer");
+    // THE OTHER ACTION KIND: restart renders one button labelled verbatim, no link.
+    const restartStory = {
+      ...story,
+      state: "restart_owed",
+      headline: "Restart your piercloud to finish the update",
+      sentences: ["Version 0.3.195002 is installed."],
+      action: { kind: "restart", label: "Restart now", version: "0.3.195002" },
+    };
+    writeFileSync(storyPath, JSON.stringify(restartStory) + "\n");
+    const restartView = await read();
+    eq("the restart action maps to the card's one restart tap",
+      loaded.updateAnswer(restartView)?.action,
+      { kind: "restart", label: "Restart now", version: "0.3.195002" });
+    for (const [surface, rendered] of [["home card", renderHome(restartView)], ["Updates pane", renderPane(restartView)]] as any[]) {
+      const t = text(rendered);
+      check(surface + " draws the restart story headline", t.includes(restartStory.headline), t);
+      check(surface + " draws the restart sentence", t.includes(restartStory.sentences[0]), t);
+      const controls = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
+      eq(surface + " draws exactly one restart button", controls.length, 1);
+      check(surface + " draws no approval link over a restart story",
+        !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+    }
+    // A STORY WITHOUT AN ACTION ASKS FOR NOTHING: no control is invented.
+    const idleStory = { ...story, state: "up_to_date", headline: "Your piercloud is up to date", sentences: ["Your piercloud runs version 0.3.195002."], action: null };
+    writeFileSync(storyPath, JSON.stringify(idleStory) + "\n");
+    const idleView = await read();
+    eq("an omitted story action is null on the view", idleView.story.action, null);
+    eq("... and the card's answer has no action", loaded.updateAnswer(idleView)?.action, null);
+    const idlePane = text(renderPane(idleView));
+    check("... and the Updates pane draws no approval link", !/\/pc-update\//.test(idlePane), idlePane);
+    // FAIL CLOSED: a missing, truncated, malformed or oversized story is no story at all.
+    rmSync(storyPath);
+    eq("a missing story is null on the view", (await read()).story, null);
+    const badStories: Array<[string, string]> = [
+      ["truncated JSON", '{"state":"staged","headline":"cut'],
+      ["an empty headline", JSON.stringify({ ...story, headline: "" })],
+      ["an action kind this build cannot map", JSON.stringify({ ...story, action: { ...story.action, kind: "mystery" } })],
+      ["an action with no label", JSON.stringify({ ...story, action: { ...story.action, label: "" } })],
+      ["sentences that are not strings", JSON.stringify({ ...story, sentences: ["ok", 7] })],
+      ["a version that is not a release", JSON.stringify({ ...story, version: "latest" })],
+      ["a file past the reader's bound", JSON.stringify({ ...story, headline: "x".repeat(20000) })],
+      ["a valid story padded past the reader's bound", JSON.stringify(story) + " ".repeat(20000)],
+    ];
+    for (const [name, raw] of badStories) {
+      writeFileSync(storyPath, raw);
+      eq("a story with " + name + " is no story", (await read()).story, null);
+    }
+    eq("the card's own reader rejects an action kind it cannot map",
+      loaded.updateStory({ story: { ...story, action: { ...story.action, kind: "mystery" } } }), null);
+    // THE DECIDER ANSWERS EVEN WHEN THE DOCUMENT CANNOT BE READ.
+    rmSync(statusPath);
+    writeFileSync(storyPath, JSON.stringify(story) + "\n");
+    const bare = await read();
+    eq("a story still rides a view with no document", bare.story, story);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(appDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
+    if (before.runEnd === undefined) delete process.env.PC_UPDATE_RUN_END_FILE; else process.env.PC_UPDATE_RUN_END_FILE = before.runEnd;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+  }
+};
+
+// NEW-119-A AND NEW-119-C WITHOUT A STORY FILE (the slices that ran before the
+// decider was pinned): the card's own record path must not claim an install the
+// run_end record says never happened, and must not put "there is nothing to
+// approve here" beside an approve prompt and a live Update now.
+cases.updatesCardNotInstalled = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-not-installed-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    runEnd: process.env.PC_UPDATE_RUN_END_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = join(dir, "missing-story.json");
+  process.env.PC_UPDATE_RUN_END_FILE = join(dir, "missing-run-end.json");
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = join(dir, "converge-progress");
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const heldSaid = "Version 0.3.195001 also updates the software your piercloud starts with. "
+    + "Approve it with your passkey to install both.";
+  const window = { v: 1, timezone: "Europe/Rome", slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "04:00", minutes: 60 }] };
+  const writeDoc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "staged", generated_at: stamp(now), running: { version: "0.3.194001" },
+    staged: { version: "0.3.195001", severity: "low", security: false, summary: "",
+      arrived_at: stamp(now - 3600_000), cap_seconds: 0, deadline_reached: false, signer: "own" },
+    boot_chain: { version: "0.3.195001", outcome: "awaiting-consent", detail: heldSaid },
+    own_machine: true, window, ...extra,
+  }));
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const rawElements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(rawElements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(rawElements) : [])];
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    if (typeof node.type === "function") return elements(node.type(node.props || {}));
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node === "object" && typeof node.type === "function") return text(node.type(node.props || {}));
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-updates-not-installed-app-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.pier.example", protocol: "https:" } };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const readState = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const renderHome = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const renderPane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = rawElements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    // (1) NEW-119-A: the run_end record says the run ended without applying 0.3.195001
+    // (reason chain-not-approved), the boot chain still says awaiting-consent, and the
+    // slice runs 0.3.194001. The card says what did not start, never "installed".
+    const endedAt = stamp(now - 2 * 60_000);
+    writeDoc({ run_end: { result: "unapplied", reason: "chain-not-approved", rc: 3,
+      ended_at: endedAt, launched: "0.3.195001", candidate: "0.3.195001" } });
+    const view = await read();
+    eq("the run's ending is on the view", view.run?.reason, "chain-not-approved");
+    const answer = loaded.updateAnswer(view);
+    eq("home answers the run that did not start", answer?.headline, loaded.UPDATE_COPY.runEndedLead("0.3.195001"));
+    eq("... with what runs and no action", [answer?.detail, answer?.action], [loaded.UPDATE_COPY.runEndedRuns("0.3.194001"), null]);
+    for (const [surface, rendered] of [["home card", renderHome(view)], ["Updates pane", renderPane(view)]] as any[]) {
+      const t = text(rendered);
+      check(surface + " says the update did not start", t.includes(loaded.UPDATE_COPY.runEndedLead("0.3.195001")), t);
+      check(surface + " says what the piercloud still runs", t.includes(loaded.UPDATE_COPY.runEndedRuns("0.3.194001")), t);
+      for (const old of [
+        "The update is installed", "nothing to approve here", "also updates the software",
+        "Update now", "Approve the update",
+      ]) {
+        check(surface + " never draws the contradiction: " + old, !t.includes(old), t);
+      }
+    }
+    // (2) NEW-119-C: no run_end recorded yet, the chain gate's own awaiting-consent
+    // record holds the staged own build. The Updates pane says the chain's sentence,
+    // draws the one approval link, and never says "nothing to approve here" or
+    // offers Update now over a release the chain gate refuses.
+    writeDoc({ run_end: null });
+    const cview = await read();
+    const cAnswer = loaded.updateAnswer(cview);
+    check("home's chain sentence never claims the update is installed",
+      !/is installed/i.test(String(cAnswer?.headline)), String(cAnswer?.headline));
+    check("... and says the update waits for approval",
+      /waiting for your approval/.test(String(cAnswer?.headline)), String(cAnswer?.headline));
+    const pane = renderPane(cview);
+    const paneText = text(pane);
+    check("the Updates pane draws the updater's held sentence", paneText.includes(heldSaid), paneText);
+    eq("... exactly once", paneText.split(heldSaid).length - 1, 1);
+    check("... never 'nothing to approve here' beside the approve prompt",
+      !paneText.includes("nothing to approve here"), paneText);
+    check("... and never a live Update now over the held release",
+      !paneText.includes(loaded.UPDATE_COPY.install), paneText);
+    const approveLinks = elements(pane).filter((node: any) => node.type === "a"
+      && node.props?.href === "https://id.pier.example/pc-update/");
+    eq("... with exactly one link to the approval page", approveLinks.length, 1);
+    eq("... labelled as the approval control", text(approveLinks[0]), loaded.UPDATE_COPY.bootApprove);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(appDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
+    if (before.runEnd === undefined) delete process.env.PC_UPDATE_RUN_END_FILE; else process.env.PC_UPDATE_RUN_END_FILE = before.runEnd;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.running === undefined) delete process.env.PC_CONVERGE_RUNNING_FILE; else process.env.PC_CONVERGE_RUNNING_FILE = before.running;
+    if (before.progress === undefined) delete process.env.PC_CONVERGE_PROGRESS_FILE; else process.env.PC_CONVERGE_PROGRESS_FILE = before.progress;
+  }
+};
+
 cases.updatesPendingPage = async () => {
   const { dir, loaded } = await loadAppInTemp("pc-updates-pending-", { captureTree: true });
   const elements = (node: any): any[] => {

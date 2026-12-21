@@ -357,6 +357,24 @@ Illusions of parity, named again: pc-tenant's `updateRunningToPublish` and this 
 
 Owed live, on the release that carries this: pier's card reads "Update available: 0.3.175008 → 0.3.192001", the held release's own sentence where the window's promise stood, and no promise anywhere over 0.3.192001 until its chain is approved.
 
+### NEW-119-A, NEW-119-C and NEW-120: the card reads the decider's one story, and a run that did not install is never called installed (user-walk runs 119 and 120, pier, 2026-12-21)
+
+Run 119 read *"The update is installed, and its new boot chain is waiting for your approval"* on pier's home card while the slice ran 0.3.194001 and the ring said `PCREL-NOT-APPLIED` reason `chain-not-approved` ("nothing was installed"), and its Updates card said *"there is nothing to approve here: it installs the build it staged on its own"* immediately above *"Approve it with your passkey to install both."* and a live "Update now". Run 120, the same slice fifteen minutes later, added the door's approved line beside the card's *"installed, waiting for your approval"*, a live "Approve the update", the sidebar aria-label *"An update needs your approval"*, and legacy "Updated to 0.3.194001" / "Ready to restart 0.3.194001" lines beside the story.
+
+One decider answers the slice's update story (`pc-install`'s `/pc-update/progress` story, persisted atomically to `/var/lib/pc-update/story.json`, 0644). The card reads that file (`PC_UPDATE_STORY_FILE`, default `/var/lib/pc-update/story.json`) with the same discipline as its other records: regular file, bounded, JSON, and absent, unreadable or malformed is `null` — fail closed, no local update-state story. Shape:
+
+- `state`, optional `version`, `headline`, `sentences[]`;
+- at most one `action {kind, label, version}` with kinds `chain` and `install` mapped to the piercloud's own approval page anchor (`approvalPageURL()`, label verbatim) and `restart` mapped to the slice's `updates.restart` button (label verbatim), or absent;
+- `facts` diagnostic only, never rendered or read by the card.
+
+When a valid story is present, home and the Updates pane draw its headline, each sentence in order and at most one control, and none of the legacy update-state blocks (`updateAnswer`, `updateVersionLines`, `updateNextStep`, offer/restart blocks) run over it. The sidebar mark's label is `story.headline` verbatim (`updateBadgeLabel`), the sidebar door stands for a story action of kind `chain` or `install`, and the next step maps `install` to the offer arm. Positional words ("above"/"below") belong to neither the story nor the card.
+
+Without a story (slices whose pc-install does not yet write it), the legacy path keeps the same rules: `runEndedNotInstalled` reads a `chain-not-approved` ending as a run that did not install (never "installed"), and `UpdateOffer` gives a `chainHeld` release the updater's held sentence as its body, suppresses the window promise, and draws one approval anchor with no "nothing to approve here" and no "Update now".
+
+Red-first cases: `updatesStoryDecider` (the exact pier fixture through `updates.status`, the RUN 120 fixture, `install` and `restart` action kinds, an actionless story, sidebar label/door assertions, and fail-closed bad stories including an oversized padded file and unknown action kind), and `updatesCardNotInstalled` (NEW-119-A's `chain-not-approved` `run_end` and NEW-119-C's held chain without a story). Twelve new mutants over the story claim cover the action-kind list, the size bound, the app's action-kind guard, the sentences, the verbatim action label, the sidebar label, the door over an install story, `runEndedNotInstalled`, and the held-chain body; the existing run-ended and chain-held mutants were moved to the renamed `runEndedNotInstalled` and reworded held-chain anchors.
+
+Owed live, on the release that carries this: pier's card and the piercloud's door draw the same headline, sentences and single control from one story, the sidebar aria-label is the story's headline, and no `chain-not-approved` run is ever called installed.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

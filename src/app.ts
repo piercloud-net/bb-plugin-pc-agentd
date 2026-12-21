@@ -2595,7 +2595,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // so the product's own door led to a page that showed no approval and no link to it.
   // The approval is a link, never a button here, for the same reason every offer is:
   // the passkey is the piercloud's own ceremony (ADR 2026-12-17).
-  chainAwaiting: "The update is installed, and its new boot chain is waiting for your approval.",
+  // NOT "The update is installed": the chain gate stands before anything is installed
+  // (NEW-119-A, pier, user-walk run 119: the card claimed an install the ring said never
+  // happened while the slice ran the old release).
+  chainAwaiting: "The update is not installed yet, and its new boot chain is waiting for your approval.",
   chainAwaitingNext: "Your piercloud does not put new boot files in place behind your back: approve them with the passkey that unlocks it, on its own page, and the next restart starts them.",
   chainRetries: "The next update tries the new boot chain again.",
   // The skipped hop: an earlier attempt that did not install, while a later one runs. It is not
@@ -2789,6 +2792,7 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
 // piercloud with no offer, so "Your piercloud runs version 0.3.147001." was
 // printed twice (the same report).
 export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
+  if (updateStory(view) !== null) return [];
   const lines = [];
   const news = updateNews(view, now);
   if (news !== null) lines.push(news);
@@ -2821,7 +2825,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // a release line above it would name one version twice on one card -- the duplicate this function
   // already deleted once. An ending the card still offers a press for keeps its release line, because
   // the offer block below names that version and the card's own line is where it says what runs.
-  const runEnded = runEndedNoPress(view) !== null;
+  const runEnded = runEndedNotInstalled(view) !== null;
   // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
   // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
   // current release.
@@ -2975,6 +2979,7 @@ export function sliceInstallRunning(view: any = undefined) {
 }
 
 export function updateLastLine(view: any = undefined, now: any = Date.now()) {
+  if (updateStory(view) !== null) return "";
   const last = view !== null && view !== undefined && typeof view === "object"
     && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last === null) return "";
@@ -3174,6 +3179,13 @@ export function platformSignedLine(view: any = undefined) {
 
 function UpdateOffer({ offer, running, windowSet, held, chainHeld, busy, onApply, ownMachine, withheld, withheldSays, pressLabel }: any = undefined) {
   const here = tapHere(offer);
+  // A RELEASE THE CHAIN GATE HOLDS IS ONE STORY, NOT TWO (NEW-119-C, pier, user-walk run
+  // 119): the body used to say "there is nothing to approve here: it installs the build it
+  // staged on its own" while the window line said "Approve it with your passkey to install
+  // both" and a live Update now promised an apply the gate refuses. The updater's own held
+  // sentence is the body now, the window promise is not made, and the one control is the
+  // approval link (the card cannot consent for the boot chain).
+  const heldForChain = typeof chainHeld === "string" && chainHeld !== "";
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
     : running === "" ? UPDATE_COPY.availableNoRunning(offer.version) : UPDATE_COPY.available(running, offer.version);
@@ -3185,7 +3197,9 @@ function UpdateOffer({ offer, running, windowSet, held, chainHeld, busy, onApply
     offer.summary === "" ? null : h("p", { className: "text-muted-foreground" }, offer.summary),
     signedLine(offer) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, signedLine(offer)),
     h("p", { className: "text-xs text-muted-foreground" },
-      ownChainMove(offer)
+      heldForChain
+        ? chainHeld
+        : ownChainMove(offer)
         ? UPDATE_COPY.ownChainNeedsYourPasskey
         : ownMachine === true
           ? UPDATE_COPY.ownMachineNothingToApprove
@@ -3206,9 +3220,9 @@ function UpdateOffer({ offer, running, windowSet, held, chainHeld, busy, onApply
     // an apply, the window's included, so no window installs it. The sentence drawn there is what
     // the door says over that release -- the updater's own line, or the door's own fallback words
     // -- and it comes first because the hold is the updater's and outranks a window's past try.
-    windowSet
+    windowSet && !heldForChain
       ? h("p", { className: "text-xs text-muted-foreground" },
-        chainHeld !== "" ? chainHeld : held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)
+        held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)
       : null,
     // A platform update is the tenant's own tap (owner ruling 2026-12-12, ADR
     // 2026-12-17): its passkey's relying party is the piercloud's own identity
@@ -3220,7 +3234,13 @@ function UpdateOffer({ offer, running, windowSet, held, chainHeld, busy, onApply
     // page it points at answers own_machine/unavailable there. The tap above is the
     // slice's own updater and stays; the console's door is not drawn at all.
     h("div", null,
-      here
+      heldForChain
+        ? h("a", {
+          href: approvalPageURL(),
+          className: "rounded-md border border-border px-3 py-2 text-sm no-underline",
+          rel: "noreferrer",
+        }, typeof pressLabel === "string" && pressLabel !== "" ? pressLabel : UPDATE_COPY.bootApprove)
+        : here
         ? h("button", {
           type: "button",
           disabled: busy,
@@ -3575,7 +3595,7 @@ function UpdatesSection() {
   // card can only answer with a press (`staged-not-applied`, `attempt-failed`) is NOT this arm:
   // those offers and their taps stand exactly as they do on main, and the person's press is the one
   // act those endings are missing.
-  const endedRun = runEndedNoPress(view);
+  const endedRun = runEndedNotInstalled(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
   const restarts = view.release_restart === true;
@@ -3604,6 +3624,30 @@ function UpdatesSection() {
   // piercloud is doing, and the verdict (a failure, an install under way, the
   // new version) is drawn from it.
   const tapLine = tapMessageStands(message, promise, view);
+
+  // THE DECIDER'S STORY IS THE WHOLE UPDATE-STATE ACCOUNT ON THIS PANE (main's ruling
+  // 2026-12-21): when pc-install persists it, the card draws headline + sentences verbatim
+  // and at most one control from action, and none of the arms below run, so the card cannot
+  // contradict the door or itself. The window, the patch lines, the check clock and the
+  // read-state lines are not update-state logic and stay.
+  const story = haveDoc ? updateStory(view) : null;
+  if (haveDoc && story !== null) {
+    const storyAnswer = updateAnswer(view);
+    const storyAction = storyAnswer !== null ? storyAnswer.action : null;
+    return h("div", { className: "flex flex-col gap-4 text-sm" },
+      reading
+        ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
+        : null,
+      releaseCheckLine(view) === "" ? null
+        : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+      checkWhyLine(view) === "" ? null
+        : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
+      h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
+      h(PatchLines, { patch: view.patch, inFlight, window }),
+      windowBlock,
+      tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
+      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)));
+  }
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
     view.state === "never_checked"
@@ -4936,6 +4980,22 @@ export function runEndedNoPress(view: any = undefined) {
   return retryReplaysARefusal(view, ended.to) ? ended : null;
 }
 
+// runEndedNotInstalled is THE RUN ENDED WITHOUT INSTALLING THIS RELEASE, WHATEVER A
+// PRESS COULD DO ABOUT IT. It exists for the ending the chain gate writes: the ring's
+// PCREL-NOT-APPLIED <v> staged reason=chain-not-approved says NOTHING WAS INSTALLED,
+// and a card that read the boot_chain awaiting-consent record as "the update is
+// installed" told a person a release was in place while their piercloud ran the old
+// one (NEW-119-A, pier, user-walk run 119). The door's own retryReplaysARefusal stays
+// narrow to no-intent (its contract); this adds the other refusal reason that means
+// nothing was installed, so home, the Updates pane, the badge and the sidebar icon
+// answer "the update did not start" from the record and never "installed".
+export function runEndedNotInstalled(view: any = undefined) {
+  const ended = updateRunEnded(view);
+  if (ended === null) return null;
+  if (retryReplaysARefusal(view, ended.to)) return ended;
+  return ended.run.reason === "chain-not-approved" ? ended : null;
+}
+
 // runEndedWhen is the ending's own instant in this card's words, and "" where the record carries
 // none this build can read: the door puts the same fact in its disclosure row ("The run ended"),
 // and this card dates what it draws (NEW-71-B: a failure is dated by the record it comes from,
@@ -5051,6 +5111,10 @@ export function windowHeldShown(held: any = undefined, primary: any = undefined,
 export function updateBadgeLabel(view: any = undefined) {
   const answer = updateAnswer(view);
   if (answer === null || answer.action === null || answer.action.kind === undefined) return "";
+  // THE DECIDER'S STORY NAMES THE SIDEBAR ROW VERBATIM (NEW-120-B): no locally
+  // composed state word over a story the door draws in other bytes.
+  const story = updateStory(view);
+  if (story !== null) return story.headline;
   // THE ONE LINK ARM IS THE MOVE UNDER WAY, AND IT NAMES ITS RELEASE (NEW-90-A): "" left the row
   // saying "Your piercloud" over a card whose one sentence was that 0.3.188 was installing.
   if (answer.action.kind === "link") {
@@ -5158,8 +5222,63 @@ export function attemptEnded(view: any = undefined) {
   return last !== null && (last.outcome === "failed" || last.outcome === "interrupted");
 }
 
+// updateStory is the DECIDER'S ONE STORY (main's ruling 2026-12-21), validated by the
+// same shape rules server.ts enforced: headline and sentences are rendered verbatim,
+// action is the one optional control, facts are never read or drawn. Absent or
+// malformed is null and the card fails closed (no local update-state story).
+export function updateStory(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const raw = view.story;
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (typeof raw.state !== "string" || !/^[a-z0-9_-]{1,64}$/.test(raw.state)) return null;
+  if (typeof raw.headline !== "string" || raw.headline === "" || raw.headline.length > 400) return null;
+  if (raw.version !== undefined && (typeof raw.version !== "string" || !RELEASE_RE.test(raw.version))) return null;
+  if (!Array.isArray(raw.sentences) || raw.sentences.length > 16) return null;
+  for (const line of raw.sentences) {
+    if (typeof line !== "string" || line.length > 1000) return null;
+  }
+  let action: any = null;
+  if (raw.action !== undefined && raw.action !== null) {
+    if (typeof raw.action !== "object" || Array.isArray(raw.action)) return null;
+    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart") return null;
+    if (typeof raw.action.label !== "string" || raw.action.label === "" || raw.action.label.length > 80) return null;
+    if (typeof raw.action.version !== "string" || !RELEASE_RE.test(raw.action.version)) return null;
+    action = { kind: raw.action.kind, label: raw.action.label, version: raw.action.version };
+  }
+  return {
+    state: raw.state,
+    version: typeof raw.version === "string" ? raw.version : "",
+    headline: raw.headline,
+    sentences: raw.sentences.slice(),
+    action,
+  };
+}
+
+// storyCardAction maps the decider's one action onto this card's transport: a chain
+// consent is the piercloud's own approval page (the card cannot mint the passkey
+// assertion), and a restart is the slice's restart tap. The label stays verbatim.
+function storyCardAction(story: any = undefined) {
+  if (story === null || story === undefined || story.action === null) return null;
+  if (story.action.kind === "chain" || story.action.kind === "install") {
+    return { kind: "approve", href: approvalPageURL(), label: story.action.label, version: story.action.version };
+  }
+  return { kind: "restart", label: story.action.label, version: story.action.version };
+}
+
 export function updateAnswer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
+  // THE DECIDER'S STORY ANSWERS EVERY QUESTION WHEN IT IS PRESENT (main's ruling
+  // 2026-12-21): no state arm below runs over it, so the card cannot say a second
+  // story beside the one the door draws.
+  const story = updateStory(view);
+  if (story !== null) {
+    return {
+      headline: story.headline,
+      detail: story.sentences.join(" "),
+      sentences: story.sentences,
+      action: storyCardAction(story),
+    };
+  }
   // A DOCUMENT THIS BUILD COULD NOT VOUCH FOR WHOLE STILL ANSWERS WITH WHAT IT READ (user-walk
   // run 50, tutto): the arms below draw the attempt it recorded, the offer it carries and the
   // release it runs; where none of them applies, the sentence names the half that did not
@@ -5194,7 +5313,7 @@ export function updateAnswer(view: any = undefined) {
   // keeps (its run-ended panel is drawn before every arm that says the move is about to start),
   // the same two sentences, and no action at all: the approval is recorded, the next run reads
   // it, and a press here would be a second approval of the same release.
-  const endedRun = runEndedNoPress(view);
+  const endedRun = runEndedNotInstalled(view);
   if (endedRun !== null) {
     return {
       headline: UPDATE_COPY.runEndedLead(endedRun.to),
@@ -5916,6 +6035,7 @@ export function updateMoving(state: any = undefined) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   const tick = (drawn: any) => {
     if (drawn === null || drawn === undefined || typeof drawn !== "object") return 0;
+    if (updateStory(drawn) !== null) return UPDATE_DOOR_POLL_MS;
     if (drawn.restart !== null && drawn.restart !== undefined) return 2000;
     if (drawn.state === "applying" || updateWaitingNow(drawn)) return APPLY_POLL_MS;
     // AN OFFER IS THE ONE SETTLED FACT THE SLICE CAN TAKE AWAY WHILE THE PAGE IS OPEN
@@ -6124,6 +6244,12 @@ export function releasedWithdrawn(view: any = undefined, version: any = undefine
 
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
+  const story = updateStory(view);
+  if (story !== null) {
+    if (story.action === null) return "";
+    if (story.action.kind === "chain") return "approve-chain";
+    return story.action.kind === "install" ? "offer" : "restart";
+  }
   // ... AND A WITHDRAWN RELEASE ASKS FOR NOTHING (NEW-59-A): the console says it has no update
   // to offer, so the release the slice still stages is not this card's next step and no press
   // rides on it.
@@ -6144,7 +6270,7 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   // refused, and what that run is owed is the next run -- which nothing on this page can start.
   // For every OTHER unapplied reason the offer below stays: staged-not-applied needs the press that
   // supplies the missing approval, and attempt-failed is an attempt a press retries.
-  if (runEndedNoPress(view) !== null) return "";
+  if (runEndedNotInstalled(view) !== null) return "";
   if (primaryOffer(view) !== null) return "offer";
   if (platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
@@ -6320,6 +6446,18 @@ function updateChainArmNotThisBoot(view: any = undefined) {
   return updateBootChainLive(view) === null;
 }
 
+// UpdateStoryBlock renders the decider's ONE story VERBATIM (main's ruling 2026-12-21):
+// the headline, each sentence in its own paragraph in the order the decider gave them,
+// and at most one control from the story's action. No state logic, no facts, no second
+// sentence and no rewriting a single byte.
+function UpdateStoryBlock({ story, action, busy, onTap }: any = undefined) {
+  return h("div", { className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+    h("p", { className: "font-medium" }, story.headline),
+    story.sentences.map((line: string, index: number) =>
+      h("p", { key: "story-sentence-" + String(index), className: "text-muted-foreground" }, line)),
+    action === null || action === undefined ? null : h(UpdateAction, { action, busy, onTap }));
+}
+
 // UpdateAction is the answer's one action. A boot-image move, and every platform
 // release, stays the tenant's passkey tap on the piercloud's own page (owner
 // ruling 2026-12-12), so those are a link and never a button on this page. The
@@ -6420,6 +6558,7 @@ export function tapFollowUp(promise: any = null, view: any = undefined) {
 // update page). There the link stays on the Updates panel, which is the page that
 // shows the running apply.
 function approvalOnHome(view: any = undefined) {
+  if (updateStory(view) !== null) return false;
   if (!updateInFlight(view)) return false;
   return view.own_machine !== true;
 }
@@ -6499,6 +6638,9 @@ function PiercloudHome() {
 
   const said = tapMessageStands(message, promise, view);
   const answer = updateAnswer(view);
+  // THE DECIDER'S STORY IS THE WHOLE UPDATE-STATE ACCOUNT WHEN PRESENT (main's ruling
+  // 2026-12-21): headline and sentences verbatim, at most one action, no local state arm.
+  const story = updateStory(view);
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
@@ -6515,7 +6657,7 @@ function PiercloudHome() {
   // one click away drew the sentence. From 0.2.30 the card has that line; what it did not have is
   // the rule that the line is drawn INSTEAD of the answer: a document naming its release said the
   // unreadable sentence twice, once from the line above and once from the answer.
-  const stateLine = homeStateLine(read, view);
+  const stateLine = story === null ? homeStateLine(read, view) : "";
   // THE CARD THAT IS STILL READING HAS NOT SETTLED (user-walk run 99, NEW-99-B, pier, 2026-12-21
   // 10:38:5xZ and 10:39:4xZ): two loads of one home page, forty seconds apart, both "settled" by
   // the walk's own detector (aria-busy 0, text stable twice) -- the first read "Your piercloud /
@@ -6527,12 +6669,12 @@ function PiercloudHome() {
   // been read, the card is aria-busy, and the hold is announced as work under way (role=status) --
   // the same register as CONNECT_COPY.checking beside it.
   const readOut = view === null || view === undefined;
-  const countdown = answer !== null && answer.action !== null && answer.action.kind === "countdown";
+  const countdown = story === null && answer !== null && answer.action !== null && answer.action.kind === "countdown";
   // The answer's own line goes where nothing above it already says the same thing, and never
   // under a bar or a countdown, which carry their own words.
-  const headline = answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""
+  const headline = story === null && answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""
     ? answer.headline : "";
-  const detail = answer !== null && typeof answer.detail === "string" ? answer.detail : "";
+  const detail = story === null && answer !== null && typeof answer.detail === "string" ? answer.detail : "";
   const shell: any = { className: "flex flex-col gap-2 text-sm" };
   if (readOut) shell["aria-busy"] = "true";
   return h("div", shell,
@@ -6540,11 +6682,14 @@ function PiercloudHome() {
       className: "text-sm text-muted-foreground",
       role: readOut ? "status" : undefined,
     }, stateLine),
+    story === null ? null : h(UpdateStoryBlock, {
+      story, action: answer !== null ? answer.action : null, busy, onTap: tap,
+    }),
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
-    updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
-    countdown && answer !== null && answer.action !== null
-      ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
+    story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
+    story !== null ? null : countdown && answer !== null && answer.action !== null
+      ? h(RestartCountdown, { restart: (answer.action as any).restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", {
@@ -6581,6 +6726,10 @@ export const UPDATE_DOOR_EVENT = "pc-piercloud-update-offered";
 /** updateDoorOffered is the one question the sidebar icon stands for: does this
  * piercloud have an update the person can get? */
 export function updateDoorOffered(view: any = undefined) {
+  // THE DECIDER'S STORY ANSWERS THE DOOR TOO: chain and install are updates the
+  // person can get; no action (or a restart, which is not a new release) is none.
+  const story = updateStory(view);
+  if (story !== null) return story.action !== null && (story.action.kind === "chain" || story.action.kind === "install");
   // ... AND THE PLATFORM'S OFFER IS AN OFFER THE PERSON CAN GET (run 29, V1): it is taken
   // by their passkey on the piercloud's own page, which is a press this card's link
   // reaches. A badge that stood dark over it was the same contradiction the card's line
@@ -6596,7 +6745,7 @@ export function updateDoorOffered(view: any = undefined) {
   // draws no press on any surface, so a lit icon would be the same contradiction one surface over.
   // The mark's own sentence is already empty there (updateBadgeLabel reads the same answer). It
   // stays lit for the endings a press CAN answer, whose offers the card still draws.
-  if (runEndedNoPress(view) !== null) return false;
+  if (runEndedNotInstalled(view) !== null) return false;
   const staged = primaryOffer(view);
   return (staged !== null && !platformReplacesStaged(view, staged))
     || platformOffer(view) !== "";
