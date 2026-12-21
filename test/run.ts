@@ -10338,8 +10338,11 @@ cases.updatesFailStory = async () => {
     eq("... and with it where the slice's own pass ran later than its document",
       loaded.updateFailure({ ...base, converge: { task: "", role: "", rc: 2, at: "2026-12-21T02:38:00Z" } }),
       WITH_PARTIAL);
-    eq("... and never where the partial record is about another release",
-      loaded.updateFailure({ ...base, partial: "0.3.184" }), WHOLE);
+    // THE ARM IS THE DOOR'S ARM (failStoryPartial's own comment): the clause is about the DISK
+    // the slice's own pass left, so the two surfaces decide it on the same two records and
+    // neither reads a release name. What is asserted here is that EITHER record is enough.
+    eq("... and the ring's partial word alone earns it, with no pass record beside it",
+      loaded.updateFailure({ ...base, converge: null, partial: "0.3.184" }), WITH_PARTIAL);
     // AND THE SECOND TELLING IS NOT UNDER IT: last_result.detail is the root tool's own
     // sentence for this state, and on the walk's card it sat directly under the failure.
     const detail = loaded.updateFailureDetail(base);

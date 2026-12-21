@@ -4028,15 +4028,21 @@ export function updateFailureDetail(view: any = undefined) {
 }
 
 // failStoryPartial is whether the ONE sentence may say part of the release is already on the
-// disk, and it is the same two records pc-tenant's own page reads (its failStory is drawn with
-// `part || !!partialRelease()`): the ring's partial=yes for THIS release (view.partial, whose
-// own comparison the foot of the card already makes at updateLastLine), and a pass this
-// document does not account for (convergeRecordedLater -- the slice's own record, which is the
-// arm N60-3 added because "Nothing changed" was false over it). Either word is enough, because
-// a pass that ran and stopped rewrote units before it failed.
-export function failStoryPartial(view: any = undefined, attempted: any = "") {
+// disk, and it is the SAME TEST pc-tenant's own page makes (its failStory is drawn with
+// `part || !!partialRelease()`, and neither reads a release name): the ring's partial=yes
+// (view.partial, which server.ts's convergePartial fills from the slice's own record), and a
+// pass this document does not account for (convergeRecordedLater, the arm N60-3 added because
+// "Nothing changed" was false over it). Either word is enough, because a pass that ran and
+// stopped rewrote units before it failed.
+//
+// ... AND THE RELEASE NAMES ARE NOT COMPARED, HERE OR THERE. The clause is about the DISK this
+// slice's own pass left, and the two surfaces must decide it the same way or one of them says
+// what the other does not; a rule stricter on this side would be a second arm on one fact. The
+// foot of the card (updateLastLine) does compare, and it says something else: which sentence
+// names the release the attempt was for.
+export function failStoryPartial(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
-  if (attempted !== "" && view.partial === attempted) return true;
+  if (typeof view.partial === "string" && view.partial !== "") return true;
   return convergeRecordedLater(view);
 }
 
@@ -4075,7 +4081,7 @@ export function updateFailure(view: any = undefined) {
   // "Nothing changed" would be false over it. This is the arm the card used to answer with
   // that pledge plus "a later try stopped inside your piercloud" -- one sentence saying a
   // pass ran and the sentence before it saying nothing had.
-  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));
+  return UPDATE_COPY.failStory(attempted, failStoryPartial(view));
 }
 
 // updateAnswer is the ONE answer to "is anything waiting for this piercloud",

@@ -3274,18 +3274,18 @@ const allMutants = [
     claim: FAIL_STORY_CLAIM,
     name: "a failed attempt goes back to a sentence of its own, with a pledge under it",
     file: "src/app.ts",
-    from: "  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));",
+    from: "  return UPDATE_COPY.failStory(attempted, failStoryPartial(view));",
     to: "  return UPDATE_COPY.failed(attempted, running, next);",
     case: "updatesFailStory",
   },
   {
-    // The clause names the release the sentence names: a partial recorded for ANY release is a
-    // claim about a disk this sentence did not ask about.
+    // The ring's own partial=yes is one of the two words that earns the clause; a card that
+    // reads only the pass record says nothing about the disk the ring described.
     claim: FAIL_STORY_CLAIM,
-    name: "the partial clause is drawn from a partial record about another release",
+    name: "the ring's own partial record is dropped, so only a stopped pass can earn the clause",
     file: "src/app.ts",
-    from: '  if (attempted !== "" && view.partial === attempted) return true;',
-    to: '  if (view.partial !== "") return true;',
+    from: '  if (typeof view.partial === "string" && view.partial !== "") return true;',
+    to: "  if (false) return true;",
     case: "updatesFailStory",
   },
   {
