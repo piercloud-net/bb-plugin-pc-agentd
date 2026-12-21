@@ -3632,7 +3632,8 @@ function UpdatesSection() {
   // read-state lines are not update-state logic and stay.
   const story = haveDoc ? updateStory(view) : null;
   if (haveDoc && story !== null) {
-    const storyAction = updateAnswer(view) !== null ? updateAnswer(view).action : null;
+    const storyAnswer = updateAnswer(view);
+    const storyAction = storyAnswer !== null ? storyAnswer.action : null;
     return h("div", { className: "flex flex-col gap-4 text-sm" },
       reading
         ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
@@ -6243,8 +6244,8 @@ export function releasedWithdrawn(view: any = undefined, version: any = undefine
 
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
-  if (updateStory(view) !== null) {
-    const story = updateStory(view);
+  const story = updateStory(view);
+  if (story !== null) {
     if (story.action === null) return "";
     if (story.action.kind === "chain") return "approve-chain";
     return story.action.kind === "install" ? "offer" : "restart";
@@ -6688,7 +6689,7 @@ function PiercloudHome() {
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
     story !== null ? null : countdown && answer !== null && answer.action !== null
-      ? h(RestartCountdown, { restart: answer.action.restart, busy, onTap: tap })
+      ? h(RestartCountdown, { restart: (answer.action as any).restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     h("p", null, h("a", {
