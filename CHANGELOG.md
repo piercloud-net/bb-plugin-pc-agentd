@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.70] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+When an update fails, your Updates card keeps the retry the door and the console offer: "Try again with your passkey" on your piercloud's own update page. A later run that applied nothing no longer hides that failed attempt behind "your piercloud's own next run tries it".
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
