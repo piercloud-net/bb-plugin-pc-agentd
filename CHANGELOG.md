@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.71] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Updates card and home card now follow a platform release withdrawal even before your piercloud's updater next runs: they say the version was withdrawn and that your piercloud keeps the version it runs, and never offer "Try again", an approval, or "starts next run" for that withdrawn release. The card asks the console about the release your piercloud holds, and a stale failure is no longer drawn over the console's withdrawn answer.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
