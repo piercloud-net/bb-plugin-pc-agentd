@@ -1876,7 +1876,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // the person to the one page that can approve it -- the same link every approval on this
   // card draws. It never calls such a piercloud up to date, and it prints one version,
   // never two.
-  chainUnapproved: "Your update is waiting for your approval.",
+  // THE DOOR'S OWN SENTENCE, VERBATIM (pc-tenant dev, agent/cmd/pc-install/update_page.html,
+  // asserted by update_chain_unapproved_test.go): no full stop, because the door's string has
+  // none and one sentence on two surfaces is this product's rule. The card draws a headline
+  // as it is written -- it appends nothing -- so the period would be a second wording.
+  chainUnapproved: "Your update is waiting for your approval",
   restartHeadline: "An update is installed. A restart finishes it.",
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",

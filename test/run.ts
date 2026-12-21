@@ -6659,8 +6659,11 @@ cases.updatesChainUnapproved = async () => {
       const view = await read();
       eq("the word the updater writes now is a state this build reads", view.state, "chain_unapproved");
       const answer = app.loaded.updateAnswer(view);
+      // THE DOOR'S EXACT SENTENCE (pc-tenant dev's update_page.html and its own test): the
+      // card draws a headline as written and appends no full stop, so the two surfaces print
+      // the same bytes.
       eq("the card's one line says the update waits for the approval",
-        answer?.headline, "Your update is waiting for your approval.");
+        answer?.headline, "Your update is waiting for your approval");
       eq("... and its one action is the slice's update page, in the shape every approval has",
         [answer?.action?.kind, answer?.action?.label, /\/pc-update\/$/.test(String(answer?.action?.href))],
         ["approve", "Approve the update", true]);
