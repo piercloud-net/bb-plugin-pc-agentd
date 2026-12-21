@@ -2592,11 +2592,12 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // 0.3.175008). The record is the updater's, and while it stands this line says only
   // what runs -- which updateFellBackLine says in full.
   const fellBack = updateFellBack(view) !== null;
-  // ... AND NEITHER IS A RUN THAT ENDED WITHOUT APPLYING THE OFFER (NEW-81-B): the sentence this
-  // card draws for it carries the pledge "your piercloud still runs version X", so a release line
-  // above it would name one version twice on one card -- the duplicate this function already
-  // deleted once.
-  const runEnded = updateRunEnded(view) !== null;
+  // ... AND NEITHER IS A RUN THAT ENDED WITHOUT APPLYING THE OFFER WHERE NO PRESS CAN HELP (NEW-81-B):
+  // the sentence this card draws for it carries the pledge "your piercloud still runs version X", so
+  // a release line above it would name one version twice on one card -- the duplicate this function
+  // already deleted once. An ending the card still offers a press for keeps its release line, because
+  // the offer block below names that version and the card's own line is where it says what runs.
+  const runEnded = runEndedNoPress(view) !== null;
   // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
   // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
   // current release.
@@ -3266,10 +3267,13 @@ function UpdatesSection() {
   const offers = Array.isArray(view.offers) ? view.offers : [];
   const last = view.last_result;
   const inFlight = updateInFlight(view);
-  // THE RUN THAT WAS GOING TO INSTALL THE OFFER, ENDED WITHOUT APPLYING IT (NEW-81-B): asked once
-  // here, so the block that says it and the two offer blocks it stands in front of cannot
-  // disagree about whether it applies.
-  const endedRun = updateRunEnded(view);
+  // THE RUN THAT WAS GOING TO INSTALL THE OFFER, ENDED WITHOUT APPLYING IT AND WITHOUT A PRESS THAT
+  // COULD CHANGE IT (NEW-81-B, runEndedNoPress): asked once here, so the block that says it and the
+  // two offer blocks it stands in front of cannot disagree about whether it applies. An ending the
+  // card can only answer with a press (`staged-not-applied`, `attempt-failed`) is NOT this arm:
+  // those offers and their taps stand exactly as they do on main, and the person's press is the one
+  // act those endings are missing.
+  const endedRun = runEndedNoPress(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
   const restarts = view.release_restart === true;
@@ -4490,7 +4494,15 @@ export function updateRunEnded(view: any = undefined) {
   // AN ATTEMPT THAT STARTED IS NOT A RUN THAT NEVER APPLIED: the document's last_result for THIS
   // release is a pass that ran, and its ending is the failure arms' (their sentences say what
   // happened and what a press would do). Nothing may be applying either.
-  if (view.state === "applying") return null;
+  //
+  // THE RECORD THIS READS IS THE DOOR'S ONE FIELD OVER: the door asks doc.attempt{version,
+  // started_at}, and this card's view does not carry that record -- its attempt arrives as
+  // last_result{version, at, outcome}, which the SAME run writes in the same breath (pc-release-
+  // update settles attempt{} and last_result{} together). A last_result naming this release with
+  // its own instant is therefore a pass that started, whatever its outcome -- the door's rule, with
+  // the record this surface has. A document that says it is APPLYING is covered by the same guard
+  // (sliceInstallRunning asks updateInFlight, which is exactly that word), so there is no second
+  // check here to drift from it.
   if (sliceInstallRunning(view)) return null;
   const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
   if (last !== null && typeof last.version === "string" && sameRelease(last.version, to)
@@ -4533,6 +4545,25 @@ export function retryReplaysARefusal(view: any = undefined, version: any = undef
   const candidate = typeof run.candidate === "string" && RELEASE_RE.test(run.candidate) ? run.candidate : "";
   if (named !== "" && candidate !== "" && !sameRelease(candidate, named)) return false;
   return true;
+}
+
+// runEndedNoPress is THE ONE CONSEQUENCE OF THAT ENDING THIS CARD DRAWS, and it is narrower than
+// the ending itself: updateRunEnded says a run ended without applying the release, and
+// retryReplaysARefusal says a press cannot change what happens next. Only together do they
+// mean "there is nothing here to press".
+//
+// THE SPLIT IS THE WHOLE RULE (a maintainer review of the first cut drew it red, 2026-12-21).
+// A run that ended with `staged-not-applied` is a run with NO approval at all -- the press is
+// the thing that supplies one -- and `attempt-failed` is an attempt a new press retries. My
+// first version stood the offer blocks aside for every unapplied reason, so the tap a person
+// needed was withdrawn on the two endings where it is the only act there is, while this card's
+// own comment and docs claimed it stayed. The door's panel suppresses everything over any
+// ending, and it is the door's own sentence ("what happens next is the next run") that is false
+// there; this card does not copy that half.
+export function runEndedNoPress(view: any = undefined) {
+  const ended = updateRunEnded(view);
+  if (ended === null) return null;
+  return retryReplaysARefusal(view, ended.to) ? ended : null;
 }
 
 // runEndedWhen is the ending's own instant in this card's words, and "" where the record carries
@@ -4745,7 +4776,7 @@ export function updateAnswer(view: any = undefined) {
   // keeps (its run-ended panel is drawn before every arm that says the move is about to start),
   // the same two sentences, and no action at all: the approval is recorded, the next run reads
   // it, and a press here would be a second approval of the same release.
-  const endedRun = updateRunEnded(view);
+  const endedRun = runEndedNoPress(view);
   if (endedRun !== null) {
     return {
       headline: UPDATE_COPY.runEndedLead(endedRun.to),
@@ -5553,10 +5584,12 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   // file on the slice that knew. A press spent on a run already in flight is a passkey
   // ceremony for nothing, so the card asks for nothing while it is true.
   if (sliceInstallRunning(view)) return "";
-  // ... AND A RUN THAT ENDED WITHOUT APPLYING IT ASKS FOR NOTHING (NEW-81-B): the door draws no
-  // press over it either (its run-ended panel has an empty action list), and what that run is
-  // owed is the next run, which nothing on this page can start.
-  if (updateRunEnded(view) !== null) return "";
+  // ... AND A RUN THAT ENDED WITHOUT APPLYING IT ASKS FOR NOTHING WHERE NO PRESS CAN HELP (NEW-81-B,
+  // runEndedNoPress): the approval is recorded, a press would re-record it for a run that already
+  // refused, and what that run is owed is the next run -- which nothing on this page can start.
+  // For every OTHER unapplied reason the offer below stays: staged-not-applied needs the press that
+  // supplies the missing approval, and attempt-failed is an attempt a press retries.
+  if (runEndedNoPress(view) !== null) return "";
   if (primaryOffer(view) !== null) return "offer";
   if (platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
@@ -5909,6 +5942,12 @@ export function updateDoorOffered(view: any = undefined) {
   // release, so on tutto it lit over 0.3.183 for as long as the slice kept those bytes -- while
   // this card, thirty pixels away, offered 0.3.184. An offer the person can act on is the one
   // platformReplacesStaged's rule leaves standing, asked once, for both surfaces.
+  // ... AND NOTHING IS OFFERED WHERE THE RUN THAT WOULD INSTALL IT ENDED FOR WANT OF AN INTENT
+  // (NEW-81-B): the icon stands for "there is an update you can get", and over that ending the card
+  // draws no press on any surface, so a lit icon would be the same contradiction one surface over.
+  // The mark's own sentence is already empty there (updateBadgeLabel reads the same answer). It
+  // stays lit for the endings a press CAN answer, whose offers the card still draws.
+  if (runEndedNoPress(view) !== null) return false;
   const staged = primaryOffer(view);
   return (staged !== null && !platformReplacesStaged(view, staged))
     || platformOffer(view) !== "";

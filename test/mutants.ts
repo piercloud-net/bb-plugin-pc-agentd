@@ -3416,17 +3416,17 @@ const allMutants = [
     // The defect itself: the card offered the release the run had already refused while the door
     // beside it said the update did not start.
     claim: RUN_ENDED_CLAIM,
-    name: "the card goes back to offering the release the run ended without applying",
+    name: "an ending recorded for another release is drawn over this one",
     file: "src/app.ts",
     from: '  if (candidate !== "" && !sameRelease(candidate, to)) return null;',
     to: '  if (candidate !== "" && !sameRelease(candidate, to) && false) return null;',
     case: "updatesRunEnded",
   },
   {
-    // ONE ENDING, ONE RELEASE: a record about the run before this one is not news about the
-    // release this card is showing.
+    // ONE ENDING, ONE RELEASE: a record that names a release is dropped outright, so the arm
+    // never draws for the ending this case is about.
     claim: RUN_ENDED_CLAIM,
-    name: "an ending recorded for another release is drawn over this one",
+    name: "any record that names a release is thrown away, so the arm never draws",
     file: "src/app.ts",
     from: '  if (candidate !== "" && !sameRelease(candidate, to)) return null;',
     to: '  if (candidate !== "") return null;',
@@ -3522,8 +3522,8 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "home goes on offering the update the run ended without applying",
     file: "src/app.ts",
-    from: "  const endedRun = updateRunEnded(view);\n  if (endedRun !== null) {",
-    to: "  const endedRun = updateRunEnded(view);\n  if (endedRun !== null && false) {",
+    from: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null) {",
+    to: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null && false) {",
     case: "updatesRunEnded",
   },
   {
@@ -3531,8 +3531,8 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "the card still counts the ended run's release as its next step",
     file: "src/app.ts",
-    from: '  if (updateRunEnded(view) !== null) return "";',
-    to: '  if (updateRunEnded(view) !== null && false) return "";',
+    from: '  if (runEndedNoPress(view) !== null) return "";',
+    to: '  if (runEndedNoPress(view) !== null && false) return "";',
     case: "updatesRunEnded",
   },
   {
@@ -3542,6 +3542,37 @@ const allMutants = [
     file: "src/app.ts",
     from: '    endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)',
     to: '    (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE NARROWNESS IS THE RULE (a maintainer review of the first cut drew this red): the card
+    // stands its offer blocks and home down for NO-INTENT, and a version that stood them down for
+    // every unapplied reason withdrew the only act a run with no approval at all needs.
+    claim: RUN_ENDED_CLAIM,
+    name: "every unapplied ending stands the offer and home down, taking the press that matters",
+    file: "src/app.ts",
+    from: "  return retryReplaysARefusal(view, ended.to) ? ended : null;",
+    to: "  return ended;",
+    case: "updatesRunEnded",
+  },
+  {
+    // ... AND THE SECTION IS PINNED ON ITS RENDER, not on the source: an arm that never draws
+    // leaves the card offering the release the run had already refused.
+    claim: RUN_ENDED_CLAIM,
+    name: "the card's own block is gated off, so the ending is drawn nowhere on the pane",
+    file: "src/app.ts",
+    from: "      : endedRun !== null\n",
+    to: "      : endedRun !== null && false\n",
+    case: "updatesRunEnded",
+  },
+  {
+    // THE SIDEBAR ICON IS ONE OF THE SURFACES: an icon that lit over an ending no press can
+    // answer is the same contradiction one surface over.
+    claim: RUN_ENDED_CLAIM,
+    name: "the sidebar icon lights over an ending no press can answer",
+    file: "src/app.ts",
+    from: '  if (runEndedNoPress(view) !== null) return false;',
+    to: '  if (runEndedNoPress(view) !== null && false) return false;',
     case: "updatesRunEnded",
   },
   {

@@ -1681,9 +1681,13 @@ const UPDATE_RUN_UNAPPLIED_EXIT = 3;
 function updateRunResultWord(result: any = undefined, rc: any = undefined) {
   if (typeof result === "string" && UPDATE_RUN_RESULTS.includes(result)) return result;
   if (result === "faulted") return "failed";
-  // No integer type in this reader: a value that is not a non-negative integer is not an exit
-  // status, and an ending with no exit status and no word is one this build does not place.
-  if (typeof rc !== "number" || !Number.isInteger(rc) || rc < 0) return "";
+  // THE TOOL'S OWN EXIT CLASSES, folded the way the door folds them (runResultWord): 0 is a
+  // decision or an apply, 3 is UNAPPLIED_EXIT, and anything else is a fault. This reader accepts
+  // ANY integer for the last class -- a negative one included -- because the door's Go int accepts
+  // it and two readers of one record may not read one value two ways; a value that is not an
+  // integer at all is no exit status, and an ending with neither a word nor a status is one this
+  // build does not place.
+  if (typeof rc !== "number" || !Number.isInteger(rc)) return "";
   if (rc === 0) return "";
   return rc === UPDATE_RUN_UNAPPLIED_EXIT ? "unapplied" : "failed";
 }
@@ -1706,13 +1710,19 @@ function updateRunEnd(raw: any = undefined) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const result = updateRunResultWord(raw.result, raw.rc);
   if (result === "") return null;
+  // WHAT THE VIEW CARRIES IS WHAT THE CARD DRAWS. `rc` is read above, where it decides a record
+  // with no result word, and it is not served: the door prints it in its technical-details
+  // disclosure, and this card has none (the rule NEW-61 applied to the converge's step). `launched`
+  // is the same shape -- the door's "the version whose updater ran" row, machinery this surface has
+  // nowhere to put -- and a field the card does not draw is not a field it carries.
+  //
+  // The instant is read by this file's own stamp rule (updateStamp: an instant no clock can parse is
+  // no instant), which is looser than the door's strict RFC 3339: every other instant this card
+  // draws goes through that same rule, and one field may not date itself by a second one.
   return {
     result,
     reason: updateRunReason(raw.reason),
-    // 0 is "the record named no exit status", which is how the door's omitempty serves it.
-    rc: typeof raw.rc === "number" && Number.isInteger(raw.rc) && raw.rc >= 0 ? raw.rc : 0,
     ended_at: updateStamp(raw.ended_at),
-    launched: updateVersion(raw.launched),
     candidate: updateVersion(raw.candidate),
   };
 }
