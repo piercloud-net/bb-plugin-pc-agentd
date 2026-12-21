@@ -2019,21 +2019,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // window makes.
   restartDesc: "A restart can leave your piercloud locked until you unlock it.",
   lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
-  // THE INSTANT IS THE SLICE'S OWN RECORD OF THE STOP, AND WHERE THERE IS NONE THERE IS NO
-  // PARENTHESIS (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z). This sentence was handed
-  // last_result.at, which scripts/pc-release-update writes in its failed arm as the instant the
-  // run BEGAN -- so on test the card said "did not install (12/21/2026, 1:00:04 AM)" about the
-  // attempt the slice's own record has failing at 1:23:13 AM, twenty-three minutes after home
-  // said the same failure had happened. A moment in a parenthesis after "did not install" is
-  // read as the failure's, and a start said in those words is the one thing this card may not
-  // do: the headline lost the same parenthesis on 2026-12-20 for exactly this reason.
+  // THE ONE SENTENCE A FAILED ATTEMPT GETS WHEN IT IS NOT THE CARD'S BLOCK, drawn on BOTH surfaces
+  // word for word (user-walk runs 71 and 72, NEW-71-B and NEW-72-A, 2026-12-21). Its instant is the
+  // slice's own record of the stop (convergeFailureSaid) and never last_result.at, the moment the
+  // run began; where that record cannot date it there is no parenthesis at all.
   lastFailed: (version: any, when: any) => "The update to version " + version + " did not install"
     + (when === "" ? "" : " (" + when + ")") + ".",
-  // ... AND WHAT THE PASS LEFT BEHIND IS A FACT OF THE SAME RECORD, in the words home and the
-  // console already use for it (UPDATE_COPY.partway, pc-control's bootPartwaySaid). The ring
-  // writes it as partial=yes; the slice's own record carries it as converge.failed naming a
-  // release ABOVE the one this piercloud runs. Where no record says it, the sentence says
-  // nothing about it -- "did not install" alone is then the whole truth the card has.
+  // ... AND WHAT THE PASS LEFT BEHIND, in the words home, the card and the console all use
+  // (UPDATE_COPY.partway, pc-control's bootPartwaySaid): the ring's partial=yes, carried by the
+  // slice's own record as converge.failed naming a release ABOVE the one this piercloud runs.
   lastFailedPartial: (version: any, when: any) => "The update to version " + version + " did not install"
     + (when === "" ? "" : " (" + when + ")")
     + ", and what it had already set up may be left switched off.",
@@ -2592,11 +2586,11 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
     if (attemptEnded(view)) return "";
-    // THE ONE INSTANT EVERY SURFACE READS (run 71, NEW-71-B): the slice's own record of the stop
-    // -- converge.at, converge.failed's mtime -- which is the field the block above dates with
-    // and the one /pc-update/progress already serves as stopped.at. last.at is when the RUN
-    // began, so it is never this sentence's parenthesis; an attempt the record cannot date is
-    // said without one, which is this card's direction everywhere.
+    // THE RELEASE THE SLICE HAS TAKEN BACK IS NOT "DID NOT INSTALL" (run 72, NEW-72-A): the writer's
+    // own sentence says withdrawn, nothing to do, in the same bytes the door prints.
+    const takenBack = withdrawalOverFailure(view);
+    if (takenBack !== "") return takenBack;
+    // THE ONE INSTANT BOTH SURFACES READ (run 71, NEW-71-B): the slice's own record of the stop.
     const dated = convergeFailureSaid(view);
     return view.partial === last.version
       ? UPDATE_COPY.lastFailedPartial(last.version, dated)
@@ -3187,6 +3181,10 @@ function UpdatesSection() {
     updateFellBack(view) !== null
       ? h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "font-medium" }, updateFellBackLine(view)))
+      // AND THE RELEASE THAT WAS TAKEN BACK OVER A FAILED ATTEMPT SAYS SO, IN THE WRITER'S WORDS
+      // (run 72, NEW-72-A): one line, no instant, no retry -- the same bytes home and the door print.
+      : withdrawalOverFailure(view) !== ""
+        ? h("p", { className: "font-medium" }, withdrawalOverFailure(view))
       : attemptEnded(view) || platformFailed !== null
         ? h("div", { className: "flex flex-col gap-1" },
           h("p", { className: "font-medium" }, attemptEnded(view) ? updateFailure(view) : updatePlatformFailure(view)),
@@ -3850,6 +3848,23 @@ export function convergeFailureSaid(view: any = undefined) {
   return stoppedAt === "" ? "" : updateWhen(stoppedAt);
 }
 
+// withdrawalOverFailure is the WRITER'S OWN SENTENCE for a failure whose release the slice has
+// since recorded as taken back, or "" for every other failure (user-walk run 72, NEW-72-A,
+// 2026-12-21 01:19Z). pc-tenant's updater writes {"withdrawn":{"version","running","said","at"}}
+// when it learns the platform withdrew a release, and the door prints said verbatim: over a
+// failed attempt on that release the surfaces owe "withdrawn, nothing to do" in those same
+// bytes, not "did not install ... approve it again" over a release nobody will ever install.
+// It is read from the same block the offer and the press are withheld by, so no surface can
+// take the withdrawal back while another holds it.
+export function withdrawalOverFailure(view: any = undefined) {
+  const last = view !== null && view !== undefined && typeof view === "object"
+    && view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  const attempted = last !== null && typeof last.version === "string" ? last.version : "";
+  if (!releasedWithdrawn(view, attempted)) return "";
+  const block = withdrawnRelease(view);
+  return block === null ? "" : block.said;
+}
+
 // updateFailureDetail is the muted sentence under a failed attempt's headline: the step
 // the converge's own record names when this build could vouch for it, else the root
 // tool's sentence, then the one instant that is the failure's own (failureInstant), and —
@@ -3888,6 +3903,11 @@ export function updateFailure(view: any = undefined) {
   // "Nothing changed" would be false over it. This is the arm the card used to answer with
   // that pledge plus "a later try stopped inside your piercloud" -- one sentence saying a
   // pass ran and the sentence before it saying nothing had.
+  // ... AND PART OF IT MAY BE IN PLACE WHEREVER THE SLICE'S RECORD SAYS SO (user-walk runs 71 and
+  // 72): converge.failed naming a release ABOVE the one this piercloud runs is the ring's own
+  // partial=yes, read by pc-tenant's rule (server.ts's convergePartial), and it is drawn even where
+  // the record's instant is not later than the document's attempt -- the two facts are ordered
+  // differently and one of them alone is enough to make "Nothing changed" false.
   if (convergeRecordedLater(view)) {
     return UPDATE_COPY.partway(attempted, running) + " " + UPDATE_COPY.laterTry;
   }
@@ -4573,6 +4593,22 @@ export function updateAnswer(view: any = undefined) {
   // the RELEASE fact -- "up to date" is true of the release and false of the machine --
   // and a document that names no version says the release is current without inventing
   // one (V9).
+  // THE ATTEMPT THAT FAILED IS NOT "UP TO DATE" (user-walk run 72, NEW-72-A, 2026-12-21 01:19Z):
+  // test's home had cleared its whole failure block to "Updated to 0.3.175." while its own Updates
+  // card was byte-identical and still ended "The update to version 0.3.184 did not install (…)".
+  // The sentence here is the card's own line, drawn from the same function (updateLastLine), so the
+  // two surfaces cannot say one failure two ways -- and an offer, a move in flight, an owed restart
+  // and a withdrawn release all speak before it, because each of them is the newer business.
+  const lastFailed = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (lastFailed !== null && lastFailed.outcome === "failed" && updateLastLine(view) !== "") {
+    const attempted = typeof lastFailed.version === "string" ? lastFailed.version : "";
+    return {
+      headline: updateLastLine(view),
+      action: platformPressWithheld(view, attempted) || view.own_machine === true
+        ? null
+        : { kind: "approve", href: approvalPageURL(), label: approveLabel(view), version: attempted },
+    };
+  }
   const waiting = patchWaitingLines(view.patch);
   if (waiting.length > 0) {
     return {
