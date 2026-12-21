@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.62] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
 Your Updates card no longer promises to install an update by itself when it cannot. When a new version also brings the software your piercloud starts with, it is held until you approve that with your passkey, and the window cannot install it on its own — so the card now says what your piercloud's own update page says over that version, in the same words, instead of "it installs by itself in your window". Nothing is installed until you approve it.
