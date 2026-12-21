@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The Model key page's wait has an end, and a settings read is bounded in seconds (closes #357)
+
+
 ## [0.2.65] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
