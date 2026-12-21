@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The Model key page's wait has an end, and a settings read is bounded in seconds (closes #357)
+- The dated check line says which check it is, instead of reading as a check that stopped (closes #358)
 
 
 ## [0.2.65] - 2026-12-21
