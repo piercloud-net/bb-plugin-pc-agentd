@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.66] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your piercloud now says who you are signed in as. A small chip sits in the top right corner of the home and of every settings page — the account behind the passkey that opened this browser, and the name of this piercloud beside it — and it opens to show the account with Switch account and Sign out behind it. Threads keep their corner: a chip there would cost the title the room it needs on a phone. The name is the one your console already prints beside your alias, so the two surfaces finally say the same thing; the label your own Pocket ID shows is one you chose and is left exactly as it is. On a phone the chip gives up the piercloud's name first, then your own, and never takes the room your page's title needs.
+
+Signing out ends both halves of a sign-in. Clearing this browser's session alone left the second half alive, so the next click was signed back in without asking — which is why "sign out" could not be offered honestly before. The chip now ends both, so whoever sits down next gets the passkey prompt and can pick their own account.
+
+The Model key page's wait has an end: while it read your AI settings the page could wait for ever with nothing saying why. It now says it is reading, gives the read a few seconds, and says what happened when it stops.
+
+And the dated line on your Updates card now says which check it is — the last one, or one that has stopped — instead of reading like a check that never happened.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The Model key page's wait has an end, and a settings read is bounded in seconds (closes #357)
+- The dated check line says which check it is, instead of reading as a check that stopped (closes #358)
+- The name chip says who the passkey signed in, on the home and the settings pages and never on a thread (closes #361)
+
+
 ## [0.2.65] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
