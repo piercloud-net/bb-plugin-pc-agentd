@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.65] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card no longer offers a restart it cannot finish, and it says what it is offering. When your piercloud's updater tried the new boot chain and refused it, the card still drew "Ready to restart 0.3.194001 / Restart now" over "Updated to 0.3.194001 today at 14:57" — a press offered against the release your piercloud already runs, with nothing saying what the restart was for. The card now says what is true instead: the version that is running, your updater's own sentence for why the chain did not take, and that the next update brings the new boot chain again. Where a chain did install, the countdown stays and says what it does — "Restart to start on the new boot chain of X." A chain about an older release, and a countdown whose chain installed cleanly, are untouched. The security line also stops saying an unknown patch time twice, four lines apart: the line that names the run is the one that says its time is missing. This release also carries the same-origin route, behind bb's own session, through which a page of bb's reads your piercloud's own update document: it answers with what your slice already publishes and adds no authority.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The piercloud's own release is readable on a page of bb's, behind its session (closes #350)
+- A restart over a boot chain the updater refused is not offered and the card says what runs, and one unknown patch run is said once (closes #352, closes #353)
+
+
 ## [0.2.64] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
