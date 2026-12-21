@@ -2315,8 +2315,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // where the slice records one, and where it does not, the start said for what it is. The
   // two are never interchanged: a card that dated a failure by the moment the update began
   // told its owner the machine had stopped eight minutes before it did.
-  failedAt: (when: any) => "It failed at " + when + ".",
-  startedAt: (when: any) => "It started at " + when + ".",
+  // ... AND NO PREPOSITION IN FRONT OF A STAMP THAT CARRIES ITS OWN (NEW-111-C): every instant this
+  // card draws now opens with its day ("today at 14:47", "yesterday at 22:50", "on 12/18/2026 at
+  // 00:31"), so an "at" of the sentence's own would read "It failed at today at 14:47" -- the
+  // doubled preposition the page's own read line had. The sentence hands the stamp straight over.
+  failedAt: (when: any) => "It failed " + when + ".",
+  startedAt: (when: any) => "It started " + when + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -2400,7 +2404,11 @@ export const UPDATE_COPY: Record<string, any> = {
     + (age === "" ? "" : " (" + age + ")") + ".",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
-  pageRead: (when: any) => "This page last read your piercloud's updates at " + when + ".",
+  // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
+  // stamp on this card is the "today at 13:51" style now, so the "at" this sentence used to carry in
+  // front of a bare clock would have read "at today at 13:51". The sentence shows the stamp as the
+  // one style names it, and the sentence itself adds no second one.
+  pageRead: (when: any) => "This page last read your piercloud's updates " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -2503,14 +2511,22 @@ const WHEN_AHEAD_MAX_MS = 24 * 3600 * 1000;
 const WHEN_FIRST_MS = Date.UTC(2026, 0, 1);
 const WHEN_LAST_MS = Date.UTC(2100, 0, 1);
 
-// Exported for the suite: the page's whole claim about an instant is this function.
+// ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (user-walk run 111, NEW-111-C, test AND tutto,
+// 2026-12-21T13:17Z). The card put three instants on one screen in two formats -- "Updated to 0.3.193
+// today at 13:51" (24-hour, updateNewsWhen), "Checked for a new piercloud version 12/21/2026, 2:18:32
+// PM" and "This page last read your piercloud's updates at 12/21/2026, 2:18:44 PM" (this function's
+// browser locale string) -- and two of them dated the same act, a check, so one fact was told twice
+// in two alphabets, seconds apart, and only the second moved. The card now speaks the ONE style a
+// person says out loud, the news line's ("today at 13:51", "yesterday at 13:51", the day itself once
+// it is older), so no two lines of it can read as two accounts of one minute. What is NOT shared is
+// the walls: an instant this page may not print is still refused here, before any naming.
 export function updateWhen(value: any = undefined, now: any = undefined) {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
   if (!Number.isFinite(parsed)) return "";
   if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
-  return new Date(parsed).toLocaleString();
+  return updateNewsWhen(parsed, clockNow);
 }
 
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---

@@ -2185,7 +2185,7 @@ cases.app = async () => {
     // sentence had just said. The paragraph keeps the one fact the sentence cannot carry.
     eq("the reason under it is the one instant it has, and never the sentence the headline already said",
       failedAnswer?.detail,
-      "It started at " + new Date(Date.parse(failedRecord.at)).toLocaleString() + ".");
+      "It started " + loaded.updateWhen(failedRecord.at) + ".");
     // THE SAME DOOR, SAID FOR WHAT IT IS (2026-12-19, #110). The failed arm's action
     // is the same press a first offer's is -- the passkey approval on the
     // piercloud's own page -- and the label is the only thing that says which of the
@@ -2593,11 +2593,11 @@ cases.app = async () => {
       String(loaded.updateAnswer(failedView)?.headline), String(loaded.updateAnswer(failedView)?.detail)]
       .some((said: any) => String(said).includes("root-full") || String(said).includes("slice_openbao")),
     [loaded.updateFailure(failedView), loaded.updateFailureDetail(failedView)].join(" | "));
-  const failedWhen = new Date(Date.parse("2026-12-18T06:25:00Z")).toLocaleString();
+  const failedWhen = loaded.updateWhen("2026-12-18T06:25:00Z");
   // THE FAILURE'S OWN INSTANT IS THE RECORD'S, NOT THE RUN'S START (lane plugin-stopped): the
   // fixture's converge.failed is written a minute after the attempt began, and that minute is
   // the one the detail draws.
-  const failedStopWhen = new Date(Date.parse("2026-12-18T06:26:00Z")).toLocaleString();
+  const failedStopWhen = loaded.updateWhen("2026-12-18T06:26:00Z");
   // THE FOUR THINGS, AND NO INSTANT AMONG THEM (2026-12-20, lane plugin-stopped): the moment
   // the parenthesis carried is last_result.at, the run's own start, and it read as the
   // failure's. The failure's own instant is the detail's now, or the start's, said as such.
@@ -2629,13 +2629,13 @@ cases.app = async () => {
   // more (NEW-61): the plain reason and the failure's own instant are.
   eq("the home card's failed line is the same sentence, and the detail under it is only the instant",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
-    [loaded.updateFailure(failedView), "It failed at " + failedStopWhen + "."]);
+    [loaded.updateFailure(failedView), "It failed " + failedStopWhen + "."]);
   // ... AND THE ROOT TOOL'S OWN SENTENCE IS NOT UNDER IT (NEW-75-A): the fixture's is a
   // fragment ("the converge did not finish") and it used to lead the detail, saying what the
   // sentence above it had just said. What is left is the one moment, named as the start.
   eq("... and without a record to date it, the start is named and the fragment is not repeated",
     loaded.updateAnswer({ ...failedView, converge: null })?.detail,
-    "It started at " + failedWhen + ".");
+    "It started " + failedWhen + ".");
 
   // THE ATTEMPT THE PLATFORM RECORDED, OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run
   // 60, N60-1, tutto 2026-12-20): the console knew the 0.3.179 attempt had failed while the
@@ -3002,7 +3002,7 @@ cases.app = async () => {
     loaded.updateLastLine(newsView({ last_result: restarted })), "");
   eq("... and while a restart IS owed it says when it was asked for",
     loaded.updateLastLine(newsView({ restart_owed: true, last_result: restarted })),
-    "Last restart requested " + new Date(atISO).toLocaleString() + ".");
+    "Last restart requested " + loaded.updateWhen(atISO) + ".");
   eq("an outcome this build cannot name draws no log line either",
     loaded.updateLastLine(newsView({ last_result: { action: "restart", version: "0.3.147001", at: atISO,
       outcome: "hmm", detail: "restarting to finish the update" } })), "");
@@ -6004,7 +6004,7 @@ cases.updatesRestart = async () => {
       // with no converge record on this slice it is the only moment there is. The document's
       // own sentence is not under it (NEW-75-A): the headline already said what it said.
       eq("... and the start named as the start, with no second telling under it", answer?.detail,
-        "It started at " + new Date(Date.parse(String(view.last_result?.at))).toLocaleString() + ".");
+        "It started " + app.loaded.updateWhen(String(view.last_result?.at)) + ".");
       eq("... and the same one act as any offer", answer?.action?.kind, "approve");
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
@@ -6105,8 +6105,8 @@ cases.updatesRestart = async () => {
       // behind. The instant stays: it is the verdict's own, the moment converge.failed was
       // written (2026-12-20, lane plugin-stopped).
       eq("... with the plain reason and the instant it was written, and neither the step nor the exit status",
-        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. It failed at "
-          + new Date(Date.parse(String(view.converge?.at))).toLocaleString() + ".");
+        answer?.detail, "The update stopped before it finished setting the new version up, so it was not switched to it. It failed "
+          + cut.loaded.updateWhen(String(view.converge?.at)) + ".");
       check("... and nothing in the card's own copy names a task, a role or an exit status",
         !/stopped at one step/.test(String(answer?.detail)) && !/It exited/.test(String(answer?.detail)),
         String(answer?.detail));
@@ -8854,7 +8854,7 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
         /part of it may already be in place/.test(app.loaded.updateFailure(view))
           && !/Nothing changed/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
       check("... and the detail is the failure's own instant, no step, no exit status and no second telling",
-        /It failed at/.test(app.loaded.updateFailureDetail(view))
+        /It failed/.test(app.loaded.updateFailureDetail(view))
           && !/stopped at one step/.test(app.loaded.updateFailureDetail(view))
           && !/It exited/.test(app.loaded.updateFailureDetail(view))
           && !/not switched to it/.test(app.loaded.updateFailureDetail(view)),
@@ -8922,7 +8922,6 @@ cases.updatesStoppedTask = async () => {
   process.env.PC_CONVERGE_REASON_FILE = reasonPath;
   process.env.PC_CONVERGE_STOPPED_FILE = stoppedPath;
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const when = (ms: number) => new Date(ms).toLocaleString();
   // THE CANARY'S OWN FACTS: the task the pass stopped at, the press that bought the
   // attempt, and the instant the pass ended, eight minutes later.
   const CANARY_TASK = "slice_browser : Push the compiled AppArmor profile into the dev zone";
@@ -8964,18 +8963,20 @@ cases.updatesStoppedTask = async () => {
     // the same one pc-tenant serves as stopped.at.
     eq("... dated by the instant the failure itself was recorded", view.converge?.at, stamp(stopped));
     const app = await loadAppInTemp("pc-updates-stopped-app-");
+    // The card's one instant style, in the words the page itself draws.
+    const when = (ms: number) => app.loaded.updateWhen(new Date(ms).toISOString());
     try {
       // THE NAME IS NOT OWNER COPY (NEW-61, main's ruling, 2026-12-20): this paragraph used to
       // read the task's name, its role and the exit status. One decider per fact, and the
       // console's fact is "a pass ran and stopped".
       eq("the card's detail is the failure's own instant, and names no task, role or exit status",
-        app.loaded.updateFailureDetail(view), "It failed at " + when(stopped) + ".");
+        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
       check("... and the name of the task is nowhere on the card",
         !String(app.loaded.updateFailureDetail(view)).includes(CANARY_NAME)
           && !String(app.loaded.updateFailureDetail(view)).includes("slice_browser"),
         app.loaded.updateFailureDetail(view));
       check("... and never the moment the update started, dressed as the failure",
-        !/It started at/.test(app.loaded.updateFailureDetail(view))
+        !/It started/.test(app.loaded.updateFailureDetail(view))
           && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
         app.loaded.updateFailureDetail(view));
       check("... with the line above it the one sentence, and its partial clause this slice earned",
@@ -8989,7 +8990,7 @@ cases.updatesStoppedTask = async () => {
       rmSync(stoppedPath, { force: true });
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record still draws no step and no exit status",
-        app.loaded.updateFailureDetail(view), "It failed at " + when(stopped) + ".");
+        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -8997,7 +8998,7 @@ cases.updatesStoppedTask = async () => {
       utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names no step and says when it started",
-        app.loaded.updateFailureDetail(view), "It started at " + when(press) + ".");
+        app.loaded.updateFailureDetail(view), "It started " + when(press) + ".");
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -9009,7 +9010,7 @@ cases.updatesStoppedTask = async () => {
         [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
       eq("... so the card adds the failure's own instant and no sentence the headline already said",
         app.loaded.updateFailureDetail(view),
-        "It failed at " + when(stopped) + ".");
+        "It failed " + when(stopped) + ".");
       // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
       // it where the play log carried no task header at all, so a record that READS and names
       // nothing names no step -- it does not borrow the class standing beside it, which is
@@ -10309,7 +10310,7 @@ cases.updatesSupersededFailure = async () => {
       last_result: { action: "apply", version: "0.3.179", at: failedAt, outcome: "failed", detail: reason },
     };
     const body = page(running);
-    const when = new Date(Date.parse(stoppedAt)).toLocaleString();
+    const when = loaded.updateWhen(stoppedAt);
     const started = new Date(Date.parse(failedAt)).toLocaleString();
     const sentence = loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", when);
     const ownLine = (tree: any, line: string) => elements(tree).some((node: any) =>
@@ -10381,9 +10382,9 @@ cases.updatesFreshness = async () => {
       String(answered.read_at));
     const failed = loaded.updatesAfterRead(answered, null, { code: "agent-unreachable" });
     eq("a read that failed keeps the date of the last one that answered", failed.read_at, answered.read_at);
-    const when = new Date(Number(answered.read_at)).toLocaleString();
+    const when = loaded.updateWhen(new Date(Number(answered.read_at)).toISOString());
     eq("... and the pane says it in its own words, never as a check the slice made",
-      loaded.pageReadLine(failed), "This page last read your piercloud's updates at " + when + ".");
+      loaded.pageReadLine(failed), "This page last read your piercloud's updates " + when + ".");
     eq("a pane that has never read anything dates nothing", loaded.pageReadLine(null), "");
     check("... and the sentence never claims the slice checked anything",
       !/checked/i.test(String(loaded.UPDATE_COPY.pageRead(when))), String(loaded.UPDATE_COPY.pageRead(when)));
@@ -11335,6 +11336,38 @@ cases.updatesOneRecord = async () => {
 // staged-intent writes and the door's update_run.go reads -- and this case pins this card's half
 // of the same two facts: the door's own sentence, what this piercloud still runs, when the run
 // ended, and no approval where the run's own word says a press cannot change the outcome.
+// ONE CLOCK, IN ONE STYLE (user-walk run 111, NEW-111-C, test AND tutto, 2026-12-21T13:17Z).
+// The card drew three instants in two formats in one screen: "Updated to 0.3.193 today at 13:51"
+// (24-hour), "Checked for a new piercloud version 12/21/2026, 2:18:32 PM" and "This page last read
+// your piercloud's updates at 12/21/2026, 2:18:44 PM" (both the browser's 12-hour locale string).
+// Two of the three dated the same act -- a check -- so a reader saw one fact told twice, in two
+// alphabets, disagreeing by seconds. This case pins the ONE style the card speaks: every instant
+// this page draws is the 24-hour "today at HH:MM" a person says out loud, which is the style the
+// update news already used (updateNewsWhen), and no sentence on the card can then read as a second,
+// differently-formatted account of the same minute.
+cases.updatesOneClock = async () => {
+  const app = await loadAppInTemp("pc-updates-one-clock-");
+  try {
+    const now = Date.parse("2026-12-21T14:18:44Z");
+    const stamp = "2026-12-21T14:18:32Z";
+    const expected = app.loaded.updateNewsWhen(Date.parse(stamp), now);
+    check("the card's instant style is the 24-hour one a person says",
+      /^today at \d\d:\d\d$/.test(expected), expected);
+    eq("every instant the card draws is that one style", app.loaded.updateWhen(stamp, now), expected);
+    eq("... the check the card dates", app.loaded.releaseCheckLine(
+      { state: "up_to_date", running: "0.3.193", offers: [], generated_at: "", checked_at: stamp }, now),
+      "Checked for a new piercloud version " + expected + ".");
+    check("... and the page's own read, in one sentence with no doubled preposition",
+      /^This page last read your piercloud's updates (today|yesterday) at \d\d:\d\d\.$/
+        .test(app.loaded.pageReadLine({ read_at: Date.parse(stamp) })),
+      app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
+    check("... and no instant on it carries the browser's am/pm",
+      !/\d\d?:\d\d:\d\d\s*[ap]\.?m\.?$/i.test(app.loaded.updateWhen(stamp, now)), app.loaded.updateWhen(stamp, now));
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesRunEnded = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-run-ended-"));
   const statusPath = join(dir, "update-status.json");
@@ -11604,7 +11637,7 @@ cases.updatesFailedInstant = async () => {
     // card draws as a block for the shape whose state word is still "failed".
     const detail = loaded.updateFailureDetail(testDoc);
     check("the block's detail is dated by the same record, to the second",
-      detail.endsWith("It failed at " + at("2026-12-21T00:23:13Z") + "."), detail);
+      detail.endsWith("It failed " + at("2026-12-21T00:23:13Z") + "."), detail);
     check("... which is never the moment that run began",
       !detail.includes(at("2026-12-21T00:00:04Z")), detail);
     // ... AND BOTH SURFACES TELL IT (user-walk run 72, NEW-72-A, 01:19Z): twenty minutes after run
@@ -11630,7 +11663,7 @@ cases.updatesFailedInstant = async () => {
     const flat = loaded.updateFailure({ ...testDoc, converge: null, partial: "" });
     check("with no record and no partial fact the card says nothing changed on the disk",
       flat === loaded.UPDATE_COPY.failStory("0.3.184", false)
-      && !/partway|It failed at|Nothing changed/.test(flat), flat);
+      && !/partway|It failed|Nothing changed/.test(flat), flat);
     check("... and the run's start is nowhere in it", !flat.includes(at("2026-12-21T00:00:04Z")), flat);
     // THE THIRD SURFACE READS THE WITHDRAWAL THIS TIME. Run 71 could not see it on any of them
     // (test's document had no block yet), and the block is present exactly when there is nothing
@@ -11748,7 +11781,7 @@ cases.updatesFailStory = async () => {
     // sentence for this state, and on the walk's card it sat directly under the failure.
     const detail = loaded.updateFailureDetail(base);
     check("the paragraph under it is the instant alone, and never the updater's second telling",
-      !/not switched to it/.test(detail) && /It failed at|It started at/.test(detail), detail);
+      !/not switched to it/.test(detail) && /It failed|It started/.test(detail), detail);
     // THE INTERRUPTED ARM IS ANOTHER ENDING AND KEEPS ITS OWN WORDS (pc-release-update's
     // settle_applying): nothing refused anything there.
     const cut = loaded.updateFailure({ ...base,
