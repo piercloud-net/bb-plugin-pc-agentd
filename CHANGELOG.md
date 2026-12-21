@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- One version on every surface, and an update whose boot chain nobody approved says so (closes #288)
+
+
 ## [0.2.52] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
