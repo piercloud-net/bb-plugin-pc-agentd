@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.49] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+One failed update now reads the same on your front page and on your Updates page. When an update stops before it is switched to, both surfaces carry one sentence about it — the release it was for, the moment it really failed (your piercloud's own record of the stop, never the moment the attempt happened to start) and, where part of it had already been set up, the warning that what it set up may be left switched off. If your piercloud has since taken that release back, both say so in your platform's own words and invite nothing: "withdrawn, nothing to do" instead of "did not install — approve it again" over a release nobody will ever install. The older failure a later attempt superseded is dated the same way: by the instant it failed, not by the start of the run that made it.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: the foot line dates a failed attempt by the slice's own record of the stop, and carries the partial warning the ring writes as partial=yes (closes #268)
+- Updates: a superseded failure is dated by the instant it failed, never by the newer run's start (closes #270)
+- Updates: home draws the same failure sentence its own card draws, and a failure of a withdrawn release is the writer's own "withdrawn" words (closes #273)
+
 ## [0.2.48] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
