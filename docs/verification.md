@@ -207,6 +207,25 @@ Case `settingsFirstPaint`: the same component rendered twice, with `null` (each 
 
 Owed live, on the release that carries this: a cold load of `/settings/agent` on a hosted slice, sampled repeatedly with CacheDisabled, must never show "Needs a piercloud update" before the connected line, and the settled page must be the one this case holds.
 
+### NEW-75-A, one failed update told two stories on two pages (user-walk run 75, tenant test, 2026-12-21 02:38Z)
+
+One failed 0.3.185 install, read on the piercloud's own page and on this card in the same minute, and the two pages contradicted each other: the page said *"The update did not apply"* and *"Part of version 0.3.185 may already be in place"*, the card said *"stopped partway ... what it had already set up may be left switched off"* and then, under it, *"The new version could not be set up on your piercloud, so it was not switched to it."* — "not applied" and "partly there", as if one excluded the other, and the card saying its own fact twice in a row.
+
+They do not exclude each other, and the guest's own `PCREL-UPDATE-FAILED` line says why: the pass ran, the piercloud was **not switched** to the new release, part of its files may be on the disk, and the next approval **retries** that pass. Three facts, so **one sentence**, in the piercloud's own page's bytes:
+
+```
+The update to version X did not finish: your piercloud was not switched to it, part of it may already be in place, and approving it again retries it.
+The update to version X did not finish: your piercloud was not switched to it, and approving it again retries it.      <- no partial recorded
+```
+
+`UPDATE_COPY.failStory` is those bytes, composed once. `updateFailure` draws it for a failed attempt in place of the `failed` pledge and the `partway` sentence — which said a third thing about the same state — and the partial clause turns on this slice's own records (`failStoryPartial`: the ring's `partial=yes` for **this** release, or a pass the slice's record has moved past). `updateFailureDetail` stops appending `last_result.detail` under it: that field is the root tool's tenant-facing sentence for exactly this state, and it was the second telling the walk read. The sentence's last clause is a conditional promise, so it is not drawn over a platform answer that says a press cannot retry the release (`nextNoRetry`, `nextNothing`) or that a different one is ready (`nextOffer`); the platform's own sentence stands there instead. The `interrupted` arm is a different ending and keeps its words and its detail.
+
+Case `updatesFailStory` pins the bytes verbatim, the one-clause difference between the arms, the absence of every resumption word, all four arm decisions, the detail under it, the interrupted arm and the no-retry answer. Five mutants over one claim: the failed arm given a sentence of its own again; the partial clause drawn from a record about another release; the updater's sentence back under the headline; the sentence's last clause overruling a platform that says a press cannot change the outcome; and the resumption promise ("picks it up where it stopped") pc-control cut on 2026-12-20 (c8dc49d7) after proving the guest's play re-runs from its first task.
+
+Illusions of parity, named: the bytes are pinned in BOTH repositories — pc-tenant's `agent/cmd/pc-install/update_fail_story_test.go` holds the same two strings for its own `failStory`, which is the page this card must agree with. Neither suite can read the other, so a change on one side reds that side only; that is the drift alarm this copy has, and it is stated rather than implied.
+
+Owed live, on the release that carries this: a slice with a failed update whose ring recorded `partial=yes` reads the first sentence, byte for byte, on its home card, on its Updates card and on the piercloud's own `/pc-update/` page in the same minute; a slice whose records carry no partial reads the second; and no card draws the root tool's sentence under either.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

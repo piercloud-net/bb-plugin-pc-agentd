@@ -206,6 +206,10 @@ const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never dr
 // connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
 // and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
 const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
+// NEW-75-A (user walk run 75, 2026-12-21 02:38Z): one failed update told two stories on two
+// pages in one minute. The sentence is now one function, in pc-tenant's own bytes, and the card
+// prints it -- or the platform's own answer where that answer says a press cannot retry it.
+const FAIL_STORY_CLAIM = "a failed update is ONE sentence in pc-tenant's own bytes, its partial clause turns only on this release's own records, and nothing is said twice under it";
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
@@ -1132,9 +1136,14 @@ const allMutants = [
     claim: FAILED_STEP_CLAIM,
     name: "a pass the slice's own record has moved past is still said to have changed nothing",
     file: "src/app.ts",
-    from: "  if (convergeRecordedLater(view)) {",
-    to: "  if (convergeRecordedLater(view) && false) {",
-    case: "updatesStoppedTask",
+    // It read `if (convergeRecordedLater(view)) {` until NEW-75-A collapsed that arm into the
+    // one sentence: the fact is now the partial clause's, and this mutant says the clause is
+    // never drawn -- so the pass the record saw leaves no trace on the card at all. Its case
+    // moved with the fact: updatesStoppedTask's slice also carries the ring's own partial=yes,
+    // so only the case whose partial comes from the pass alone can see this.
+    from: "  return convergeRecordedLater(view);",
+    to: "  return false;",
+    case: "updatesFailStory",
   },
   {
     claim: ONE_INSTANT_CLAIM,
@@ -3257,6 +3266,57 @@ const allMutants = [
     from: '  if (!answered) shell["aria-busy"] = "true";',
     to: '  if (!answered) shell["aria-busy"] = "false";',
     case: "settingsFirstPaint",
+  },
+  // NEW-75-A : the one sentence, and the three ways it can be broken.
+  {
+    // The walk's own state: the card said "stopped partway ... may be left switched off" and then
+    // the updater's sentence under it, while the piercloud's page said "did not apply".
+    claim: FAIL_STORY_CLAIM,
+    name: "a failed attempt goes back to a sentence of its own, with a pledge under it",
+    file: "src/app.ts",
+    from: "  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));",
+    to: "  return UPDATE_COPY.failed(attempted, running, next);",
+    case: "updatesFailStory",
+  },
+  {
+    // The clause names the release the sentence names: a partial recorded for ANY release is a
+    // claim about a disk this sentence did not ask about.
+    claim: FAIL_STORY_CLAIM,
+    name: "the partial clause is drawn from a partial record about another release",
+    file: "src/app.ts",
+    from: '  if (attempted !== "" && view.partial === attempted) return true;',
+    to: '  if (view.partial !== "") return true;',
+    case: "updatesFailStory",
+  },
+  {
+    // The second telling the walk read: the root tool's own sentence, directly under the one
+    // sentence that has just said it.
+    claim: FAIL_STORY_CLAIM,
+    name: "the updater's own sentence comes back under the headline",
+    file: "src/app.ts",
+    from: '  const interrupted = last !== null && last.outcome === "interrupted";',
+    to: "  const interrupted = true;",
+    case: "updatesFailStory",
+  },
+  {
+    // A release the host took back is not one a press retries, whatever the sentence's last
+    // clause says.
+    claim: FAIL_STORY_CLAIM,
+    name: "the sentence's last clause overrules a platform that says a press cannot change the outcome",
+    file: "src/app.ts",
+    from: "  if (!pressRetries) return UPDATE_COPY.failed(attempted, running, next);",
+    to: "  if (!pressRetries && false) return UPDATE_COPY.failed(attempted, running, next);",
+    case: "updatesFailStory",
+  },
+  {
+    // pc-control cut this promise on 2026-12-20 (c8dc49d7) after proving the play re-runs from
+    // its first task: a resumption is the one thing the sentence may not say.
+    claim: FAIL_STORY_CLAIM,
+    name: "the sentence promises a run that starts where the failed one stopped",
+    file: "src/app.ts",
+    from: '    + ", and approving it again retries it.",',
+    to: '    + ", and approving it again picks it up where it stopped.",',
+    case: "updatesFailStory",
   },
 ];
 

@@ -2123,19 +2123,27 @@ cases.app = async () => {
     // carried was the press that began the attempt (pc-release-update writes last_result.at
     // as iso(when)), drawn under "did not finish" as if it were the failure. The instant is
     // the detail's now, and it says which one it is.
-    eq("a failed update is the card's headline, not an offer", failedAnswer?.headline,
-      loaded.UPDATE_COPY.failed("0.3.126001", "0.3.95"));
-    check("... it says the update did not finish", /did not finish/.test(failedAnswer?.headline), failedAnswer?.headline);
-    check("... it says nothing changed and what still runs",
-      /Nothing changed: your piercloud still runs version 0\.3\.95\./.test(failedAnswer?.headline), failedAnswer?.headline);
+    // ... AND IT IS THE ONE SENTENCE EVERY SURFACE PRINTS (NEW-75-A, 2026-12-21): what the
+    // attempt did, that this piercloud was not switched to it, what may be on the disk, and
+    // what the next approval does. pc-tenant's own page composes these same bytes.
+    eq("a failed update is the card's headline, and it is the one sentence every surface prints",
+      failedAnswer?.headline, loaded.UPDATE_COPY.failStory("0.3.126001", false));
+    check("... it says the update did not finish and that the piercloud was not switched to it",
+      /did not finish: your piercloud was not switched to it/.test(failedAnswer?.headline), failedAnswer?.headline);
+    check("... it promises the next approval retries it, and never a resumption",
+      /approving it again retries it\.$/.test(failedAnswer?.headline)
+        && !/picks it up|starts where it stopped|resumes|where it stopped/.test(failedAnswer?.headline),
+      failedAnswer?.headline);
     check("... it never claims an install", !/[Ii]nstalling/.test(failedAnswer?.headline), failedAnswer?.headline);
     check("... and never draws the offer's line", !/Update available/.test(failedAnswer?.headline), failedAnswer?.headline);
     // AND WHERE ONLY THE START IS KNOWN IT IS SAID AS THE START: this document records no
     // pass that stopped (the slice's own converge records are absent here), so the one
     // instant the card has is the attempt's own, and the sentence names it.
-    eq("the reason is the root tool's own sentence, with the one instant it has, named for what it is",
+    // ... AND THE ROOT TOOL'S OWN SENTENCE IS NOT DRAWN UNDER IT (NEW-75-A): it said what the
+    // sentence had just said. The paragraph keeps the one fact the sentence cannot carry.
+    eq("the reason under it is the one instant it has, and never the sentence the headline already said",
       failedAnswer?.detail,
-      failedRecord.detail + " It started at " + new Date(Date.parse(failedRecord.at)).toLocaleString() + ".");
+      "It started at " + new Date(Date.parse(failedRecord.at)).toLocaleString() + ".");
     // THE SAME DOOR, SAID FOR WHAT IT IS (2026-12-19, #110). The failed arm's action
     // is the same press a first offer's is -- the passkey approval on the
     // piercloud's own page -- and the label is the only thing that says which of the
@@ -2148,7 +2156,7 @@ cases.app = async () => {
       failedAnswer?.action?.label !== loaded.UPDATE_COPY.bootApprove, failedAnswer?.action?.label);
     eq("a failure the document cannot name still says it did not finish",
       loaded.updateAnswer({ state: "failed", running: "0.3.95", offers: [] })?.headline,
-      loaded.UPDATE_COPY.failed("", "0.3.95"));
+      loaded.UPDATE_COPY.failStory("", false));
     // (10) A TAP'S PROMISE ABOUT THE PIERCLOUD STOPS WITH THE DOCUMENT IT WAS
     // MADE AGAINST: pier's card still read "Your piercloud is installing the
     // update" minutes after the run it named had stopped (pier-0125).
@@ -2554,15 +2562,18 @@ cases.app = async () => {
   //
   // AND THIS FIXTURE'S RECORD IS NEWER THAN ITS DOCUMENT (N60-3, 2026-12-20): converge.at is
   // after last_result.at, which is the one fact that says a pass ran and stopped -- so the
-  // sentence is the console's own, and "Nothing changed" may not appear over it.
-  eq("the sentence over a pass that ran and stopped is the console's, and never that nothing changed",
-    loaded.updateFailure(failedView),
-    "The update to version 0.3.135 stopped partway. Your piercloud still runs version 0.3.134, and what it had already set up may be left switched off. A later try stopped inside your piercloud; what it said is below.");
+  // sentence carries the partial clause, and "Nothing changed" may not appear over it.
+  // ... AND IT IS THE ONE SENTENCE EVERY SURFACE PRINTS (NEW-75-A), the console's partway
+  // sentence and this card's "did not finish" collapsed into it.
+  eq("the sentence over a pass that ran and stopped claims what the pass left, in the one sentence",
+    loaded.updateFailure(failedView), loaded.UPDATE_COPY.failStory("0.3.135", true));
+  check("... and never that nothing changed, and never a second telling of it",
+    !/Nothing changed|stopped partway|A later try stopped/.test(loaded.updateFailure(failedView)),
+    loaded.updateFailure(failedView));
   // ... AND WHEN THE DOCUMENT IS THE NEWER ACCOUNT the record says nothing about this move,
-  // so the older, true sentence stays exactly as it was.
-  eq("the sentence over an attempt no later record contradicts is unchanged",
-    loaded.updateFailure({ ...failedView, converge: null }),
-    "The update to version 0.3.135 did not finish. Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
+  // so the same sentence is drawn without the partial clause and claims nothing about the disk.
+  eq("the sentence over an attempt no later record contradicts claims nothing about the disk",
+    loaded.updateFailure({ ...failedView, converge: null }), loaded.UPDATE_COPY.failStory("0.3.135", false));
   eq("an attempt whose run was killed says so, with the same pledge",
     loaded.updateFailure({ ...failedView, last_result: { ...failedView.last_result, outcome: "interrupted" } }),
     "The update to version 0.3.135 was interrupted before it finished (" + failedWhen + "). Nothing changed: your piercloud still runs version 0.3.134. The update is still waiting: approve it again and your piercloud tries once more.");
@@ -2574,15 +2585,15 @@ cases.app = async () => {
   // (slice_pocketid)." and never the updater's own "The new version could not be set up on
   // your piercloud, so it was not switched to it." It is not the detail under it either any
   // more (NEW-61): the plain reason and the failure's own instant are.
-  eq("the home card's failed line is the same sentence, carrying the plain reason and the instant",
+  eq("the home card's failed line is the same sentence, and the detail under it is only the instant",
     [loaded.updateAnswer(failedView)?.headline, loaded.updateAnswer(failedView)?.detail],
-    [loaded.updateFailure(failedView),
-      "the converge did not finish It failed at " + failedStopWhen + "."]);
-  // The root tool's sentence is a whole one in the document (pc-release-update writes it with
-  // its own full stop); this fixture's is a fragment, which is why the join reads as it does.
-  eq("... and without a step it falls back to the root tool's own sentence",
+    [loaded.updateFailure(failedView), "It failed at " + failedStopWhen + "."]);
+  // ... AND THE ROOT TOOL'S OWN SENTENCE IS NOT UNDER IT (NEW-75-A): the fixture's is a
+  // fragment ("the converge did not finish") and it used to lead the detail, saying what the
+  // sentence above it had just said. What is left is the one moment, named as the start.
+  eq("... and without a record to date it, the start is named and the fragment is not repeated",
     loaded.updateAnswer({ ...failedView, converge: null })?.detail,
-    "the converge did not finish It started at " + failedWhen + ".");
+    "It started at " + failedWhen + ".");
 
   // THE ATTEMPT THE PLATFORM RECORDED, OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run
   // 60, N60-1, tutto 2026-12-20): the console knew the 0.3.179 attempt had failed while the
@@ -5921,12 +5932,16 @@ cases.updatesRestart = async () => {
       const answer = app.loaded.updateAnswer(view);
       check("a failed converge is the home card's line, not an install",
         /did not finish/.test(answer?.headline) && !/[Ii]nstalling/.test(answer?.headline), answer?.headline);
-      check("... naming the version it still runs", /still runs version 0\.3\.116/.test(answer?.headline), answer?.headline);
+      // ... IN THE ONE SENTENCE EVERY SURFACE PRINTS (NEW-75-A). What the piercloud still runs
+      // is the release line above the card, which has always carried it.
+      eq("... in the one sentence every surface prints", answer?.headline,
+        app.loaded.UPDATE_COPY.failStory("0.3.117", false));
       // ... AND THE ONE INSTANT THE DOCUMENT ITSELF DATES, NAMED AS THE START (2026-12-20,
       // lane plugin-stopped): the failed arm's last_result.at is the run's own start, and
-      // with no converge record on this slice it is the only moment there is.
-      eq("... with the attempt's own reason, and its start named as the start", answer?.detail,
-        "the converge did not finish It started at " + new Date(Date.parse(String(view.last_result?.at))).toLocaleString() + ".");
+      // with no converge record on this slice it is the only moment there is. The document's
+      // own sentence is not under it (NEW-75-A): the headline already said what it said.
+      eq("... and the start named as the start, with no second telling under it", answer?.detail,
+        "It started at " + new Date(Date.parse(String(view.last_result?.at))).toLocaleString() + ".");
       eq("... and the same one act as any offer", answer?.action?.kind, "approve");
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
@@ -6770,9 +6785,12 @@ cases.updatesUnreadableFacts = async () => {
     try {
       const answer = app.loaded.updateAnswer(view);
       check("the card says the update did not finish", /did not finish/.test(String(answer?.headline)), answer?.headline);
-      check("... naming what still runs", /0\.3\.175/.test(String(answer?.headline)), answer?.headline);
-      check("... with the updater's own sentence under it",
-        /stopped partway/.test(String(answer?.detail)), answer?.detail);
+      check("... and never 'nothing changed' over a pass the slice's record says ran",
+        !/Nothing changed/.test(String(answer?.headline)), answer?.headline);
+      check("... in the one sentence, with no second telling under it",
+        String(answer?.headline) === app.loaded.UPDATE_COPY.failStory("0.3.179", false)
+          && !/stopped partway|could not be set up|not switched to it/.test(String(answer?.detail)),
+        answer?.headline + " | " + String(answer?.detail));
       eq("... and the one press the offer has", answer?.action?.kind, "approve");
       eq("... naming the release that did not take", answer?.action?.version, "0.3.179");
       check("... never the bare error, and never a reload",
@@ -7149,10 +7167,13 @@ cases.updatesOfferStale = async () => {
       // attempt the document wrote, so a play ran and stopped, and the headline is the
       // console's own sentence (pc-control bootPartwaySaid) instead of "did not finish.
       // Nothing changed" over it.
-      check("a failed attempt the slice has gone past says it stopped partway, and never that nothing changed",
-        /stopped partway/.test(answer?.headline ?? "") && !/Nothing changed/.test(answer?.headline ?? ""), answer?.headline);
-      check("... naming what the piercloud still runs",
-        /still runs version 0\.3\.147001/.test(answer?.headline ?? ""), answer?.headline);
+      // ... AND IT IS THE ONE SENTENCE EVERY SURFACE PRINTS (NEW-75-A), with the partial clause
+      // this slice's own record earned: the pass ran and stopped, so part of the release may be
+      // on the disk, and that fact is in the sentence instead of in a pledge under it.
+      eq("a failed attempt the slice has gone past says what the pass left, in the one sentence",
+        answer?.headline, app.loaded.UPDATE_COPY.failStory("0.3.154001", true));
+      check("... and never that nothing changed",
+        !/Nothing changed|stopped partway/.test(answer?.headline ?? ""), answer?.headline);
       eq("... and its one action is a retry, not the first offer's button",
         answer?.action?.label, app.loaded.UPDATE_COPY.retryApprove);
       check("... which is not the fresh offer's own word",
@@ -8317,16 +8338,17 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
     try {
       check("a failed attempt the slice has gone past does not tell the owner to approve it again",
         !/approve it again/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
-      check("... it says a later try stopped inside the product",
-        /A later try stopped/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
-      check("... and the detail carries the plain reason and the failure's own instant, no step and no exit status",
+      check("... and it says what the pass left, in the one sentence, not that nothing changed",
+        /part of it may already be in place/.test(app.loaded.updateFailure(view))
+          && !/Nothing changed/.test(app.loaded.updateFailure(view)), app.loaded.updateFailure(view));
+      check("... and the detail is the failure's own instant, no step, no exit status and no second telling",
         /It failed at/.test(app.loaded.updateFailureDetail(view))
           && !/stopped at one step/.test(app.loaded.updateFailureDetail(view))
-          && !/It exited/.test(app.loaded.updateFailureDetail(view)),
+          && !/It exited/.test(app.loaded.updateFailureDetail(view))
+          && !/not switched to it/.test(app.loaded.updateFailureDetail(view)),
         app.loaded.updateFailureDetail(view));
       check("... the home line says the same thing, from the same function",
-        !/approve it again/.test(String(app.loaded.updateAnswer(view)?.headline))
-          && /A later try stopped/.test(String(app.loaded.updateAnswer(view)?.headline)),
+        String(app.loaded.updateAnswer(view)?.headline) === String(app.loaded.updateFailure(view)),
         String(app.loaded.updateAnswer(view)?.headline));
       // THE OTHER ORDER: the document written AFTER the record is the newer account, and then
       // the card keeps exactly the sentences it had (the retry is the live fact).
@@ -8334,7 +8356,7 @@ cases.updatesFailedAfterTheAttemptItRecords = async () => {
       utimesSync(failedPath, new Date(documentAt - 60_000), new Date(documentAt - 60_000));
       view = await registered.handlers["updates.status"]({});
       check("a document written after the record keeps its own sentence and its retry",
-        /approve it again/.test(app.loaded.updateFailure(view))
+        /approving it again retries it\.$/.test(app.loaded.updateFailure(view))
           && !/It exited 143/.test(app.loaded.updateFailureDetail(view)),
         app.loaded.updateFailure(view) + " | " + app.loaded.updateFailureDetail(view));
     } finally {
@@ -8396,10 +8418,9 @@ cases.updatesStoppedTask = async () => {
   const press = Date.now() - 8 * 60_000;
   const stopped = Date.now() - 20_000;
   const stoppedLine = "PCCONVERGE-STOPPED phase=full rc=2 task=" + CANARY_TASK + "\n";
-  // THE ROOT TOOL'S OWN SENTENCE LEADS THE DETAIL (run 60, N60-2's class on the owner's own
-  // card): every expectation below is the document's plain sentence, then the step, then the
-  // instant this case is about.
-  const PLAIN = "The new version could not be set up on your piercloud, so it was not switched to it. ";
+  // THE DETAIL IS ONE INSTANT AND NOTHING ELSE (NEW-75-A): the root tool's own sentence used to
+  // lead it, and it said what the headline has just said. Every expectation below is the instant
+  // this case is about, and a sentence that repeats the headline is a red.
   try {
     const server = await loadServer(undefined);
     let registered: any;
@@ -8435,8 +8456,8 @@ cases.updatesStoppedTask = async () => {
       // THE NAME IS NOT OWNER COPY (NEW-61, main's ruling, 2026-12-20): this paragraph used to
       // read the task's name, its role and the exit status. One decider per fact, and the
       // console's fact is "a pass ran and stopped".
-      eq("the card's detail is the plain reason and the failure's own instant, and names no task, role or exit status",
-        app.loaded.updateFailureDetail(view), PLAIN + "It failed at " + when(stopped) + ".");
+      eq("the card's detail is the failure's own instant, and names no task, role or exit status",
+        app.loaded.updateFailureDetail(view), "It failed at " + when(stopped) + ".");
       check("... and the name of the task is nowhere on the card",
         !String(app.loaded.updateFailureDetail(view)).includes(CANARY_NAME)
           && !String(app.loaded.updateFailureDetail(view)).includes("slice_browser"),
@@ -8445,9 +8466,9 @@ cases.updatesStoppedTask = async () => {
         !/It started at/.test(app.loaded.updateFailureDetail(view))
           && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
         app.loaded.updateFailureDetail(view));
-      check("... with the line above it the stopped-partway sentence, carrying no instant of its own",
-        /stopped partway/.test(String(app.loaded.updateAnswer(view)?.headline))
-          && !/Nothing changed/.test(String(app.loaded.updateAnswer(view)?.headline))
+      check("... with the line above it the one sentence, and its partial clause this slice earned",
+        String(app.loaded.updateAnswer(view)?.headline) === app.loaded.UPDATE_COPY.failStory("0.3.172002", true)
+          && !/Nothing changed|stopped partway/.test(String(app.loaded.updateAnswer(view)?.headline))
           && !String(app.loaded.updateAnswer(view)?.headline).includes(when(press)),
         String(app.loaded.updateAnswer(view)?.headline));
       // (c) AN OLDER RELEASE: a converge that wrote no converge.stopped still wrote the
@@ -8456,7 +8477,7 @@ cases.updatesStoppedTask = async () => {
       rmSync(stoppedPath, { force: true });
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record still draws no step and no exit status",
-        app.loaded.updateFailureDetail(view), PLAIN + "It failed at " + when(stopped) + ".");
+        app.loaded.updateFailureDetail(view), "It failed at " + when(stopped) + ".");
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -8464,7 +8485,7 @@ cases.updatesStoppedTask = async () => {
       utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names no step and says when it started",
-        app.loaded.updateFailureDetail(view), PLAIN + "It started at " + when(press) + ".");
+        app.loaded.updateFailureDetail(view), "It started at " + when(press) + ".");
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -8474,9 +8495,9 @@ cases.updatesStoppedTask = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("a stopped record this build cannot read names no step, and the instant it was written still stands",
         [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
-      eq("... so the card keeps the root tool's sentence and adds the failure's own instant",
+      eq("... so the card adds the failure's own instant and no sentence the headline already said",
         app.loaded.updateFailureDetail(view),
-        "The new version could not be set up on your piercloud, so it was not switched to it. It failed at " + when(stopped) + ".");
+        "It failed at " + when(stopped) + ".");
       // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
       // it where the play log carried no task header at all, so a record that READS and names
       // nothing names no step -- it does not borrow the class standing beside it, which is
@@ -8498,7 +8519,7 @@ cases.updatesStoppedTask = async () => {
       }));
       view = await registered.handlers["updates.status"]({});
       eq("an attempt this build cannot date is dated by nothing, and names no task",
-        [view.converge?.task, app.loaded.updateFailureDetail(view).trim()], [CANARY_NAME, PLAIN.trim()]);
+        [view.converge?.task, app.loaded.updateFailureDetail(view).trim()], [CANARY_NAME, ""]);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
@@ -10220,12 +10241,13 @@ cases.updatesFailedInstant = async () => {
       /Version 0\.3\.186 is ready|0\.3\.186/.test(String(loaded.updateAnswer(withOffer)?.headline))
       && !String(loaded.updateAnswer(withOffer)?.headline).includes("did not install"),
       String(loaded.updateAnswer(withOffer)?.headline));
-    // THE OTHER DIRECTION: no record and no partial fact is "nothing changed", in the words the
-    // card has always used, with no instant anywhere -- never the run's start.
+    // THE OTHER DIRECTION: with no record and no partial fact the sentence claims nothing about
+    // the disk -- the second arm of the same one sentence (NEW-75-A) -- and draws no instant
+    // anywhere, never the run's start.
     const flat = loaded.updateFailure({ ...testDoc, converge: null, partial: "" });
-    check("with no record and no partial fact the card says nothing changed",
-      /did not finish\. Nothing changed: your piercloud still runs version 0\.3\.175\./.test(flat)
-      && !/partway|It failed at/.test(flat), flat);
+    check("with no record and no partial fact the card says nothing changed on the disk",
+      flat === loaded.UPDATE_COPY.failStory("0.3.184", false)
+      && !/partway|It failed at|Nothing changed/.test(flat), flat);
     check("... and the run's start is nowhere in it", !flat.includes(at("2026-12-21T00:00:04Z")), flat);
     // THE THIRD SURFACE READS THE WITHDRAWAL THIS TIME. Run 71 could not see it on any of them
     // (test's document had no block yet), and the block is present exactly when there is nothing
@@ -10270,6 +10292,77 @@ cases.updatesFailedInstant = async () => {
 // it with, and its foot line fell back to the instant the run began. The partial fact -- the
 // release whose pass ran and stopped above the one the slice runs -- is pc-tenant's own rule
 // (updatePartial), read here from the same file.
+// THE ONE SENTENCE A FAILED UPDATE OWES, IN THE SAME BYTES AS THE PIERCLOUD'S OWN PAGE
+// (NEW-75-A, user walk run 75, 2026-12-21 02:38Z; the owner's ruling, conveyed by main). That
+// walk read two pages of ONE failed 0.3.185 install in the same minute and they contradicted
+// each other: the piercloud's own page said "The update did not apply" and "Part of version
+// 0.3.185 may already be in place", this card said "stopped partway ... what it had already set
+// up may be left switched off" and then "could not be set up, so it was not switched to it".
+//
+// They do not exclude each other, and the guest's own PCREL-UPDATE-FAILED line says why: the
+// pass ran, the piercloud was NOT switched to the new release, part of its files may be on the
+// disk, and the next approval retries that pass. Three facts, ONE sentence, one set of bytes.
+//
+// THE BYTES ARE PINNED HERE AND IN pc-tenant's OWN SUITE: agent/cmd/pc-install/update_page.html's
+// failStory composes them, and update_fail_story_test.go pins the same two strings
+// (FAIL_STORY_PART and FAIL_STORY_WHOLE). A change in either repository reds that repository,
+// which is the only drift alarm a cross-repo copy can have.
+cases.updatesFailStory = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-fail-story-");
+  try {
+    const WITH_PARTIAL = "The update to version 0.3.185 did not finish: your piercloud was not switched to it, part of it may already be in place, and approving it again retries it.";
+    const WHOLE = "The update to version 0.3.185 did not finish: your piercloud was not switched to it, and approving it again retries it.";
+    eq("with the slice's partial record the sentence is pc-tenant's, byte for byte",
+      loaded.UPDATE_COPY.failStory("0.3.185", true), WITH_PARTIAL);
+    eq("... and without it the same sentence claims nothing about the disk",
+      loaded.UPDATE_COPY.failStory("0.3.185", false), WHOLE);
+    check("... the two arms are one sentence with one clause between them",
+      WITH_PARTIAL.replace(", part of it may already be in place", "") === WHOLE,
+      WITH_PARTIAL + " | " + WHOLE);
+    // NO RESUMPTION, EVER (main's ruling 2026-12-20, pc-control c8dc49d7): a second approval
+    // runs the guest's play from its FIRST task, and the tasks are idempotent.
+    for (const said of [WITH_PARTIAL, WHOLE]) {
+      check("... it promises the attempt and never a resumption",
+        /approving it again retries it\.$/.test(said)
+          && !/picks it up|starts where it stopped|resumes|continues from|where it stopped|carries on/i.test(said),
+        said);
+    }
+    // AND THE CARD DRAWS IT, both arms, on the slice's own records and nothing else.
+    const base = { state: "failed", running: "0.3.180", restart_owed: false, converge: null, partial: "",
+      last_result: { action: "apply", version: "0.3.185", at: "2026-12-21T02:30:00Z", outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." } };
+    eq("the card's failed line is that sentence, without the clause where no record earned it",
+      loaded.updateFailure(base), WHOLE);
+    eq("... and with it where the ring recorded part of this release in place",
+      loaded.updateFailure({ ...base, partial: "0.3.185" }), WITH_PARTIAL);
+    eq("... and with it where the slice's own pass ran later than its document",
+      loaded.updateFailure({ ...base, converge: { task: "", role: "", rc: 2, at: "2026-12-21T02:38:00Z" } }),
+      WITH_PARTIAL);
+    eq("... and never where the partial record is about another release",
+      loaded.updateFailure({ ...base, partial: "0.3.184" }), WHOLE);
+    // AND THE SECOND TELLING IS NOT UNDER IT: last_result.detail is the root tool's own
+    // sentence for this state, and on the walk's card it sat directly under the failure.
+    const detail = loaded.updateFailureDetail(base);
+    check("the paragraph under it is the instant alone, and never the updater's second telling",
+      !/not switched to it/.test(detail) && /It failed at|It started at/.test(detail), detail);
+    // THE INTERRUPTED ARM IS ANOTHER ENDING AND KEEPS ITS OWN WORDS (pc-release-update's
+    // settle_applying): nothing refused anything there.
+    const cut = loaded.updateFailure({ ...base,
+      last_result: { ...base.last_result, outcome: "interrupted" } });
+    check("an interrupted run keeps its own sentence and its own detail",
+      /was interrupted before it finished/.test(cut), cut);
+    // THE PLATFORM'S OWN NO-RETRY ANSWER IS NOT OVERRULED BY THE SENTENCE'S LAST CLAUSE: a
+    // release the host has taken back is not one a press retries (NEW-58-B, NEW-59-A).
+    const answered = { ...base,
+      platform: { state: "available", from: "0.3.180", to: "0.3.185", offer: "0.3.185", reason: "",
+        attempt: { state: "failed", to: "0.3.185", at: "2026-12-21T02:30:00Z", retry: false } } };
+    check("where the platform says a press cannot change the outcome, the card says that instead",
+      !/retries it/.test(loaded.updateFailure(answered)), loaded.updateFailure(answered));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesFailedRecord = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-failed-record-"));
   const statusPath = join(dir, "update-status.json");

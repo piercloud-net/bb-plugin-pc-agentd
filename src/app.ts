@@ -2181,24 +2181,37 @@ export const UPDATE_COPY: Record<string, any> = {
     + (version === "" ? "the new version" : "version " + version) + " did not finish"
     + ". Nothing changed" + (running === "" ? " on your piercloud" : ": your piercloud still runs version " + running)
     + ". " + next,
-  // A CONVERGE THAT RAN AND STOPPED IS NOT "NOTHING CHANGED" (N60-3, 2026-12-20, Pier's
-  // 'test' slice: the console said "stopped partway ... what it had already set up may be
-  // left switched off" while this card's failed sentence said "Nothing changed"). This is
-  // pc-control's own sentence, word for word (boot_update.go's bootPartwaySaid), because two
-  // surfaces describing one state in two vocabularies is how an owner learns not to trust
-  // either. The card can name what the slice still runs; the console cannot.
+  // THE ONE SENTENCE A FAILED UPDATE OWES, ON EVERY SURFACE, IN THE SAME BYTES (NEW-75-A,
+  // user walk run 75, 2026-12-21 02:38Z; the owner's ruling, conveyed by main). That walk read
+  // two pages of ONE failed 0.3.185 install in the same minute and they contradicted each
+  // other: the piercloud's own page said "The update did not apply" and "Part of version
+  // 0.3.185 may already be in place", this card said "stopped partway ... what it had already
+  // set up may be left switched off" and then "could not be set up, so it was not switched to
+  // it" -- "not applied" and "partly there", as if one excluded the other.
   //
-  // It is chosen on the same fact pc-tenant's own page uses (a pass this document does not
-  // account for, recorded later on the slice: convergeRecordedLater), and it promises no
-  // ending: the move is recorded FAILED and nothing is running towards one.
-  partway: (version: any, running: any) => "The update to "
-    + (version === "" ? "the new version" : "version " + version) + " stopped partway. Your piercloud still runs "
-    + (running === "" ? "the version it had" : "version " + running)
-    + ", and what it had already set up may be left switched off.",
-  // ... AND THE PASS'S OWN RECORD IS NEWER THAN THE ATTEMPT THE DOCUMENT WROTE: the card
-  // says so once, as the reason the paragraph under it is the record's rather than the
-  // document's.
-  laterTry: "A later try stopped inside your piercloud; what it said is below.",
+  // They do not exclude each other, and the guest's own PCREL-UPDATE-FAILED line says why: the
+  // pass ran (roles run in order, stop at the first failure, and the ones before it rewrote
+  // units, installed packages and stopped services), the piercloud was NOT switched to the new
+  // release, part of its files may be on the disk, and the next approval retries that pass.
+  // Those are three facts of one state, so they are ONE sentence -- and pc-tenant's own page
+  // composes these same bytes (update_page.html's failStory) the way it composes every other
+  // sentence this card borrows: one layer, one sentence, on every surface.
+  //
+  // "RETRIES IT" AND NOT "PICKS IT UP WHERE IT STOPPED": a second approval runs the guest's
+  // play from its FIRST task (pc-tenant c8dc49d7; no --start-at-task anywhere in either
+  // repo) and the tasks are idempotent, so the second run mostly re-checks. The sentence
+  // promises the attempt and never a resumption.
+  //
+  // THE PARTIAL CLAUSE IS THIS SLICE'S OWN WORD, AND EITHER RECORD IS THAT WORD: the ring's
+  // partial=yes (view.partial, read by server.ts's convergePartial) and this piercloud's own
+  // unconverged pass (convergeRecordedLater) both say part of the release may be on the disk,
+  // because a pass that ran and stopped rewrote units on its way to the failure. Where
+  // neither exists the sentence claims nothing about the disk.
+  failStory: (version: any, partial: any) => "The update to "
+    + (version === "" ? "the new version" : "version " + version)
+    + " did not finish: your piercloud was not switched to it"
+    + (partial ? ", part of it may already be in place" : "")
+    + ", and approving it again retries it.",
   // THE OTHER WAY AN ATTEMPT ENDS WITHOUT SWITCHING ANYTHING (pc-release-update's
   // settle_applying): the run that was applying was killed between "applying" and
   // its verdict, so nothing refused anything. The document says "interrupted",
@@ -4000,8 +4013,31 @@ export function updateFailureDetail(view: any = undefined) {
   // (pc-control 84e0aae9), and the card has no technical-details disclosure to put them
   // behind. The root tool's own one-line sentence is the reason a person can act on, and the
   // failure's own instant is the other fact this paragraph owes.
-  const plain = last !== null && typeof last.detail === "string" ? last.detail : "";
+  //
+  // ... AND UNDER THE ONE SENTENCE IT IS NOT DRAWN AT ALL (NEW-75-A). That field is the root
+  // tool's tenant-facing sentence for a failed attempt, and it says what the sentence above
+  // has just said -- on the walk's card it read "The new version could not be set up on your
+  // piercloud, so it was not switched to it." directly under "what it had already set up may be
+  // left switched off". One failed update gets one story, so the account is the sentence and
+  // this paragraph keeps the fact the sentence cannot carry: the failure's own instant. The
+  // interrupted arm keeps its own words, which are about a run that was cut short and not about
+  // what the release did.
+  const interrupted = last !== null && last.outcome === "interrupted";
+  const plain = interrupted && typeof last.detail === "string" ? last.detail : "";
   return [plain, failureInstant(view)].filter((part: any) => part !== "").join(" ");
+}
+
+// failStoryPartial is whether the ONE sentence may say part of the release is already on the
+// disk, and it is the same two records pc-tenant's own page reads (its failStory is drawn with
+// `part || !!partialRelease()`): the ring's partial=yes for THIS release (view.partial, whose
+// own comparison the foot of the card already makes at updateLastLine), and a pass this
+// document does not account for (convergeRecordedLater -- the slice's own record, which is the
+// arm N60-3 added because "Nothing changed" was false over it). Either word is enough, because
+// a pass that ran and stopped rewrote units before it failed.
+export function failStoryPartial(view: any = undefined, attempted: any = "") {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  if (attempted !== "" && view.partial === attempted) return true;
+  return convergeRecordedLater(view);
 }
 
 export function updateFailure(view: any = undefined) {
@@ -4016,20 +4052,30 @@ export function updateFailure(view: any = undefined) {
   if (last !== null && last.outcome === "interrupted") {
     return UPDATE_COPY.interrupted(attempted, when, running, next);
   }
+  // THE ONE SENTENCE EVERY SURFACE PRINTS (NEW-75-A), and the platform's answer is what says
+  // whether it may be printed at all. Its last clause is a conditional promise -- "approving it
+  // again retries it" -- and there are two answers from the console under which a press does not
+  // retry THIS attempt: the release is no longer on offer (nextNothing, pc-control's "none",
+  // which NEW-59-A read as the release taken back) and the platform says a tap cannot change the
+  // outcome (nextNoRetry, NEW-58-B). Over either of those the card says the platform's own
+  // sentence instead, because "retries it" would be the false half of the same class of promise
+  // the walk has been killing. A DIFFERENT release being ready (nextOffer) takes the same road:
+  // what a press installs then is that one, not the attempt this line is about.
+  //
+  // The two answers that leave a press which retries THIS attempt are stillWaiting (the platform
+  // is silent about its own, or vouched for one) and nextWaiting (the platform answered about the
+  // same release and promised no retry, which the sentence does not claim either: "approving it
+  // again retries it" is conditional on approving, and the release is still staged and approvable).
+  // Every other answer is the platform saying what a press would do instead, and it is said in
+  // the platform's words.
+  const pressRetries = next === UPDATE_COPY.stillWaiting || next === UPDATE_COPY.nextWaiting;
+  if (!pressRetries) return UPDATE_COPY.failed(attempted, running, next);
   // A PASS THIS DOCUMENT DOES NOT ACCOUNT FOR (N60-3, 2026-12-20): the slice's own converge
   // record is newer than the attempt the document last wrote, so a play ran and stopped and
   // "Nothing changed" would be false over it. This is the arm the card used to answer with
   // that pledge plus "a later try stopped inside your piercloud" -- one sentence saying a
   // pass ran and the sentence before it saying nothing had.
-  // ... AND PART OF IT MAY BE IN PLACE WHEREVER THE SLICE'S RECORD SAYS SO (user-walk runs 71 and
-  // 72): converge.failed naming a release ABOVE the one this piercloud runs is the ring's own
-  // partial=yes, read by pc-tenant's rule (server.ts's convergePartial), and it is drawn even where
-  // the record's instant is not later than the document's attempt -- the two facts are ordered
-  // differently and one of them alone is enough to make "Nothing changed" false.
-  if (convergeRecordedLater(view)) {
-    return UPDATE_COPY.partway(attempted, running) + " " + UPDATE_COPY.laterTry;
-  }
-  return UPDATE_COPY.failed(attempted, running, next);
+  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));
 }
 
 // updateAnswer is the ONE answer to "is anything waiting for this piercloud",
