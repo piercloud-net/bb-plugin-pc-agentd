@@ -1766,7 +1766,16 @@ function CertificatesSection() {
 //
 // Copy (V10): "your piercloud", never "slice"; no em dash; device neutral.
 export const UPDATE_COPY: Record<string, any> = {
-  sectionDescription: "Approve an update, or set the window in which it installs by itself.",
+  // THE PANE'S OWN DESCRIPTION, WHICH IS TRUE IN EVERY STATE (user-walk run 112, NEW-112-C,
+  // test AND tutto, 2026-12-21T13:43Z). It was an INSTRUCTION -- "Approve an update, or set
+  // the window in which it installs by itself." -- drawn as the whole pane's subtitle, and the
+  // walk read that line over a card whose body said "Installing 0.3.194 / About 1 minute left":
+  // the update had been approved twenty minutes earlier (the console card carries the record,
+  // "approved by test at 14:38:54"), so the one sentence a reader takes for the page's subject
+  // asked them for something they had already done. A description of a pane may not be an
+  // address to the reader at all: it names what the pane is for, and the card below says what
+  // is happening to this piercloud right now.
+  sectionDescription: "Your piercloud's updates, and the window in which they install by themselves.",
   loading: "Checking for updates…",
   // ... AND THE CHECKING LINE IS A WINDOW, NOT A STATE (user-walk run 51, NW51-2, on a hosted
   // slice, 2026-12-20 18:18Z): the first open of the Updates page drew this one line over the
@@ -2070,7 +2079,15 @@ export const UPDATE_COPY: Record<string, any> = {
       && Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
       && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
       ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";
-    return "Installing " + (version === "" ? "the update" : version)
+    // AND THE SENTENCE NAMES WHY IT IS INSTALLING (user-walk run 112, NEW-112-C): the console
+    // card had the record of the approval and this card had none of it, so the body of the card
+    // said "Installing 0.3.194" with nothing anywhere on it to say an approval had happened.
+    // "Approved" is the word this card already uses for exactly this fact on the arm beside it
+    // (waiting: "The update to X is approved."), and it is true for both ways an install starts:
+    // a press on the piercloud's own page, and a window the owner set (drawn by the updater from
+    // the same approval). The instant stays the attempt's own -- this card does not read the
+    // platform's approvals, so it dates the install, never claims when the press was made.
+    return "Approved, and installing " + (version === "" ? "the update" : version)
       + (progress !== null && typeof progress === "object" ? ": " + UPDATE_COPY.position(progress) : "")
       + pass
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
@@ -2141,7 +2158,13 @@ export const UPDATE_COPY: Record<string, any> = {
   // line. A page that cannot name the release it would schedule restarts of may not offer to
   // schedule them; it says what it could not read and shows the form off.
   windowUnreadable: "This page cannot read your piercloud's update state, so it does not show the window your piercloud set or save a new one.",
-  windowNone: "No window is set, so an update waits for your approval.",
+  // ... AND IT IS ABOUT THE UPDATE THAT COMES NEXT (user-walk run 112, NEW-112-C, the same
+  // card, the same minute). "No window is set, so an update waits for your approval." was drawn
+  // four lines under "Installing 0.3.194: started 2 min ago": read together, one screen said an
+  // update was installing and that an update was waiting for a press. The sentence is about the
+  // schedule -- with no window, nothing installs by itself -- and the one that is installing now
+  // is not waiting for anything, so it says which update it means.
+  windowNone: "No window is set, so the next update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
   windowDay: "Day",
   windowEveryDay: "Every day",
@@ -2315,8 +2338,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // where the slice records one, and where it does not, the start said for what it is. The
   // two are never interchanged: a card that dated a failure by the moment the update began
   // told its owner the machine had stopped eight minutes before it did.
-  failedAt: (when: any) => "It failed at " + when + ".",
-  startedAt: (when: any) => "It started at " + when + ".",
+  // ... AND NO PREPOSITION IN FRONT OF A STAMP THAT CARRIES ITS OWN (NEW-111-C): every instant this
+  // card draws now opens with its day ("today at 14:47", "yesterday at 22:50", "on 12/18/2026 at
+  // 00:31"), so an "at" of the sentence's own would read "It failed at today at 14:47" -- the
+  // doubled preposition the page's own read line had. The sentence hands the stamp straight over.
+  failedAt: (when: any) => "It failed " + when + ".",
+  startedAt: (when: any) => "It started " + when + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
   switchedOff: "Updates are turned off on your piercloud. Nothing installs until you turn them back on.",
   lastChecked: (when: any) => "Checked " + when + ".",
@@ -2400,7 +2427,11 @@ export const UPDATE_COPY: Record<string, any> = {
     + (age === "" ? "" : " (" + age + ")") + ".",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
-  pageRead: (when: any) => "This page last read your piercloud's updates at " + when + ".",
+  // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
+  // stamp on this card is the "today at 13:51" style now, so the "at" this sentence used to carry in
+  // front of a bare clock would have read "at today at 13:51". The sentence shows the stamp as the
+  // one style names it, and the sentence itself adds no second one.
+  pageRead: (when: any) => "This page last read your piercloud's updates " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -2503,14 +2534,22 @@ const WHEN_AHEAD_MAX_MS = 24 * 3600 * 1000;
 const WHEN_FIRST_MS = Date.UTC(2026, 0, 1);
 const WHEN_LAST_MS = Date.UTC(2100, 0, 1);
 
-// Exported for the suite: the page's whole claim about an instant is this function.
+// ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (user-walk run 111, NEW-111-C, test AND tutto,
+// 2026-12-21T13:17Z). The card put three instants on one screen in two formats -- "Updated to 0.3.193
+// today at 13:51" (24-hour, updateNewsWhen), "Checked for a new piercloud version 12/21/2026, 2:18:32
+// PM" and "This page last read your piercloud's updates at 12/21/2026, 2:18:44 PM" (this function's
+// browser locale string) -- and two of them dated the same act, a check, so one fact was told twice
+// in two alphabets, seconds apart, and only the second moved. The card now speaks the ONE style a
+// person says out loud, the news line's ("today at 13:51", "yesterday at 13:51", the day itself once
+// it is older), so no two lines of it can read as two accounts of one minute. What is NOT shared is
+// the walls: an instant this page may not print is still refused here, before any naming.
 export function updateWhen(value: any = undefined, now: any = undefined) {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
   if (!Number.isFinite(parsed)) return "";
   if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
-  return new Date(parsed).toLocaleString();
+  return updateNewsWhen(parsed, clockNow);
 }
 
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---

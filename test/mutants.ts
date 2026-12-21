@@ -459,6 +459,12 @@ const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and d
 // wrong. Three halves, so three arms: the page, the sidebar's current row, and the
 // quoting of an address that is not a page name.
 const PANE_ROUTE_CLAIM = "an address the section has no page for says so and offers the pages it has, and never draws another row's page";
+// ONE CLOCK, IN ONE STYLE (user-walk run 111, NEW-111-C, test AND tutto, 2026-12-21T13:17Z): the
+// card put three instants on one screen in two formats and two of them dated the same act -- a
+// check -- seconds apart, so one fact read as two, disagreeing accounts. Two halves, so two arms:
+// the format every instant is drawn in, and the sentence that carries one of them (a preposition
+// of its own in front of a stamp that already opens with its day).
+const ONE_CLOCK_CLAIM = "every instant the card draws is the one 24-hour style a person says, and no sentence adds its own preposition in front of it";
 const allMutants = [
   {
     claim: REWRITE_READ_CLAIM,
@@ -3840,6 +3846,26 @@ const allMutants = [
     from: '        && typeof (view as any).restart === "object" && !offerAboveCountdown(view, primary.version))',
     to: '        && typeof (view as any).restart === "object")',
     case: "updatesRestartNewerOffer",
+  },
+  {
+    // The style itself, as it shipped: the browser's locale string for every instant, which is the
+    // 12-hour form the two "checked" lines disagreed in.
+    claim: ONE_CLOCK_CLAIM,
+    name: "an instant is drawn in the browser's own locale string again",
+    file: "src/app.ts",
+    from: "  return updateNewsWhen(parsed, clockNow);",
+    to: "  return new Date(parsed).toLocaleString();",
+    case: "updatesOneClock",
+  },
+  {
+    // ... and the sentence that carries one of them, with its own preposition back in front of a
+    // stamp that already opens with its day: "updates at today at 14:18".
+    claim: ONE_CLOCK_CLAIM,
+    name: "the read line adds its own preposition in front of the stamp",
+    file: "src/app.ts",
+    from: '  pageRead: (when: any) => "This page last read your piercloud\'s updates " + when + ".",',
+    to: '  pageRead: (when: any) => "This page last read your piercloud\'s updates at " + when + ".",',
+    case: "updatesOneClock",
   },
 ];
 
