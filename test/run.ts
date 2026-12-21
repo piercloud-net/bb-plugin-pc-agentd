@@ -1599,7 +1599,8 @@ cases.app = async () => {
     // 72 (NEW-72-B) that answer carries the wait too, so no claim is left over a
     // read that has not come back either.
     check("the Model key page draws its status from the one answer",
-      appSource.includes("const lines = connectLines(read, message);")
+      appSource.includes("const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));")
+      && appSource.includes("const lines = state.lines;")
       && appSource.includes("lines.map(") && appSource.includes('"data-connect-status": line.kind'));
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
@@ -11973,6 +11974,83 @@ cases.updatesFailedRecord = async () => {
   }
 };
 
+// cases.connectReadBound: THE WAIT HAS AN END (user-walk run 115, NEW-115-B, tenant tutto,
+// 2026-12-21 14:38Z).
+//
+// /settings/agent on tutto sat 9.27 s on "Checking which AI this piercloud offers…" with the
+// section's aria-busy still 1 at settle (test 1.85 s, pier 1.95 s, both busy 0); the same slice's
+// /settings/updates jammed the tab for 53.49 s in the same run. tutto is the one slice of the three
+// with no model key, and the section's two reads (model.status, provider.list) had no bound of the
+// page's own: whatever the relay took, the page said it was reading and told a screen reader it had
+// not arrived. So the claim this case holds is the page's, not the relay's: a read that has not
+// answered inside CONNECT_READ_BOUND_MS is a read that did not answer, the section says so in one
+// sentence, and it stops reporting itself busy. The server half's own bound (a read's five seconds
+// instead of a write's thirty) is asserted beside it, because the two numbers are one promise.
+cases.connectReadBound = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-connect-bound-");
+  try {
+    eq("the page's wait is bounded, and bounded short", [Number.isInteger(loaded.CONNECT_READ_BOUND_MS),
+      loaded.CONNECT_READ_BOUND_MS > 1000 && loaded.CONNECT_READ_BOUND_MS <= 15000], [true, true]);
+    // (1) THE WAIT, as it was drawn before the bound: the checking line, and the paint says it is
+    // reading.
+    const waiting = loaded.connectState(null, "", false);
+    eq("a read under way says it is reading and reports itself busy",
+      [waiting.lines.map((line: any) => line.kind), waiting.busy, waiting.alert], [["checking"], true, ""]);
+    // ... AND IT BELONGS TO ONE READ, NOT TO THE PAGE (maintainer pass on this branch): every read the
+    // section starts is a new attempt, so a give-up cannot outlive the read it timed out on -- the
+    // frame that broke this bound was a section that had given up, a person saving their key, and the
+    // give-up sentence drawn over the fresh read the save had just started, with no timer on it at all.
+    eq("a give-up is scoped to the attempt that timed out",
+      [loaded.gaveUpFor(2, 1), loaded.gaveUpFor(1, 1), loaded.gaveUpFor(0, 0), loaded.gaveUpFor(undefined, 1)],
+      [false, true, false, false]);
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("... every read the page starts is a new attempt",
+      appSource.includes("setAttempt((n: number) => n + 1);"), "the read counter is not bumped by refresh");
+    check("... and the timer arms for the attempt it is armed during",
+      appSource.includes("const mine = attempt;")
+      && appSource.includes("setTimeout(() => setGaveUpAttempt(mine), CONNECT_READ_BOUND_MS)"));
+
+    // (2) THE GIVE-UP: the same state, one bound later. The sentence replaces the wait in the slot the
+    // connected line takes, the section stops saying it is reading, and it stops marking itself busy --
+    // which is what a person's screen reader and the walk's settle detector both read.
+    const gaveUp = loaded.connectState(null, "", loaded.gaveUpFor(1, 1));
+    eq("a read that did not answer says so instead of reading for ever",
+      [gaveUp.lines, gaveUp.busy, gaveUp.alert], [[], false, loaded.CONNECT_COPY.noAnswer]);
+    check("... in one sentence that names the subject and asks for the one thing that helps",
+      gaveUp.alert.includes("model relay") && gaveUp.alert.includes("Reload the page"), gaveUp.alert);
+    check("... and it is not the checking line wearing a different tone",
+      !gaveUp.alert.includes(loaded.CONNECT_COPY.checking), gaveUp.alert);
+    // (3) AN ANSWER OUTRANKS THE GIVE-UP: a read that landed after the bound draws the answer, never
+    // the give-up sentence over it.
+    const answer = {
+      status: { key_set: true, provider: "mistral", auth: "key", providers: [{ id: "mistral", label: "Mistral" }] },
+      rows: [{ id: "mistral", label: "Mistral", default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017" }],
+      logins: ["anthropic"],
+    };
+    const late = loaded.connectState(answer, "", loaded.gaveUpFor(1, 1));
+    eq("an answer that arrives after the bound is the answer",
+      [late.lines.map((line: any) => line.kind), late.busy, late.alert], [["connected"], false, ""]);
+    // (4) A FAILURE THE RELAY NAMED WINS: the give-up may not overwrite a sentence that says what went
+    // wrong (the socket timeout, a refusal), so the page cannot report "has not answered" over an
+    // answer that did.
+    const refused = loaded.connectState(null, "the relay's admin socket timed out", loaded.gaveUpFor(1, 1));
+    eq("the relay's own failure is the sentence drawn, not the give-up",
+      [refused.alert, refused.busy, refused.lines], ["the relay's admin socket timed out", false, []]);
+    // (5) THE TWO NUMBERS ARE ONE PROMISE: the server half bounds the same two reads short, and a page
+    // whose read is bounded at thirty seconds is a page this bound cannot save.
+    const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
+    check("the settings reads carry a read's bound, not a write's",
+      (serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)", undefined, \{ timeoutMs: ADMIN_READ_TIMEOUT_MS \}\)/g) ?? []).length === 2,
+      "both settings reads name ADMIN_READ_TIMEOUT_MS");
+    const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
+    check("... and that bound is seconds, not the write's thirty",
+      bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
+      bound === null ? "ADMIN_READ_TIMEOUT_MS not found" : bound[1]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.settingsFirstPaint: the Model key page's FIRST paint (user-walk run 72, NEW-72-B).
 //
 // THE FINDING, on both hosted slices and reproducible 11 of 11 (test 8/8, tutto 3/3, 2026-12-21
@@ -12091,7 +12169,10 @@ cases.settingsFirstPaint = async () => {
     // (7) ... and the render reads those two answers and not a copy of them.
     const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
     check("the page's lines are the one exported answer",
-      appSource.includes("const lines = connectLines(read, message);"));
+      appSource.includes("const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));")
+      && appSource.includes("const lines = state.lines;"));
+    check("... and the busy flag is that answer's, not a read's own guess",
+      appSource.includes("if (state.busy) shell[\"aria-busy\"] = \"true\";"));
     check("... and a card's sentence is cardLine's",
       appSource.includes("cardLine(card, read)"));
   } finally {

@@ -471,6 +471,16 @@ export const CONNECT_COPY: Record<string, any> = {
   // about work under way, naming the subject it is about -- never the page's
   // plumbing (run 57, NEW-57-4) and never a state of the piercloud's.
   checking: "Checking which AI this piercloud offers…",
+  // ... AND WHAT IT SAYS WHEN THE ANSWER DOES NOT COME (user-walk run 115, NEW-115-B,
+  // tenant tutto, 2026-12-21). The line above is a sentence about work under way, and it
+  // was drawn for as long as the read took: 9.27 s on tutto -- the one slice with no model
+  // key -- with the section still marked aria-busy, and a screen reader told a page that
+  // had arrived that it was still reading. A read that has not answered is not work under
+  // way for ever: past CONNECT_READ_BOUND_MS it is a read that did not answer, and this is
+  // the sentence that says so, in the same register and about the same subject. It names no
+  // provider, claims nothing about this piercloud's release, and asks the person for the
+  // one thing that can help -- the page read again.
+  noAnswer: "This piercloud's model relay has not answered, so this page cannot say which AI it offers. Reload the page to ask it again.",
   // The sentence under a sign-in whose relay row is not there. It is a claim
   // about this piercloud's release, so it may only be drawn over an ANSWER, and
   // this is the only place it is written (the walk quotes it verbatim).
@@ -484,6 +494,29 @@ export function readAnswered(read: any = undefined) {
   return read !== null && read !== undefined && typeof read === "object";
 }
 
+// CONNECT_READ_BOUND_MS is HOW LONG THIS SECTION MAY SAY IT IS READING (user-walk run
+// 115, NEW-115-B). It is the page's own bound, not the read's: the plugin's server half
+// bounds its socket (server.ts's ADMIN_READ_TIMEOUT_MS), a relay that accepts and then says
+// nothing bounds nothing, and the two halves have to agree in the one direction that
+// matters -- a person's page settles. Eight seconds is one sentence's patience: longer than
+// any answer this section has been measured with (80-150 ms), and longer than the server's own
+// five seconds plus the round trip that follows it, so the relay's OWN failure (a sentence that
+// names what went wrong) always arrives first and this bound is the last resort, not the common
+// path. The ordering is the point: the page never invents a give-up over a failure it could have
+// had.
+export const CONNECT_READ_BOUND_MS = 8000;
+
+// gaveUpFor is WHICH READ a give-up belongs to (maintainer pass on this branch, 2026-12-21).
+// The give-up is not a page state, it is one read's ending: the timer records the attempt it was
+// armed for, and the sentence stands only while that attempt is still the one under way. Without
+// this, the page's own main verb broke the bound it adds -- a section that gave up at 8 s, then
+// had its key saved, drew "the relay has not answered, reload" OVER the fresh read the save had
+// just started, and that read had no timer at all (the effect's dependencies had not moved).
+// Every read the page starts is a new number, so an old give-up cannot outlive its own read.
+export function gaveUpFor(attempt: any = undefined, gaveUpAttempt: any = undefined) {
+  return Number.isInteger(attempt) && attempt > 0 && attempt === gaveUpAttempt;
+}
+
 // connectLines is what the page prints above the choices: the answer's own line
 // once it has one (statusLines), and while it has none the line that says it is
 // reading. A read that FAILED is not a read under way, so its failure speaks
@@ -491,6 +524,29 @@ export function readAnswered(read: any = undefined) {
 export function connectLines(read: any = undefined, failure: any = "") {
   if (readAnswered(read)) return statusLines(read.status, read.rows);
   return failure === "" ? [{ kind: "checking", text: CONNECT_COPY.checking }] : [];
+}
+
+// connectState is the WHOLE of what the section says and how it marks itself, as one
+// answer the render reads and nothing re-decides (the shape this page already uses for
+// connectLines and cardLine):
+//
+//   - busy: the section reports a read outstanding ONLY while one is (aria-busy is what
+//     tells a screen reader and the walk's settle detector that this page has not
+//     arrived); a read that gave up is a read that ended, so the flag goes;
+//   - lines: the checking line while the read is under way, the answer's own line once
+//     it has one, and nothing while a failure speaks;
+//   - alert: the read's own failure, or -- where the read simply did not answer inside
+//     CONNECT_READ_BOUND_MS -- the sentence that says so. A failure the relay named always
+//     wins: the give-up may not overwrite a sentence that names what went wrong.
+export function connectState(read: any = undefined, failure: any = "", gaveUp: any = false) {
+  const missed = gaveUp === true && !readAnswered(read) && failure === "";
+  const said = failure === "" && missed ? CONNECT_COPY.noAnswer : (typeof failure === "string" ? failure : "");
+  const lines = connectLines(read, said);
+  // ONE RULE, NO SECOND SOURCE: the section reports a read outstanding exactly while it is
+  // drawing the wait, because that line IS the read under way. A failure is the read's own
+  // end too (the relay refused, the socket timed out), so a page that could not read stops
+  // saying it is reading -- which it used to do for ever, one aria-busy over a red sentence.
+  return { busy: lines.some((line: any) => line.kind === "checking"), lines, alert: said };
 }
 
 // cardLine is the sentence under a card's name. A card's plan is its own fact
@@ -613,8 +669,15 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   const [open, setOpen] = useState(null as any);
   const [later, setLater] = useState(false);
   const [message, setMessage] = useState("");
+  // THE WAIT HAS AN END, AND EVERY WAIT IS ITS OWN (NEW-115-B). attempt counts the reads this
+  // page has started; gaveUpAttempt records which one the timer gave up on. The section's
+  // give-up is gaveUpFor(attempt, gaveUpAttempt) -- a read that starts (a save, a sign-in, a
+  // remount) is a new number, so the sentence cannot stand over it and its own timer arms.
+  const [attempt, setAttempt] = useState(0);
+  const [gaveUpAttempt, setGaveUpAttempt] = useState(0);
 
   const refresh = useCallback(async () => {
+    setAttempt((n: number) => n + 1);
     try {
       const [nextStatus, listed]: any = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
       setRead({ status: nextStatus, rows: listed.providers ?? [], logins: listed.logins ?? [] });
@@ -623,6 +686,17 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     }
   }, [rpc]);
   useEffect(() => { void refresh(); }, [refresh]);
+  // One timer per wait: armed while THIS attempt is under way and nothing has spoken yet, and
+  // disarmed the moment an answer, a failure or a new attempt arrives (the cleanup), so a page
+  // that read fine never draws the give-up sentence and a read that started after one never
+  // inherits it.
+  useEffect(() => {
+    if (read !== null && read !== undefined) return undefined;
+    if (message !== "") return undefined;
+    const mine = attempt;
+    const timer = setTimeout(() => setGaveUpAttempt(mine), CONNECT_READ_BOUND_MS);
+    return () => clearTimeout(timer);
+  }, [read, message, attempt]);
 
   const choose = (card: any) => {
     setOpen(card);
@@ -635,7 +709,8 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   // nothing read.
   const answered = readAnswered(read);
   const rows = answered ? read.rows : [];
-  const lines = connectLines(read, message);
+  const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));
+  const lines = state.lines;
 
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
@@ -710,7 +785,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   // ... AND THE PAINT SAYS SO TO ANYTHING THAT ASKS (the Updates page's waiting block, run 57
   // NEW-57-4): the walk's own settle detector believed the 0.15-0.33 s frame because nothing on
   // it reported a read outstanding, so this is what stops a page that is reading from settling.
-  if (!answered) shell["aria-busy"] = "true";
+  if (state.busy) shell["aria-busy"] = "true";
   return h("section", shell,
     inGuide ? h("div", { className: "flex flex-col gap-1" },
       h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
@@ -725,7 +800,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       role: line.kind === "checking" ? "status" : undefined,
     }, line.text)),
     content,
-    message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
+    state.alert === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, state.alert),
   );
 }
 
