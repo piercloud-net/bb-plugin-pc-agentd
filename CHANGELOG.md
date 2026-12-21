@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The console's withdrawn answer for the release the slice holds outranks a stale failure or approval (closes #380)
+
+
 ## [0.2.70] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
