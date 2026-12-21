@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.50] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+The Model key page no longer says anything about your piercloud it has not read yet. Until this release, its first paint — the frame you see for a fifth of a second on every cold load, before the page has asked your piercloud anything — drew "Needs a piercloud update" under Claude, ChatGPT and GitHub Copilot, with your connected line and your confidential block missing. On a slice that is fully up to date, with a working key, that reads as a broken piercloud. Now the page says it is checking, names the plan each choice requires (a fact about the choice, not about your piercloud) and draws the connected line and the confidential block the moment your piercloud answers — and it keeps saying it is checking for as long as that takes, instead of guessing in the meantime.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Model key: the first paint says it is reading, keeps the connected line and the confidential block for the answer, and no card names a release over a read that has not answered (closes #276)
+
 ## [0.2.49] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
