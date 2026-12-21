@@ -211,6 +211,10 @@ const FROM_RECORD_CLAIM = "a release an update came from is named from the recor
 // "Restarting 0.3.186 / The restart has not started yet" while its own door said 0.3.187 was
 // available -- a standing restart is not a reason to withhold the NEXT release.
 const NEWER_OFFER_CLAIM = "an offer newer than a standing restart is the card's answer and its block, while the release that restart is about keeps the countdown";
+// THE COUNTDOWN IS THE SLICE'S INSTANT (main, 2026-12-21, relaying walk87-door's reading: a
+// replayed approval leaves the slice's due_at byte-identical, so the frozen "Restart in 41 s"
+// the walk measured is this card's own clock). NEW-87-A, user walk run 87.
+const COUNTDOWN_FROM_DUE_CLAIM = "the restart countdown is the slice's own instant minus the reader's clock, so a reload, a poll, a re-mounted card and a second surface show the same seconds and none of them starts it over";
 // The name left the sentence (NEW-61, 2026-12-20) and the instant stayed: the claim is the
 // half a person can act on, and the half the card must never invent.
 const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and never the class that names the switch, another move's record, or the press";
@@ -254,7 +258,7 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
-const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, and that nothing was lost with nothing to press, and it names no second release";
+const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says the release it came back to and the instant, says what did not take, and that nothing was lost with nothing to press";
 const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
 // LANE plugin-0252 (pc-tenant #3914, ee8e94771; owner ruling 2026-12-21 02:13Z, "boot and
 // release are one and they ship together never weird mixes of version"): the updater writes one
@@ -2968,6 +2972,27 @@ const allMutants = [
     to: '  fellBackPledge: "",',
     case: "updatesFellBack",
   },
+  // THE RELEASE THAT BOOTED AND WHEN IT WENT BACK (carried NW51-3/V1, user walk run 87,
+  // 2026-12-21 06:39Z, pier). The sentence named the release that did not take and then said
+  // nothing about the piercloud -- its version lines stand aside over a fallback -- so "what do
+  // I run?" had no answer on the page and a 26-hour-old rollback read as just now. Two mutants,
+  // one per fact: the release, and the instant.
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the fallback's sentence names the release that did not take instead of the one that runs",
+    file: "src/app.ts",
+    from: '  const head = running === ""\n    ? UPDATE_COPY.fellBackHead(fell.version)\n    : UPDATE_COPY.fellBackBack(running, updateWhen(fell.at));',
+    to: '  const head = UPDATE_COPY.fellBackHead(fell.version);',
+    case: "updatesFellBack",
+  },
+  {
+    claim: FELLBACK_CLAIM,
+    name: "the fallback's sentence drops the instant it went back",
+    file: "src/app.ts",
+    from: ': UPDATE_COPY.fellBackBack(running, updateWhen(fell.at));',
+    to: ': UPDATE_COPY.fellBackBack(running, "");',
+    case: "updatesFellBack",
+  },
   {
     claim: FELLBACK_CLAIM,
     name: "the version line claims the current release over a fallback",
@@ -3621,6 +3646,17 @@ const allMutants = [
     file: "src/app.ts",
     from: "  if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {",
     to: "  if (countedRestart) {",
+    case: "app",
+  },
+  {
+    // The defect of run 87 as it shipped: the countdown was the seconds the server read PLUS the
+    // card's own mount time, so it started over on every re-mount and a reload could read a
+    // number frozen in a minute and a half.
+    claim: COUNTDOWN_FROM_DUE_CLAIM,
+    name: "the countdown starts over from the seconds the server read",
+    file: "src/app.ts",
+    from: "  const left = countdownLeft(restart);",
+    to: "  const left = Math.max(0, restart.remaining_seconds);",
     case: "app",
   },
   {

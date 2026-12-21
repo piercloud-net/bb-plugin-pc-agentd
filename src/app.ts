@@ -1868,6 +1868,18 @@ export const UPDATE_COPY: Record<string, any> = {
   // will do, and the release that runs is the card's own version line, never this
   // sentence. Composed by updateFellBackLine, which is the only reader of it.
   fellBackHead: (version: any) => "The update to " + version + " did not take.",
+  // THE RELEASE THAT BOOTED AND THE INSTANT IT WENT BACK (carried NW51-3/V1, user walk run 87,
+  // 2026-12-21 06:39Z, pier's slice slice-7fa01b5b14cd). The card named the release that did
+  // not take and then said nothing at all about the piercloud -- its version lines are
+  // suppressed over a fallback -- so the one question a person opens this page with ("what do
+  // I run?") had no answer on it, and the rollback had no date: a 26-hour-old fallback read as
+  // something that had just happened. The slice's own record carries both (fell_back.at and the
+  // running release) and this sentence names them. STILL ONE RELEASE: the version named is the
+  // one that RUNS (owner ruling 2026-12-21 02:16Z, "the card shows ONE version"), and the
+  // update it tried is the subject, never a second number.
+  fellBackBack: (running: any, when: any) => "Your piercloud went back to " + running
+    + (String(when) === "" ? "" : " on " + when)
+    + " when the update it tried did not take.",
   fellBackPledge: "Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
   // AN UPDATE WHOSE BOOT CHAIN NOBODY APPROVED (pc-tenant #3914, ee8e94771; the state word
   // "chain_unapproved", owner ruling 2026-12-21 02:13Z: "boot and release are one and they
@@ -4765,7 +4777,19 @@ export function updateFellBack(view: any = undefined) {
 export function updateFellBackLine(view: any = undefined) {
   const fell = updateFellBack(view);
   if (fell === null) return "";
-  return UPDATE_COPY.fellBackHead(fell.version) + " " + UPDATE_COPY.fellBackPledge;
+  // THE RELEASE IT CAME BACK TO, AND WHEN (see UPDATE_COPY.fellBackBack). The version is the
+  // one this card may print as running: view.running is what the updater's document says the
+  // piercloud BOOTED, and back_to is the same fact on a document that carries no running
+  // release. An instant this card cannot read draws no date at all (updateWhen's own rule),
+  // never "just now": a fallback with no clock in it is the sentence that made 26 hours read
+  // as a minute, and one the updater did not stamp is a record this bundle cannot date.
+  const running = typeof view.running === "string" && RELEASE_RE.test(view.running)
+    ? view.running
+    : typeof fell.back_to === "string" && RELEASE_RE.test(fell.back_to) ? fell.back_to : "";
+  const head = running === ""
+    ? UPDATE_COPY.fellBackHead(fell.version)
+    : UPDATE_COPY.fellBackBack(running, updateWhen(fell.at));
+  return head + " " + UPDATE_COPY.fellBackPledge;
 }
 
 // attemptEnded: the document's last attempt ended without switching anything, WHATEVER this
@@ -4840,7 +4864,7 @@ export function updateAnswer(view: any = undefined) {
   // is a newer release, the offer arm below answers, exactly as updateNextStep already does.
   const countedRestart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
   if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {
-    return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
+    return { headline: restartLine(view.restart, countdownLeft(view.restart)), action: { kind: "countdown", restart: view.restart } };
   }
   // THE UPDATE THAT WENT BACK comes here, and it is the one arm that OUTRANKS a chain
   // waiting for a passkey and an owed restart: both would act on the release the
@@ -5148,6 +5172,33 @@ function capital(text: string) {
   return text === "" ? text : text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// countdownLeft is how many seconds are left, counted from THE SLICE'S OWN INSTANT
+// (restart.due_at) and the reader's clock — never from a number this card read once.
+//
+// THE MEASUREMENT (user walk run 87, NEW-87-A, 2026-12-21, test's slice-5363391c78a8): the card
+// said "Restart in 41 s" at 06:38:38Z and the slice's own page said "Restart in 40 s" at
+// 06:39:56Z, seventy-eight seconds later — a number that lost one second in a minute and a half.
+// The console replayed the same approval in between (walk87-door's reading: the slice's due_at
+// is byte-identical across a replay), so the instant never moved and the number came from
+// somewhere else: this card counted down from the seconds the server read PLUS its own mount
+// time, so every re-mount, every poll that rebuilt the component and every surface that drew the
+// headline started the countdown from a different zero. Two clocks, one number.
+//
+// Anchoring it on due_at makes the number a function of two instants that both exist — the
+// slice's and the reader's — so a reload, a poll, a re-mount and the card's own headline all show
+// the same seconds, and a countdown cannot restart itself. due_at is the record's own field; a
+// view whose instant this build cannot read falls back to the server's seconds, which is what
+// an older server sends and is still bounded by the record's own overdue flag.
+export function countdownLeft(restart: any = undefined, now: any = undefined) {
+  const due = restart !== null && restart !== undefined && typeof restart === "object" && typeof restart.due_at === "string"
+    ? Date.parse(restart.due_at) : NaN;
+  const clockNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  if (Number.isFinite(due)) return Math.max(0, Math.ceil((due - clockNow) / 1000));
+  const seconds = restart !== null && restart !== undefined && typeof restart === "object"
+    ? Number(restart.remaining_seconds) : NaN;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+}
+
 // restartLine is the countdown's heading for <left> seconds: the seconds while
 // the default minute runs, the instant when the tenant moved it further out,
 // "now" at zero, and the plain truth when the instant passed long ago.
@@ -5235,15 +5286,16 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
 // server again through its parent's poll: the instant is the piercloud's, so
 // a closed tab stops nothing and every surface shows the same seconds.
 function RestartCountdown({ restart, busy, onTap }: any = undefined) {
-  const [base, setBase] = useState(() => Date.now());
   const [later, setLater] = useState(false);
   const [, setTick] = useState(0);
-  useEffect(() => { setBase(Date.now()); }, [restart]);
+  // NO MOUNT ANCHOR ANY MORE (countdownLeft's own note, user walk run 87): the number is the
+  // slice's instant minus the reader's clock, so a re-mount, a poll and a second surface cannot
+  // start it over, and a tab left open cannot drift from the piercloud's own page.
   useEffect(() => {
     const id = setInterval(() => setTick((tick: number) => tick + 1), 1000);
     return () => clearInterval(id);
   }, []);
-  const left = Math.max(0, restart.remaining_seconds - Math.floor((Date.now() - base) / 1000));
+  const left = countdownLeft(restart);
   const moved = (restart.set_by === "hour" || restart.set_by === "window") && left > 120;
   return h("div", { className: "flex flex-col gap-2" },
     h("p", { className: "font-medium", "aria-live": "polite" }, restartLine(restart, left)),
