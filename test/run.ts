@@ -12039,6 +12039,115 @@ cases.settingsFirstPaint = async () => {
   }
 };
 
+// THE PIERCLOUD'S OWN RELEASE, ON A PAGE OF bb's (user-walk 2026-12-21, NEW-111-A
+// and NEW-112-B). bb's /settings/updates read "Up to date" over "Nothing to
+// update on slice-…" while the door on id.<alias> read "Installing 0.3.194: step
+// 2 of 6", and no sentence on the page named the release the slice runs. The page
+// is bb's; the release is this plugin's to answer. So this case holds the one
+// route that answers it: the facts the Updates page already draws, on the plugin
+// HTTP namespace, behind a session, published from THIS handler and no second
+// read of the document.
+cases.updatesReleaseRoute = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-release-route-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = dir + "/spool";
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeProgress = join(dir, "converge-progress");
+  const convergeRunning = join(dir, "converge-running");
+  process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
+  process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const startedAt = Date.now() - 120_000;
+  // ONE LOAD, ONE bb: the route is registered on the object bb hands the plugin,
+  // and the case keeps what it was registered as.
+  const load = async (withHttp: any = true) => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    let route: any = null;
+    const bb: any = {
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    };
+    if (withHttp) bb.http = { route: (...args: any[]) => { route = args; } };
+    server.default(bb);
+    return { registered, route, module: server };
+  };
+  const document = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version: "0.3.194" },
+    staged: { version: "0.3.195", severity: "medium", security: false, summary: "An update.",
+      arrived_at: stamp(Date.now() - 600_000) },
+    attempt: { version: "0.3.195", started_at: stamp(startedAt), outcome: "running" },
+    ...extra,
+  }));
+  try {
+    document();
+    writeFileSync(convergeRunning, "release=0.3.195 started=" + stamp(startedAt) + "\n");
+    writeFileSync(convergeProgress, "step=2 of=6 pass=1 passes=2\n");
+    let live = await load(true);
+    check("the plugin offers the route at all", live.route !== null, "no route on a bb that has the surface");
+    eq("... as a GET on the plugin's own http namespace", [live.route?.[0], live.route?.[1]], ["GET", "/update-release"]);
+    eq("... behind the session, never a public read", live.route?.[3], { auth: "local" });
+    const answered = live.route?.[2] && await live.route[2]();
+    check("... answering a Response the browser may not cache", answered instanceof Response
+      && answered.status === 200 && /no-store/.test(String(answered.headers.get("cache-control"))),
+      String(answered?.status) + " " + String(answered?.headers?.get?.("cache-control")));
+    const facts = JSON.parse(await answered.text());
+    // THE SENTENCES A PAGE OF bb's CAN NOW DRAW: which release runs, which one is
+    // installing, and the converge's own position. Every one of them is a field the
+    // Updates page draws already -- same handler, same view -- and none is a second
+    // reading of the document.
+    eq("the facts are the release that runs, the install in flight and its step",
+      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6 });
+    // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
+    // are one view. A page that asked both would read two numbers only if this plugin
+    // had two readers, which is exactly what the route must not be.
+    const card = await live.registered.handlers["updates.status"]({});
+    eq("... equal to the view the Updates page draws in the same second",
+      [facts.running, facts.state, facts.applying, facts.step, facts.of],
+      [card.running, card.state, card.applying, card.progress?.step, card.progress?.of]);
+    // A RUN THAT IS NOT INSTALLING PUBLISHES NO POSITION: the count a converge leaves
+    // behind is the run before it, and a page drawing "step 2 of 6" an hour after the
+    // install ended would be a progress nothing is making.
+    document({ state: "up_to_date", running: { version: "0.3.195" }, staged: null, attempt: null });
+    rmSync(convergeRunning, { force: true });
+    live = await load(true);
+    const settled = JSON.parse(await (await live.route[2]()).text());
+    eq("a settled slice publishes the release it runs and no step",
+      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0 });
+    // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
+    // document's own, so text that is not a release never reaches a page as one.
+    document({ running: { version: "banana" }, state: "partly" });
+    live = await load(true);
+    const unreadable = JSON.parse(await (await live.route[2]()).text());
+    eq("a release word that is not a version is published as nothing", [unreadable.running, unreadable.state], ["", ""]);
+    // A bb WITHOUT THE SURFACE IS NOT AN ERROR (the pin this ships before): no route
+    // is offered, nothing throws, and the page keeps what it drew.
+    live = await load(false);
+    eq("a bb with no plugin http surface offers no route and still registers its rpc", [live.route, typeof live.registered.handlers["updates.status"]], [null, "function"]);
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.progress === undefined) delete process.env.PC_CONVERGE_PROGRESS_FILE; else process.env.PC_CONVERGE_PROGRESS_FILE = before.progress;
+    if (before.running === undefined) delete process.env.PC_CONVERGE_RUNNING_FILE; else process.env.PC_CONVERGE_RUNNING_FILE = before.running;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
