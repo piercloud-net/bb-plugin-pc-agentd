@@ -292,6 +292,36 @@ Illusions of parity, named: `pc-control`'s `pcUpdateIntentView` is the writer of
 
 Owed live, on the release that carries this: a slice whose console answers `state=withdrawn` for the release it had staged reads a card whose headline is the console's own sentence — "Version <release> was withdrawn, so there is nothing to approve." — with no Approve on it and its check line dated from that same answer, on the same card and in the same minute as the console's own card in `/your-pc`. tutto at 0.3.175 runs provider-pi-durable 0.2.30 (pc-tenant's pin), which predates every one of these arms: its card is this repository's fix arriving with the next release, not a second defect.
 
+
+### One decider for the release that runs, and a home card that has not settled (NEW-99-A, NEW-99-B, 2026-12-21)
+
+user walk 99 read pier's home rail and its Updates card forty seconds apart. The rail's "Your piercloud" card painted TWICE, both loads settled by the walk's own detector (aria-busy 0, text stable twice): the first with "Your piercloud / Open your piercloud" and NO line at all, the second "Your piercloud / Everything is up to date. / Open your piercloud". And the Updates card read "Your piercloud runs version 0.3.178009, **the current release**" while pier's own door said the update to 0.3.178009 could not unlock, the piercloud went back to 0.3.175008, and a boot chain waited for the passkey.
+
+**The version split is the userspace marker against the boot.** `/var/lib/pc-slice/release.current` is written by the update that APPLIED, before anything boots, and a rollback never restores it, so on the one machine this was measured on it names the release that did NOT take. pc-tenant answers this in its own reader since its #4011 (the publication names the booted release). This artifact reads the same document and had the opposite answer, and it dropped the record on exactly that shape: `twice` the mixed state (the record's version equal to the marker's) was a fault and no move at all, which is how a card ends up with no fallback block and a "the current release" line over a release nobody booted.
+
+The change is one decider and one narrowed sentence:
+
+```
+server.ts  updateBooted(marker, fellBack)      back_to while a fallback record stands, the marker otherwise
+           updateFellBack(...)                 the mixed shape STANDS when back_to names another release;
+                                               it stays a fault only with no other chain to name
+           view.running                        the decider's answer, and every sentence is built from it
+app.ts     updateVersionLines(view)            "the current release" requires no boot chain waiting for a
+                                               passkey (chain_unapproved, or boot_chain awaiting-consent)
+```
+
+Nothing prints two versions: the release named is the booted one, and the release that did not take is the sentence's subject ("went back to 0.3.175008 … when the update it tried did not take"). An ordinary up-to-date document keeps today's sentence byte for byte.
+
+**The home card's hold** is `homeStateLine`'s already (one table, `UPDATE_COPY.loading`: a sentence about the read that is coming, naming no release and no state). What the paint was missing is the half NEW-57-4 gave the Updates page and NEW-72-B the settings page: a paint whose line says a read is still out must not report itself settled. Until the status document has been read the card is `aria-busy="true"` and its hold is drawn `role="status"`; once the document is read the settled sentence replaces it and the card is not busy.
+
+Case `homeHold` renders the registered home section and pins both states (the hold present, the settled sentence absent, no release and no state in the hold, the card busy, the hold announced; then the settled sentence present, the hold gone, the card no longer busy). Case `updatesFellBack` pins the decider through `updates.status` on a real document — pier's own shape, marker-record, a staged release above it and a boot chain awaiting consent — and the sentence over it, plus the reversed expectation of 2026-12-21 02:16Z (the mixed state is now a move, ONE version, the booted one), a chain waiting with no fallback (the card says what runs and not that it is current), and the ordinary document that keeps today's sentence.
+
+Five mutants, every one red: the record naming the marker's release dropped again; the decider answering with the marker; the current-release sentence drawn over a waiting chain; the mixed shape drawn with no other chain to name; and the home card reporting itself settled while it holds.
+
+Illusions of parity, named: pc-tenant's `updateFallbackFor` and this `updateBooted` answer one question on two machines and neither suite can read the other. The rule is pinned as a literal in both (this one by `test/run.ts` and the mutant's `from` string), so a change on one side reds that side only.
+
+Owed live, on the release that carries this and a slice in pier's shape: the card and the home rail name 0.3.175008 (the booted release) and never "the current release", the fallback block is drawn with what did not take and when, and the home rail's card is busy with its checking line until its own read answers. A slice pinned before v0.2.36-20261220.0 (`c452569`, #211) has no hold line at all — pier's first load is what that build paints, so the pin bump is half of this fix.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

@@ -1431,6 +1431,22 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
   };
 }
 
+// updateBooted is THE ONE DECIDER for "which release does this piercloud run" (main's ruling
+// 2026-12-21, user walk run 99, NEW-99-A): the release the slice's own record says the machine
+// came UP on while a fallback record stands, and the marker's release everywhere else. The
+// marker is the userspace's copy -- written by the update that APPLIED, before anything boots,
+// and never restored by a rollback -- so a view built from it alone can name a release nobody
+// booted, which is what pier's card did ("runs version 0.3.178009, the current release" over a
+// chain that came up on 0.3.175008). pc-tenant's own publication answers the same question the
+// same way since its #4011 (it publishes the booted release), so the two documents a person can
+// read about one machine agree.
+function updateBooted(running: any = "", fellBack: any = undefined) {
+  const backTo = fellBack !== null && fellBack !== undefined && typeof fellBack.back_to === "string"
+    ? fellBack.back_to : "";
+  if (backTo !== "" && updateVersion(backTo) !== "") return updateVersion(backTo);
+  return typeof running === "string" ? running : "";
+}
+
 // updateFellBack reads the one record that says a restart came up on the chain this
 // piercloud ran BEFORE: the update did not take (user-walk run 48, NEW-1, Pier's own
 // laptop slice pier, 2026-12-20 17:04:22Z, and the door's own fix in pc-tenant
@@ -1447,13 +1463,12 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
 // answer one question one way:
 //   - the piercloud has APPLIED PAST it: a release above the record's version runs,
 //     so the record describes a move nobody is on;
-//   - the record NAMES THE RELEASE THAT RUNS with nothing on the other layer: one number
-//     is never both the move that failed and the one that boots (pc-control #2354's
-//     sentence, one surface over). WITH a back_to that names another version it is the
-//     mixed state (main's ruling, 2026-12-20): the userspace applied and the chain that
-//     came up is the one before it, so the record is the move's own account of the CHAIN
-//     and this card draws it (the door does, and pc-tenant's updateFallbackFor keeps the
-//     release meanwhile).
+//   - the record NAMES THE RELEASE THAT RUNS and names no other chain: one number is never
+//     both the move that failed and the one that boots (pc-control #2354's sentence, one
+//     surface over), so with nothing else to name that shape is the chain's fault and not a
+//     move. WHERE back_to NAMES ANOTHER RELEASE THE RECORD STANDS: the userspace applied and
+//     the chain came up on the release before it, so back_to is what runs (updateBooted) and
+//     the record is the move's own account of the chain (main's ruling, 2026-12-21).
 function updateFellBack(fell: any = undefined, running: any = "", now: number = Date.now()) {
   if (fell === null || typeof fell !== "object" || Array.isArray(fell)) return null;
   const version = updateVersion(fell.version);
@@ -1470,11 +1485,23 @@ function updateFellBack(fell: any = undefined, running: any = "", now: number = 
   const runs = typeof running === "string" ? running : "";
   // ONE NUMBER IS NEVER BOTH THE MOVE THAT FAILED AND THE ONE THAT BOOTS (pc-control
   // #2354). A record naming the release that runs is the mixed state -- the userspace
-  // applied and the chain did not -- so it is the boot chain's own fault word
-  // (boot_chain.outcome, and from pc-tenant #3914 the document's own "chain_unapproved"
-  // state) and never a move this card states: with the two-version display deleted (owner
-  // ruling 2026-12-21 02:16Z) there is no sentence for it and no second release to print.
-  if (runs !== "" && runs === version) return null;
+  // applied and the chain did not -- and with the two-version display deleted (owner ruling
+  // 2026-12-21 02:16Z) there is no sentence that prints both.
+  //
+  // ... AND WHEN THE RECORD NAMES THE OTHER CHAIN, THE RECORD IS THE MOVE (main's ruling
+  // 2026-12-21, user walk run 99, NEW-99-A, pier: the userspace applied 0.3.178009, the
+  // restart came up on 0.3.175008, and the card read "runs version 0.3.178009, the current
+  // release" while the door said the release it names had been rolled back). ONE DECIDER,
+  // WHOSE INPUT IS THE BOOTED RELEASE: back_to is the release the machine came up on, so a
+  // record that names a DIFFERENT release there is this card's account of the chain, and the
+  // version it "runs" is back_to (updateBooted below), never the marker. Nothing prints two
+  // versions: the release named is the booted one, and the release that did not take is the
+  // sentence's subject.
+  //
+  // A record with NO back_to has no other release to name, and the marker's release is
+  // therefore the only one there is: that shape stays the chain's fault (boot_chain.outcome,
+  // and from pc-tenant #3914 the document's own "chain_unapproved" state), never a move.
+  if (runs !== "" && runs === version && (backTo === "" || backTo === version)) return null;
   if (runs !== "" && compareVersions(runs, version) > 0) return null;
   return { version, back_to: backTo, at };
 }
@@ -1804,14 +1831,22 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   // there. "unreadable" is the one word the app knows means "nothing here is a claim about
   // the move", and every up-to-date arm requires the document's own word.
   const knownState = UPDATE_STATES.includes(doc.state) ? doc.state : "unreadable";
-  const running = doc.running !== null && typeof doc.running === "object" && !Array.isArray(doc.running)
+  // THE MARKER: the release the userspace's own /var/lib/pc-slice/release.current names. It is
+  // written by the update that APPLIED, before anything boots, and a rollback never restores
+  // it -- so on the one machine this matters for it is the release that did NOT take.
+  const marker = doc.running !== null && typeof doc.running === "object" && !Array.isArray(doc.running)
     ? updateVersion(doc.running.version) : "";
   // THE UPDATE THAT WENT BACK, read before the offers because it changes them: the
   // release that did not take is still staged above what runs (that is what makes the
   // next press retry it), and it is never offered again -- the door draws no press over
   // it either (pc-tenant f122acec), and a version is never re-issued (owner ruling
   // 2026-12-20): a slice that fell back gets its fix as a HIGHER release.
-  const fellBack = updateFellBack(doc.fell_back, running, Date.now());
+  const fellBack = updateFellBack(doc.fell_back, marker, Date.now());
+  // ... AND THE RELEASE THIS PIERCLOUD RUNS IS THE ONE THAT BOOTED (see updateFellBack, and
+  // main's ruling of 2026-12-21 above). The record answers where it stands, the marker
+  // everywhere else: one decider, and every sentence below is built from its answer, so no
+  // surface can name a second release of its own.
+  const running = updateBooted(marker, fellBack);
   const offers = [];
   const staged = updateOffer(doc.staged, "release");
   // An offer that is not above the running version is not one the root tool
