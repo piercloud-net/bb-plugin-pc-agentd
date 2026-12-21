@@ -2332,7 +2332,7 @@ function updateIntentView(raw: any = undefined) {
 // whatever read landed last), so a read that did not happen could date an answer it had not made
 // and could REPLACE an answer with the unknown state. One object cannot say the second thing about
 // the first.
-let updateIntentAnswer: any = { at: 0, value: null };
+let updateIntentAnswer: any = { at: 0, value: null, staged: "" };
 // When a read was last STARTED, so a console that is not answering is asked at a bounded pace
 // instead of once per load: a refused read no longer resets the answer's own clock, so that clock
 // can no longer pace the asks. The floor is the page's OWN fastest poll while an install runs
@@ -2340,7 +2340,9 @@ let updateIntentAnswer: any = { at: 0, value: null };
 // mind, which bounds a console that is down at twelve attempts a minute and not one per load.
 const UPDATE_INTENT_RETRY_MS = 5_000;
 let updateIntentTriedAt = 0;
+let updateIntentTriedFor = "";
 let updateIntentPending: any = null;
+let updateIntentPendingFor = "";
 // THE FIVE ANSWERS THIS CARD CAN DATE (see UPDATE_INTENT_STATES): the console's four about an offer
 // plus its own "no offer". "unknown" is a read that did not happen and "unavailable" is the console
 // saying its executor could not be asked -- neither is an answer about a release, and neither may
@@ -2360,14 +2362,19 @@ function updateIntentStamp(at: any) {
 
 /** updateIntentFetch is one read of the console's answer, bounded and total: every way it
  * can fail answers the unknown view, so no rejection reaches the card. */
-async function updateIntentFetch() {
+async function updateIntentFetch(staged: string = "") {
   const alias = (typeof process.env.PC_TENANT_USER === "string" ? process.env.PC_TENANT_USER : "").trim();
   if (!TENANT_ALIAS.test(alias)) return updateIntentUnknown("no-alias");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPDATE_INTENT_TIMEOUT_MS);
   timer.unref?.();
   try {
-    const url = UPDATE_INTENT_URL + (UPDATE_INTENT_URL.includes("?") ? "&" : "?") + "alias=" + encodeURIComponent(alias);
+    // THE RELEASE THIS SLICE HOLDS TRAVELS AS staged=, so the console's own withdrawal
+    // gate answers about the release the slice actually holds rather than only about the
+    // release configure today (pc-control's withdrawnRelease, and pc-tenant's own door
+    // asks the same question the same way).
+    const url = UPDATE_INTENT_URL + (UPDATE_INTENT_URL.includes("?") ? "&" : "?") + "alias=" + encodeURIComponent(alias)
+      + (staged !== "" ? "&staged=" + encodeURIComponent(staged) : "");
     const response = await fetch(url, {
       signal: controller.signal,
       redirect: "follow",
@@ -2447,24 +2454,50 @@ async function updateIntentRefusal(response: any): Promise<string> {
  * travels together instead of the value alone (the handler used to read the cache's write instant
  * for the stamp and the returned value for the facts, so a failed read at 08:20:05 made the card
  * date an 08:17:48 answer with 08:20:05). */
-function updateIntentRead(now: number = Date.now()) {
+function updateIntentRead(now: number = Date.now(), staged: string = "") {
+  const want = updateVersion(staged);
   const held = updateIntentAnswer;
-  const fresh = held.value !== null && now - held.at < UPDATE_INTENT_TTL_MS;
-  const due = held.value === null || now - updateIntentTriedAt >= UPDATE_INTENT_RETRY_MS;
-  if (!fresh && due && updateIntentPending === null) {
+  // THE CACHE IS ONE QUESTION'S ANSWER: the console's answer is about the release the
+  // slice named, so a new held release is a new question and may not be answered by the
+  // previous release's answer (a withdrawal of 0.3.199 must not sit unasked behind an
+  // "available 0.3.198" read, and vice versa).
+  const sameQuestion = held.value !== null && held.staged === want;
+  const fresh = sameQuestion && now - held.at < UPDATE_INTENT_TTL_MS;
+  if (fresh) return Promise.resolve(held);
+  const start = () => {
     updateIntentTriedAt = now;
-    updateIntentPending = updateIntentFetch()
+    updateIntentTriedFor = want;
+    const promise: any = updateIntentFetch(want)
       .then((value: any) => {
         // ONLY AN ANSWER IS KEPT, and it is kept with the instant it was read.
-        if (!updateIntentIsAnswer(value)) return { at: 0, value };
-        updateIntentAnswer = { at: Date.now(), value };
+        if (!updateIntentIsAnswer(value)) return { at: 0, value, staged: want };
+        updateIntentAnswer = { at: Date.now(), value, staged: want };
         return updateIntentAnswer;
       })
-      .finally(() => { updateIntentPending = null; });
+      .finally(() => {
+        if (updateIntentPending === promise) {
+          updateIntentPending = null;
+          updateIntentPendingFor = "";
+        }
+      });
+    updateIntentPending = promise;
+    updateIntentPendingFor = want;
+    return promise;
+  };
+  const pendingHere = updateIntentPending !== null && updateIntentPendingFor === want ? updateIntentPending : null;
+  if (sameQuestion) {
+    // The newest answer stands while a refresh that is due runs beside it.
+    if (now - updateIntentTriedAt >= UPDATE_INTENT_RETRY_MS && pendingHere === null) start();
+    return Promise.resolve(held);
   }
-  // Nothing was ever answered: this read is all the card has, and it is drawn as itself.
-  if (held.value === null) return updateIntentPending as Promise<any>;
-  return Promise.resolve(held);
+  if (pendingHere !== null) return pendingHere;
+  // A failed read of this same question keeps its retry floor, and returns the unknown
+  // answer (a read that did not happen) rather than waiting on a promise nobody started.
+  if (updateIntentTriedFor === want && updateIntentTriedAt !== 0
+    && now - updateIntentTriedAt < UPDATE_INTENT_RETRY_MS) {
+    return Promise.resolve({ at: 0, value: updateIntentUnknown("throttled"), staged: want });
+  }
+  return start();
 }
 
 /** updatePlatformOnScreen is the platform's answer plus the ONE decision this slice makes
@@ -2475,6 +2508,62 @@ function updateIntentRead(now: number = Date.now()) {
  * The running release is the VIEW's, not the document's: the handler rewrites it when a
  * converge ended (an install whose document still says "applying" runs what it installed),
  * and an offer equal to the release a person runs is not an offer. */
+/** updateIntentStaged is the release THIS slice holds that the console's withdrawal gate
+ * should be asked about: the same candidates pc-tenant's own door asks with
+ * (?staged=: the held approval first, then the staged/attempted release), read from the
+ * document and the decider's story facts. Only a release above what this piercloud runs
+ * is an offer whose withdrawal matters. */
+function updateIntentStaged(doc: any = undefined, story: any = undefined, running: any = "") {
+  const candidates: any[] = [];
+  const facts = story !== null && typeof story === "object"
+    && story.facts !== null && typeof story.facts === "object" && !Array.isArray(story.facts)
+    ? story.facts : null;
+  if (facts !== null) candidates.push(facts.approved, facts.staged);
+  if (story !== null && typeof story === "object") candidates.push(story.version);
+  if (doc !== null && typeof doc === "object") {
+    const staged = updateOffer(doc.staged, "release");
+    if (staged !== null) candidates.push(staged.version);
+    if (doc.attempt !== null && typeof doc.attempt === "object") candidates.push(doc.attempt.version);
+    if (doc.last_result !== null && typeof doc.last_result === "object") candidates.push(doc.last_result.version);
+  }
+  const runs = updateVersion(running);
+  for (const candidate of candidates) {
+    const version = updateVersion(candidate);
+    if (version === "") continue;
+    if (runs !== "" && compareVersions(version, runs) <= 0) continue;
+    return version;
+  }
+  return "";
+}
+
+/** updateStoryAboutRelease is whether a decider story is about this release: the release
+ * it names, or any release its facts recorded as held, approved, applying or unapplied. */
+function updateStoryAboutRelease(story: any = undefined, version: any = undefined) {
+  if (story === null || typeof story !== "object") return false;
+  const named = updateVersion(version);
+  if (named === "") return false;
+  if (updateVersion(story.version) === named) return true;
+  const facts = story.facts !== null && typeof story.facts === "object" && !Array.isArray(story.facts)
+    ? story.facts : null;
+  if (facts === null) return false;
+  for (const key of ["staged", "approved", "applying", "running", "approval_unused"]) {
+    if (updateVersion(facts[key]) === named) return true;
+  }
+  const notApplied = facts.not_applied !== null && typeof facts.not_applied === "object"
+    ? updateVersion(facts.not_applied.version) : "";
+  return notApplied === named;
+}
+
+/** updateStorySupersededByWithdrawal is whether the console's own withdrawal answer makes
+ * the persisted story stale: a story about the release the console just said was taken
+ * back cannot go on drawing "did not finish" or "approved and starts next run" over it
+ * (NEW-132-A/B). A story that is already the withdrawal is kept. */
+function updateStorySupersededByWithdrawal(story: any = undefined, platform: any = undefined) {
+  if (story === null || typeof story !== "object" || story.state === "withdrawn") return false;
+  if (platform === null || typeof platform !== "object" || platform.state !== "withdrawn") return false;
+  return updateStoryAboutRelease(story, platform.to);
+}
+
 function updatePlatformOnScreen(platform: any, view: any) {
   const base = platform !== null && typeof platform === "object" ? platform : updateIntentUnknown();
   // The state is the reader's own answer and is not re-judged here: updateIntentView is the
@@ -2484,6 +2573,12 @@ function updatePlatformOnScreen(platform: any, view: any) {
   const state = typeof base.state === "string" ? base.state : "unknown";
   const to = updateVersion(base.to);
   const running = view !== null && typeof view === "object" && typeof view.running === "string" ? view.running : "";
+  // A WITHDRAWAL OF THE RELEASE THIS PIERCLOUD ALREADY RUNS IS NOT AN OFFER IT LOST:
+  // the same guard the door keeps (pc-tenant update_page.html withdrawnHere/consoleWithdrawnHere).
+  // A console answer naming the running release withdraws nothing this card may claim.
+  if (state === "withdrawn" && to !== "" && running !== "" && compareVersions(to, running) <= 0) {
+    return { state: "unknown", from: updateVersion(base.from), to: "", offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "" };
+  }
   const above = state === "available" && to !== "" && compareVersions(to, running) > 0;
   // The attempt is the READER's answer and is not re-judged here either: updateAttemptView is
   // the one strict reader of that field, so this carries it as it was read.
@@ -4115,13 +4210,18 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, platform, story] = await Promise.all([updatesSnapshot(), updateIntentRead(), storySnapshot()]);
+      const [read, story] = await Promise.all([updatesSnapshot(), storySnapshot()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
       // THE DECIDER'S STORY IS THE CARD'S ONE UPDATE-STATE ACCOUNT (main's ruling 2026-12-21):
       // it is attached whole from the file pc-install persists, validated and unmapped, so
       // home, the Updates pane, the badge and the sidebar icon render the same bytes the
       // door draws. Absent or malformed is null and the card fails closed.
-      (view as any).story = updateStoryView(story);
+      const storyView = updateStoryView(story);
+      (view as any).story = storyView;
+      // THE CONSOLE'S OWN WITHDRAWAL GATE IS ASKED ABOUT THE RELEASE THIS SLICE HOLDS,
+      // with the same ?staged= the door sends (NEW-132-A/B, 2026-12-21 20:17Z): the
+      // slice's own document/story still names 0.3.199 after the platform took it back.
+      const platform = await updateIntentRead(Date.now(), updateIntentStaged(read.doc, storyView, view.running));
       // THE ENDING THE SLICE PERSISTED FOR THIS CARD (NEW-91-A): the document's own run_end first,
       // and pc-install's record of the ending the door is drawing where the document has none. Read
       // through the same validator the document's block goes through (updateRunEnd), so a file this
@@ -4210,6 +4310,12 @@ function handlers(bb: any = undefined) {
       // field, so the home line, the Updates page and the sidebar's door cannot answer it
       // two ways.
       (view as any).platform = updatePlatformOnScreen(platform.value, view);
+      // A STALE STORY CANNOT OUTRANK THE CONSOLE'S WITHDRAWAL: a story about the release
+      // the console just said was taken back is dropped here, so the card draws the
+      // withdrawal sentence and offers no "Try again"/"starts next run" over it.
+      if (updateStorySupersededByWithdrawal((view as any).story, (view as any).platform)) {
+        (view as any).story = null;
+      }
       // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
       // release was taken back. The document is the record the withdrawal is written into
       // (updateWithdrawn), so the offer and the press fall away HERE, once, rather than in

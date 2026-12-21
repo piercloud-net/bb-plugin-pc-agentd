@@ -10117,6 +10117,11 @@ cases.updatesPlatform = async () => {
       [withdrawn.platform.state, withdrawn.platform.offer], ["none", ""]);
     eq("... and that answer reaches the card as its own field", withdrawn.platform.reason,
       "There is no update to offer this piercloud right now.");
+    // THE CONSOLE IS ASKED ABOUT THE RELEASE THIS SLICE HOLDS (NEW-132-A/B, 2026-12-21):
+    // pc-control's withdrawal gate reads ?staged= -- without it, a slice holding the withdrawn
+    // release is answered about the console's configured offer instead (pc-control #2839).
+    check("the intent read names the staged release the slice holds",
+      asks.includes("/pc-update/intent?alias=test&staged=0.3.183"), JSON.stringify(asks));
     const app = await loadAppInTemp("pc-withdraw-");
     try {
       const answerCard = app.loaded.updateAnswer(withdrawn);
@@ -10158,8 +10163,8 @@ cases.updatesPlatform = async () => {
       // THE CONSOLE WROTE THE SENTENCE ABOUT THE RELEASE IT TOOK BACK, SO THE CARD DRAWS THOSE
       // BYTES: composing a second account here would have had to GUESS the subject from the
       // slice's own staged tree, and the staged release is not always the one taken back.
-      eq("the card draws the console's sentence, not one of its own", takenBackCard?.headline,
-        "Version 0.3.183 was withdrawn, so there is nothing to approve.");
+      eq("the card draws the console's sentence and what this piercloud keeps", takenBackCard?.headline,
+        "Version 0.3.183 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.175.");
       eq("... and offers no press at all", takenBackCard?.action, null);
       check("... never the offer line", !/Update available/.test(String(takenBackCard?.headline)),
         takenBackCard?.headline);
@@ -10170,7 +10175,8 @@ cases.updatesPlatform = async () => {
       const otherStaged = app.loaded.updateAnswer({ ...takenBack,
         offers: [{ version: "0.3.184", kind: "release" }] });
       eq("... and a withdrawal of another release never takes back the staged one",
-        otherStaged?.headline, "Version 0.3.183 was withdrawn, so there is nothing to approve.");
+        otherStaged?.headline,
+        "Version 0.3.183 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.175.");
       check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
         otherStaged?.headline);
       // THE CHECK LINE'S INSTANT IS THE ANSWER'S (NEW-68-A): a state the card reads as an answer
@@ -10226,6 +10232,199 @@ cases.updatesPlatform = async () => {
     if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// THE DOOR AND THE HOME CARD FOLLOW THE WITHDRAWAL (user-walk run 132, NEW-132-A/B,
+// 2026-12-21 20:17Z): 0.3.199 was withdrawn on pc-host-02 while both hosted slices ran
+// 0.3.195. test's document kept state=failed 0.3.199; tutto's kept failed 0.3.198 beside a
+// stray 0.3.199 approval. The console card said "Version 0.3.199 was withdrawn, so there
+// is nothing to approve", while test's door still offered "Try again" and tutto's promised
+// "starts it the next time its updater runs" -- and this card's persisted story went on
+// drawing the stale failure. The console's own intent answer is the decider the console
+// uses; this plugin asks it about the release the slice holds (?staged=), lets the
+// withdrawal outrank the stale story and the failure arms, and says what this piercloud
+// keeps. No Try again, no approval, no "starts next run".
+cases.updatesWithdrawnConsole = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-withdrawn-console-"));
+  const statusPath = join(dir, "update-status.json");
+  const storyPath = join(dir, "story.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  let answer: any = {};
+  const asks: string[] = [];
+  const intent = createHttpServer((req, res) => {
+    asks.push(String(req.url || ""));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    spool: process.env.PC_UPDATE_SPOOL, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = storyPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const rawElements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(rawElements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(rawElements) : [])];
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    if (typeof node.type === "function") return elements(node.type(node.props || {}));
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node === "object" && typeof node.type === "function") return text(node.type(node.props || {}));
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-withdrawn-console-app-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.pier.example", protocol: "https:" } };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const readState = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const renderHome = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const renderPane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = rawElements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const expected = "Version 0.3.199 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.195.";
+    const checkSurfaces = (label: string, view: any) => {
+      eq(label + ": the console's withdrawn answer rides the view",
+        [view.platform.state, view.platform.to], ["withdrawn", "0.3.199"]);
+      eq(label + ": the stale story is dropped rather than outranking it", view.story, null);
+      const answerCard = loaded.updateAnswer(view);
+      eq(label + ": the home card says it was withdrawn and what it keeps", answerCard?.headline, expected);
+      eq(label + ": no press above the withdrawal", answerCard?.action, null);
+      eq(label + ": no next step is offered", loaded.updateNextStep(view), "");
+      eq(label + ": the sidebar door stands down", loaded.updateDoorOffered(view), false);
+      eq(label + ": the badge label asks for nothing", loaded.updateBadgeLabel(view), "");
+      for (const [surface, rendered] of [["home card", renderHome(view)], ["Updates pane", renderPane(view)]] as any[]) {
+        const t = text(rendered);
+        check(label + " " + surface + " says it was withdrawn", t.includes(expected), t);
+        for (const stale of ["did not finish", "Try again", "Approve the update", "Approve it", "starts with your piercloud's next run"]) {
+          check(label + " " + surface + " never says " + stale, !t.includes(stale), t);
+        }
+        const links = elements(rendered).filter((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href || "")));
+        eq(label + " " + surface + " offers no approval link", links.length, 0);
+      }
+    };
+
+    // (1) test at 20:18Z: state=failed 0.3.199, running 0.3.195, stage and attempt still 0.3.199.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(now), running: { version: "0.3.195" },
+      staged: { version: "0.3.199", severity: "low", security: false, summary: "",
+        arrived_at: stamp(now - 900_000), cap_seconds: 0, deadline_reached: false, signer: "platform" },
+      attempt: { version: "0.3.199", started_at: stamp(now - 1_100_000), outcome: "failed" },
+      last_result: { action: "apply", version: "0.3.199", at: stamp(now - 1_100_000), outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+    }));
+    writeFileSync(storyPath, JSON.stringify({
+      state: "failed", version: "0.3.199", headline: "Update your piercloud",
+      sentences: ["The update to version 0.3.199 did not finish."], action: null,
+      facts: { state: "failed", running: "0.3.195", staged: "0.3.199", approved: "" },
+    }) + "\n");
+    answer = { state: "withdrawn", from: "0.3.195", to: "0.3.199", running: "0.3.195",
+      detail: "Version 0.3.199 was withdrawn, so there is nothing to approve." };
+    const testView = await read();
+    eq("test: the intent read asks about the release the slice holds",
+      asks.at(-1), "/pc-update/intent?alias=test&staged=0.3.199");
+    checkSurfaces("test", testView);
+
+    // (2) tutto at 20:18Z: failed 0.3.198 kept as the document's story, with a stray 0.3.199
+    // approval the decider's own story facts record.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "failed", generated_at: stamp(now), running: { version: "0.3.195" },
+      staged: { version: "0.3.198", severity: "low", security: false, summary: "",
+        arrived_at: stamp(now - 2_000_000), cap_seconds: 0, deadline_reached: false, signer: "platform" },
+      attempt: { version: "0.3.198", started_at: stamp(now - 6_000_000), outcome: "failed" },
+      last_result: { action: "apply", version: "0.3.198", at: stamp(now - 6_000_000), outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+    }));
+    writeFileSync(storyPath, JSON.stringify({
+      state: "failed", version: "0.3.198", headline: "Update your piercloud",
+      sentences: ["The update to version 0.3.198 did not finish."], action: null,
+      facts: { state: "failed", running: "0.3.195", staged: "0.3.198", approved: "0.3.199" },
+    }) + "\n");
+    const tuttoView = await read();
+    eq("tutto: the intent read asks about the approved release the slice holds",
+      asks.at(-1), "/pc-update/intent?alias=test&staged=0.3.199");
+    checkSurfaces("tutto", tuttoView);
+
+    // (3) A withdrawal naming the release this piercloud RUNS is not a claim about an offer.
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: stamp(now), running: { version: "0.3.195" },
+    }));
+    writeFileSync(storyPath, JSON.stringify({
+      state: "up_to_date", headline: "Your piercloud is up to date",
+      sentences: ["Your piercloud runs version 0.3.195."], action: null,
+      facts: { state: "up_to_date", running: "0.3.195" },
+    }) + "\n");
+    answer = { state: "withdrawn", from: "0.3.195", to: "0.3.195", running: "0.3.195",
+      detail: "Version 0.3.195 was withdrawn, so there is nothing to approve." };
+    const runningView = await read();
+    check("the running release is not asked about as staged",
+      !String(asks.at(-1)).includes("staged="), String(asks.at(-1)));
+    eq("a withdrawal of the running release makes no withdrawal claim",
+      [runningView.platform.state, runningView.platform.to], ["unknown", ""]);
+    check("... and the card keeps the up-to-date story", text(renderHome(runningView)).includes("up to date"),
+      text(renderHome(runningView)));
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    intent.close();
+    rmSync(appDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
   }
 };
 

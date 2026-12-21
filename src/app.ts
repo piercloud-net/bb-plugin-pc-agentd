@@ -3697,6 +3697,12 @@ function UpdatesSection() {
       // (run 72, NEW-72-A): one line, no instant, no retry -- the same bytes home and the door print.
       : withdrawalOverFailure(view) !== ""
         ? h("p", { className: "font-medium" }, withdrawalOverFailure(view))
+      // AND THE CONSOLE'S OWN WITHDRAWAL ANSWER SAYS SO BEFORE A STALE FAILURE DOES
+      // (NEW-132-A/B): the document may still carry 0.3.199 failed or the failed 0.3.198
+      // beside a stray 0.3.199 approval, while the platform took 0.3.199 back; one sentence
+      // with the release this piercloud keeps, and no press below it.
+      : consoleWithdrawnSays(view) !== "" && view.own_machine !== true
+        ? h("p", { className: "font-medium" }, consoleWithdrawnSays(view))
       // THE RUN THAT WAS GOING TO INSTALL THIS RELEASE ENDED WITHOUT APPLYING IT (NEW-81-B): the
       // door's own two sentences, then the ending's own instant, then who tries again -- and it
       // is drawn before every arm that says the update is available or starting, because those
@@ -4662,15 +4668,33 @@ export function platformWithdrawal(view: any = undefined) {
 // follow). Naming the release from the slice's own staged tree here would be the one thing the
 // card must never do: the staged release is not always the one taken back, and a sentence that
 // said so would take back a release the platform never touched.
+// consoleWithdrawnSays is the ONE sentence a card draws for the console's withdrawn answer:
+// the console's own sentence (or its fallback naming the release it took back) plus what
+// this piercloud keeps. The door composes the same two sentences from the same answer
+// (NEW-132-A/B, 2026-12-21): "was withdrawn, so there is nothing to approve. Your
+// piercloud keeps version X." The release it runs is the view's, never guessed.
+export function consoleWithdrawnSays(view: any = undefined) {
+  const withdrawn = platformWithdrawal(view);
+  if (withdrawn === null) return "";
+  // ... AND WHERE THE CONSOLE WROTE NO SENTENCE, THE RELEASE IT NAMED IS STILL THE SUBJECT:
+  // the answer says which release it took back, so the fallback names THAT one, never the
+  // release the slice's own record happens to hold (review of #299: staged 0.3.185 under a
+  // withdrawal of 0.3.184 read "0.3.185 was taken back").
+  const running = view !== null && view !== undefined && typeof view === "object"
+    && typeof view.running === "string" && RELEASE_RE.test(view.running) ? view.running : "";
+  // A withdrawal of the release this piercloud ALREADY RUNS is not an offer it lost: the
+  // same guard the door's withdrawnHere keeps (the version must be above what runs).
+  if (running !== "" && releaseNotBelow(running, withdrawn.version)) return "";
+  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
+  const keeps = running !== "" && running !== withdrawn.version
+    ? " Your piercloud keeps version " + running + "."
+    : " Your piercloud keeps the version it runs.";
+  return base + keeps;
+}
+
 export function noOfferSays(view: any = undefined, version: any = undefined) {
   const withdrawn = platformWithdrawal(view);
-  if (withdrawn !== null) {
-    // ... AND WHERE THE CONSOLE WROTE NO SENTENCE, THE RELEASE IT NAMED IS STILL THE SUBJECT:
-    // the answer says which release it took back, so the fallback names THAT one, never the
-    // release the slice's own record happens to hold (review of #299: staged 0.3.185 under a
-    // withdrawal of 0.3.184 read "0.3.185 was taken back").
-    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
-  }
+  if (withdrawn !== null) return consoleWithdrawnSays(view);
   return UPDATE_COPY.offerWithdrawn(version);
 }
 
@@ -5326,6 +5350,15 @@ export function updateAnswer(view: any = undefined) {
       || (primary !== null && releasedWithdrawn(view, primary.version))
       || releasedWithdrawn(view, attempted))) {
     return { headline: withdrawn.said, action: null };
+  }
+  // THE CONSOLE'S OWN WITHDRAWAL ANSWER OUTRANKS A STALE FAILURE OR OFFER (NEW-132-A/B,
+  // user-walk run 132, 2026-12-21 20:17Z): the slice's document still carried 0.3.199 failed
+  // (or a stray 0.3.199 approval beside the failed 0.3.198) while the platform had taken
+  // 0.3.199 back and the console said so. No Try again, no approval, one sentence naming
+  // what it keeps; the same rule the door draws.
+  const consoleWithdrawn = consoleWithdrawnSays(view);
+  if (consoleWithdrawn !== "" && view.own_machine !== true) {
+    return { headline: consoleWithdrawn, action: null };
   }
   // THE RUN THAT WAS GOING TO INSTALL IT HAS ENDED AND APPLIED NOTHING (NEW-81-B), and home
   // says so before any arm that would offer the update again. It is the same order the door
