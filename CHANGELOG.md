@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.57] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your card's one sentence about a finished update now says where it came from using the record that update happened with. Between the moment an update installs and the moment your piercloud restarts to finish it, the record behind that sentence is still the PREVIOUS update's — so on tutto the card read "Updated to 0.3.186 today at 06:17, from 0.3.170" over a piercloud it had said ran 0.3.175 thirty-nine minutes earlier, 0.3.170 being what the update before that came from. The card now takes an update's "from" from the same record it takes the instant from: your piercloud's own finished-update record when that is the one the sentence is about, and the countdown's own name for the release it started from while an update waits to restart. Where neither names a release, the sentence simply stops at the version — nothing is invented.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
