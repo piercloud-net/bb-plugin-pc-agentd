@@ -1628,16 +1628,16 @@ const allMutants = [
     claim: REQUEST_ID_CLAIM,
     name: "requestId replaced by a random id",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text };",
-    to: "  const submit = { conversation: record.conversation, requestId: \"random-\" + String(Math.random()), text };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
+    to: "  const submit = { conversation: record.conversation, requestId: \"random-\" + String(Math.random()), text, ...(space === undefined ? {} : { space }) };",
     case: "bridge",
   },
   {
     claim: REQUEST_ID_CLAIM,
     name: "requestId dropped",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text };",
-    to: "  const submit = { conversation: record.conversation, requestId: \"dropped\", text };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
+    to: "  const submit = { conversation: record.conversation, requestId: \"dropped\", text, ...(space === undefined ? {} : { space }) };",
     case: "bridge",
   },
   {
@@ -1727,8 +1727,8 @@ const allMutants = [
     claim: WIRE_CLAIM,
     name: "a request frame grows an unknown field",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text };",
-    to: "  const submit = { conversation: record.conversation, requestIdX: clientRequestId, text };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
+    to: "  const submit = { conversation: record.conversation, requestIdX: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
     case: "schema",
   },
   {
@@ -4252,7 +4252,37 @@ const PROVENANCE_MUTANTS = [
     case: "updatesCardNotInstalled",
   },
 ];
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any);
+// Lane member-frame: in a shared space the bridge puts the members and the
+// authenticated sender on submit and steer; a dedicated slice (no shared
+// marker) asks bb nothing and sends no space field.
+const MEMBER_FRAME_CLAIM = "a shared space's members and authenticated sender ride submit and steer, and a dedicated slice sends no space and asks nothing";
+const MEMBER_FRAME_MUTANTS = [
+  {
+    claim: MEMBER_FRAME_CLAIM,
+    name: "a dedicated slice asks bb for the space anyway",
+    file: "src/host.ts",
+    from: '  if (!sharedSpaceMarker()) return undefined;',
+    to: '  if (false) return undefined;',
+    case: "memberFrame",
+  },
+  {
+    claim: MEMBER_FRAME_CLAIM,
+    name: "the members are sent unsorted, so two turns disagree about the space",
+    file: "src/host.ts",
+    from: '  const members = [...new Set(answer.members.filter((name: any) => typeof name === "string" && SPACE_ALIAS.test(name)))].sort().slice(0, SPACE_MEMBERS_MAX);',
+    to: '  const members = [...new Set(answer.members.filter((name: any) => typeof name === "string" && SPACE_ALIAS.test(name)))].slice(0, SPACE_MEMBERS_MAX);',
+    case: "memberFrame",
+  },
+  {
+    claim: MEMBER_FRAME_CLAIM,
+    name: "the authenticated sender is dropped from the space field",
+    file: "src/host.ts",
+    from: '  return sender === undefined ? { members } : { members, sender };',
+    to: '  return { members };',
+    case: "memberFrame",
+  },
+];
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

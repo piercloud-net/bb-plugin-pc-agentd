@@ -1831,6 +1831,120 @@ function pluginRpc(pluginId: string, method: string, input: any, timeoutMs: numb
   });
 }
 
+// --- shared-space sender (lane member-frame) --------------------------------
+//
+// A shared space (pc-attribution's marker and /space answering more than one
+// member) gets its messages framed by pc-agentd, never here: this bridge reads
+// the space's members and the authenticated sender and puts them on submit and
+// steer as the optional `space` field, and pc-agentd writes the
+// <message from="…" member-id="…"> frame and the space prompt section.
+//
+// The identity is the sender's own page stamp: pc-attribution's POST /stamp is
+// made by the member's browser through the gate (oauth2-proxy's
+// X-Forwarded-Preferred-Username), never by message text and never by this
+// bridge. bb's turn/start names the turn by clientRequestId, not the timeline
+// row id; the row id is bb's own `<threadId>:user-seed:<seq>` where seq is the
+// client/turn/requested event carrying that requestId, so the lookup is bb's
+// events API. The stamp lands a moment after the message appears (the sender's
+// page stamps when it renders the row), so the read waits up to
+// SPACE_SENDER_WAIT_MS; past that the sender is omitted and pc-agentd frames
+// the message as member-id="unknown", never guessing the owner.
+//
+// A dedicated slice (no shared marker) makes no call at all: the frames, their
+// cost and the cached prompt stay exactly what they were.
+const ATTRIBUTION_PLUGIN = "pc-attribution";
+const SHARED_MARKER = process.env.PC_SHARED_MARKER || "/opt/pc-bb/plugins/pc-attribution/shared";
+const SPACE_SENDER_WAIT_MS = tightenOnly("PC_SPACE_SENDER_WAIT_MS", 2500);
+const SPACE_TURN_EVENT_WAIT_MS = 1000;
+const SPACE_POLL_MS = 50;
+const SPACE_MEMBERS_MAX = 32;
+const SPACE_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SPACE_THREAD = /^thr_[23456789abcdefghijkmnpqrstuvwxyz]{10}$/;
+
+/** True only when the slice carries pc-attribution's shared marker (a shared
+ * space); a dedicated slice never asks bb anything. */
+function sharedSpaceMarker(): boolean {
+  try { return readFileSync(SHARED_MARKER, "utf8").trim() === "shared"; } catch { return false; }
+}
+
+async function bbReadJson(url: string, timeoutMs: number): Promise<any> {
+  const response = await fetch(BB_SERVER_URL + url, { signal: AbortSignal.timeout(timeoutMs) });
+  const text = await response.text();
+  if (!response.ok) throw new Error("bb API GET " + url + " answered " + String(response.status));
+  return JSON.parse(text);
+}
+
+async function sleep(ms: number) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The timeline row id of the message whose turn bb named by clientRequestId:
+ * bb's own `<threadId>:user-seed:<seq>` grammar, from the client/turn/requested
+ * event that carries the same requestId. Undefined when bb cannot name one
+ * (a non-timeline thread id, an event that never arrived) — no guess. */
+async function memberMessageId(threadId: any = undefined, clientRequestId: any = undefined): Promise<string | undefined> {
+  if (typeof threadId !== "string" || !SPACE_THREAD.test(threadId)) return undefined;
+  if (typeof clientRequestId !== "string" || clientRequestId === "") return undefined;
+  const url = "/api/v1/threads/" + encodeURIComponent(threadId) + "/events?types=client%2Fturn%2Frequested&order=desc&limit=100";
+  const started = Date.now();
+  for (;;) {
+    try {
+      const rows = await bbReadJson(url, 3000);
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row?.data?.requestId !== clientRequestId) continue;
+        const seq = Number(row?.seq);
+        if (!Number.isInteger(seq) || seq < 0) continue;
+        const messageId = threadId + ":user-seed:" + String(seq);
+        if (/^thr_[23456789abcdefghijkmnpqrstuvwxyz]{10}:user-seed:(0|[1-9][0-9]{0,15})$/.test(messageId)) return messageId;
+      }
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("member-frame: events read failed: " + String(error?.message ?? error) + "\n");
+    }
+    if (Date.now() - started >= SPACE_TURN_EVENT_WAIT_MS) return undefined;
+    await sleep(SPACE_POLL_MS);
+  }
+}
+
+/** The authenticated alias pc-attribution stamped for one message row, or
+ * undefined when none lands inside SPACE_SENDER_WAIT_MS. A value that is not
+ * a member alias is refused, never repaired. */
+async function stampedMember(messageId: string): Promise<string | undefined> {
+  const url = "/api/v1/plugins/" + ATTRIBUTION_PLUGIN + "/http/attribution?messageId=" + encodeURIComponent(messageId);
+  const started = Date.now();
+  for (;;) {
+    try {
+      const answer = await bbReadJson(url, 2000);
+      const alias = answer?.alias;
+      if (typeof alias === "string" && SPACE_ALIAS.test(alias)) return alias;
+    } catch (error: any) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("member-frame: attribution read failed: " + String(error?.message ?? error) + "\n");
+    }
+    if (Date.now() - started >= SPACE_SENDER_WAIT_MS) return undefined;
+    await sleep(SPACE_POLL_MS);
+  }
+}
+
+/** The optional space field for one turn's submit or steer: undefined on a
+ * dedicated slice or a one-member space (the frames stay byte-identical), else
+ * `{ members, sender? }` where sender is only ever pc-attribution's gate stamp
+ * for this turn's message row. */
+async function memberSpace(threadId: any = undefined, clientRequestId: any = undefined): Promise<any> {
+  if (!sharedSpaceMarker()) return undefined;
+  let answer: any;
+  try {
+    answer = await bbReadJson("/api/v1/plugins/" + ATTRIBUTION_PLUGIN + "/http/space", 2000);
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("member-frame: /space read failed: " + String(error?.message ?? error) + "\n");
+    return undefined;
+  }
+  if (answer === null || typeof answer !== "object" || answer.shared !== true || !Array.isArray(answer.members)) return undefined;
+  const members = [...new Set(answer.members.filter((name: any) => typeof name === "string" && SPACE_ALIAS.test(name)))].sort().slice(0, SPACE_MEMBERS_MAX);
+  if (members.length < 2) return undefined;
+  const messageId = await memberMessageId(threadId, clientRequestId);
+  const sender = messageId === undefined ? undefined : await stampedMember(messageId);
+  return sender === undefined ? { members } : { members, sender };
+}
+
 /** The status a successful action answers: its own verb, never "installed"
  * for a disable or an uninstall — the tool's sentence is the model's whole
  * view of what the owner's bb did (r1 F1). */
@@ -3645,8 +3759,8 @@ const CAPABILITIES = {
 // take this same path, so steered text runs exactly like typed text, and the
 // acceptance rides the delta stream only when the text is actually handed to
 // the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
-async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined) {
-  const submit = { conversation: record.conversation, requestId: clientRequestId, text };
+async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined) {
+  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
   checkFields("submit", submit);
@@ -3926,7 +4040,8 @@ async function dispatch(message: any = undefined) {
         try {
           await choice.settled;
           const record = await ensureConversation(threadId);
-          await submitTurn(threadId, record, params.clientRequestId, text);
+          const space = await memberSpace(threadId, params.clientRequestId);
+          await submitTurn(threadId, record, params.clientRequestId, text, space);
         } catch (error: any) {
           sendDeltas(threadId, [
             { kind: "turn.boundary", status: "failed", error: { message: String(error?.message ?? error) }, claimIfIdle: true },
@@ -3939,7 +4054,8 @@ async function dispatch(message: any = undefined) {
         const record = await ensureConversation(threadId);
         const text = await promptTextWithAttachments(threadId, params.input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
-        await submitTurn(threadId, record, params.clientRequestId, text);
+        const space = await memberSpace(threadId, params.clientRequestId);
+        await submitTurn(threadId, record, params.clientRequestId, text, space);
         sendResult(id, { threadId });
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
@@ -3965,7 +4081,8 @@ async function dispatch(message: any = undefined) {
       // picture, and the same reason it has to become a file the agent opens.
       const text = await promptTextWithAttachments(threadId, params.input);
       if (text === "") { sendError(id, -32602, "Missing input text"); return; }
-      const steer = { conversation: record.conversation, requestId: params.clientRequestId, text };
+      const space = await memberSpace(threadId, params.clientRequestId);
+      const steer = { conversation: record.conversation, requestId: params.clientRequestId, text, ...(space === undefined ? {} : { space }) };
       try {
         // The caps of the frame this becomes: a steer the schema forbids is
         // refused here, while bb can still show why, instead of being lost on
