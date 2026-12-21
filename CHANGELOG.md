@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.70] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+When an update fails, your Updates card keeps the retry the door and the console offer: "Try again with your passkey" on your piercloud's own update page. A later run that applied nothing no longer hides that failed attempt behind "your piercloud's own next run tries it".
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A failed attempt keeps its retry link, never a stale no-intent run_end over it (closes #377)
+
+
 ## [0.2.69] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
