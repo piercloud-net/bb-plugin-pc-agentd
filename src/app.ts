@@ -2125,7 +2125,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // none (pc-tenant's update_page.html composes exactly these from the release), and this card
   // writes no third one.
   chainGateSaid: (version: any) => "Version " + version
-    + " also updates the software your piercloud starts with. Approve it with your passkey to install both. Nothing has changed until you do.",
+    + " also updates the software your piercloud starts with. Approve it with your passkey to install both.",
   windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",

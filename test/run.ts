@@ -7323,7 +7323,7 @@ cases.updatesChainHeld = async () => {
   // THE UPDATER'S OWN HELD SENTENCE, pc-release-update's CHAIN_GATE_DETAIL["awaiting-consent"]:
   // the bytes the door draws verbatim and this card must draw instead of its promise.
   const heldSaid = "Version 0.3.192001 also updates the software your piercloud starts with. "
-    + "Approve it with your passkey to install both. Nothing has changed until you do.";
+    + "Approve it with your passkey to install both.";
   const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
     v: 1, state: "staged", generated_at: stamp(now), running: { version: "0.3.178009" },
     staged, window, boot: null, boot_chain: null, fell_back: null, ...extra,
