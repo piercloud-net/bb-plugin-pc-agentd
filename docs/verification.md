@@ -228,6 +228,38 @@ Illusions of parity, named: the bytes are pinned in BOTH repositories — pc-ten
 
 Owed live, on the release that carries this: a slice with a failed update whose ring recorded `partial=yes` reads the first sentence, byte for byte, on its home card, on its Updates card and on the piercloud's own `/pc-update/` page in the same minute; a slice whose records carry no partial reads the second; and no card draws the root tool's sentence under either.
 
+### NEW-81-B, a run that ended without applying the update was still offered (user-walk run 81, tenant tutto, 2026-12-21 04:32Z)
+
+tutto's 0.3.186 update was launched by the **staged 0.3.183's** own updater: that release's tools staged and verified 0.3.186, were never asked again, and the run ended
+
+```
+PCREL-NOT-APPLIED 0.3.186 launched reason=no-intent; ...
+PCREL-UPDATE-END rc=3
+```
+
+— applying nothing, and writing nothing into the document this card reads. The document therefore still read 0.3.183 staged above 0.3.175 running, the console's own answer still offered 0.3.186 with `last_attempt.retry` **true**, and thirty-six minutes after the process exited this card and its home line still drew *"Update available: 0.3.175 → 0.3.186 / Approve the update"*, with yesterday's failed 0.3.183 as the only failure line. A press would have recorded the same approval for the same release, and the next run would have refused the same way.
+
+pc-tenant #4003 (`963ab0242`) made the door name that ending and draw no press that would replay it; this card reads the same record. The writer now keeps `run_end` in the same document (lane staged-intent owns it; shape agreed with the door: `{result, reason, rc, ended_at, launched, candidate}`) and `src/server.ts`'s `updateRunEnd` reads it field for field, as `agent/cmd/pc-install/update_run.go`'s `updateRunEndRecord` does: the result word (`applied`/`unapplied`/`failed`, with a writer that named none still leaving `rc` — `3` is `scripts/pc-release-update`'s `UNAPPLIED_EXIT`, anything else a fault and `0` no ending), the reason kept only as one lower-case word, the instant by this card's own stamp rule, and `launched`/`candidate` only as releases this build would print.
+
+`updateRunEnded` is the door's `runEnded()` fold for fold, and `retryReplaysARefusal` is its function of the same name: the record answers only for the release this card is showing (`pressTarget`: the platform's offer, else the staged release), never for another release's ending, never over a pass this document recorded on that release (`last_result` with its own instant), never over a running converge, and never over a release that has since come up (`releaseNotBelow`, the page's `atLeast` over `releaseKey`'s four numbers). What it draws is the door's own two sentences, byte for byte — lead and pledge — then the ending's own instant and who tries again:
+
+```
+The update to version X did not start: the run that installs updates ended without applying it.
+Your piercloud still runs version Y. Nothing changed on your piercloud.
+The run ended <t>.
+Your piercloud's own next run tries it, and this page follows it. There is nothing here to press.
+```
+
+The approval is withheld where the run's own reason is `no-intent` — the one reason a press cannot change, as on the door — and stays for `staged-not-applied` (a run with no approval at all: a press is the thing that supplies one) and `attempt-failed` (a press that did matter). The offer blocks stand aside for it exactly as they do for a withdrawn release, the release line stands aside so the card names one version once, and `updateAnswer` says the lead and the pledge on home with no control at all.
+
+The one fold this card cannot make, stated rather than implied: the door also drops an ending older than the approval it follows, out of `/var/lib/pc-update/approvals` — a directory this artifact does not read — and it falls back to `systemctl show` for a run that died before it could write, which is a systemd read this artifact does not make. With no record in the document this card therefore draws no arm and claims nothing; the door, which can ask the unit, names that ending.
+
+Case `updatesRunEnded` pins the record read off a real document through `updates.status`, the door's bytes, the pledge, the ending's instant, the answer on home with no action, the withheld press and what it says instead, the next step, the release line standing aside, and the seven controls (a run that ended for want of an approval, an attempt that failed, a reason in words, another release's ending, a release that has since come up, a run that applied its release, an attempt this document recorded, a running converge, and an instant no reader can vouch for), plus the reader's own folds (`rc` 3, `rc` 1, `rc` 0, and a reason and a release written as words). Sixteen mutants over one claim: the card offering the release the run ended without applying; another release's ending drawn over this one; a run that applied drawn as one that did not; a pass this document recorded called a run that never started; a release that has since come up drawn as ended; the approval drawn again over `no-intent`; every unapplied reason withdrawing the press; the lead going back to "did not finish"; the withheld block going back to the console's silence; the ending with no date; the release line drawn beside the pledge; home offering the update again; the card still counting it as its next step; the pane's offer block drawn over it; and the reader reading `rc` and the reason word as text.
+
+Illusions of parity, named: these bytes are pinned in BOTH repositories — pc-tenant's `agent/cmd/pc-install/update_door_run_ended_test.go` holds the same two sentences for its own panel. Neither suite can read the other, so a change on one side reds that side only.
+
+Owed live, on the release that carries this and on a slice whose document carries `run_end` with `reason=no-intent`: the card and home read the lead sentence and offer no approval, in the same minute the piercloud's own page says the update did not start; on a slice whose run ended for want of an approval or on a failed attempt, the approval is still there.
+
 ### The console's withdrawn answer is an answer (NEW-75-C, 2026-12-21)
 
 user walk run 75 read tutto's card and home drawing "Update available: 0.3.175 → 0.3.183" with a live "Approve the update" over a release the platform had taken back, while tutto's own console said "Version 0.3.183 was withdrawn … The update waiting for you is version 0.3.185". Run 79 read it still there, on a card whose own check had run at 04:00:03 local.

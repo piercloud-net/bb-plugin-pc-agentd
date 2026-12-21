@@ -1646,6 +1646,77 @@ function updateWithdrawn(value: any = undefined) {
   return { version, running: running === version ? "" : running, at, said };
 }
 
+// A RUN THAT ENDED WITHOUT APPLYING ITS RELEASE (user-walk run 81, NEW-81-B, tenant tutto,
+// 2026-12-21 04:32Z; pc-tenant #4003 963ab0242, whose update_run.go this reader mirrors fold
+// for fold).
+//
+// tutto's 0.3.186 update was launched by the STAGED 0.3.183's own updater. That release's
+// tools staged and verified 0.3.186, were never asked again, and the run ended
+//
+//	PCREL-NOT-APPLIED 0.3.186 launched reason=no-intent; ...
+//	PCREL-UPDATE-END rc=3
+//
+// -- applying nothing, and writing nothing into the document this card reads. So the document
+// went on reading state=staged with 0.3.183 staged above 0.3.175 running, the console's own
+// answer ({"state":"available","to":"0.3.186","last_attempt":{...,"retry":true}}) vouched for a
+// retry, and this card drew "Update available: 0.3.175 -> 0.3.186 / Approve the update" over a
+// run that had already exited. The run's ending is now a record in the same document (lane
+// staged-intent owns the writer, shape agreed with the door), and this is its reader.
+//
+// WHAT IT IS NOT: the door's SECOND source. update_run.go falls back to `systemctl show` for
+// a run that died before it could write; this artifact makes no systemd read at all (every
+// read here is a file, or the console's public answer), so a document that carries no record
+// answers null and the card says nothing it cannot vouch for. The door, which can ask the
+// unit, names that ending -- the one half of this fact this surface leaves to the page that
+// owns it.
+const UPDATE_RUN_RESULTS = ["applied", "unapplied", "failed"];
+// The tool's own UNAPPLIED_EXIT (scripts/pc-release-update): "not a fault of this tool (a 1 is)
+// and not success either".
+const UPDATE_RUN_UNAPPLIED_EXIT = 3;
+
+/** updateRunResultWord is an ending in the two words this card has sentences for, or "" for an
+ * ending it cannot place: "applied" is the news and not this record, and a writer that named
+ * nothing at all still leaves rc -- 0 is a decision or an apply, 3 is the tool's unapplied
+ * class, and anything else is a fault. */
+function updateRunResultWord(result: any = undefined, rc: any = undefined) {
+  if (typeof result === "string" && UPDATE_RUN_RESULTS.includes(result)) return result;
+  if (result === "faulted") return "failed";
+  // No integer type in this reader: a value that is not a non-negative integer is not an exit
+  // status, and an ending with no exit status and no word is one this build does not place.
+  if (typeof rc !== "number" || !Number.isInteger(rc) || rc < 0) return "";
+  if (rc === 0) return "";
+  return rc === UPDATE_RUN_UNAPPLIED_EXIT ? "unapplied" : "failed";
+}
+
+/** updateRunReason keeps a reason to the shape a reason has on this ring (update_run.go's
+ * runReasonWord): one word, lower case, digits and dashes. Anything else answers "" -- the card
+ * then says its generic sentence and quotes nothing, and no press is withheld on a word this
+ * build cannot read. A reason is the writer's word, and a reader that tidied one would be
+ * writing it. */
+function updateRunReason(reason: any = undefined) {
+  if (typeof reason !== "string" || reason === "" || reason.length > 32) return "";
+  return /^[a-z0-9-]+$/.test(reason) ? reason : "";
+}
+
+/** updateRunEnd is the writer's run_end as this card will draw it, or null where the document
+ * carries no ending this build can place. Each field is validated on its own: a reason or a
+ * release this build cannot read is dropped rather than mapped, and the release the run applied
+ * nothing of is kept only where the word is a release this card would print. */
+function updateRunEnd(raw: any = undefined) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const result = updateRunResultWord(raw.result, raw.rc);
+  if (result === "") return null;
+  return {
+    result,
+    reason: updateRunReason(raw.reason),
+    // 0 is "the record named no exit status", which is how the door's omitempty serves it.
+    rc: typeof raw.rc === "number" && Number.isInteger(raw.rc) && raw.rc >= 0 ? raw.rc : 0,
+    ended_at: updateStamp(raw.ended_at),
+    launched: updateVersion(raw.launched),
+    candidate: updateVersion(raw.candidate),
+  };
+}
+
 function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null, held: null,
@@ -1660,6 +1731,9 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, fell_back: null, converge: null,
     converge_running: null,
+    // No run's ending was read: a document this build could not vouch for says nothing about a
+    // run that ended (see updateRunEnd).
+    run: null,
     // No withdrawal was read: a document this build could not vouch for withdraws nothing.
     withdrawn: null,
     // No release's pass ran and stopped: a document this build could not vouch for leaves
@@ -1794,6 +1868,11 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // 32 on the slice's own page, "did not finish ... approve it again" on this card,
     // and a live retry drawn over it).
     converge_running: null,
+    // THE RUN THAT WAS GOING TO INSTALL THIS RELEASE, AND WHAT BECAME OF IT (NEW-81-B): the
+    // writer's run_end, read here so the card can say a run ended without applying before it
+    // says the update is available. null is the ordinary slice -- and every document written
+    // before the writer kept the record.
+    run: updateRunEnd(doc.run_end),
   };
   // A staged state with no offer the card could show is not a state the root
   // tool writes; saying "up to date" about it would be the one lie this card
