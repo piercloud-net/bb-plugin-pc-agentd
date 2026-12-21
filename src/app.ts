@@ -2100,7 +2100,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // rebooted 37 s later (shots 03-updates-card.png before the press,
   // 06-card-after-install.png after the install). The offer promises the press the
   // card then asks for, and no act of the piercloud's own.
-  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",
+  installBody: "This update keeps your data. Approve it with your passkey on your piercloud's own page; it installs while your piercloud keeps working, and when it is done you press Restart now here to finish it.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
   // piercloud's own update page stages, installs, restarts and checks it. This
@@ -2135,7 +2135,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // there, because a release on such a machine is installed from the piercloud's own card and
   // a new boot chain is approved with the owner's OWN passkey on its own update page. The card
   // says that instead of drawing a control that can only end in nothing.
-  ownMachineNothingToApprove: "This piercloud is on your own machine, so there is nothing to approve here: it installs the build it staged on its own, and a new boot chain is approved with your own passkey on its update page.",
+  ownMachineNothingToApprove: "This piercloud is on your own machine, so the platform offers it nothing: a build it staged is approved with your own passkey on its own update page, and so is a new boot chain.",
   // ... AND WHERE THE APPROVAL PAGE ITSELF HAS NO CONTROL (2026-12-20, the user walk's X1
   // on Pier's laptop slice). A build of the owner's own is in no catalog the platform has,
   // so the console offers it to nobody and the piercloud's own update page draws no approval
@@ -3055,6 +3055,17 @@ function approvalPageURL() {
   const scheme = typeof window === "object" && window.location && window.location.protocol === "http:" ? "http:" : "https:";
   if (dot <= 0) return scheme + "//id." + host + "/pc-update/";
   return scheme + "//id." + host.slice(dot + 1) + "/pc-update/";
+}
+
+// passkeyDoor is the card's control for a release the piercloud itself holds (the owner's own
+// build, its retry): a LINK to the piercloud's own update page, never a tap on this card (lane
+// consent-fix, 2026-12-21; HIGH). "Update now" used to spool {action:"apply"} on the bb sign-in
+// alone, and a session is not a tenant's approval of a release: the slice's updater now
+// installs only over the passkey approval its update page verified (pc-tenant #4349), and that
+// page's "Install it" is where the passkey signs the staged release. The label stays the
+// card's own word for the act; where it goes is the page that can take it.
+export function passkeyDoor(label: string, version: string) {
+  return { kind: "approve", href: approvalPageURL(), label, version };
 }
 
 // heldRelease is the release the slice's updater has STOPPED relaunching by itself, or "".
@@ -5534,7 +5545,7 @@ export function updateAnswer(view: any = undefined) {
       action: platformPressWithheld(view, attempted)
         ? null
         : retryHere
-          ? { kind: "apply", label: UPDATE_COPY.retryInstall, version: attempted }
+          ? passkeyDoor(UPDATE_COPY.retryInstall, attempted)
           : view.own_machine === true
             ? null
             : { kind: "approve", href: approvalPageURL(), label: approveLabel(view), version: attempted },
@@ -5584,14 +5595,14 @@ export function updateAnswer(view: any = undefined) {
         headline,
         signed: signedLine(primary),
         detail: ownChainMove(primary) ? UPDATE_COPY.ownChainNeedsYourPasskey : UPDATE_COPY.ownMachineNothingToApprove,
-        action: here ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version } : null,
+        action: here ? passkeyDoor(UPDATE_COPY.install, primary.version) : null,
       };
     }
     return {
       headline,
       signed: signedLine(primary),
       action: here
-        ? { kind: "apply", label: UPDATE_COPY.install, version: primary.version }
+        ? passkeyDoor(UPDATE_COPY.install, primary.version)
         : { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: primary.version },
     };
   }

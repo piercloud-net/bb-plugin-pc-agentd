@@ -1847,7 +1847,11 @@ cases.app = async () => {
     eq("an absent version is not", loaded.ownBuild(undefined), false);
     const ownOffer = { ...releaseOffer, version: "0.3.142001" };
     const own = loaded.updateAnswer({ state: "staged", running: "0.3.142001", offers: [ownOffer], restart_owed: false });
-    eq("the owner's own build is tapped here, not linked away", own?.action?.kind, "apply");
+    // A SESSION IS NOT AN APPROVAL (lane consent-fix, 2026-12-21): the owner's own build is
+    // approved with the passkey on the piercloud's own page, so the card links there and never
+    // spools an apply on the bb sign-in alone.
+    eq("the owner's own build is the passkey page's, never a tap on this card", own?.action?.kind, "approve");
+    check("...and the link is the piercloud's own update page", /\/pc-update\/$/.test(String(own?.action?.href)), String(own?.action?.href));
     eq("the tap names the release the document offers", own?.action?.version, "0.3.142001");
     eq("and its word is the one the BYOH doc uses", own?.action?.label, "Update now");
     // A BOOT-IMAGE MOVE OF THE OWNER'S OWN HAS NO CONTROL ANYWHERE, AND THE CARD MUST NOT
@@ -1892,7 +1896,7 @@ cases.app = async () => {
     eq("a platform-signed release is the console's approval, whatever its number", platformSigned?.action?.kind, "approve");
     eq("and the answer names its signer", platformSigned?.signed, "Signed by piercloud.");
     const ownSigned = loaded.updateAnswer({ state: "staged", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false });
-    eq("an own-signed release is this page's tap, whatever its number", ownSigned?.action?.kind, "apply");
+    eq("an own-signed release is the passkey page's, whatever its number", ownSigned?.action?.kind, "approve");
     eq("and the answer names its signer", ownSigned?.signed, "Signed with your own key.");
     eq("an own-signed boot-image move is still the passkey page's",
       loaded.tapHere({ ...releaseOffer, kind: "boot-image", signer: "own" }), false);
@@ -1910,16 +1914,16 @@ cases.app = async () => {
       offers: [{ ...releaseOffer, version: "0.3.143", signer: "platform" }], restart_owed: false });
     eq("a platform offer on the person's own machine is not a link away", ownMachinePlatform?.action, null);
     check("...and the card says why there is nothing to approve",
-      /nothing to approve here/.test(String(ownMachinePlatform?.detail)), String(ownMachinePlatform?.detail));
+      /offers it nothing/.test(String(ownMachinePlatform?.detail)), String(ownMachinePlatform?.detail));
     // THE OWN BUILD, which is what such a slice actually stages: the slice's own tap stays
     // (it is the piercloud's own updater, not an approval), the approval link never appears,
     // and the sentence says what the tap is.
     const ownMachineCard = loaded.updateAnswer({ state: "staged", running: "0.3.169002", own_machine: true,
       offers: [{ ...releaseOffer, version: "0.3.170002", signer: "own" }], restart_owed: false });
-    eq("an own build on the person's own machine is still the slice's own tap", ownMachineCard?.action?.kind, "apply");
-    check("...and the card draws no approval link for it", ownMachineCard?.action?.href === undefined, JSON.stringify(ownMachineCard?.action));
-    check("...and says there is nothing here to approve",
-      /nothing to approve here/.test(String(ownMachineCard?.detail)), String(ownMachineCard?.detail));
+    eq("an own build on the person's own machine is approved on its own update page", ownMachineCard?.action?.kind, "approve");
+    check("...and the link is that piercloud's own page", /\/pc-update\/$/.test(String(ownMachineCard?.action?.href)), JSON.stringify(ownMachineCard?.action));
+    check("...and says the passkey approves it there",
+      /own passkey/.test(String(ownMachineCard?.detail)), String(ownMachineCard?.detail));
     // ... AND THE SAME DOOR IS NOT DRAWN FOR A RETRY EITHER.
     const ownMachineFailed = loaded.updateAnswer({ state: "failed", running: "0.3.169002", own_machine: true,
       offers: [{ ...releaseOffer, version: "0.3.143", signer: "platform" }], restart_owed: false,
@@ -1937,9 +1941,9 @@ cases.app = async () => {
         offers: [{ ...releaseOffer, version: "0.3.106", signer: "platform" }], restart_owed: false })?.detail)));
     const ownFailed = loaded.updateAnswer({ state: "failed", running: "0.3.120", offers: [{ ...releaseOffer, version: "0.3.143", signer: "own" }], restart_owed: false,
       last_result: { version: "0.3.143", detail: "x" } });
-    eq("a failed own-signed release is retried here, not linked to a console that never offers it", ownFailed?.action?.kind, "apply");
-    check("the tap's own copy promises no passkey page",
-      !/update page/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
+    eq("a failed own-signed release is retried on its own passkey page", ownFailed?.action?.kind, "approve");
+    check("the install copy names the passkey page it now goes to",
+      /passkey/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     // F3, LANE canary-ux (2026-12-19, the BYOH canary slice-45925eed85f5, release
     // 0.3.168002 updated from 0.3.167002 off an attached disk image): the offer said
     // "Your piercloud installs it here, then restarts itself to finish." NOTHING
@@ -7563,7 +7567,7 @@ cases.updatesOfferStale = async () => {
       const doc = JSON.parse(readFileSync(statusPath, "utf8"));
       writeFileSync(statusPath, JSON.stringify({ ...doc, staged: { ...doc.staged, signer: "own" } }));
       const ownAnswer = app.loaded.updateAnswer(await registered.handlers["updates.status"]({}));
-      eq("a self-built release retries here, in the retry's own words", ownAnswer?.action?.kind, "apply");
+      eq("a self-built release retries on its passkey page, in the retry's own words", ownAnswer?.action?.kind, "approve");
       eq("... and that press is not the first offer's either", ownAnswer?.action?.label, app.loaded.UPDATE_COPY.retryInstall);
       check("... the two doors say one thing", app.loaded.UPDATE_COPY.retryInstall !== app.loaded.UPDATE_COPY.install,
         app.loaded.UPDATE_COPY.retryInstall);
