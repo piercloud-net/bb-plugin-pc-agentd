@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The piercloud's own release is readable on a page of bb's, behind its session (closes #350)
+- A restart over a boot chain the updater refused is not offered and the card says what runs, and one unknown patch run is said once (closes #352, closes #353)
 
 
 ## [0.2.64] - 2026-12-21
