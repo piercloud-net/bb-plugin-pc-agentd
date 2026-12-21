@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.52] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card no longer asks you to approve an update without telling you who signed it. On a piercloud whose release is offered by the platform rather than staged on the machine, the offer block drew a headline, one sentence and an enabled "Approve the update" — and nothing else — while the same block on a piercloud that had staged its release said "Signed by piercloud." beside the same sentence. The signer was already in the platform's own answer; the card's reader rebuilt that answer without it. Now the platform's offer names the signer the platform named, in the same words, and says what the update keeps (your data), and a platform that names nobody draws no line rather than a guess. The priority line is not drawn there: the platform's answer carries no severity for a release the piercloud has not staged yet.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The platform's offer names the signer the console named, and what the update keeps (closes #284)
+
+
 ## [0.2.51] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
