@@ -4556,8 +4556,8 @@ export function retryReplaysARefusal(view: any = undefined, version: any = undef
 // approval at all -- the press is the thing that supplies one -- and `attempt-failed` is an
 // attempt a new press retries, so standing their offers aside would take the only act those
 // endings have. The door's own panel suppresses everything over any ending, and its "what
-// happens next is the next run" is false over those two; that is filed on pc-tenant (this card
-// does not copy that half).
+// happens next is the next run" is false over those two (pc-tenant #4018, filed from the review
+// of this PR): this card does not copy that half.
 export function runEndedNoPress(view: any = undefined) {
   const ended = updateRunEnded(view);
   if (ended === null) return null;
