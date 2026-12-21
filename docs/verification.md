@@ -228,6 +228,34 @@ Illusions of parity, named: the bytes are pinned in BOTH repositories — pc-ten
 
 Owed live, on the release that carries this: a slice with a failed update whose ring recorded `partial=yes` reads the first sentence, byte for byte, on its home card, on its Updates card and on the piercloud's own `/pc-update/` page in the same minute; a slice whose records carry no partial reads the second; and no card draws the root tool's sentence under either.
 
+### The console's withdrawn answer is an answer (NEW-75-C, 2026-12-21)
+
+user walk run 75 read tutto's card and home drawing "Update available: 0.3.175 → 0.3.183" with a live "Approve the update" over a release the platform had taken back, while tutto's own console said "Version 0.3.183 was withdrawn … The update waiting for you is version 0.3.185". Run 79 read it still there, on a card whose own check had run at 04:00:03 local.
+
+The console answers a withdrawal in two shapes, and this reader knew one. Since NEW-59-A it reads a 404 carrying "There is no update to offer this piercloud right now." as `state=none` — an ANSWER, not a read that did not happen — and that is what withholds the staged offer and the press. Since NEW-69-C (`pcUpdateIntentWithdrawn`, 200 since #2833) the console also answers `{"state":"withdrawn","to":"<release>","detail":"Version <release> was withdrawn, so there is nothing to approve."}` about a release it had offered and the host took back. That word was outside `UPDATE_INTENT_STATES`, so `updateIntentView` answered `unknown`, an unknown makes no claim, and the card went on drawing what its own staged tree held — the same defect NEW-59-A closed, through the other door.
+
+The change is the closed set's sixth word, one guard and one predicate:
+
+```
+UPDATE_INTENT_STATES  += "withdrawn"                      the reader's vocabulary
+updateIntentView        a withdrawal that names no release the card can read is unknown,
+                        never a claim about the wrong one
+platformAnswered      += "withdrawn"                       it IS an answer about an offer
+platformSaysNoOffer   == "none" || == "withdrawn"          nothing to approve, said either way
+```
+
+`platformSaysNoOffer` is the predicate three arms already read — `updateAnswer`'s no-offer arm, `pressWithheldSays` and the review pane's offer line — so the two answers take one path there and neither can be news while the other is silence. Two other readers ask a DIFFERENT question and are unchanged on purpose: `retryOfOffered` reads `platformAnswered` and `platformOffer` (a press may be drawn where the platform vouches for a retry), and `updateNextStep` reads the platform's own words. The card's press is withheld on this arm because it is drawn off the offer, not because `retryOfOffered` knows the word.
+
+**The sentence is the console's, drawn verbatim** (`noOfferSays`): the withdrawn answer carries `detail` — "Version 0.3.183 was withdrawn, so there is nothing to approve." — and this card prints those bytes rather than composing a second account, the rule `withdrawalOverFailure` and `pressWithheldSays` already follow for the slice's own record. It is also the only field that names the release as taken back: a card that wrote the sentence itself would have had to take the name from the slice's own staged tree, and **the staged release is not always the one taken back** — a withdrawal of 0.3.183 over a slice whose record holds 0.3.184 must never say 0.3.184 was withdrawn. Where the answer carries no sentence (`detail` absent, over the length cap, or carrying a control character or bidi override — `said` is bounded like a label because it is drawn as one, a card headline), the card falls back to its own `offerWithdrawn` words naming **the release the console named**, which is still the only subject the answer vouched for; only an answer that names no release at all falls back to the `none` arm's wording about the staged release.
+
+Case `updatesPlatform` (the fixture console answers JSON: `status` and `answer` are its own) pins: the state and an empty offer; `checked_at` carrying the answer's instant (a state the check line does not know dates the document's last write as "the check", which is NEW-68-A's defect through a new word); the card's headline being the console's sentence **byte for byte**; no action; no "Update available" line; an empty next step; a withdrawal of 0.3.183 over a record holding 0.3.184 naming 0.3.184 nowhere; the no-sentence fallback naming the withdrawn release and never the staged one; and two bodies that name no readable release (`{"state":"withdrawn"}`, `{"state":"withdrawn","to":"not-a-version"}`) reading as `unknown` with no offer.
+
+Six mutants, one per rule above (`test/mutants.ts`, claim `PLATFORM_OFFER_CLAIM`, case `updatesPlatform`, all red): the word dropped from the set again; `platformSaysNoOffer` narrowed back to `none`; the console's sentence replaced by the card's own words; "withdrawn" dropped from the check line's list; the fallback naming the staged release; and the guard on the unnamed release removed. Two PRE-EXISTING mutants in the case (`a withdrawn release is offered from the slice's own staged tree`, `the console's refusal is read as an offer it does not make`) had their anchors moved in the same commits, because a mutant ships with the claim it pins.
+
+Illusions of parity, named: `pc-control`'s `pcUpdateIntentView` is the writer of this word and no suite here can read it. The word is pinned as a literal in `test/run.ts` and in the mutant `from` strings, so a rename on the platform side reds this side only if the reader's set is changed with it; the defence is the same one every other field of that answer has — the two repositories' tests hold the same literals.
+
+Owed live, on the release that carries this: a slice whose console answers `state=withdrawn` for the release it had staged reads a card whose headline is the console's own sentence — "Version <release> was withdrawn, so there is nothing to approve." — with no Approve on it and its check line dated from that same answer, on the same card and in the same minute as the console's own card in `/your-pc`. tutto at 0.3.175 runs provider-pi-durable 0.2.30 (pc-tenant's pin), which predates every one of these arms: its card is this repository's fix arriving with the next release, not a second defect.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
