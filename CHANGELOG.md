@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.47] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+The card offers the release your console is actually offering, and the sidebar icon agrees with it. On a piercloud whose console had moved on from a release the slice still held on disk, the card offered the old one with a live Approve button while the console offered a newer one, and the icon in the sidebar stayed lit over it: both read the slice's own leftovers instead of the answer your platform had already given. Now a release the platform replaced is not offered anywhere, and the platform's own release is, with one press. A platform that did not answer still changes nothing. The line that dates your piercloud's own version check also says how old that check is ("Checked for a new piercloud version 12/21/2026, 12:00:01 AM (48 minutes ago)."), so a check that has stopped reads as old rather than as fresh.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: a release the platform replaced is not the card's offer, and a platform that did not answer replaces nothing (closes #257)
+- Updates: the sidebar's door counts what the card offers, not what the slice still holds (closes #259)
+
 ## [0.2.46] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
