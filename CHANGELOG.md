@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The release an update came from is named from the record its instant came from (closes #308)
+- An offer newer than a standing restart is the card's answer and its block (closes #312)
 
 
 ## [0.2.56] - 2026-12-21
