@@ -2826,6 +2826,27 @@ export function signedLine(offer: any = undefined) {
   return "";
 }
 
+// platformSignedLine is the same sentence for the release the CONSOLE offers, which this
+// piercloud has not staged and its own verifier has not read: who signed it is the
+// console's own answer (pc-control's updateSignedByPlatform, "piercloud", served on the
+// available state), read by the server half and attached as view.platform.signed_by.
+//
+// WHY IT IS NOT A GUESS (user walk run 74, NEW-74-B, tenant test, 2026-12-21 03:00Z): the
+// pane drew the platform's offer as a headline, a body and a live "Approve the update",
+// and nothing said who signed the release that approval installs -- while the STAGED block
+// on tutto, saying exactly the same offer sentence, carried "Signed by piercloud." because
+// it read a staged object's own signer. The two surfaces are one offer; a person deciding
+// about a press is owed the same fact on both. A console that named no signer, or a word
+// this build does not know, draws nothing: one fact, one owner, and no inference from a
+// release number.
+export function platformSignedLine(view: any = undefined) {
+  if (view === null || typeof view !== "object") return "";
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null) return "";
+  if (platform.signed_by === "piercloud") return UPDATE_COPY.signedPlatform;
+  return "";
+}
+
 function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine, withheld, withheldSays, pressLabel }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
@@ -3298,11 +3319,22 @@ function UpdatesSection() {
     },
     h("p", { className: "font-medium" },
       running === "" ? UPDATE_COPY.availableNoRunning(platformOffer(view)) : UPDATE_COPY.available(running, platformOffer(view))),
+    // WHO SIGNED IT, IN THE SAME WORDS THE STAGED BLOCK USES (user walk run 74, NEW-74-B):
+    // the console answered it and the block drew nothing, so a live approval stood over a
+    // release without the one line that says whose key it carries. platformSignedLine
+    // answers "" for a console that named nobody, and a block that named nobody draws no
+    // line rather than a guess.
+    platformSignedLine(view) === "" ? null
+      : h("p", { className: "text-xs text-muted-foreground" }, platformSignedLine(view)),
     // ... AND THE BODY IS THE ONE SENTENCE TRUE OF WHAT THE BLOCK DRAWS (NEW-58-B): where the
     // press is withheld, "You approve it once, with your passkey" promises a control that is
     // not on the page, so the block says why there is none instead.
+    // ... AND WHAT EVERY UPDATE KEEPS IS SAID ON BOTH BLOCKS (run 74): "This update keeps
+    // your data." is not a fact about a staged release, it is what an update to this
+    // piercloud does, so the block that offers one without staging it says it too.
     h("p", { className: "text-muted-foreground" },
-      platformPressWithheld(view) ? pressWithheldSays(view, platformOffer(view)) : UPDATE_COPY.approveBody),
+      UPDATE_COPY.body + " " +
+      (platformPressWithheld(view) ? pressWithheldSays(view, platformOffer(view)) : UPDATE_COPY.approveBody)),
     // ... AND NOTHING ON A MACHINE OF THE PERSON'S OWN: the console never offers a release
     // to it (pc-tenant #3418), so that page can only refuse. The sentence above already
     // says where an approval lives; the link would name a door that draws nothing.
@@ -4637,6 +4669,10 @@ export function updateAnswer(view: any = undefined) {
   if (offered !== "") {
     return {
       headline: running === "" ? UPDATE_COPY.availableNoRunning(offered) : UPDATE_COPY.available(running, offered),
+      // ... WITH THE SIGNER THE CONSOLE NAMED, on the answer as on the block (run 74,
+      // NEW-74-B): the staged arm beside this one has always carried it, and two answers
+      // about one release may not differ in the facts they hold.
+      signed: platformSignedLine(view),
       detail: UPDATE_COPY.approveBody,
       action: view.own_machine === true
         ? null
