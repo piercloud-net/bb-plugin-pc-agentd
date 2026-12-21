@@ -2,10 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.61] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your card now names the version your piercloud actually started on. When an update applied and the restart came up on the release before it, the card said "your piercloud runs version X, the current release" about the release that did not take, while your piercloud's own update page said that very version had been rolled back and your piercloud went back to the earlier one. The card reads the release your piercloud booted, so it says what you run and never calls you current over a move that went back — and it stops calling you current while an update's boot chain is still waiting for your passkey, too. Nothing else on the card changes: a piercloud that is up to date says so in the same words as before.
+
+And the "Your piercloud" card on your home page no longer reads as finished before it has read anything. Opening the page showed the card's title and its one link with nothing in between, and filled the sentence in a moment later. Until your piercloud's status has been read the card says it is checking and tells assistive technology that it is still working, so a page that is reading is never mistaken for a page that answered.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
