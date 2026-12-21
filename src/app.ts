@@ -2483,8 +2483,23 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
 // from an older tool) draws NO check rather than a date, and a document that carries no
 // stamp invents none.
 export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
-  const stamp = view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
-    ? view.generated_at : "";
+  // THE CHECK, AND NOT THE DOCUMENT'S LAST WRITE (user-walk run 69, NEW-68-A, 2026-12-21).
+  // This line drew the updater's generated_at, so on tutto and test it read "Checked for a
+  // new piercloud version 1:00:04 AM" from 00:00:04Z until the next hourly run, while the
+  // attempt beside it failed at 00:16:10Z and a retry started at 00:21:41Z -- the hour's
+  // rewrite of the document claimed as an hour's worth of checks. checked_at is WHEN THIS
+  // CARD'S QUESTION WAS REALLY ANSWERED (server.ts's updateIntentCheckedAt): the platform's
+  // own answer to "is there a new piercloud version", read on this page's own behalf, and
+  // its age said out loud beside it.
+  //
+  // generated_at is the fallback and never the subject: a piercloud whose releases are its
+  // own (own_machine) and a platform that did not answer leave the slice's own hourly run as
+  // the only check there was, and that is still a true date.
+  const own = view !== null && view !== undefined && typeof view === "object" && typeof view.checked_at === "string"
+    ? view.checked_at : "";
+  const stamp = own !== "" ? own
+    : view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
+      ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
 }
@@ -3163,8 +3178,9 @@ function UpdatesSection() {
     // "approve an update, or set the window in which it installs by itself", and it drew
     // "Your piercloud runs version 0.3.170. It is up to date." twice while the door, one
     // click away, held 0.3.175 behind a live approval.
-    (view as any).state === "applying" || updateWaitingNow(view) || (view as any).restart
-      || platformOffer(view) === "" || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {
+    (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view) || (view as any).restart
+      || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))
+      || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {
       className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
     },
     h("p", { className: "font-medium" },
@@ -3186,7 +3202,8 @@ function UpdatesSection() {
       className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
     }, approveLabel(view))),
     primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"
-      || updateWaitingNow(view) || (view as any).restart ? null : h(UpdateOffer, {
+      || updateWaitingNow(view) || sliceInstallRunning(view) || releasedWithdrawn(view, primary.version)
+      || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
       running,
@@ -4072,6 +4089,16 @@ export function platformPressWithheld(view: any = undefined, version: any = unde
   // ... AND AN ANSWER THAT NAMES NO OFFER: there is nothing there to approve, and a press drawn
   // under "No update is ready for your approval right now." is the contradiction this lane is for.
   if (platformAnswered(view) && platformOffer(view) === "") return true;
+  // ... AND THE PIERCLOUD'S OWN WITHDRAWAL (NEW-68-A): the release is gone on every load, not
+  // only while the console answers. A press is about the release printed beside it, so the
+  // block's own version is asked first, then the one a press would target.
+  if (withdrawnRelease(view) !== null) {
+    const named = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
+    if (releasedWithdrawn(view, named) || releasedWithdrawn(view, platformOffer(view))) return true;
+  }
+  // AND NOBODY PRESSES INTO A RUN (NEW-69-B): the slice's own record of the converge on the
+  // root is the newest fact either file carries, and a press over it starts a second attempt.
+  if (sliceInstallRunning(view)) return true;
   if (view === null || view === undefined || typeof view !== "object") return false;
   if (view.own_machine === true) return false;
   const target = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
@@ -4087,6 +4114,14 @@ export function platformPressWithheld(view: any = undefined, version: any = unde
 // its "a new tap cannot change the outcome" where it said so, and the plain fact of the failed
 // attempt where it said nothing (pushUnsaid). It never names a control the block does not draw.
 export function pressWithheldSays(view: any = undefined, version: any = undefined) {
+  // THE PIERCLOUD'S OWN SENTENCE FIRST, drawn verbatim: the writer that learned the withdrawal
+  // wrote the one account of it, and this card prints that sentence rather than composing a
+  // second (NEW-68-A). The door prints the same bytes off the same record.
+  const withdrawn = withdrawnRelease(view);
+  if (withdrawn !== null) {
+    const named = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
+    if (named === withdrawn.version || platformOffer(view) === withdrawn.version) return withdrawn.said;
+  }
   if (platformSaysNoOffer(view) && view.own_machine !== true) return UPDATE_COPY.offerWithdrawn(version);
   const named = String(typeof version === "string" ? version : "");
   const attempt = platformAttempt(view);
@@ -4252,6 +4287,17 @@ export function updateAnswer(view: any = undefined) {
   if (view.state === "never_checked") return null;
   const running = typeof view.running === "string" ? view.running : "";
   const primary = primaryOffer(view);
+  // THE RELEASE THIS PIERCLOUD'S OWN RECORD SAYS WAS TAKEN BACK (NEW-68-A): home says the
+  // withdrawal in the writer's own sentence and offers nothing. It is drawn here, before every
+  // offer arm, because the block the offer would have drawn is exactly the one that must not
+  // appear -- and it is the whole answer while the withdrawn release is the only thing on the
+  // card that would have asked for a press.
+  const withdrawn = withdrawnRelease(view);
+  if (withdrawn !== null
+    && (releasedWithdrawn(view, platformOffer(view))
+      || (primary !== null && releasedWithdrawn(view, primary.version)))) {
+    return { headline: withdrawn.said, action: null };
+  }
   // The restart countdown comes first: the update is installed and the
   // piercloud restarts by itself when the instant passes. Its one action is the
   // countdown's own pair, Restart now and Not now.
@@ -4962,12 +5008,49 @@ export function updateChainAwaitingApproval(view: any = undefined) {
   return chain;
 }
 
+// withdrawnRelease is THE SLICE'S OWN WITHDRAWAL, and releasedWithdrawn answers whether a
+// version is the one it names (server.ts's updateWithdrawn reads the block: version, the
+// release this piercloud keeps, the instant it learned, and the one sentence to print).
+//
+// It is the record, not a rule of this bundle's: pc-release-update writes it into the same
+// document every other fact on this card comes from, so the card, the home line and
+// pc-tenant's own door say the withdrawal in one sentence and cannot say it in three.
+export function withdrawnRelease(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const block = view.withdrawn;
+  if (block === null || block === undefined || typeof block !== "object" || Array.isArray(block)) return null;
+  const version = typeof block.version === "string" ? block.version : "";
+  const said = typeof block.said === "string" ? block.said : "";
+  if (!RELEASE_RE.test(version) || said === "") return null;
+  return { version, said, running: typeof block.running === "string" ? block.running : "", at: typeof block.at === "string" ? block.at : "" };
+}
+
+// releasedWithdrawn: is THIS release the one the slice recorded as withdrawn? A version this
+// card cannot read is never one, and an absent block withdraws nothing -- which is exactly the
+// card that shipped before the field existed.
+export function releasedWithdrawn(view: any = undefined, version: any = undefined) {
+  const block = withdrawnRelease(view);
+  const named = RELEASE_RE.test(String(version)) ? String(version) : "";
+  return block !== null && named !== "" && block.version === named;
+}
+
 export function updateNextStep(view: any = undefined): "offer" | "approve-chain" | "countdown" | "restart" | "chain" | "" {
   if (view === null || view === undefined || typeof view !== "object") return "";
   // ... AND A WITHDRAWN RELEASE ASKS FOR NOTHING (NEW-59-A): the console says it has no update
   // to offer, so the release the slice still stages is not this card's next step and no press
   // rides on it.
   if (platformSaysNoOffer(view) && view.own_machine !== true) return "";
+  // ... AND A RELEASE THIS PIERCLOUD'S OWN RECORD SAYS WAS TAKEN BACK IS NOT A STEP EITHER
+  // (NEW-68-A): the slice is the record, so the rule holds on every load, in the hour before
+  // its next run, and on a card whose console read failed.
+  if (releasedWithdrawn(view, platformOffer(view))) return "";
+  // A RUN IS IN PROGRESS, and it is the slice's own record that says so -- not only the
+  // document's "applying" (NEW-69-B, 2026-12-21). On test the retry nobody pressed started at
+  // 00:21:41Z while the pane still drew "Update available: 0.3.175 -> 0.3.184 / [Approve the
+  // update]": the document had not been rewritten, and the converge's own marker was the only
+  // file on the slice that knew. A press spent on a run already in flight is a passkey
+  // ceremony for nothing, so the card asks for nothing while it is true.
+  if (sliceInstallRunning(view)) return "";
   if (primaryOffer(view) !== null) return "offer";
   if (platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that

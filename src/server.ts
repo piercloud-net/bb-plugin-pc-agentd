@@ -1570,6 +1570,33 @@ function updateHeld(value: any = undefined) {
   return { version, reason, at };
 }
 
+// updateWithdrawn is THE SLICE'S OWN RECORD THAT A RELEASE WAS TAKEN BACK (user-walk run 69,
+// NEW-69-A/NEW-68-A, 2026-12-21). Until this field existed the only withdrawal any surface
+// could read was the CONSOLE's answer (pc-control's intent, read by this plugin's server half
+// over the network), so a card whose platform read failed -- and every card inside the hour
+// between a withdraw and pc-release-update's next run -- went on offering the withdrawn
+// release with a live Approve. On tutto and test the card drew "Update available: 0.3.175 ->
+// 0.3.183" for nineteen minutes after the platform had taken 0.3.183 back.
+//
+// The record is the WRITER'S, and it carries the one sentence so no reader can word the same
+// withdrawal a second way: pc-release-update composes it (it is the process that knows which
+// release the platform withdrew and which one this piercloud therefore keeps) and both
+// surfaces print it verbatim -- this card and pc-tenant's own door, which draws the same block
+// off the same document.
+//
+// Strict, like every other field of this document: a release in the platform's three-part
+// shape, one sentence, an instant this build can parse. A block that is not that shape is not
+// a withdrawal this card may act on, and "no withdrawal" is exactly today's card.
+function updateWithdrawn(value: any = undefined) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const version = updateVersion(value.version);
+  const said = updateText(value.said);
+  const at = updateStamp(value.at);
+  if (version === "" || said === "" || at === "") return null;
+  const running = updateVersion(value.running);
+  return { version, running: running === version ? "" : running, at, said };
+}
+
 function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null, held: null,
@@ -1584,6 +1611,8 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     restart_owed: false, boot_chain: null, switched_off: [], last_result: null, generated_at: "", patch: null,
     waiting: null, attempt_started: "", restart: null, updated: null, fell_back: null, converge: null,
     converge_running: null,
+    // No withdrawal was read: a document this build could not vouch for withdraws nothing.
+    withdrawn: null,
     // One closed word, or "": why this page could not read the record, so the card
     // can say which of the four it is instead of one sentence with the wrong advice.
     unreadable_reason: UPDATE_READ_REASONS.includes(problem) ? problem : "",
@@ -1638,6 +1667,9 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // A document that does not carry it answers null, which is "no such record", never "the
     // window is still trying": the card says nothing it cannot read.
     held: updateHeld(doc.held),
+    // THE RELEASE THIS PIERCLOUD'S OWN RECORD SAYS WAS TAKEN BACK, with the one sentence that
+    // says so, written where the withdrawal was learned (see updateWithdrawn).
+    withdrawn: updateWithdrawn(doc.withdrawn),
     // The owner's own answer to "restart for piercloud updates in my window"
     // . The document carries it only when it is ON, and the
     // absence is the answer: off. Nothing here defaults it to true.
@@ -1923,6 +1955,22 @@ function updateIntentRead(now: number = Date.now()) {
   }
   if (updateIntentCache.value === null) return updateIntentPending as Promise<any>;
   return Promise.resolve(updateIntentCache.value);
+}
+
+/** updateIntentCheckedAt is WHEN THE ANSWER THIS CARD IS DRAWING WAS READ, or "" when no
+ * answer was ever read. It is the check line's own instant (app.ts's releaseCheckLine,
+ * NEW-68-A, 2026-12-21).
+ *
+ * WHY IT IS NOT THE DOCUMENT'S generated_at: that is when the updater last WROTE its record,
+ * and the two answers a person reads on this card come from two different acts. On tutto and
+ * test, 2026-12-21 00:00:04Z, both cards moved their stamp to the same second -- the hourly
+ * run that rewrites the document -- and then read "Checked for a new piercloud version
+ * 1:00:04 AM" for twenty-two minutes while the attempt under it failed at 1:16:10 and a retry
+ * started at 1:21:41. The line claimed a check nobody had made since. The check this card
+ * actually makes is the one above, and its instant is the cache's. */
+function updateIntentCheckedAt() {
+  const at = updateIntentCache.value === null ? 0 : updateIntentCache.at;
+  return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
 }
 
 /** updatePlatformOnScreen is the platform's answer plus the ONE decision this slice makes
@@ -3623,6 +3671,25 @@ function handlers(bb: any = undefined) {
       // field, so the home line, the Updates page and the sidebar's door cannot answer it
       // two ways.
       (view as any).platform = updatePlatformOnScreen(platform, view);
+      // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
+      // release was taken back. The document is the record the withdrawal is written into
+      // (updateWithdrawn), so the offer and the press fall away HERE, once, rather than in
+      // each surface's own arithmetic: no offer for a release the slice says is withdrawn, and
+      // no approval for it, whether or not the console answered this minute.
+      const withdrawn = (view as any).withdrawn;
+      if (withdrawn !== null) {
+        view.offers = view.offers.filter((offer: any) => offer.version !== withdrawn.version);
+        if ((view as any).platform.offer === withdrawn.version) {
+          // The console's offer of that release is not an offer -- and its own sentence is
+          // replaced by the writer's, in ONE place, so the card cannot word it twice.
+          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, attempt: null };
+        }
+      }
+      // THE CHECK LINE'S OWN INSTANT (NEW-68-A): the answer drawn above, when the console
+      // answered it. A platform that did not answer leaves this "", and the card then dates
+      // the document's own last run -- the check the slice itself made.
+      (view as any).checked_at = ["available", "current", "updating", "none"].includes((view as any).platform.state)
+        ? updateIntentCheckedAt() : "";
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
