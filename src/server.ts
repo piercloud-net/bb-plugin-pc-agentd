@@ -1874,8 +1874,22 @@ const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 /** updateIntentUnknown is one answer for every read that did not happen: no state, no
  * release names, and the reason kept for a log or a test, never for the card. */
 function updateIntentUnknown(reason: any = "") {
-  return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "", attempt: null };
+  return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "",
+    attempt: null, signed_by: "" };
 }
+
+// WHO SIGNED THE RELEASE THE CONSOLE OFFERS (user walk run 74, NEW-74-B, tenant test,
+// 2026-12-21 03:00Z). pc-control's answer says it in one word -- updateSignedByPlatform,
+// "piercloud", on the available state only: the executor admits a release only under the
+// platform's key, so every offer this endpoint makes is a platform-signed one. This
+// reader rebuilt the answer out of four fields and dropped it, and the pane drew a live
+// "Approve the update" with no signer line over a release the console had said was
+// signed. The staged block beside it, reading the slice's own document, said "Signed by
+// piercloud." for exactly the same fact.
+//
+// ONE WORD, READ AS A CLOSED SET: a console that names another signer, or none, makes no
+// claim here, and the card then draws no signer line (the same rule signedLine follows).
+const UPDATE_INTENT_SIGNERS = ["piercloud"];
 
 // THE ATTEMPT THE PLATFORM RECORDED, READ OFF THE SAME ANSWER (user-walk run 60, N60-1,
 // 2026-12-20, tutto). The console knew that the owner's 0.3.179 attempt had failed at 17:57Z
@@ -1919,7 +1933,11 @@ function updateIntentView(raw: any = undefined) {
   // AN ATTEMPT THIS BUILD CANNOT READ IS NO ATTEMPT, AND IT DOES NOT SINK THE OFFER: the two
   // facts ride on one answer and neither is a reason to drop the other (the fallback a
   // malformed field earns is the word "no claim", not "unreadable").
-  return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "", attempt: updateAttemptView(raw.last_attempt) };
+  return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "",
+    attempt: updateAttemptView(raw.last_attempt),
+    // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
+    // offer has no release whose signature it could be naming.
+    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "" };
 }
 
 // The last answer and when it was read. The plugin's server half outlives every page, so
@@ -2046,7 +2064,10 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // The attempt is the READER's answer and is not re-judged here either: updateAttemptView is
   // the one strict reader of that field, so this carries it as it was read.
   const attempt = base.attempt !== null && typeof base.attempt === "object" ? base.attempt : null;
-  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt };
+  // The signer is the READER's answer too, carried as it was read: a console that named no
+  // signer leaves "" here, and "" is what the pane draws nothing for.
+  const signed = typeof base.signed_by === "string" ? base.signed_by : "";
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed };
 }
 
 function windowProblem(window: any = undefined) {
@@ -3752,7 +3773,7 @@ function handlers(bb: any = undefined) {
         if ((view as any).platform.offer === withdrawn.version) {
           // The console's offer of that release is not an offer -- and its own sentence is
           // replaced by the writer's, in ONE place, so the card cannot word it twice.
-          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, attempt: null };
+          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, attempt: null, signed_by: "" };
         }
       }
       // THE CHECK LINE'S OWN INSTANT (NEW-68-A): the answer drawn above, when the console

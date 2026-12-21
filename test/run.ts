@@ -7386,6 +7386,95 @@ cases.platformCard = async () => {
     loaded.platformOffer(view({ state: "unknown", to: "0.3.175", offer: "0.3.175" })), "");
 };
 
+// THE RELEASE ON OFFER IS SAID WITH THE FACTS THE PLATFORM STATED (user walk run 74,
+// observation for main, tenant test, 2026-12-21 03:00Z).
+//
+// test and tutto ran the same release (0.3.175) and showed the same card shape, and the two
+// offer blocks did not carry the same lines: tutto's said "Low priority.", "Signed by
+// piercloud." and "This update keeps your data.", and test's said none of them -- over an
+// enabled "Approve the update". The difference was not the release: tutto's block is a
+// STAGED offer (the slice's own document, which names its signer and its severity), and
+// test's is the PLATFORM's offer, drawn by the pane's own second arm. That arm is one
+// headline, one body sentence and one link, and the console's answer -- which carries
+// "signed_by":"piercloud" -- was not read for it at all.
+//
+// A live approval may never be drawn without naming who signed what it approves, so the
+// signer line is the one this case pins. The priority line is deliberately NOT here: the
+// console's answer names no severity for a release this piercloud has not staged, and the
+// card does not invent one over a release it has not read.
+cases.platformOfferProvenance = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-offer-provenance-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  // ... AND IT DRAWS ONE LEVEL DEEPER THAN A WALK: the offer blocks are their own
+  // components (UpdateOffer), so a reader that joins only the section's own children sees
+  // the section's sentences and none of the offer's.
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node !== "object") return "";
+    if (typeof node.type === "function") return text(node.type(node.props || {}));
+    return Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const pane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return text(bodyEl.type(bodyEl.props || {}));
+    };
+    // test at 03:00Z, in its own documents' words: 0.3.175 runs, the platform offers 0.3.185,
+    // the console says the release is signed by piercloud, and the attempt before it (0.3.184)
+    // failed at 00:23:13Z.
+    const test = {
+      state: "up_to_date", phase: "updated", running: "0.3.175", own_machine: false,
+      restart_owed: false, window: null, patch: null, offers: [],
+      last_result: { action: "apply", version: "0.3.184", outcome: "failed", at: "2026-12-21T00:00:04Z" },
+      updated: { version: "0.3.175", at: "2026-12-20T14:40:37Z", chain: "confirmed", from_version: "0.3.170" },
+      converge: { task: "slice_bb : Refuse a converge whose release does not carry exactly one provider-pi-durable archive", role: "", rc: 2, at: "2026-12-21T00:23:13Z" },
+      platform: { state: "available", from: "0.3.175", to: "0.3.185", offer: "0.3.185", reason: "",
+        signed_by: "piercloud",
+        attempt: { state: "failed", to: "0.3.184", at: "2026-12-21T00:00:04Z", retry: true } },
+    };
+    const drawn = pane(test);
+    check("the pane draws the platform's offer", /Update available: 0\.3\.175 \u2192 0\.3\.185\./.test(drawn), drawn);
+    check("... with the live approval it draws", /Approve the update/.test(drawn), drawn);
+    // THE ONE THIS CASE EXISTS FOR.
+    check("... and names who signed the release that approval installs", /Signed by piercloud\./.test(drawn), drawn);
+    check("... and says the release keeps the person's data", /This update keeps your data\./.test(drawn), drawn);
+    // A CONSOLE THAT NAMED NO SIGNER DRAWS NO SIGNER: this page does not infer a signature
+    // from a release number, and the same rule the staged block follows is the one here.
+    const unnamed = pane({ ...test, platform: { ...test.platform, signed_by: "" } });
+    check("a console that named no signer draws no signer line",
+      !/Signed by piercloud\.|Signed with your own key\./.test(unnamed), unnamed);
+    // ... AND THE STAGED ARM IS UNTOUCHED: tutto's block, from the slice's own record.
+    const tutto = pane({
+      ...test, state: "staged", platform: null, last_result: null,
+      offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+    });
+    check("a staged offer still names its signer and its priority",
+      /Signed by piercloud\./.test(tutto) && /Low priority\./.test(tutto), tutto);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // THE MOVE THAT IS RUNNING (user-walk run 56, NEW-56-1, tenant test, 2026-12-20 20:06Z and
 // 20:11Z). The console held {"state":"updating","from":"0.3.175","to":"0.3.182","step":
 // "incus.volume.release.ensure","since":"2026-12-20T19:53:28Z"} for the whole walk, and every
@@ -9311,6 +9400,20 @@ cases.updatesPlatform = async () => {
     eq("... with the release pair it named", [view.platform.from, view.platform.to], ["0.3.170", "0.3.175"]);
     eq("... and the state it answered", view.platform.state, "available");
     check("... and the alias the read asked for", asks.length === 1 && asks[0] === "/pc-update/intent?alias=test", JSON.stringify(asks));
+    // WHO SIGNED THE OFFERED RELEASE IS ON THE WIRE AND WAS BEING DROPPED (user walk run 74,
+    // NEW-74-B, tenant test, 2026-12-21 03:00Z). pc-control's answer carries "signed_by"
+    // ("piercloud" -- the executor admits a release only under the platform's key), and this
+    // reader rebuilt the answer out of four fields, so a live Approve was drawn with no
+    // signer line on it: the same block on tutto, a STAGED release, said "Signed by
+    // piercloud." The word is read as a closed set, and anything else is no claim.
+    answer = { state: "available", from: "0.3.170", to: "0.3.185", generation: 6, signed_by: "piercloud" };
+    eq("the console's own signer rides the view", (await read()).platform.signed_by, "piercloud");
+    answer = { state: "available", from: "0.3.170", to: "0.3.185", signed_by: "someone-else" };
+    eq("a signer word this build does not know is no claim", (await read()).platform.signed_by, "");
+    answer = { state: "available", from: "0.3.170", to: "0.3.185" };
+    eq("a console that names no signer makes no claim", (await read()).platform.signed_by, "");
+    answer = { state: "current", from: "0.3.170", to: "0.3.170", signed_by: "piercloud" };
+    eq("the signer is read off an answer, never off a release name", (await read()).platform.signed_by, "");
     // An offer at or below the release this view runs is not an offer: nothing may invite a
     // person to approve what they already boot.
     answer = { state: "available", from: "0.3.165", to: "0.3.170" };
