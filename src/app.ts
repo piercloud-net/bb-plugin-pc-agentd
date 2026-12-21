@@ -4698,12 +4698,22 @@ export function updateAnswer(view: any = undefined) {
         : { kind: "approve", href: approvalPageURL(), label: approveLabel(view), version: attempted },
     };
   }
+  // ... AND ONE SENTENCE PER LAYER IN THE WAITING-PACKAGES ARM TOO (user-walk runs 72-73 on
+  // pier's own BYOH slice, 2026-12-21; lane byoh-card-truth): this arm drew "runs version
+  // 0.3.178009, the current release" while the card's own version line, thirty seconds
+  // later, said the screens that start this piercloud are still from 0.3.175008. The count
+  // is the document's and so are the words (patchWaitingLines), and the RELEASE is the
+  // document's too -- but "the current release" is a claim about the whole piercloud, and
+  // half of this one starts with software an update behind it. chainSentence is the one
+  // predicate for that half, drawn with the door's own sentence (update_page.html's
+  // chainSaid); with no chain to name it answers "" and the arm is exactly what it was.
   const waiting = patchWaitingLines(view.patch);
+  const chain = chainSentence(view);
+  const releaseLine = running === "" ? PIERCLOUD_COPY.homeCurrentRelease : UPDATE_COPY.currentRelease(running);
+  const layered = chain === "" || running === "" ? null : UPDATE_COPY.running(running) + " " + chain;
   if (waiting.length > 0) {
     return {
-      headline: running === ""
-        ? PIERCLOUD_COPY.homeCurrentRelease
-        : UPDATE_COPY.currentRelease(running),
+      headline: layered ?? releaseLine,
       detail: waiting.join(" "),
       action: null,
     };
@@ -4721,6 +4731,10 @@ export function updateAnswer(view: any = undefined) {
     || (view.boot_chain !== null && typeof view.boot_chain === "object")
     || platformOffer(view) !== "";
   if (view.state === "unreadable") return carries ? { headline: unreadableSays(view), action: null } : null;
+  // ... AND NEVER "EVERYTHING IS UP TO DATE" OVER A CHAIN THAT STARTS AN OLDER RELEASE (same
+  // measurement, same rule as the arm above): "everything" is the whole machine, and this
+  // one's boot chain is a release behind the userspace, on its way with the next update.
+  if (layered !== null) return { headline: layered, action: null };
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 

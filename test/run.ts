@@ -6358,6 +6358,53 @@ cases.updatesFellBack = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("a slice that never fell back is up to date, as before",
         app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
+      // THE SAME ONE-LINE-ONE-LAYER RULE IN THE PILL'S OTHER TWO ARMS (user-walk runs 72-73
+      // on pier's own BYOH slice, 2026-12-21; lane byoh-card-truth). The card's version line
+      // already refuses "the current release" and "Everything is up to date" over a chain
+      // that starts an older release, and the home pill's waiting-packages arm and its
+      // up-to-date arm drew both anyway -- they are the same sentence table, so they are the
+      // same rule. The document is pier's own: 39 operating-system packages waiting behind a
+      // security feed that is up to date, state up_to_date, no offer, no restart, no fallback
+      // record -- and a boot chain the slice arms itself whose trial did not take, which is
+      // what boot_chain.booted names. Nothing here is new copy: the two sentences are the
+      // card's and the door's (update_page.html's mixedSaid).
+      const mine = { running: { version: "0.3.178009" }, state: "up_to_date", staged: null,
+        boot: null, restart_owed: false, fell_back: null,
+        boot_chain: { version: "0.3.178009", outcome: "fault", detail: "the arm failed",
+          booted: "0.3.175008" },
+        apt: { unattended: true, kernel_blacklist: "release-owned",
+          kernel: { running: "7.0.0-44-generic", release: "7.0.0-44-generic" },
+          pending: { upgradable: 39, security: 0 } } };
+      doc(mine);
+      view = await registered.handlers["updates.status"]({});
+      const chainSaid = "The screens that start and unlock your piercloud are still from version"
+        + " 0.3.175008; they move with a later update.";
+      {
+        const pill = String(app.loaded.updateAnswer(view)?.headline);
+        check("a chain that starts an older release is not \"the current release\" on the pill",
+          !/current release/.test(pill), pill);
+        check("... the pill names the release and the chain it starts with",
+          /Your piercloud runs version 0\.3\.178009\./.test(pill)
+          && pill.includes(chainSaid), pill);
+        check("... and the waiting packages stay the pill's own detail",
+          /39 other updates are waiting/.test(app.loaded.updateAnswer(view)?.detail),
+          app.loaded.updateAnswer(view)?.detail);
+      }
+      // ... AND WITH NOTHING WAITING IT IS NOT "EVERYTHING IS UP TO DATE" EITHER: the
+      // release is current and the screens are a release behind, which is one sentence per
+      // layer and never one word for the whole machine.
+      doc({ ...mine, apt: { unattended: true, kernel_blacklist: "release-owned",
+        kernel: { running: "7.0.0-44-generic", release: "7.0.0-44-generic" },
+        pending: { upgradable: 0, security: 0 } } });
+      view = await registered.handlers["updates.status"]({});
+      {
+        const pill = String(app.loaded.updateAnswer(view)?.headline);
+        check("\"everything is up to date\" is not said over a chain a release behind",
+          !/Everything is up to date/.test(pill), pill);
+        check("... the pill says what runs, then what it starts with",
+          /Your piercloud runs version 0\.3\.178009\./.test(pill) && pill.includes(chainSaid), pill);
+        eq("... and offers nothing to press", app.loaded.updateAnswer(view)?.action, null);
+      }
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }

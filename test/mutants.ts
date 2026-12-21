@@ -229,6 +229,12 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
 const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, what runs, and that nothing was lost with nothing to press";
 const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
+// LANE byoh-card-truth (user-walk runs 72 and 73, pier's own BYOH slice, 2026-12-21): the card's
+// version line already refused "the current release" and "Everything is up to date" over a boot
+// chain that starts an older release, and the home pill's two remaining arms -- the waiting-package
+// count and the plain up-to-date answer -- drew both anyway. One layer, one sentence, on every arm
+// of one function, and the sentences are the door's own.
+const CHAIN_PILL_CLAIM = "the home pill never calls a piercloud current or up to date over a boot chain that starts an older release: it names what runs, then what starts it, in the door's own words";
 const UNREADABLE_FACTS_CLAIM = "a document this build could not vouch for whole keeps the facts it read, says which half did not read, and never asks a person to reload";
 // Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
 // the updater armed the release's boot chain, the machine restarted and came up on
@@ -2881,6 +2887,24 @@ const allMutants = [
   // piercloud "runs version 0.3.178009, the current release" with a stale restart under
   // it while the pill said "Everything is up to date. Version 0.3.178009." One record,
   // three facts, no press -- and never a claim the record disproves.
+  // LANE byoh-card-truth: the pill's waiting-package arm and its up-to-date arm, one mutant each
+  // for the one claim above. Both take the layered sentence the card's version line takes.
+  {
+    claim: CHAIN_PILL_CLAIM,
+    name: "the waiting-package arm claims the current release over a chain that starts an older one",
+    file: "src/app.ts",
+    from: "      headline: layered ?? releaseLine,",
+    to: "      headline: releaseLine,",
+    case: "updatesFellBack",
+  },
+  {
+    claim: CHAIN_PILL_CLAIM,
+    name: "the up-to-date answer is drawn over a chain that starts an older release",
+    file: "src/app.ts",
+    from: "  if (layered !== null) return { headline: layered, action: null };",
+    to: "  if (layered !== null) return { headline: UPDATE_COPY.currentRelease(running), action: null };",
+    case: "updatesFellBack",
+  },
   {
     claim: FELLBACK_CLAIM,
     name: "an update that went back falls through to the up-to-date answer",
