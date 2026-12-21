@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- One refused read never re-dates the check backwards or renames the press (closes #329)
+
+
 ## [0.2.59] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
