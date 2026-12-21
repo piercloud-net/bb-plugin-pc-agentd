@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - One instant dates a failed update on both surfaces, and the card carries the partial warning (closes #268)
+- One failure, one sentence, on both surfaces, and a superseded failure keeps its own instant (closes #270) (closes #273)
 
 
 ## [0.2.48] - 2026-12-21
