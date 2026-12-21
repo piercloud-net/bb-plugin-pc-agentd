@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [calver-released]
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Updates card no longer promises to install an update by itself when it cannot. When a new version also brings the software your piercloud starts with, it is held until you approve that with your passkey, and the window cannot install it on its own — so the card now says what your piercloud's own update page says over that version, in the same words, instead of "it installs by itself in your window". Nothing is installed until you approve it.
+
+And the card's left-hand version is now the version your piercloud really started on. After an update that applied and then came back on the release before it, the card still named the release that did not take — the marker the update files are written into — while your piercloud was running the earlier one. Where your piercloud's own record names the release it booted, that is the one the card prints, so the card and your update page name one version and not two. A piercloud running a release whose own boot chain is still waiting for your passkey keeps naming that release, exactly as before.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
