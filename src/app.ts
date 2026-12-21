@@ -1858,24 +1858,29 @@ export const UPDATE_COPY: Record<string, any> = {
   // with nothing left to press. The NEXT release is the one a fallback gets its fix
   // from, and a version is never re-issued (owner ruling 2026-12-20), so the last
   // clause promises exactly what the updater will do.
-  // THE ONE SENTENCE FOR THE SOFTWARE THIS PIERCLOUD STARTS WITH (main's ruling, 2026-12-20,
-  // lane pier-version-story). It is pc-tenant's own sentence, verbatim (the door's
-  // chainSaid), so one layer has one sentence on every surface: the card, the home pill,
-  // the door and the console. The version it names is the release whose BOOT CHAIN this
-  // boot came up on (boot_chain.booted, or the fallback record's back_to), never the
-  // release the userspace runs -- those are two layers and they have two sentences:
-  // "Your piercloud runs version <release>." and this one.
-  chainSentence: (chain: any) => "The screens that start and unlock your piercloud are still from version " + chain
-    + "; they move with a later update.",
-  // THE MOVE THAT DID NOT TAKE, WHEN THE CHAIN IT CAME UP ON CAN BE NAMED: what did not
-  // take, then the chain in its own words, then the pledge. Composed by
-  // updateFellBackLine, which is the only reader of it.
-  fellBackChain: (version: any) => "The update to " + version + " did not take.",
+  // THE MOVE THAT DID NOT TAKE, AND NOTHING ELSE (owner ruling 2026-12-21 02:16Z, relayed
+  // by main: "all that fallback logic to show two different versions is bullshit and
+  // should be gone", and "The card shows ONE version. booted stays only as a fault
+  // detector"). What did not take, and that nothing was lost with nothing left to press.
+  // The sentence this pair replaces named a SECOND release -- at first the chain the boot
+  // came up on, then what "runs" -- and both are deleted, not reworded: a version is never
+  // re-issued (owner ruling 2026-12-20), so the pledge promises exactly what the updater
+  // will do, and the release that runs is the card's own version line, never this
+  // sentence. Composed by updateFellBackLine, which is the only reader of it.
+  fellBackHead: (version: any) => "The update to " + version + " did not take.",
   fellBackPledge: "Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
-  fellBack: (version: any, runs: any) => "The update to " + version + " did not take, so your piercloud runs version " + runs
-    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
-  fellBackUnnamed: (version: any) => "The update to " + version + " did not take, so your piercloud runs the version it had"
-    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
+  // AN UPDATE WHOSE BOOT CHAIN NOBODY APPROVED (pc-tenant #3914, ee8e94771; the state word
+  // "chain_unapproved", owner ruling 2026-12-21 02:13Z: "boot and release are one and they
+  // ship together never weird mixes of version"). The release is installed and its boot
+  // chain waits for the owner's own passkey, so the card says that in ONE line and sends
+  // the person to the one page that can approve it -- the same link every approval on this
+  // card draws. It never calls such a piercloud up to date, and it prints one version,
+  // never two.
+  // THE DOOR'S OWN SENTENCE, VERBATIM (pc-tenant dev, agent/cmd/pc-install/update_page.html,
+  // asserted by update_chain_unapproved_test.go): no full stop, because the door's string has
+  // none and one sentence on two surfaces is this product's rule. The card draws a headline
+  // as it is written -- it appends nothing -- so the period would be a second wording.
+  chainUnapproved: "Your update is waiting for your approval",
   restartHeadline: "An update is installed. A restart finishes it.",
   running: (version: any) => "Your piercloud runs version " + version + ".",
   available: (from: any, to: any) => "Update available: " + from + " → " + to + ".",
@@ -2548,27 +2553,19 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // 0.3.175008). The record is the updater's, and while it stands this line says only
   // what runs -- which updateFellBackLine says in full.
   const fellBack = updateFellBack(view) !== null;
-  // ... AND A CHAIN THAT IS OLDER THAN THE RELEASE IS THE MIXED STATE, NOT "CURRENT": the
-  // release line says what runs and the chain's own sentence says what it starts with, in
-  // the words the door uses (main's ruling, 2026-12-20; pier's own slice).
   // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
   // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
   // current release.
-  const chain = chainSentence(view);
-  let text;
-  if (fellBack) {
-    text = "";
-  } else if (chain !== "") {
-    // ONE LINE, BOTH LAYERS: the sentence every surface uses for the release, then the one
-    // for the chain. "the current release" and "Everything is up to date" are claims about
-    // the whole piercloud, and half of this one starts with software an update behind it.
-    text = namedByNews ? chain : UPDATE_COPY.running(running) + " " + chain;
-  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
-    && platformUpdating(view) === null && !sliceInstallRunning(view)) {
-    text = namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running);
-  } else {
-    text = namedByNews ? "" : UPDATE_COPY.running(running);
-  }
+  // ONE VERSION, AND IT IS THE ONE THIS PIERCLOUD RUNS (owner ruling 2026-12-21 02:16Z:
+  // "The card shows ONE version. booted stays only as a fault detector"). The second
+  // sentence v0.2.44 grew here -- the release the boot chain starts from -- is deleted and
+  // nothing replaces it: an up-to-date document says the current release, a fallback says
+  // what did not take (updateFellBackLine) and stands aside, and every other state says
+  // what runs.
+  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack
+    ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
+    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));
   if (text !== "") lines.push({ text, at: "", summary: "" });
   return lines;
 }
@@ -4370,7 +4367,8 @@ export function platformUpdating(view: any = undefined) {
 // trusts a view it did not build (updateBootChainLive and updateChainDidNotTake follow
 // the same rule), and one of them is a sentence no read can stand behind: a record that
 // names the release that RUNS would say "the update to X did not take, so your piercloud
-// runs X" (pc-control #2354, the same defect one surface over).
+// runs X" (pc-control #2354, the same defect one surface over). The chain a record's
+// back_to names is not read here at all: it is a fault, and this card prints one version.
 export function updateFellBack(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   const fell = view.fell_back;
@@ -4380,69 +4378,25 @@ export function updateFellBack(view: any = undefined) {
   if (version === "") return null;
   const backTo = typeof fell.back_to === "string" && release.test(fell.back_to) ? fell.back_to : "";
   const runs = typeof view.running === "string" ? view.running : "";
-  // A RECORD NAMING THE RELEASE THAT RUNS IS THE MIXED STATE, NOT A RETRACTION (main's
-  // ruling, 2026-12-20; pier's own ring PCBOOT-CHAIN 0.3.175008 beside
-  // PCREL-LAUNCH-UP-TO-DATE running=0.3.178009): the release's userspace applied and the
-  // chain that came up is the one before it, so back_to is the CHAIN. One number is still
-  // never both the move that failed and the one that boots -- which is exactly what
-  // back_to says, and why a record without one (or with one that names the same release)
-  // is no move this card can state.
-  if (runs === version && (backTo === "" || backTo === version)) return null;
+  // ONE NUMBER IS NEVER BOTH THE MOVE THAT FAILED AND THE ONE THAT BOOTS (pc-control
+  // #2354, and the reason the two-version display is gone: owner ruling 2026-12-21 02:16Z,
+  // "all that fallback logic to show two different versions is bullshit and should be
+  // gone"). A record naming the release that runs is the mixed state -- the userspace
+  // applied and the chain did not -- so it is a FAULT (boot_chain.outcome) and never a
+  // move this card states; a card that stated it would say "the update to X did not take,
+  // so your piercloud runs X".
+  if (runs === version) return null;
   return { version, back_to: backTo, at: typeof fell.at === "string" ? fell.at : "" };
 }
 
-// chainSentence is THE SENTENCE FOR THE SOFTWARE THIS PIERCLOUD STARTS WITH, in pc-tenant's
-// own words (update_page.html's chainSaid), so one layer has one sentence everywhere.
-// "" where the chain is the release that runs (nothing to say) or where this view cannot
-// name it: boot_chain.booted first -- the release whose chain this boot came up on -- and,
-// in a document written before that field existed, the chain a fallback record names
-// while the record is about the release that runs.
-export function chainSentence(view: any = undefined) {
-  if (view === null || view === undefined || typeof view !== "object") return "";
-  const runs = typeof view.running === "string" && RELEASE_RE.test(view.running) ? view.running : "";
-  if (runs === "") return "";
-  const boot = view.boot_chain;
-  let chain = boot !== null && typeof boot === "object" && !Array.isArray(boot)
-    && typeof boot.booted === "string" && RELEASE_RE.test(boot.booted) ? boot.booted : "";
-  if (chain === "") {
-    const fell = view.fell_back;
-    if (fell !== null && typeof fell === "object" && !Array.isArray(fell)
-        && typeof fell.version === "string" && fell.version === runs
-        && typeof fell.back_to === "string" && RELEASE_RE.test(fell.back_to)) chain = fell.back_to;
-  }
-  if (chain === "" || chain === runs) return "";
-  return UPDATE_COPY.chainSentence(chain);
-}
-
-// updateFellBackLine is the card's sentence for that record, and "" where there is
-// none: what did not take, what it starts with, and that nothing was lost with nothing left to
-// press. It names the release that runs from the view's own field, which the server
-// artifact reads as the one the boot chain came up on (pc-tenant 420b80b8 corrects
-// running to the booted release before it serves the document); a view with no version
-// says "the version it had", the word the door uses for a record that cannot name one.
+// updateFellBackLine is the card's sentence for that record, and "" where there is none:
+// what did not take, and that nothing was lost with nothing left to press. ONE version is
+// named and it is the release that did not take -- never a second one (owner ruling
+// 2026-12-21 02:16Z: "The card shows ONE version. booted stays only as a fault detector").
 export function updateFellBackLine(view: any = undefined) {
   const fell = updateFellBack(view);
   if (fell === null) return "";
-  const running = view !== null && view !== undefined && typeof view.running === "string" ? view.running : "";
-  // WHAT RUNS, FROM THE TWO PLACES THE DOCUMENT NAMES IT (pc-tenant progress-state
-  // contract, 2026-12-20): "running" first, and then the release whose chain this boot
-  // came up on (boot_chain.booted, the door's boot.booted) -- the same shape rule the
-  // server artifact applies, repeated here because this bundle trusts no view it did not
-  // build. Neither is invented: with both absent the sentence says "the version it had".
-  const booted = view !== null && view !== undefined && view.boot_chain !== null
-    && typeof view.boot_chain === "object" && typeof view.boot_chain.booted === "string"
-    && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(view.boot_chain.booted)
-    ? view.boot_chain.booted : "";
-  // THE CHAIN COMES FIRST, WHEN IT CAN BE NAMED: the record's own back_to is the chain this
-  // boot came up on, and that is the fact the sentence is about (2026-12-20, main's ruling).
-  const chain = chainSentence(view);
-  if (chain !== "") {
-    return UPDATE_COPY.fellBackChain(fell.version) + " " + chain + " " + UPDATE_COPY.fellBackPledge;
-  }
-  const runs = running !== "" ? running : booted;
-  return runs === ""
-    ? UPDATE_COPY.fellBackUnnamed(fell.version)
-    : UPDATE_COPY.fellBack(fell.version, runs);
+  return UPDATE_COPY.fellBackHead(fell.version) + " " + UPDATE_COPY.fellBackPledge;
 }
 
 // attemptEnded: the document's last attempt ended without switching anything, WHATEVER this
@@ -4498,12 +4452,29 @@ export function updateAnswer(view: any = undefined) {
   // THE UPDATE THAT WENT BACK comes here, and it is the one arm that OUTRANKS a chain
   // waiting for a passkey and an owed restart: both would act on the release the
   // piercloud went back from, and the door draws no press over it either (pc-tenant
-  // f122acec). Its three facts are the door's, and it has no action at all -- what a
-  // fallback is owed is the NEXT release, which the offer arm below takes when one
-  // arrives (a version is never re-issued, owner ruling 2026-12-20).
+  // f122acec). Its facts are the door's -- what did not take, and that nothing was lost --
+  // and it has no action at all: what a fallback is owed is the NEXT release, which the
+  // offer arm below takes when one arrives (a version is never re-issued, owner ruling
+  // 2026-12-20).
   const fellBackLine = updateFellBackLine(view);
   if (fellBackLine !== "" && primary === null && platformOffer(view) === "") {
     return { headline: fellBackLine, action: null };
+  }
+  // AN UPDATE WHOSE BOOT CHAIN NOBODY APPROVED (pc-tenant #3914, ee8e94771; the updater's
+  // word is "chain_unapproved"; owner ruling 2026-12-21 02:13Z: "boot and release are one
+  // and they ship together never weird mixes of version"). Until this arm existed the word
+  // was outside this build's vocabulary, so the whole document failed closed and the card
+  // said nothing about the update it had just installed. ONE line, and the one act is the
+  // page whose passkey approves the chain -- the same approve link every other approval on
+  // this card draws, and never a restart, which would boot the chain no arm has been made
+  // for. It outranks a chain waiting for a passkey below (it is the same fact said in this
+  // state's own words), and it never says "up to date" and never prints a second version.
+  if (view.state === "chain_unapproved") {
+    const waitingVersion = typeof running === "string" && RELEASE_RE.test(running) ? running : "";
+    return {
+      headline: UPDATE_COPY.chainUnapproved,
+      action: { kind: "approve", href: approvalPageURL(), label: UPDATE_COPY.bootApprove, version: waitingVersion },
+    };
   }
   // ... AND THE ONE CHAIN STATE WHOSE ACT IS ON ANOTHER PAGE (lane byoh-canary-h's
   // finding, 2026-12-19; lane canary-ux): a release's boot chain waits for the tenant's
@@ -4734,22 +4705,15 @@ export function updateAnswer(view: any = undefined) {
         : { kind: "approve", href: approvalPageURL(), label: approveLabel(view), version: attempted },
     };
   }
-  // ... AND ONE SENTENCE PER LAYER IN THE WAITING-PACKAGES ARM TOO (user-walk runs 72-73 on
-  // pier's own BYOH slice, 2026-12-21; lane byoh-card-truth): this arm drew "runs version
-  // 0.3.178009, the current release" while the card's own version line, thirty seconds
-  // later, said the screens that start this piercloud are still from 0.3.175008. The count
-  // is the document's and so are the words (patchWaitingLines), and the RELEASE is the
-  // document's too -- but "the current release" is a claim about the whole piercloud, and
-  // half of this one starts with software an update behind it. chainSentence is the one
-  // predicate for that half, drawn with the door's own sentence (update_page.html's
-  // chainSaid); with no chain to name it answers "" and the arm is exactly what it was.
+  // THE WAITING PACKAGES ARE THE DETAIL AND THE RELEASE IS THE LINE (user-walk W4 on pier,
+  // 2026-12-20): the count is the document's and so are the words (patchWaitingLines), and
+  // the release is named once. "Everything is up to date" is not said over a machine with
+  // packages waiting -- this line is about the release and says so.
   const waiting = patchWaitingLines(view.patch);
-  const chain = chainSentence(view);
   const releaseLine = running === "" ? PIERCLOUD_COPY.homeCurrentRelease : UPDATE_COPY.currentRelease(running);
-  const layered = chain === "" || running === "" ? null : UPDATE_COPY.running(running) + " " + chain;
   if (waiting.length > 0) {
     return {
-      headline: layered ?? releaseLine,
+      headline: releaseLine,
       detail: waiting.join(" "),
       action: null,
     };
@@ -4767,10 +4731,10 @@ export function updateAnswer(view: any = undefined) {
     || (view.boot_chain !== null && typeof view.boot_chain === "object")
     || platformOffer(view) !== "";
   if (view.state === "unreadable") return carries ? { headline: unreadableSays(view), action: null } : null;
-  // ... AND NEVER "EVERYTHING IS UP TO DATE" OVER A CHAIN THAT STARTS AN OLDER RELEASE (same
-  // measurement, same rule as the arm above): "everything" is the whole machine, and this
-  // one's boot chain is a release behind the userspace, on its way with the next update.
-  if (layered !== null) return { headline: layered, action: null };
+  // ... AND "EVERYTHING IS UP TO DATE" IS A CLAIM ABOUT THE RELEASE AND THE MACHINE, in
+  // this card's own words, once nothing above it has anything newer to say (the second
+  // version that sentence used to make room for is deleted: owner ruling 2026-12-21
+  // 02:16Z, "The card shows ONE version. booted stays only as a fault detector").
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 

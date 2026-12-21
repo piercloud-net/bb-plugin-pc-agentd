@@ -234,14 +234,21 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 // Ruling 2026-12-17, and pc-tenant's own page draws it the same way: "Updated to"
 // needs the chain the update came up on, and the updater's own word for it.
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
-const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, what runs, and that nothing was lost with nothing to press";
+const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says what did not take, and that nothing was lost with nothing to press, and it names no second release";
 const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
-// LANE byoh-card-truth (user-walk runs 72 and 73, pier's own BYOH slice, 2026-12-21): the card's
-// version line already refused "the current release" and "Everything is up to date" over a boot
-// chain that starts an older release, and the home pill's two remaining arms -- the waiting-package
-// count and the plain up-to-date answer -- drew both anyway. One layer, one sentence, on every arm
-// of one function, and the sentences are the door's own.
-const CHAIN_PILL_CLAIM = "the home pill never calls a piercloud current or up to date over a boot chain that starts an older release: it names what runs, then what starts it, in the door's own words";
+// LANE plugin-0252 (pc-tenant #3914, ee8e94771; owner ruling 2026-12-21 02:13Z, "boot and
+// release are one and they ship together never weird mixes of version"): the updater writes one
+// more closed word, chain_unapproved -- the release is installed and its boot chain waits for the
+// owner's passkey. A word this build does not know fails the whole document closed, so the card
+// said nothing about the update it had just installed; the word is read now and answers with ONE
+// line and the page that approves the chain, never "up to date" and never two versions.
+// LANE byoh-card-truth's CHAIN_PILL_CLAIM and its two mutants are DELETED with the copy they
+// pinned: owner ruling 2026-12-21 02:16Z ("all that fallback logic to show two different
+// versions is bullshit and should be gone", "The card shows ONE version. booted stays only as a
+// fault detector") deleted the layered sentence and the pill, so a mutant that removes the
+// second version now mutates nothing. What replaces it is the test's own source-level assertion:
+// the two-version words cannot come back without the suite going red.
+const CHAIN_UNAPPROVED_CLAIM = "an update whose boot chain nobody approved is read as its own state: the card says the update waits for the approval, with the page that approves it, and never calls that piercloud up to date or prints a second version";
 const UNREADABLE_FACTS_CLAIM = "a document this build could not vouch for whole keeps the facts it read, says which half did not read, and never asks a person to reload";
 // Lane card-chain-live, 2026-12-19 (the standing BYOH canary, 0.3.167002, 18:46Z):
 // the updater armed the release's boot chain, the machine restarted and came up on
@@ -1034,8 +1041,8 @@ const allMutants = [
     claim: FAILED_UPDATE_CLAIM,
     name: "a failed update is not a state this reader knows, so the document reads unreadable",
     file: "src/server.ts",
-    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
-    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "fell_back"];',
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back", "chain_unapproved"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "fell_back", "chain_unapproved"];',
     case: "updatesRestart",
   },
   {
@@ -1364,8 +1371,8 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
-    to: '  } else if (view.state === "up_to_date") {',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
   {
@@ -2577,8 +2584,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the page claims the current release while the platform offers another",
     file: "src/app.ts",
-  from: '  } else if (view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
-    to: '  } else if (view.state === "up_to_date" && offers.length === 0\n    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0',
     case: "platformCard",
   },
   {
@@ -2620,8 +2627,8 @@ const allMutants = [
     claim: PLATFORM_UPDATING_CLAIM,
     name: "the page claims the current release while a move is running",
     file: "src/app.ts",
-  from: '    && platformUpdating(view) === null && !sliceInstallRunning(view)) {',
-    to: '    && !sliceInstallRunning(view)) {',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && !sliceInstallRunning(view) && !fellBack',
     case: "platformUpdating",
   },
   {
@@ -2684,8 +2691,8 @@ const allMutants = [
     claim: SLICE_INSTALL_CLAIM,
     name: "the release reads as the current one while the slice's own converge is running",
     file: "src/app.ts",
-    from: "    && platformUpdating(view) === null && !sliceInstallRunning(view)) {",
-    to: "    && platformUpdating(view) === null) {",
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !fellBack',
     case: "updatesInstallLine",
   },
   {
@@ -2894,23 +2901,31 @@ const allMutants = [
   // piercloud "runs version 0.3.178009, the current release" with a stale restart under
   // it while the pill said "Everything is up to date. Version 0.3.178009." One record,
   // three facts, no press -- and never a claim the record disproves.
-  // LANE byoh-card-truth: the pill's waiting-package arm and its up-to-date arm, one mutant each
-  // for the one claim above. Both take the layered sentence the card's version line takes.
+  // LANE plugin-0252: the new word, in the three places it is read (the vocabulary, the arm,
+  // and the line). One mutant each, and each is a claim this card makes.
   {
-    claim: CHAIN_PILL_CLAIM,
-    name: "the waiting-package arm claims the current release over a chain that starts an older one",
-    file: "src/app.ts",
-    from: "      headline: layered ?? releaseLine,",
-    to: "      headline: releaseLine,",
-    case: "updatesFellBack",
+    claim: CHAIN_UNAPPROVED_CLAIM,
+    name: "a word this build does not know is not a state, so the document fails closed again",
+    file: "src/server.ts",
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back", "chain_unapproved"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
+    case: "updatesChainUnapproved",
   },
   {
-    claim: CHAIN_PILL_CLAIM,
-    name: "the up-to-date answer is drawn over a chain that starts an older release",
+    claim: CHAIN_UNAPPROVED_CLAIM,
+    name: "an update whose boot chain nobody approved falls through to the up-to-date answer",
     file: "src/app.ts",
-    from: "  if (layered !== null) return { headline: layered, action: null };",
-    to: "  if (layered !== null) return { headline: UPDATE_COPY.currentRelease(running), action: null };",
-    case: "updatesFellBack",
+    from: '  if (view.state === "chain_unapproved") {',
+    to: '  if (false) {',
+    case: "updatesChainUnapproved",
+  },
+  {
+    claim: CHAIN_UNAPPROVED_CLAIM,
+    name: "the card says the update whose chain nobody approved is up to date",
+    file: "src/app.ts",
+    from: '      headline: UPDATE_COPY.chainUnapproved,',
+    to: '      headline: UPDATE_COPY.upToDate(running),',
+    case: "updatesChainUnapproved",
   },
   {
     claim: FELLBACK_CLAIM,
@@ -2924,8 +2939,8 @@ const allMutants = [
     claim: FELLBACK_CLAIM,
     name: "the fallback's sentence forgets that nothing was lost",
     file: "src/app.ts",
-    from: '    + ". Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",',
-    to: '    + ".",',
+    from: '  fellBackPledge: "Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",',
+    to: '  fellBackPledge: "",',
     case: "updatesFellBack",
   },
   {
@@ -2992,8 +3007,8 @@ const allMutants = [
     claim: FELLBACK_CLAIM,
     name: "a record naming the release that runs is drawn, so one number is both the move and the boot",
     file: "src/server.ts",
-    from: '  if (runs !== "" && runs === version) return backTo === "" || backTo === version ? null : { version, back_to: backTo, at };',
-    to: '  if (runs !== "" && runs === version) return { version, back_to: backTo, at };',
+    from: '  if (runs !== "" && runs === version) return null;',
+    to: '  if (runs !== "" && runs === version) return backTo === "" || backTo === version ? null : { version, back_to: backTo, at };',
     case: "updatesFellBack",
   },
   {
@@ -3019,8 +3034,8 @@ const allMutants = [
     claim: FELLBACK_STATE_CLAIM,
     name: "the updater's fell_back state is not a word this build reads, so the whole document fails closed",
     file: "src/server.ts",
-    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];',
-    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed"];',
+    from: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back", "chain_unapproved"];',
+    to: 'const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "chain_unapproved"];',
     case: "updatesFellBackState",
   },
   {
@@ -3037,14 +3052,6 @@ const allMutants = [
     file: "src/server.ts",
     from: '  const booted = updateVersion(raw.booted);',
     to: '  const booted = raw.booted;',
-    case: "updatesFellBackState",
-  },
-  {
-    claim: FELLBACK_STATE_CLAIM,
-    name: "the card names no release at all where the document names none, though the boot does",
-    file: "src/app.ts",
-    from: '  const runs = running !== "" ? running : booted;',
-    to: '  const runs = running;',
     case: "updatesFellBackState",
   },
   {
