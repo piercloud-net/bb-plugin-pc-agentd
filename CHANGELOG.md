@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.57] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your card's one sentence about a finished update now says where it came from using the record that update happened with. Between the moment an update installs and the moment your piercloud restarts to finish it, the record behind that sentence is still the previous update's — so on tutto the card read "Updated to 0.3.186 today at 06:17, from 0.3.170" over a piercloud it had said ran 0.3.175 thirty-nine minutes earlier, 0.3.170 being what the update before that came from. The card now takes an update's "from" from the same record it takes the instant from: your piercloud's own finished-update record when that is the one the sentence is about, and the countdown's own name for the release it started from while an update waits to restart. Where neither names a release, the sentence simply stops at the version — nothing is invented.
+The card also stops letting a restart it is waiting on hide a newer release. On tutto it had just checked for updates and offered nothing, only "Restarting 0.3.186 / The restart has not started yet", while the piercloud's own update page said version 0.3.187 was available. A restart belongs to the release it just installed; when a newer one is offered, the card now says so, in the same words as that page, and draws the offer that installs it. An offer of the release the restart is already about changes nothing: that one is on its way.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The release an update came from is named from the record its instant came from (closes #308)
+- An offer newer than a standing restart is the card's answer and its block (closes #312)
+
+
 ## [0.2.56] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
