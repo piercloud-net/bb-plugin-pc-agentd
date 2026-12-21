@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.72] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+"Update now" and "Try again" on your Updates card and home card now take you to your piercloud's own update page, where you approve the update with your passkey. A tap on the card alone no longer installs an update: a signed-in session is not your approval of a release, and your piercloud now installs one only over the passkey approval its update page checked.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- 'Update now' links to the piercloud's passkey page, never a session-only apply (closes #382)
+
+
 ## [0.2.71] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
