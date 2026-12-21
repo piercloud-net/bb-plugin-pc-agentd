@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.74] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+The Updates card, the home card and the Updates page now date a running step with the executor's own clock (step_started_at) and say "step N since <clock>" instead of showing the consent approval time as the step's start. The old "The update started ..." line from the consent instant is gone, and a missing or malformed step clock draws no step time.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Read step_started_at and say step N since its own clock, never the consent time as the step start (closes #389)
+
+
 ## [0.2.73] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
