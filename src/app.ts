@@ -4550,16 +4550,14 @@ export function retryReplaysARefusal(view: any = undefined, version: any = undef
 // runEndedNoPress is THE ONE CONSEQUENCE OF THAT ENDING THIS CARD DRAWS, and it is narrower than
 // the ending itself: updateRunEnded says a run ended without applying the release, and
 // retryReplaysARefusal says a press cannot change what happens next. Only together do they
-// mean "there is nothing here to press".
+// mean "there is nothing here to press", and only this pair may stand a surface down.
 //
-// THE SPLIT IS THE WHOLE RULE (a maintainer review of the first cut drew it red, 2026-12-21).
-// A run that ended with `staged-not-applied` is a run with NO approval at all -- the press is
-// the thing that supplies one -- and `attempt-failed` is an attempt a new press retries. My
-// first version stood the offer blocks aside for every unapplied reason, so the tap a person
-// needed was withdrawn on the two endings where it is the only act there is, while this card's
-// own comment and docs claimed it stayed. The door's panel suppresses everything over any
-// ending, and it is the door's own sentence ("what happens next is the next run") that is false
-// there; this card does not copy that half.
+// WHY THE PAIR AND NOT THE ENDING: a run that ended with `staged-not-applied` is a run with NO
+// approval at all -- the press is the thing that supplies one -- and `attempt-failed` is an
+// attempt a new press retries, so standing their offers aside would take the only act those
+// endings have. The door's own panel suppresses everything over any ending, and its "what
+// happens next is the next run" is false over those two; that is filed on pc-tenant (this card
+// does not copy that half).
 export function runEndedNoPress(view: any = undefined) {
   const ended = updateRunEnded(view);
   if (ended === null) return null;
