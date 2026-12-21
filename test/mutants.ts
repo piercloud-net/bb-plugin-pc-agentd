@@ -180,6 +180,8 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 // fact. The console's own answer carries it (pc-control's updateSignedByPlatform, "piercloud"),
 // and this plugin's reader rebuilt the answer without it.
 const RUN_END_PERSISTED_CLAIM = "the ending the slice persisted is the card's answer over the console's move";
+// NEW-111-A / NEW-112-B: the page of bb's that shows the piercloud its own release.
+const RELEASE_ROUTE_CLAIM = "a page of bb's reads which release this piercloud runs, and an install in flight, behind the session it already has";
 const PLATFORM_MOVE_CLAIM = "a move the console says is running is drawn on the card, once, with the instant it began";
 const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts the console stated: the signer it named, and what an update keeps";
 
@@ -4042,6 +4044,38 @@ const PROVENANCE_MUTANTS = [
     from: '        ? updateIntentStamp(platform.at) : "";',
     to: '        ? updateIntentStamp(Date.now()) : "";',
     case: "updatesCheckStamp",
+  },
+  // ===== the piercloud's own release, on a page of bb's (NEW-111-A, NEW-112-B) =====
+  {
+    // THE ANSWER IS THE TENANT'S: bb's own default (local) is the whole gate on it, and a
+    // slice's update state is not something an unauthenticated caller may read.
+    claim: RELEASE_ROUTE_CLAIM,
+    name: "the release route is offered to a caller with no session",
+    file: "src/server.ts",
+    from: '    { auth: "local" },',
+    to: '    { auth: "none" },',
+    case: "updatesReleaseRoute",
+  },
+  {
+    // ... AND IT IS NOT CACHED: a page that read it once must read the slice again, or an
+    // install that finished keeps reading as one under way.
+    claim: RELEASE_ROUTE_CLAIM,
+    name: "the answer may be cached by the browser",
+    file: "src/server.ts",
+    from: 'headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },',
+    to: 'headers: { "content-type": "application/json; charset=utf-8" },',
+    case: "updatesReleaseRoute",
+  },
+  {
+    // A READER'S WORD IS NOT A STATE A PAGE MAY DRAW: "unreadable" is this plugin's own name
+    // for a document it could not vouch for, and publishing it would put a word on bb's page
+    // that bb's page has no vocabulary for.
+    claim: RELEASE_ROUTE_CLAIM,
+    name: "the reader's own word for an unreadable document reaches the page as a state",
+    file: "src/server.ts",
+    from: '    state: UPDATE_STATES.includes(source.state) ? source.state : "",',
+    to: '    state: typeof source.state === "string" ? source.state : "",',
+    case: "updatesReleaseRoute",
   },
 ];
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any);

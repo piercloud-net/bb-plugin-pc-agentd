@@ -4162,8 +4162,102 @@ function handlers(bb: any = undefined) {
   };
 }
 
+/**
+ * THE PAGE OF bb's THAT SHOWS THE PIERCLOUD ITS OWN RELEASE READS IT HERE
+ * (user-walk 2026-12-21, NEW-111-A and NEW-112-B).
+ *
+ * bb owns /settings/updates and draws bb's server, the machine's CLIs and the
+ * plugins on it; none of those is this piercloud's release. On slice test the
+ * page read "Up to date" over "Nothing to update on slice-…" in the same minute
+ * the door on id.<alias> read "Installing 0.3.194: step 2 of 6", and nothing on
+ * the page named the release the slice runs at all. The truthful surface has
+ * always been this plugin's own Updates page; the gap is that a page of bb's
+ * cannot import a plugin's app bundle to ask it, and the slice's home origin has
+ * no route to the door's document (/pc-update/progress is served on id.<alias>,
+ * behind that name's own gate).
+ *
+ * So this plugin answers on bb's own plugin HTTP surface, which is same-origin,
+ * behind the slice gate and behind bb's session, and which a route registered
+ * here can read: GET /api/v1/plugins/<id>/http<path>. It publishes the facts the
+ * card on that page draws -- which release runs, whether one is installing, and
+ * the converge's own step -- in the DOOR's vocabulary ("running", "state",
+ * "version", "step", "of", "applying": pc-tenant's progress-state contract),
+ * because two surfaces naming one fact must use one word for it.
+ *
+ * ONE COMPUTATION, READ TWICE: the handler is "updates.status" -- this plugin's
+ * one answer about the slice's update state, the same answer its Updates page
+ * draws -- and this route publishes a narrow projection of it
+ * (updateReleaseFacts). A second read of the document here would be a second
+ * answer to the same question, free to disagree with the card beside it.
+ *
+ * The route is auth "local" (bb's own default): the answer is the tenant's, and a
+ * slice's update state is not a public read. A bb that does not carry the plugin
+ * HTTP surface at all is not an error -- the route is simply not offered, and the
+ * page keeps whatever it drew before, which is what lets this ship before the pin
+ * carrying it.
+ */
+export const UPDATE_RELEASE_ROUTE = "/update-release";
+
+/**
+ * updateReleaseFacts is what a page that cannot reach this plugin's Updates page
+ * may draw, and nothing more: every field is one this plugin's own card already
+ * draws, in the door's words, and a fact the slice does not carry is the empty
+ * string or zero rather than a guess. A version this build cannot stand behind
+ * (updateVersion) is no version at all, so no surface names a release the slice
+ * did not write.
+ */
+export function updateReleaseFacts(view: any = undefined) {
+  const source = view !== null && typeof view === "object" ? view : {};
+  const progress = source.progress !== null && typeof source.progress === "object" ? source.progress : null;
+  // THE COUNT IS THE CONVERGE'S OWN, read only while a run is under way: a
+  // progress line left by the previous run is not this install's position (the
+  // card's own rule, updateFigures' step-at), so a finished or absent run
+  // publishes no step.
+  const step = Number.isInteger(progress?.step) && progress.step > 0 ? progress.step : 0;
+  const of = step > 0 && Number.isInteger(progress?.of) && progress.of >= step ? progress.of : 0;
+  return {
+    running: updateVersion(source.running),
+    state: UPDATE_STATES.includes(source.state) ? source.state : "",
+    // The release the run is applying. This view has no "version" of its own --
+    // the staged release IS "applying" for as long as an apply runs -- so a page
+    // that asked for one would be asking this plugin for a name it does not use.
+    applying: updateVersion(source.applying),
+    step,
+    of,
+  };
+}
+
+/**
+ * registerUpdateReleaseRoute offers that route on a bb that has the surface, and
+ * answers false on one that does not. Nothing else in this plugin changes when it
+ * is absent: the Updates page is untouched, and the caller draws what it drew
+ * before.
+ */
+export function registerUpdateReleaseRoute(bb: any = undefined, handlers: any = undefined) {
+  const http = bb !== null && typeof bb === "object" ? bb.http : null;
+  if (http === null || typeof http !== "object" || typeof http.route !== "function") return false;
+  if (handlers === null || typeof handlers !== "object") return false;
+  http.route(
+    "GET",
+    UPDATE_RELEASE_ROUTE,
+    async () => {
+      const view = await handlers["updates.status"]({});
+      return new Response(JSON.stringify(updateReleaseFacts(view)), {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      });
+    },
+    { auth: "local" },
+  );
+  return true;
+}
+
 export default function plugin(bb: any = undefined) {
   const registered = bb.providers.register(declaration());
   bb.onDispose(() => registered.dispose());
-  bb.rpc.register(contract, handlers(bb));
+  const handlersFor = handlers(bb);
+  bb.rpc.register(contract, handlersFor);
+  // The one route: a page of bb's, same origin, asking this plugin what the
+  // piercloud's own card already answers. See registerUpdateReleaseRoute.
+  registerUpdateReleaseRoute(bb, handlersFor);
 }
