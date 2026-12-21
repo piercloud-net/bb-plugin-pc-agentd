@@ -2071,10 +2071,26 @@ export const UPDATE_COPY: Record<string, any> = {
       && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
       ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";
     return "Installing " + (version === "" ? "the update" : version)
-      + (progress !== null && typeof progress === "object" ? ": step " + String(progress.step) + " of " + String(progress.of) : "")
+      + (progress !== null && typeof progress === "object" ? ": " + UPDATE_COPY.position(progress) : "")
       + pass
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
       + ". Your piercloud keeps working while it runs.";
+  },
+  // THE POSITION, IN THE PIERCLOUD'S OWN WORDS (user walk run 102, NEW-102-D,
+  // 2026-12-21 on test and tutto): the slice's own update page read "Installing
+  // 0.3.192: part 2 of 2, step 15 of 33" while this card read "Preparing 0.3.192"
+  // with no position at all, because the reader dropped the one line the half is on
+  // (cases.updatesPosition). The words here are that page's, in that order: the half
+  // before the count (update_page.html's partWord), and only where the half is a real
+  // position — part 1 of 1 is not a half of anything, so it says nothing, exactly as
+  // the page's own partWord does.
+  position: (progress: any) => {
+    const step = Number.isInteger(progress.step) && progress.step >= 1 && Number.isInteger(progress.of) && progress.of >= 1
+      ? "step " + String(progress.step) + " of " + String(progress.of) : "";
+    const half = Number.isInteger(progress.part) && Number.isInteger(progress.parts)
+      && progress.part >= 2 && progress.parts >= progress.part
+      ? "part " + String(progress.part) + " of " + String(progress.parts) : "";
+    return half === "" ? step : step === "" ? half : half + ", " + step;
   },
   restart: "Restart to finish the update",
   restarting: "Restarting…",
@@ -5341,12 +5357,19 @@ function homeCardProgress(view: any = undefined) {
   if (!updateInFlight(view)) return null;
   const progress = view.progress;
   if (progress === null || typeof progress !== "object") return null;
-  const { step, of, pass, passes } = progress;
+  const { step, of, pass, passes, part, parts } = progress;
   if (!Number.isInteger(step) || !Number.isInteger(of) || step < 1 || of < 1 || step > of) return null;
   const passAbsent = (pass === undefined || pass === null) && (passes === undefined || passes === null);
   const passPair = Number.isInteger(pass) && Number.isInteger(passes)
     && pass >= 1 && passes >= 1 && pass <= passes;
   if (!passAbsent && !(pass === 0 && passes === 0) && !passPair) return null;
+  // THE HALF OF A FULL PASS, SAME RULE (user walk run 102, NEW-102-D): the pair is
+  // optional — the server's 0/0 sentinel means the line carries none — and a half
+  // outside its own bound is half a pair, which this card cannot vouch for.
+  const partAbsent = (part === undefined || part === null) && (parts === undefined || parts === null);
+  const partPair = Number.isInteger(part) && Number.isInteger(parts)
+    && part >= 1 && parts >= 2 && part <= parts;
+  if (!partAbsent && !(part === 0 && parts === 0) && !partPair) return null;
   return progress;
 }
 
@@ -5355,10 +5378,19 @@ function homeCardProgress(view: any = undefined) {
 // the two agree, and a document whose percent disagrees with its own count is one
 // this card cannot vouch for, so the count wins.
 function homeCardPercent(progress: any = undefined) {
+  // THE HALF COMES FIRST, BECAUSE IT IS THE ONE THE PIERCLOUD'S OWN BAR COUNTS
+  // (pc-tenant's updateParts: done = (part-1)*of + step-1 out of parts*of, user walk
+  // run 102). Read by the pass pair, a line saying "part 2 of 2, step 15 of 33" — no
+  // retry, one full pass in two invocations — drew the bar at 14 of 33 while the
+  // slice's own page drew it at 47 of 66: two figures for one install.
+  const parts = Number.isInteger(progress.parts) && progress.parts >= 2 ? progress.parts : 1;
+  const part = parts > 1 ? progress.part : 1;
   const passes = Number.isInteger(progress.passes) && progress.passes >= 1 ? progress.passes : 1;
   const pass = passes > 1 ? progress.pass : 1;
-  const total = progress.of * passes;
-  const done = (pass - 1) * progress.of + progress.step - 1;
+  const total = parts > 1 ? progress.of * parts : progress.of * passes;
+  const done = parts > 1
+    ? (part - 1) * progress.of + progress.step - 1
+    : (pass - 1) * progress.of + progress.step - 1;
   return total > 0 ? Math.max(1, Math.min(100, Math.floor(done * 100 / total))) : 1;
 }
 
@@ -5367,19 +5399,34 @@ function homeCardPercent(progress: any = undefined) {
 // card may promote a preparing view when that same view carries a coherent
 // applying count; the Updates page keeps its own phase line. Exported so the
 // page's words are testable without a renderer, as patchLines is (#145).
+// updateProgressLine is the line over the bar: the phase, the release, and — where
+// the count is one this card can vouch for — the position, in the words the
+// piercloud's own update page uses. It is the line user walk run 102 read as
+// "Preparing 0.3.192" while that page read "Installing 0.3.192: part 2 of 2,
+// step 15 of 33": the reader had dropped the line the half is on, so there was no
+// count to promote and no position to draw. Exported so its words are testable
+// without a renderer, as patchLines is (#145).
+export function updateProgressLine(view: any = undefined, homeCard: boolean = false) {
+  const phase = view === null || view === undefined ? "" : view.phase;
+  if (!(phase in UPDATE_COPY.phase)) return "";
+  const homeProgress = homeCard ? homeCardProgress(view) : null;
+  const shownPhase = homeProgress === null ? phase : "installing";
+  const version = view.restart?.version || view.applying || primaryOffer(view)?.version || "";
+  const position = homeProgress === null ? "" : UPDATE_COPY.position(homeProgress)
+    + (homeProgress.passes > 1 ? ", pass " + String(homeProgress.pass) + " of " + String(homeProgress.passes) : "");
+  return UPDATE_COPY.phase[shownPhase] + (version === "" ? "" : " " + version) + (position === "" ? "" : ": " + position);
+}
+
 export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const phase = view === null || view === undefined ? "" : view.phase;
   if (!(phase in UPDATE_COPY.phase)) return null;
   const homeProgress = homeCard ? homeCardProgress(view) : null;
   const shownPhase = homeProgress === null ? phase : "installing";
-  const version = view.restart?.version || view.applying || primaryOffer(view)?.version || "";
   const percent = homeProgress !== null
     ? homeCardPercent(homeProgress)
     : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
-  const step = homeProgress === null ? "" : ": step " + String(homeProgress.step) + " of " + String(homeProgress.of)
-    + (homeProgress.passes > 1 ? ", pass " + String(homeProgress.pass) + " of " + String(homeProgress.passes) : "");
   return h("div", { className: "flex flex-col gap-1" },
-    h("p", { className: "font-medium" }, UPDATE_COPY.phase[shownPhase] + (version === "" ? "" : " " + version) + step),
+    h("p", { className: "font-medium" }, updateProgressLine(view, homeCard)),
     shownPhase === "preparing"
       ? h("progress", { className: "w-full", max: 100 })
       : h("progress", { className: "w-full", max: 100, value: percent }),

@@ -1120,7 +1120,18 @@ function compareVersions(left: any = undefined, right: any = undefined) {
 // change shape under it (which is why the pair is appended and never interleaved,
 // and why this stays a whole-line match).
 const CONVERGE_PROGRESS = process.env.PC_CONVERGE_PROGRESS_FILE || "/run/pc-boot/converge-progress";
-const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\n?$/;
+// THE HALF OF A FULL PASS IS ON THE LINE TOO (user walk run 102, NEW-102-D,
+// 2026-12-21 on tenants test and tutto): a full pass is two ansible invocations, each
+// counting its steps from 1, and pc-tenant ce01ccd17 appended the half it is on —
+// "step=15 of=33 part=2 parts=2" — to the same line, widening its own reader with it
+// (update_serve.go's updateConvergeProgressRE). A reader that still wanted the count
+// alone read EVERY line of that install as no progress at all: the card said
+// "Preparing 0.3.192 / Your piercloud keeps working while it installs" with no step,
+// no part and no estimate while the slice's own page counted two thirds of it. Same
+// defect as the pass pair one field earlier (cases.updatesProgress), same rule: the
+// grammar is pc-install's, line for line, the pairs are optional and all-or-nothing,
+// and the order on the line is the order the converge appends them in.
+const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\n?$/;
 function convergeProgress() {
   try {
     const match = CONVERGE_PROGRESS_RE.exec(readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 64));
@@ -1144,7 +1155,20 @@ function convergeProgress() {
         passes = total;
       }
     }
-    return { step, of, pass, passes };
+    // THE PART, AND THE SAME WAY: a pair this build cannot stand behind is dropped
+    // and never repaired (pc-install drops part 0, parts < 2 and part > parts), so
+    // the card keeps the count it always drew instead of inventing a half.
+    let part = 0;
+    let parts = 0;
+    if (match[5] !== undefined && match[6] !== undefined) {
+      const half = Number(match[5]);
+      const halves = Number(match[6]);
+      if (half >= 1 && halves >= 2 && half <= halves) {
+        part = half;
+        parts = halves;
+      }
+    }
+    return { step, of, pass, passes, part, parts };
   } catch {
     return null;
   }
@@ -1647,13 +1671,21 @@ function updateFigures(view: any, progress: any, times: any, now: number = Date.
     return { phase: view.restart.remaining_seconds === 0 ? "restarting" : "ready", percent: 100, eta_seconds: 0 };
   }
   if (view.state === "applying" && progress !== null && progress !== undefined) {
-    // A pair this reader vouched for (1..passes, passes >= 1) is the whole run; any
-    // other progress object is one pass, which is what every reader here could see
-    // before the converge wrote the pair.
+    // THE HALF COMES FIRST, BECAUSE IT IS THE ONE THE PAGE COUNTS (pc-tenant's
+    // updateParts: done = (part-1)*of + step-1 out of parts*of). A full pass is two
+    // ansible invocations and each writes step=1..of, so read one half at a time the
+    // bar starts the second half at 1 of 33 after ending the first at 33 of 33 — the
+    // same backwards jump the pass pair was read for, one field later. The pass pair
+    // is the fallback for a converge that names a retry and no half, and no pair at
+    // all is the count every reader here could see before either field existed.
+    const half = Number.isInteger(progress.part) && Number.isInteger(progress.parts)
+      && progress.part >= 1 && progress.parts >= 2 && progress.part <= progress.parts;
     const paired = Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
       && progress.pass >= 1 && progress.passes >= 1 && progress.pass <= progress.passes;
-    const done = paired ? (progress.pass - 1) * progress.of + progress.step - 1 : progress.step - 1;
-    const total = paired ? progress.passes * progress.of : progress.of;
+    const done = half ? (progress.part - 1) * progress.of + progress.step - 1
+      : paired ? (progress.pass - 1) * progress.of + progress.step - 1
+        : progress.step - 1;
+    const total = half ? progress.parts * progress.of : paired ? progress.passes * progress.of : progress.of;
     const percent = Math.min(99, Math.max(1, Math.floor((100 * done) / total)));
     let eta = 0;
     if (done > 0 && Number.isFinite(times?.started) && Number.isFinite(times?.stepAt) && times.stepAt > times.started) {
