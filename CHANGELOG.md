@@ -11,6 +11,7 @@ The sentence your card prints after a failed update no longer claims that part o
 ### 💼 Other
 
 - The partial clause is drawn only where the partial names the release the sentence names (closes #300)
+- The console's withdrawn answer is an answer, so a release it took back is never offered again (closes #298)
 
 
 ## [0.2.54] - 2026-12-21
