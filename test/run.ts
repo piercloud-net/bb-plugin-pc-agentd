@@ -10338,11 +10338,29 @@ cases.updatesFailStory = async () => {
     eq("... and with it where the slice's own pass ran later than its document",
       loaded.updateFailure({ ...base, converge: { task: "", role: "", rc: 2, at: "2026-12-21T02:38:00Z" } }),
       WITH_PARTIAL);
-    // THE ARM IS THE DOOR'S ARM (failStoryPartial's own comment): the clause is about the DISK
-    // the slice's own pass left, so the two surfaces decide it on the same two records and
-    // neither reads a release name. What is asserted here is that EITHER record is enough.
-    eq("... and the ring's partial word alone earns it, with no pass record beside it",
-      loaded.updateFailure({ ...base, converge: null, partial: "0.3.184" }), WITH_PARTIAL);
+    // THE ARM IS THE DOOR'S ARM (failStoryPartial's own comment): the clause says part of THE
+    // RELEASE THE SENTENCE NAMES is on the disk, so the ring's own word earns it only where
+    // that record names that release. The two records are an OR, not a fallback -- a pass
+    // record needs no comparison (a record newer than the attempt on screen is that attempt's
+    // pass by construction), and neither record may suppress the other.
+    //
+    // THE MISMATCH (pc-tenant #3953, drawn red first on both sides): an attempt for 0.3.185
+    // beside a ring whose partial=yes belongs to ANOTHER release. "It" is 0.3.185, and the
+    // record that earned the clause is about a different release on a different disk.
+    eq("... and NOT where the ring's partial names another release",
+      loaded.updateFailure({ ...base, converge: null, partial: "0.3.184" }), WHOLE);
+    // ... AND THE MISMATCHED WORD DOES NOT TAKE THE PASS ARM AWAY WITH IT: the card recorded a
+    // pass of its own, which is this attempt's by construction, so the clause stays -- the
+    // page draws it in this same state (`part || sameRelease(...)`), and one surface may not be
+    // the stricter one.
+    eq("... and the pass this card recorded still earns it beside a mismatched ring record",
+      loaded.updateFailure({ ...base, partial: "0.3.184",
+        converge: { task: "", role: "", rc: 2, at: "2026-12-21T02:38:00Z" } }), WITH_PARTIAL);
+    // THE TWO SURFACES READ ONE NAME ONE WAY: the self-built numbering folds (a patch at or
+    // above 1000 is X.Y.(base*1000+local)), which is the page's releaseKey/sameRelease, line
+    // for line, so 0.3.185000 is the release 0.3.185 and not a second one.
+    eq("... and the same release in the self-built numbering is the same release here",
+      loaded.updateFailure({ ...base, converge: null, partial: "0.3.185000" }), WITH_PARTIAL);
     // AND THE SECOND TELLING IS NOT UNDER IT: last_result.detail is the root tool's own
     // sentence for this state, and on the walk's card it sat directly under the failure.
     const detail = loaded.updateFailureDetail(base);
