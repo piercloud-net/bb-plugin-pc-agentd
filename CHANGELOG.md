@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.48] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+A withdrawn update stops being offered everywhere. When your piercloud takes an update back, the Updates card and your home page stop offering it and say so in your platform's own words ("Version 0.3.184 was withdrawn, so there is nothing to approve. Your piercloud keeps the version it runs."), instead of going on inviting you to approve a release nobody will install: the card now reads your piercloud's own record of the withdrawal, which until today only your platform's console could see. No Approve button is drawn over an install that is already running either, because the card can tell a run in flight from a run that finished even when your piercloud has not yet rewritten its update record — so a press can no longer spend your passkey on an attempt that started by itself. And the line that dates your piercloud's version check now dates the check that actually happened, not the moment your piercloud last rewrote its record, so "Checked for a new piercloud version" can no longer stand for twenty-two minutes over an attempt that failed at a different time.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- Updates: a release your piercloud's own updater recorded as withdrawn is not an offer and draws no press, printed in the withdrawal's own sentence on the card, in the pane and on your home page, and the check line dates the platform answer the card is drawing instead of the record's rewrite (closes #263)
+- Updates: a run in progress withholds the press on the document's own marker or on your piercloud's converge marker, so no Approve and no Try again is drawn over an install nobody needs to start (closes #263)
+
 ## [0.2.47] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
