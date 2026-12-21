@@ -9406,22 +9406,39 @@ cases.updatesSupersededFailure = async () => {
     // Tutto's own shape at 22:26Z, re-read a minute later: an attempt that failed on 0.3.179, and
     // the next one preparing 0.3.183.
     const failedAt = "2026-12-20T21:48:58Z";
+    // ... AND THE INSTANT IT FAILED, which is the slice's own record (converge.failed's mtime) and
+    // not this run's start. Main's ruling, 2026-12-21 (user-walk run 71, NEW-71-B): a failure is
+    // dated by the instant it failed, everywhere; an older failure drawn as superseded carries
+    // ITS OWN record's instant, never the newer run's start.
+    const stoppedAt = "2026-12-20T21:50:52Z";
     const reason = "The new version could not be set up on your piercloud, so it was not switched to it.";
     const running = {
       state: "applying", phase: "preparing", applying: "0.3.183", running: "0.3.175",
       own_machine: false, restart_owed: false, window: null, patch: null,
+      converge: { task: "", role: "", rc: 2, at: stoppedAt },
       offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
         deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
       platform: { state: "updating", from: "0.3.175", to: "0.3.183", offer: "", reason: "", attempt: null },
       last_result: { action: "apply", version: "0.3.179", at: failedAt, outcome: "failed", detail: reason },
     };
     const body = page(running);
-    const when = new Date(Date.parse(failedAt)).toLocaleString();
+    const when = new Date(Date.parse(stoppedAt)).toLocaleString();
+    const started = new Date(Date.parse(failedAt)).toLocaleString();
     const sentence = loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", when);
     const ownLine = (tree: any, line: string) => elements(tree).some((node: any) =>
       node.type === "p" && text(node) === line);
     check("the attempt a later one superseded still names its release and its instant",
       ownLine(body, sentence), text(body));
+    // THE ONE FIELD, EVERYWHERE (main's ruling, 2026-12-21): the sentence carries the record's
+    // instant, and the moment that run began is nowhere on the page.
+    check("the superseded attempt is dated by the instant it FAILED, not by its run's start",
+      !text(body).includes(started), text(body));
+    // ... AND WHERE NO RECORD CAN DATE IT, THE SENTENCE CARRIES NO INSTANT AT ALL rather than a
+    // start in those words.
+    const undated = page({ ...running, converge: null });
+    check("a superseded failure no record can date is said with no instant at all",
+      ownLine(undated, loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", "")), text(undated));
+    check("... and its run's start is not put there either", !text(undated).includes(started), text(undated));
     check("... the sentence is the card's own, not the bare fragment it used to print",
       sentence === "An earlier attempt to update to version 0.3.179 did not install (" + when + ")."
       && !text(body).includes("An earlier attempt did not install."), sentence);
@@ -9907,36 +9924,62 @@ cases.updatesFailedInstant = async () => {
       converge: { task: "", role: "", rc: 2, at: "2026-12-21T00:23:13Z" },
       partial: "0.3.184",
     };
+    const footLine = loaded.updateLastLine(testDoc);
     eq("the card dates the failed install by the instant the slice's own record carries",
-      loaded.updateLastLine(testDoc),
+      footLine,
       "The update to version 0.3.184 did not install (" + at("2026-12-21T00:23:13Z")
         + "), and what it had already set up may be left switched off.");
     check("... and never by the moment that run began",
-      !loaded.updateLastLine(testDoc).includes(at("2026-12-21T00:00:04Z")), loaded.updateLastLine(testDoc));
-    // home draws the same document from the same record, so the two surfaces cannot name one
-    // stop two ways.
-    check("home dates the same stop at the same instant, out of the same field",
-      loaded.updateFailureDetail(testDoc).includes("It failed at " + at("2026-12-21T00:23:13Z")),
-      loaded.updateFailureDetail(testDoc));
-    // THE OTHER DIRECTION: an instant this card cannot place is one it does not draw. Never the
-    // run's start wearing the failure's words.
-    eq("a record that cannot date this attempt draws the sentence with no instant at all",
-      loaded.updateLastLine({ ...testDoc, converge: null, partial: "" }),
-      "The update to version 0.3.184 did not install.");
-    // ... AND THE WARNING IS THE RECORD'S, NOT THE SENTENCE'S: a record that names no release
-    // above the one this piercloud runs (the root-space preflight's "release=-", a pass that
-    // stopped over the release already in place) says nothing about what was left switched off.
-    eq("a record with no release above the running one dates the stop and warns of nothing",
-      loaded.updateLastLine({ ...testDoc, partial: "" }),
-      "The update to version 0.3.184 did not install (" + at("2026-12-21T00:23:13Z") + ").");
-    check("... and the words home uses for it are the words the card uses",
-      loaded.UPDATE_COPY.partway("", "").includes("what it had already set up may be left switched off")
-      && loaded.updateLastLine(testDoc).includes("what it had already set up may be left switched off"),
-      loaded.UPDATE_COPY.partway("", ""));
+      !footLine.includes(at("2026-12-21T00:00:04Z")), footLine);
+    // THE BLOCK CARRIES THE SAME TWO FACTS IN THE CONSOLE'S OWN WORDS, dated by the same record the
+    // card draws as a block for the shape whose state word is still "failed".
+    const detail = loaded.updateFailureDetail(testDoc);
+    check("the block's detail is dated by the same record, to the second",
+      detail.endsWith("It failed at " + at("2026-12-21T00:23:13Z") + "."), detail);
+    check("... which is never the moment that run began",
+      !detail.includes(at("2026-12-21T00:00:04Z")), detail);
+    // ... AND BOTH SURFACES TELL IT (user-walk run 72, NEW-72-A, 01:19Z): twenty minutes after run
+    // 71 home had cleared the whole failure block -- "Updated to 0.3.175." and nothing else -- while
+    // the card was byte-identical and still ended "did not install". The document's word had moved
+    // to up_to_date (the 01:00:02Z run retired the withdrawn stage) and home was gated on it. The
+    // attempt the document holds is the subject of both surfaces until a later one ends.
+    const answer = loaded.updateAnswer(testDoc);
+    eq("home says the same sentence, word for word, from the same function", answer?.headline, footLine);
+    check("... and never the news line alone again",
+      !/^Updated to 0\.3\.175\.$/.test(String(answer?.headline)), String(answer?.headline));
+    // A RELEASE THE PERSON CAN STILL GET SPEAKS FIRST: the failure line is not the offer's rival.
+    const withOffer = { ...testDoc,
+      offers: [{ kind: "release", version: "0.3.186", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }] };
+    check("an offer on the table is still the answer, not the older failure",
+      /Version 0\.3\.186 is ready|0\.3\.186/.test(String(loaded.updateAnswer(withOffer)?.headline))
+      && !String(loaded.updateAnswer(withOffer)?.headline).includes("did not install"),
+      String(loaded.updateAnswer(withOffer)?.headline));
+    // THE OTHER DIRECTION: no record and no partial fact is "nothing changed", in the words the
+    // card has always used, with no instant anywhere -- never the run's start.
+    const flat = loaded.updateFailure({ ...testDoc, converge: null, partial: "" });
+    check("with no record and no partial fact the card says nothing changed",
+      /did not finish\. Nothing changed: your piercloud still runs version 0\.3\.175\./.test(flat)
+      && !/partway|It failed at/.test(flat), flat);
+    check("... and the run's start is nowhere in it", !flat.includes(at("2026-12-21T00:00:04Z")), flat);
     // THE THIRD SURFACE READS THE WITHDRAWAL THIS TIME. Run 71 could not see it on any of them
     // (test's document had no block yet), and the block is present exactly when there is nothing
     // to install -- so it reaches home over the attempt it is about, not only over an offer.
+    // ... AND WHEN THE RELEASE THAT FAILED IS THE ONE THE SLICE RECORDED AS TAKEN BACK, BOTH
+    // SURFACES SAY "WITHDRAWN, NOTHING TO DO" IN THE WRITER'S OWN BYTES (run 72, NEW-72-A):
+    // not "did not install ... approve it again" over a release nobody will ever install.
     const said = "Version 0.3.184 was withdrawn (it failed on a test slice); your piercloud keeps version 0.3.175. A fixed version will be offered.";
+    const takenBack = { ...testDoc,
+      withdrawn: { version: "0.3.184", running: "0.3.175", said, at: "2026-12-21T00:33:10Z" } };
+    eq("over a failed attempt on a withdrawn release, home says the writer's sentence",
+      loaded.updateAnswer(takenBack)?.headline, said);
+    eq("... and offers nothing at all", loaded.updateAnswer(takenBack)?.action, null);
+    eq("... the card's failure block says the same sentence",
+      loaded.withdrawalOverFailure(takenBack), said);
+    eq("... and the card's own line is those same bytes", loaded.updateLastLine(takenBack), said);
+    eq("... while a block about another release leaves the failure alone",
+      loaded.withdrawalOverFailure({ ...takenBack,
+        withdrawn: { ...takenBack.withdrawn, version: "0.3.183" } }), "");
     eq("home says the withdrawal in the writer's own sentence, over the attempt it names",
       loaded.updateAnswer({ ...testDoc,
         withdrawn: { version: "0.3.184", running: "0.3.175", said, at: "2026-12-21T00:33:10Z" } })?.headline,
