@@ -9406,22 +9406,39 @@ cases.updatesSupersededFailure = async () => {
     // Tutto's own shape at 22:26Z, re-read a minute later: an attempt that failed on 0.3.179, and
     // the next one preparing 0.3.183.
     const failedAt = "2026-12-20T21:48:58Z";
+    // ... AND THE INSTANT IT FAILED, which is the slice's own record (converge.failed's mtime) and
+    // not this run's start. Main's ruling, 2026-12-21 (user-walk run 71, NEW-71-B): a failure is
+    // dated by the instant it failed, everywhere; an older failure drawn as superseded carries
+    // ITS OWN record's instant, never the newer run's start.
+    const stoppedAt = "2026-12-20T21:50:52Z";
     const reason = "The new version could not be set up on your piercloud, so it was not switched to it.";
     const running = {
       state: "applying", phase: "preparing", applying: "0.3.183", running: "0.3.175",
       own_machine: false, restart_owed: false, window: null, patch: null,
+      converge: { task: "", role: "", rc: 2, at: stoppedAt },
       offers: [{ kind: "release", version: "0.3.183", severity: "low", security: false, summary: "",
         deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
       platform: { state: "updating", from: "0.3.175", to: "0.3.183", offer: "", reason: "", attempt: null },
       last_result: { action: "apply", version: "0.3.179", at: failedAt, outcome: "failed", detail: reason },
     };
     const body = page(running);
-    const when = new Date(Date.parse(failedAt)).toLocaleString();
+    const when = new Date(Date.parse(stoppedAt)).toLocaleString();
+    const started = new Date(Date.parse(failedAt)).toLocaleString();
     const sentence = loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", when);
     const ownLine = (tree: any, line: string) => elements(tree).some((node: any) =>
       node.type === "p" && text(node) === line);
     check("the attempt a later one superseded still names its release and its instant",
       ownLine(body, sentence), text(body));
+    // THE ONE FIELD, EVERYWHERE (main's ruling, 2026-12-21): the sentence carries the record's
+    // instant, and the moment that run began is nowhere on the page.
+    check("the superseded attempt is dated by the instant it FAILED, not by its run's start",
+      !text(body).includes(started), text(body));
+    // ... AND WHERE NO RECORD CAN DATE IT, THE SENTENCE CARRIES NO INSTANT AT ALL rather than a
+    // start in those words.
+    const undated = page({ ...running, converge: null });
+    check("a superseded failure no record can date is said with no instant at all",
+      ownLine(undated, loaded.UPDATE_COPY.lastFailedSuperseded("0.3.179", "")), text(undated));
+    check("... and its run's start is not put there either", !text(undated).includes(started), text(undated));
     check("... the sentence is the card's own, not the bare fragment it used to print",
       sentence === "An earlier attempt to update to version 0.3.179 did not install (" + when + ")."
       && !text(body).includes("An earlier attempt did not install."), sentence);

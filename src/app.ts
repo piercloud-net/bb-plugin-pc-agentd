@@ -2597,8 +2597,7 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
     // and the one /pc-update/progress already serves as stopped.at. last.at is when the RUN
     // began, so it is never this sentence's parenthesis; an attempt the record cannot date is
     // said without one, which is this card's direction everywhere.
-    const stoppedAt = convergeFailureAt(view);
-    const dated = stoppedAt === "" ? "" : updateWhen(stoppedAt);
+    const dated = convergeFailureSaid(view);
     return view.partial === last.version
       ? UPDATE_COPY.lastFailedPartial(last.version, dated)
       : UPDATE_COPY.lastFailed(last.version, dated);
@@ -3335,7 +3334,7 @@ function UpdatesSection() {
       // "failed".
       ? h("div", { className: "flex flex-col gap-1" },
         h("p", { className: "text-xs text-muted-foreground" },
-          UPDATE_COPY.lastFailedSuperseded(last.version, updateWhen(last.at))),
+          UPDATE_COPY.lastFailedSuperseded(last.version, convergeFailureSaid(view))),
         typeof last.detail === "string" && last.detail !== ""
           ? h("p", { className: "text-xs text-muted-foreground" }, last.detail)
           : null)
@@ -3835,6 +3834,20 @@ export function failureInstant(view: any = undefined) {
   if (last === null || last.outcome !== "failed" || typeof last.at !== "string" || last.at === "") return "";
   const said = updateWhen(last.at);
   return said === "" ? "" : UPDATE_COPY.startedAt(said);
+}
+
+// convergeFailureSaid is the ONE instant a sentence about a failure may carry, or "" where the
+// slice's own record cannot date it. Main's ruling, 2026-12-21 (user-walk run 71, NEW-71-B):
+// the same rule everywhere -- a failure is dated by the instant it FAILED, which the slice
+// records as converge.failed's own mtime (convergeFailureAt above, the field pc-tenant serves
+// as /pc-update/progress's stopped.at), and never by last_result.at, the instant the run BEGAN.
+// An older failure shown as superseded carries ITS OWN record's instant for the same reason;
+// where no record can date it there is no parenthesis at all, because the only other moment
+// there is is a start, and a start wearing "did not install" is the sentence this whole rule
+// exists to end (the headline lost it on 2026-12-20, the foot line on 2026-12-21).
+export function convergeFailureSaid(view: any = undefined) {
+  const stoppedAt = convergeFailureAt(view);
+  return stoppedAt === "" ? "" : updateWhen(stoppedAt);
 }
 
 // updateFailureDetail is the muted sentence under a failed attempt's headline: the step
