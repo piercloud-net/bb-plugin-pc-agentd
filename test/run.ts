@@ -1599,7 +1599,7 @@ cases.app = async () => {
     // 72 (NEW-72-B) that answer carries the wait too, so no claim is left over a
     // read that has not come back either.
     check("the Model key page draws its status from the one answer",
-      appSource.includes("const state = connectState(read, message, gaveUp);")
+      appSource.includes("const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));")
       && appSource.includes("const lines = state.lines;")
       && appSource.includes("lines.map(") && appSource.includes('"data-connect-status": line.kind'));
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
@@ -12169,7 +12169,7 @@ cases.settingsFirstPaint = async () => {
     // (7) ... and the render reads those two answers and not a copy of them.
     const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
     check("the page's lines are the one exported answer",
-      appSource.includes("const state = connectState(read, message, gaveUp);")
+      appSource.includes("const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));")
       && appSource.includes("const lines = state.lines;"));
     check("... and the busy flag is that answer's, not a read's own guess",
       appSource.includes("if (state.busy) shell[\"aria-busy\"] = \"true\";"));
