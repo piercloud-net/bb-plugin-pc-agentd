@@ -179,6 +179,7 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 // approval installs, while the STAGED block beside it said "Signed by piercloud." for the same
 // fact. The console's own answer carries it (pc-control's updateSignedByPlatform, "piercloud"),
 // and this plugin's reader rebuilt the answer without it.
+const PLATFORM_MOVE_CLAIM = "a move the console says is running is drawn on the card, once, with the instant it began";
 const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts the console stated: the signer it named, and what an update keeps";
 
 // NEW-81-B (user-walk run 81, tenant tutto, 2026-12-21 04:32Z): the run that was going to install
@@ -3711,12 +3712,83 @@ const PROVENANCE_MUTANTS = [
     to: '      "" +',
     case: "platformOfferProvenance",
   },
+  // ===== a move the console says is running is DRAWN (NEW-90-A) =====
+  // User walk run 90, tenant test, 2026-12-21 07:37-07:41Z: 0.3.188 approved and installing, the
+  // door saying so, the console's intent answering {"state":"updating","from":"0.3.187",
+  // "to":"0.3.188","step":"incus.volume.release.ensure","since":"2026-12-21T07:39:38Z"} -- and the
+  // card's own page drawing one line, "Your piercloud runs version 0.3.187.", with no move on it
+  // and a sidebar row that said nothing either.
+  {
+    // The block itself: without it the page says what runs and nothing about the install.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "the page drops the move the console says is running",
+    file: "src/app.ts",
+    from: "      || movingPlatform === null || releasedWithdrawn(view, movingPlatform.to) ? null : h(\"div\", {",
+    to: "      || true ? null : h(\"div\", {",
+    case: "updatesPlatformMove",
+  },
+  {
+    // The instant: "how long has this been going" is the one fact that tells a person whether the
+    // install they are watching is fresh or stuck.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "the move's start is dropped and the page says nothing about it",
+    file: "src/app.ts",
+    from: '    updateAge(movingPlatform.since) === ""',
+    to: "    true",
+    case: "updatesPlatformMove",
+  },
+  {
+    // The row: the walk read a bare "Your piercloud" while tutto's named the update.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "the sidebar row says nothing over a move that is running",
+    file: "src/app.ts",
+    from: '    return moving === null ? "" : UPDATE_COPY.badgeUpdating(moving.to);',
+    to: '    return "";',
+    case: "updatesPlatformMove",
+  },
+  {
+    // The end of a move: the console's record lagged test by hours still naming the release the
+    // slice had already booted.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "a move the console still names over the release this piercloud runs is drawn again",
+    file: "src/app.ts",
+    from: '  if (running !== "" && running === to) return null;',
+    to: "  if (false) return null;",
+    case: "updatesPlatformMove",
+  },
+  {
+    // The read: the console's own instant, from the answer that carries it.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "the server drops the instant the console says the move began",
+    file: "src/server.ts",
+    from: '  const since = typeof base.since === "string" ? base.since : "";',
+    to: '  const since = "";',
+    case: "updatesPlatform",
+  },
+  {
+    // ... and it is that state's fact only: an offer's answer carries no move to date.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "an instant is read off an answer that names no move",
+    file: "src/server.ts",
+    from: '  const since = raw.state === "updating" && typeof raw.since === "string" && raw.since.length <= 64',
+    to: '  const since = raw.state !== "" && typeof raw.since === "string" && raw.since.length <= 64',
+    case: "updatesPlatform",
+  },
+  {
+    // ... and an instant this build cannot place is no instant.
+    claim: PLATFORM_MOVE_CLAIM,
+    name: "an instant this build cannot place rides the view as a date",
+    file: "src/server.ts",
+    from: '    && Number.isFinite(Date.parse(raw.since)) ? raw.since : "";',
+    to: '    ? raw.since : "";',
+    case: "updatesPlatform",
+  },
   {
     claim: PLATFORM_PROVENANCE_CLAIM,
     name: "the console's answer is read for any signer word at all",
     file: "src/server.ts",
-    from: '    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "" };',
-    to: '    signed_by: raw.state === "available" ? raw.signed_by : "" };',
+    from: '    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "",',
+    to: '    signed_by: raw.state === "available" ? raw.signed_by : "",',
     case: "updatesPlatform",
   },
 ];
