@@ -2005,6 +2005,9 @@ export const UPDATE_COPY: Record<string, any> = {
   // true while a clock would go stale. Under a minute there is no line at all: a card that said
   // "0 minutes ago" would be reading its own stopwatch.
   updatingSince: (age: any) => "The update started " + age + ".",
+  // THE STEP'S OWN CLOCK (pc-control #3020, main ruling 2026-12-21 20:56Z): the step's
+  // number and when the executor began it (step_started_at), never the consent instant.
+  updatingStep: (n: any, when: any) => "step " + n + " since " + when,
   // THE SIDEBAR ROW'S NAME WHILE A MOVE RUNS (the same walk, the same minute): the row read
   // "Your piercloud" over a card that offered nothing, while tutto's said "An update to 0.3.188
   // needs your approval". The move is the newer business and it is what the row is a door to.
@@ -3654,6 +3657,8 @@ function UpdatesSection() {
       checkWhyLine(view) === "" ? null
         : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
       h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
+      platformStepLine(view.platform) === "" ? null
+        : h("p", { className: "text-xs text-muted-foreground" }, platformStepLine(view.platform)),
       h(PatchLines, { patch: view.patch, inFlight, window }),
       windowBlock,
       tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
@@ -3757,9 +3762,9 @@ function UpdatesSection() {
     },
     h("p", { className: "font-medium" }, UPDATE_COPY.updatingTo(movingPlatform.to)),
     h("p", { className: "text-muted-foreground" }, UPDATE_COPY.updatingDetail),
-    updateAge(movingPlatform.since) === ""
+    platformStepLine(movingPlatform) === ""
       ? null
-      : h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.updatingSince(updateAge(movingPlatform.since))),
+      : h("p", { className: "text-xs text-muted-foreground" }, platformStepLine(movingPlatform)),
     // The approval page is another origin (the identity label), like every other of this file's
     // approval anchors: same rel, same one page.
     h("a", { href: approvalPageURL(), rel: "noreferrer", className: "underline" }, UPDATE_COPY.seeUpdate)),
@@ -5202,9 +5207,48 @@ export function platformUpdating(view: any = undefined) {
   const running = typeof view.running === "string" ? view.running : "";
   if (running !== "" && running === to) return null;
   // ... AND WHEN IT STARTED, on this state only, and only when it parses: an instant this card
-  // cannot place draws no time at all ("The update started ." is not a sentence).
-  const since = platform.since;
-  return { from, to, since: typeof since === "string" && since.length <= 64 && Number.isFinite(Date.parse(since)) ? since : "" };
+  // cannot place draws no time at all ("The update started ." is not a sentence). approved_at
+  // is the same consent instant as since; step_started_at is the executor's current step's own
+  // clock and is the ONLY one that dates the step (pc-control #3020).
+  const instant = (value: any) => typeof value === "string" && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : "";
+  const step = typeof platform.step === "string" && platform.step.length <= 64
+    && /^[a-z0-9][a-z0-9._-]*$/.test(platform.step) ? platform.step : "";
+  return { from, to, since: instant(platform.since), approved_at: instant(platform.approved_at),
+    step, step_started_at: instant(platform.step_started_at) };
+}
+
+// THE EXECUTOR'S OWN STEP ORDER FOR THE RELEASE UPDATE (pc-host BootSwitch): the number
+// the card prints is the step's position in the op, never a count of the converge's roles.
+const UPDATE_STEP_ORDER = [
+  "incus.volume.release.ensure",
+  "incus.device.release-next.attach",
+  "guest.release.started",
+  "guest.release.converged",
+  "guest.restart.due",
+  "bootchain.stage",
+  "incus.vm.stop",
+  "bootchain.render",
+  "incus.vm.start",
+  "bootchain.health",
+  "incus.boot.offer",
+  "tunnel.boot.offer",
+  "bootchain.fallback",
+];
+
+// platformStepLine is the ONE sentence a move in flight owes about its step clock:
+// "step N since <step_started_at>", from the executor's own started_at (pc-control #3020).
+// It is "" when the console named no step, no step clock, or a clock this bundle cannot
+// place -- never the consent time (approved_at/since) substituted for the step's start.
+export function platformStepLine(platform: any = undefined) {
+  if (platform === null || typeof platform !== "object") return "";
+  const step = typeof platform.step === "string" ? platform.step : "";
+  const n = UPDATE_STEP_ORDER.indexOf(step) + 1;
+  if (n < 1) return "";
+  const at = typeof platform.step_started_at === "string" ? platform.step_started_at : "";
+  if (at === "" || at.length > 64 || !Number.isFinite(Date.parse(at))) return "";
+  const when = updateWhen(at);
+  if (when === "") return "";
+  return UPDATE_COPY.updatingStep(String(n), when);
 }
 
 // updateFellBack: the record of an update the restart did NOT finish, as this bundle
@@ -5478,9 +5522,11 @@ export function updateAnswer(view: any = undefined) {
   // the time since THAT attempt began (never the document's generated_at, which
   // a run that only re-wrote the document moves), and offer no action.
   if (view.state === "applying") {
+    const stepLine = platformStepLine((view as any).platform);
     return {
       headline: UPDATE_COPY.installing(primary === null ? "" : primary.version, view.progress,
         typeof view.attempt_started === "string" ? view.attempt_started : ""),
+      detail: stepLine,
       action: null,
     };
   }
@@ -5506,10 +5552,12 @@ export function updateAnswer(view: any = undefined) {
   if (runningNow !== null) {
     const installingVersion = typeof runningNow.version === "string" && runningNow.version !== ""
       ? runningNow.version : primary === null ? "" : primary.version;
+    const stepLine = platformStepLine((view as any).platform);
     return {
       headline: UPDATE_COPY.installing(installingVersion,
         view.progress !== null && typeof view.progress === "object" ? view.progress : null,
         typeof runningNow.started === "string" ? runningNow.started : ""),
+      detail: stepLine,
       action: null,
     };
   }
@@ -5636,9 +5684,10 @@ export function updateAnswer(view: any = undefined) {
   // given, and the one act is the page that shows the steps.
   const moving = platformUpdating(view);
   if (moving !== null) {
+    const stepLine = platformStepLine(view.platform);
     return {
       headline: moving.from === "" ? UPDATE_COPY.updatingTo(moving.to) : UPDATE_COPY.updatingFromTo(moving.from, moving.to),
-      detail: UPDATE_COPY.updatingDetail,
+      detail: stepLine === "" ? UPDATE_COPY.updatingDetail : UPDATE_COPY.updatingDetail + " " + stepLine,
       action: { kind: "link", href: approvalPageURL(), label: UPDATE_COPY.seeUpdate },
     };
   }
@@ -5869,6 +5918,7 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const percent = homeProgress !== null
     ? homeCardPercent(homeProgress)
     : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
+  const stepLine = homeCard ? "" : platformStepLine(view.platform);
   return h("div", { className: "flex flex-col gap-1" },
     h("p", { className: "font-medium" }, updateProgressLine(view, homeCard)),
     shownPhase === "preparing"
@@ -5877,7 +5927,8 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
     shownPhase === "installing" || shownPhase === "preparing"
       ? h("p", { className: "text-xs text-muted-foreground" },
         (phase === "installing" && shownPhase === "installing" && view.eta_seconds > 0 ? UPDATE_COPY.eta(view.eta_seconds) + " " : "") + UPDATE_COPY.keepsWorking)
-      : null);
+      : null,
+    stepLine === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, stepLine));
 }
 
 // RestartCountdown counts down from the seconds the server read, and asks the
@@ -6750,6 +6801,7 @@ function PiercloudHome() {
     story === null ? null : h(UpdateStoryBlock, {
       story, action: answer !== null ? answer.action : null, busy, onTap: tap,
     }),
+    story !== null && platformStepLine(view.platform) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, platformStepLine(view.platform)) : null,
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,

@@ -8048,7 +8048,8 @@ cases.platformUpdating = async () => {
   // instant the console says it began (NEW-90-A: the card says how long the move has been
   // running; this fixture carries no "since", so the field is "" and no age is drawn).
   eq("the platform's 'updating' is a move this build can name",
-    loaded.platformUpdating(moving), { from: "0.3.175", to: "0.3.182", since: "" });
+    loaded.platformUpdating(moving), { from: "0.3.175", to: "0.3.182", since: "", approved_at: "",
+      step: "", step_started_at: "" });
   const answer = loaded.updateAnswer(moving);
   eq("... and the card says which release it moves to, and from which",
     answer.headline, "Your piercloud is updating to 0.3.182 from 0.3.175.");
@@ -10047,10 +10048,20 @@ cases.updatesPlatform = async () => {
     // the card could say a move was running and not how long. The instant is read strictly; the step
     // name is deliberately not read at all, because this card has nowhere to put a machinery word.
     answer = { state: "updating", from: "0.3.187", to: "0.3.188",
-      step: "incus.volume.release.ensure", since: "2026-12-21T07:39:38Z" };
-    eq("the console's move carries the instant it began", (await read()).platform.since, "2026-12-21T07:39:38Z");
-    eq("... and the console's step name is not read into the card's own view",
-      (await read()).platform.step, undefined);
+      step: "incus.volume.release.ensure", since: "2026-12-21T07:39:38Z",
+      approved_at: "2026-12-21T07:39:38Z", step_started_at: "2026-12-21T07:46:10Z" };
+    const timed = await read();
+    eq("the console's move carries the approval instant", timed.platform.since, "2026-12-21T07:39:38Z");
+    eq("... and approved_at is the same approval instant", timed.platform.approved_at, "2026-12-21T07:39:38Z");
+    eq("... and step_started_at is the current step's own clock",
+      timed.platform.step_started_at, "2026-12-21T07:46:10Z");
+    eq("... and the step name is read now that the card names the step's number and own clock",
+      timed.platform.step, "incus.volume.release.ensure");
+    answer = { state: "updating", from: "0.3.187", to: "0.3.188", step: "guest.release.started",
+      since: "2026-12-21T07:39:38Z", approved_at: "2026-12-21T07:39:38Z", step_started_at: "not-an-instant" };
+    const undatedStep = await read();
+    eq("a step clock this build cannot place is no step clock", undatedStep.platform.step_started_at, "");
+    eq("... and the consent instant is never substituted for it", undatedStep.platform.step_started_at === timed.platform.approved_at, false);
     answer = { state: "updating", from: "0.3.187", to: "0.3.188", since: "not-an-instant" };
     eq("an instant this build cannot place is no instant", (await read()).platform.since, "");
     answer = { state: "updating", from: "0.3.187", to: "0.3.188", since: "x".repeat(200) };
@@ -11224,7 +11235,8 @@ cases.updatesPlatformMove = async () => {
       window: null, patch: null, own_machine: false,
       last_result: { action: "apply", version: "0.3.187", at: stamp(70), outcome: "applied", detail: "" },
       platform: { state: "updating", from: "0.3.187", to: "0.3.188", offer: "", reason: "", attempt: null,
-        signed_by: "", said: "", since: stamp(9) },
+        signed_by: "", said: "", since: stamp(12), approved_at: stamp(12),
+        step: "guest.release.started", step_started_at: stamp(5) },
       ...extra,
     });
     const moved = page(movingView());
@@ -11242,11 +11254,14 @@ cases.updatesPlatformMove = async () => {
       !movedText.includes(loaded.UPDATE_COPY.upToDate("0.3.187")), movedText);
     check("... and the release this piercloud runs is still named",
       movedText.includes(loaded.UPDATE_COPY.running("0.3.187")), movedText);
-    // WHEN IT STARTED, from the console's own instant, and as an age (the page keeps itself
-    // fresh, so a clock would go stale).
-    const age = loaded.updateAge(movingView().platform.since);
-    check("... with the instant the console says it started", age !== "", age);
-    check("... said in the card's own sentence", movedText.includes(loaded.UPDATE_COPY.updatingSince(age)), movedText);
+    // THE STEP'S OWN CLOCK (pc-control #3020): step N since step_started_at, never the
+    // consent instant (approved_at/since) drawn as the step's start.
+    const when = loaded.updateWhen(movingView().platform.step_started_at);
+    check("... with the step clock this card can place", when !== "", when);
+    check("... said as the step's own number and clock", movedText.includes("step 3 since " + when), movedText);
+    check("... never the consent instant as the step start",
+      !movedText.includes("The update started")
+      && !movedText.includes("step 3 since " + loaded.updateWhen(movingView().platform.approved_at)), movedText);
     // THE ONE ACT IS THE PAGE THAT SHOWS EACH STEP, and it is the piercloud's own approval page.
     const link = elements(moved).find((node: any) => node.type === "a"
       && text(node) === loaded.UPDATE_COPY.seeUpdate);
@@ -11256,9 +11271,10 @@ cases.updatesPlatformMove = async () => {
     // A CONSOLE INSTANT THIS CARD CANNOT PLACE DRAWS NO TIME AT ALL rather than a sentence with a
     // hole in it ("The update started .").
     const undated = page(movingView({ platform: { state: "updating", from: "0.3.187", to: "0.3.188",
-      offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "not-an-instant" } }));
-    check("an instant this card cannot read draws no started line",
-      !text(undated).includes("The update started"), text(undated));
+      offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "not-an-instant",
+      approved_at: "not-an-instant", step: "guest.release.started", step_started_at: "not-an-instant" } }));
+    check("an instant this card cannot read draws no time line",
+      !text(undated).includes("The update started") && !text(undated).includes("since "), text(undated));
     check("... and the move is still said", text(undated).includes(loaded.UPDATE_COPY.updatingTo("0.3.188")), text(undated));
     // THE INSTALL THIS PIERCLOUD IS DRAWING ITSELF IS NOT SAID TWICE: with a document that says
     // applying, the bar is the page's line and the move's slab stands aside. (The bar is its own
@@ -11300,6 +11316,78 @@ cases.updatesPlatformMove = async () => {
     // of its own to say it with.
     eq("home's own answer line still names the pair",
       loaded.updateAnswer(movingView()).headline, loaded.UPDATE_COPY.updatingFromTo("0.3.187", "0.3.188"));
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.stepStartedAtClock: THE STEP'S OWN CLOCK, NEVER THE CONSENT INSTANT (pc-control #3020,
+// main ruling 2026-12-21 20:56Z). The console's updating answer carries approved_at/since
+// (when the tenant approved) AND step/step_started_at (the executor's current step and when
+// it began). The card and the Updates page must say "step N since <step_started_at>" and
+// never date the step with the consent time.
+cases.stepStartedAtClock = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-step-started-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the updates page is the section this case renders", typeof section?.component === "function");
+    const page = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const stamp = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const approved = stamp(12), stepStarted = stamp(5);
+    const moving = (platform: any = {}) => ({
+      state: "up_to_date", running: "0.3.187", offers: [], restart_owed: false, restart: null,
+      window: null, patch: null, own_machine: false, last_result: null,
+      platform: { state: "updating", from: "0.3.187", to: "0.3.188", offer: "", reason: "", attempt: null,
+        signed_by: "", said: "", since: approved, approved_at: approved,
+        step: "guest.release.started", step_started_at: stepStarted, ...platform },
+    });
+    const when = loaded.updateWhen(stepStarted);
+    check("the step clock has a readable instant", when !== "", when);
+    const said = "step 3 since " + when;
+    const view = moving();
+    const answer = loaded.updateAnswer(view);
+    check("the card's own line names the step and its own clock",
+      String(answer.detail).includes(said), String(answer.detail));
+    const moved = page(view);
+    const movedText = text(moved);
+    check("the updates page says the step's own clock", movedText.includes(said), movedText);
+    check("... and never dates the step by the consent instant",
+      !movedText.includes("step 3 since " + loaded.updateWhen(approved)), movedText);
+    check("... and the consent time is not drawn as the update/step start",
+      !movedText.includes("The update started"), movedText);
+    // NO STEP CLOCK IS NO STEP TIME, NEVER THE CONSENT INSTANT.
+    const undated = page(moving({ step_started_at: "" }));
+    const undatedText = text(undated);
+    check("a move with no step_started_at draws no step clock",
+      !undatedText.includes("step 3 since") && !undatedText.includes("The update started"), undatedText);
+    // A STEP NAME THIS BUILD DOES NOT KNOW IS NOT NUMBERED.
+    check("an unknown step name draws no invented number",
+      !text(page(moving({ step: "some.future.step" }))).includes("step 0"), text(page(moving({ step: "some.future.step" }))));
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });
