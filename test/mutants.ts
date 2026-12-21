@@ -206,6 +206,14 @@ const CHECK_AGE_CLAIM = "the check line says how old the check is, and invents n
 // sidebar's mark read "An update waits for your piercloud".
 // Run 58: the window's form was offered over a document the card could not read.
 const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document this build could read, and over one it could not it says so in one line";
+// NEW-92-B (user walk run 92, tenant tutto, 2026-12-21 08:18-08:25Z): ten loads of one URL, nothing
+// pressed, and the check line went BACKWARDS -- "9:17:48 AM" at 08:18:01Z, "9:00:03 AM (21 minutes
+// ago)" at 08:21:28Z, "9:23:17 AM" again at 08:23:22Z -- while the one press under it left "Try again
+// with your passkey" for "Approve the update" and came back. Two sources, one of them not a check:
+// the console's answer dated by the read that made it, and the slice's own hourly document write.
+// A refused read must not replace the answer already held (that is what took the platform's
+// last_attempt off the card), and the instant must be the answer's own, never the last read's.
+const CHECK_ANSWER_CLAIM = "the check line dates the answer it draws: a read that did not happen never re-dates it backwards and never takes the platform's attempt off the press";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 // Run 83, NEW-83-B (tutto, 2026-12-21): the card said an update came "from 0.3.170" over a slice
@@ -3079,8 +3087,10 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the withdrawal is an answer the check line cannot date",
     file: "src/server.ts",
-    from: '      (view as any).checked_at = ["available", "current", "updating", "none", "withdrawn"].includes((view as any).platform.state)',
-    to: '      (view as any).checked_at = ["available", "current", "updating", "none"].includes((view as any).platform.state)',
+    // the answer set is one constant since NEW-92-B, so this mutant drops the word from
+    // the ONE list both the check line and the answer cache read
+    from: 'const UPDATE_INTENT_ANSWERS = ["available", "current", "updating", "none", "withdrawn"];',
+    to: 'const UPDATE_INTENT_ANSWERS = ["available", "current", "updating", "none"];',
     case: "updatesPlatform",
   },
   {
@@ -3830,6 +3840,27 @@ const PROVENANCE_MUTANTS = [
     from: '    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "",',
     to: '    signed_by: raw.state === "available" ? raw.signed_by : "",',
     case: "updatesPlatform",
+  },
+  {
+    // A REFUSED READ REPLACES THE ANSWER AGAIN (the walk's alternation): the unknown state is kept
+    // as if it were the console's answer, so the check line falls back to the document's older
+    // write and the platform's last_attempt leaves the card with it.
+    claim: CHECK_ANSWER_CLAIM,
+    name: "a read that did not happen replaces the answer the card already held",
+    file: "src/server.ts",
+    from: "        if (!updateIntentIsAnswer(value)) return { at: 0, value };",
+    to: "        if (false) return { at: 0, value };",
+    case: "updatesCheckStamp",
+  },
+  {
+    // THE STAMP IS THE LAST READ'S, NOT THE ANSWER'S: the answer drawn is the one held (08:17:48Z)
+    // while a read the card did not make dates it (08:20:05Z in the case's own fixture).
+    claim: CHECK_ANSWER_CLAIM,
+    name: "the check is dated by the last read rather than by the answer it draws",
+    file: "src/server.ts",
+    from: '        ? updateIntentStamp(platform.at) : "";',
+    to: '        ? updateIntentStamp(Date.now()) : "";',
+    case: "updatesCheckStamp",
   },
 ];
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any);

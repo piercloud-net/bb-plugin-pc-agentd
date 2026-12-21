@@ -10058,6 +10058,203 @@ cases.updatesRewriteRead = async () => {
     loaded.windowFormReadable(cold.view), false);
 };
 
+// THE STAMP THE CARD DATES ITS OWN CHECK WITH, ACROSS THE LOADS ONE PERSON MAKES (NEW-92-B, user
+// walk run 92, tenant tutto, 2026-12-21 08:18-08:25Z). Ten loads of one URL in one jar, nothing
+// pressed: "Checked for a new piercloud version" read 9:17:48 AM at 08:18:01Z, then 9:00:03 AM
+// (21 minutes ago) at 08:21:28Z, 22 minutes at 08:22:52Z and 23 at 08:23:07Z, and 9:23:17 AM again
+// at 08:23:22Z -- and the one control under it renamed itself with the line ("Try again with your
+// passkey" over the fresh loads, "Approve the update" over the stale ones).
+//
+// TWO SOURCES, AND ONLY ONE OF THEM IS A CHECK (app.ts's releaseCheckLine draws exactly two): the
+// console's answer to "is there a new piercloud version", dated by the instant this plugin's server
+// read it (checked_at, server.ts's updateIntentCheckedAt), and -- where that read did not happen --
+// the slice's own document (generated_at, tutto's hourly write at 08:00:03Z, which is what
+// 9:00:03 AM is). The answer cache stored a read that did not happen AS the answer, so one refused
+// read replaced the newest answer with "unknown": the line fell back to the older document stamp,
+// and the platform's last_attempt -- the fact that makes the press a retry (retryOfOffered ->
+// failedRelease -> platformAttempt) -- went with it, which is the rename.
+//
+// THE TWO RULES: an instant this card has drawn is never drawn again as an OLDER one, and one state
+// keeps one press name. Both are read off the same view, from the same server module, at the
+// instants the walk recorded.
+cases.updatesCheckStamp = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-stamp-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // THE CONSOLE, AS IT WAS RECORDED (GET https://console.piercloud.net/pc-update/intent?alias=tutto,
+  // 2026-12-21T08:29:50Z, 200): the offer of 0.3.188 over a running 0.3.187, and the failed attempt
+  // on it that the platform says a new tap retries. Its release files and its challenge are not
+  // carried: this card reads neither (server.ts's updateIntentView).
+  const recorded = { state: "available", from: "0.3.187", to: "0.3.188", generation: 23,
+    last_attempt: { state: "failed", at: "2026-12-21T07:42:41Z", retry: true, to: "0.3.188" },
+    signed_by: "piercloud" };
+  // answering is the console talking; the other arm is a read that did not happen (an HTTP error, a
+  // timeout, a body this build cannot read -- all one "unknown"), which is what the walk's stale
+  // loads drew.
+  let answering = true;
+  const asks: string[] = [];
+  const intent = createHttpServer((req, res) => {
+    asks.push(String(req.url || ""));
+    if (!answering) { res.writeHead(503, { "content-type": "text/plain" }); res.end("no"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(recorded));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // THE SLICE'S OWN RECORD, as the card read it at 08:18Z: 0.3.187 running, 0.3.188 staged and low
+  // priority ("Low priority." on the card), the last update applied at 06:39:53Z ("Last update:
+  // version 0.3.187, installed 7:39:53 AM"), and its hourly write at 08:00:03Z -- the document's
+  // date, and the one thing it can say about a check it did not make.
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "staged", generated_at: "2026-12-21T08:00:03Z",
+    running: { version: "0.3.187" },
+    staged: { version: "0.3.188", severity: "low", security: false, summary: "",
+      arrived_at: "2026-12-21T07:45:54Z", signer: "platform" },
+    last_result: { action: "apply", version: "0.3.187", at: "2026-12-21T06:39:53Z", outcome: "applied" },
+  }) + "\n");
+  // THE WALL CLOCK THE WALK READ (frozen, so the recorded instants are the instants this case
+  // measures), and ONE SERVER MODULE FOR ALL THE LOADS: the plugin's server half outlives every
+  // page, and a fresh module per load is the one thing these loads are not.
+  const realNow = Date.now;
+  const wall = (iso: any) => { Date.now = () => Date.parse(iso); };
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const load = async () => registered.handlers["updates.status"]({});
+  const app = await loadAppInTemp("pc-check-stamp-app-", { captureTree: true });
+  const loaded = app.loaded;
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    // THE CARD AS A PERSON READS IT: the Updates pane drawn from one view -- the check line, and the
+    // name on the one control of the offer block.
+    const card = (view: any) => {
+      app.capture.hookIndex = 0;
+      app.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0, read_at: 0 };
+      app.capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const body = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      const drawn = body.type(body.props || {});
+      const offer = elements(drawn).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdateOffer");
+      const press = offer === undefined ? undefined
+        : elements(offer.type(offer.props || {})).find((node: any) => node.type === "a");
+      return { check: loaded.releaseCheckLine(view), press: press === undefined ? "" : text(press),
+        pressLabel: offer === undefined ? "" : String(offer.props.pressLabel) };
+    };
+
+    // (1) THE FIRST LOAD: the console answered at 08:17:48Z, and the card dated its check with it.
+    wall("2026-12-21T08:17:48Z");
+    const first = await load();
+    eq("the first load dates the check with the answer it read", first.checked_at, "2026-12-21T08:17:48Z");
+    eq("... and the platform's failed attempt on the offered release rides the same view",
+      [first.platform.state, first.platform.offer, first.platform.attempt === null ? null : first.platform.attempt.retry],
+      ["available", "0.3.188", true]);
+    wall("2026-12-21T08:18:01Z");
+    const onScreen1 = card(first);
+    eq("the card says when it checked, in the walk's own words",
+      onScreen1.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:17:48Z") + ".");
+    eq("... and its one control is the retry (the platform recorded the attempt on 0.3.188)",
+      [onScreen1.pressLabel, onScreen1.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
+
+    // (2) THE CONSOLE STOPS ANSWERING: the read behind 08:21:28Z did not happen, and the card must
+    // keep the newest fact it holds -- the check it already drew, and the attempt behind its press.
+    answering = false;
+    wall("2026-12-21T08:20:05Z");
+    // The load that starts the read is served the answer it already held (a stale answer is drawn
+    // while it refreshes, server.ts's updateIntentRead), and the read it started did not happen.
+    const refreshing = await load();
+    const poisoned = [];
+    for (const [at, aged] of [["2026-12-21T08:21:28Z", "3 minutes ago"],
+      ["2026-12-21T08:22:52Z", "5 minutes ago"], ["2026-12-21T08:23:07Z", "5 minutes ago"]]) {
+      wall(at);
+      const view = await load();
+      const onScreen = card(view);
+      // THE REGRESSION THE WALK MEASURED, BOTH HALVES IN ONE LINE: 9:00:03 AM -- the document's
+      // hourly write, OLDER than the check this card had already drawn at 9:17:48 AM -- and the
+      // press renamed with it.
+      eq("a read that did not happen keeps the check the card drew and the press it named (" + at + ")",
+        [view.checked_at, onScreen.pressLabel, onScreen.press],
+        ["2026-12-21T08:17:48Z", loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
+      check("... never the document's own write, which is older than the check (" + at + ")",
+        !onScreen.check.includes(loaded.updateWhen("2026-12-21T08:00:03Z")), onScreen.check);
+      check("... it still dates the check it drew, aged (" + at + ")",
+        onScreen.check.includes(aged), onScreen.check);
+      poisoned.push(view.checked_at);
+    }
+    // ... AND THE STAMP IS THE ANSWER'S OWN INSTANT, NEVER THE INSTANT SOME LATER READ LANDED: this
+    // load drew the 08:17:48 answer (the pair it held), while the refused read it started landed at
+    // 08:20:05 -- and the old cache date let that read date an answer it had not made.
+    eq("the answer drawn and the instant drawn with it are the same read",
+      [refreshing.platform.state, refreshing.checked_at], ["available", "2026-12-21T08:17:48Z"]);
+
+    // (3) THE CONSOLE ANSWERS AGAIN at 08:23:17Z: the next load draws that answer's own instant
+    // ("9:23:17 AM" on the 08:23:22 load), and the check only ever moves forward.
+    answering = true;
+    wall("2026-12-21T08:23:17Z");
+    await load();
+    await new Promise((done) => setTimeout(done, 150));
+    wall("2026-12-21T08:23:22Z");
+    const answered = await load();
+    eq("a fresh answer dates a fresh check", answered.checked_at, "2026-12-21T08:23:17Z");
+    const onScreen3 = card(answered);
+    eq("... which the card draws as the check it is",
+      onScreen3.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:23:17Z") + ".");
+    eq("... with the same one name on the same one press",
+      [onScreen3.pressLabel, onScreen3.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
+    // THE WHOLE SEQUENCE, ONCE: the instant only moves forward, and the press never renames itself.
+    const seen = [first.checked_at, ...poisoned, answered.checked_at];
+    check("every stamp this card drew is newer than the one before it",
+      Date.parse(seen[1]) >= Date.parse(seen[0]) && Date.parse(seen[2]) >= Date.parse(seen[1]), JSON.stringify(seen));
+  } finally {
+    Date.now = realNow;
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    intent.close();
+    rmSync(app.dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesWithheldPress = async () => {
   const { dir, loaded, capture } = await loadAppInTemp("pc-withheld-press-", { captureTree: true });
   const elements = (node: any): any[] => {
