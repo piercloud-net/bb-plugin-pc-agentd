@@ -3423,7 +3423,14 @@ function UpdatesSection() {
     }, approveLabel(view))),
     endedRun !== null || primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"
       || updateWaitingNow(view) || sliceInstallRunning(view) || releasedWithdrawn(view, primary.version)
-      || (view as any).restart ? null : h(UpdateOffer, {
+      // ... AND NOT WHILE A COUNTDOWN IS ABOUT TO FINISH *THIS* RELEASE -- but a NEWER offer is
+      // the newer business and is drawn (user walk run 85, NEW-85-B, tutto: a fresh check, a
+      // standing countdown for 0.3.186 and no offer drawn over 0.3.187, which the door named).
+      // One rule for the headline and for this block, so the answer and the block under it
+      // cannot disagree about whether the offer is being drawn (offerAboveCountdown).
+      || ((view as any).restart !== null && (view as any).restart !== undefined
+        && typeof (view as any).restart === "object" && !offerAboveCountdown(view, primary.version))
+      ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
       running,
@@ -4540,6 +4547,28 @@ function releaseNotBelow(value: any = undefined, other: any = undefined) {
   return true;
 }
 
+// offerAboveCountdown is whether an offer is a NEWER RELEASE than the one a standing restart is
+// about to finish (user walk run 85, NEW-85-B, tutto, 2026-12-21 05:59Z): the card had just checked
+// ("Checked for a new piercloud version 6:59:28 AM"), drew only "Restarting 0.3.186 / The restart
+// has not started yet", and offered nothing -- while the slice's own door said "Version 0.3.187 is
+// available" and test's card, four minutes earlier, offered "Update available: 0.3.186 → 0.3.187".
+// A countdown is about the release it just installed; it is not a reason for the NEXT one to go
+// unmentioned, and the card's own next step already answered "offer" before it answered
+// "countdown" (updateNextStep), so the two halves of one card disagreed about what is waiting.
+//
+// ONE COMPARISON, THE DOOR'S: releaseNotBelow, which is pc-tenant's update_page.html atLeast -- a
+// name either side cannot read answers false, so an unreadable release earns no new arm and the
+// countdown speaks as it did before.
+export function offerAboveCountdown(view: any = undefined, version: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const restart = view.restart;
+  if (restart === null || restart === undefined || typeof restart !== "object") return false;
+  const mine = RELEASE_RE.test(String(version ?? "")) ? String(version) : "";
+  const theirs = typeof restart.version === "string" ? restart.version : "";
+  if (mine === "" || theirs === "") return false;
+  return releaseNotBelow(mine, theirs) && !releaseNotBelow(theirs, mine);
+}
+
 // retryReplaysARefusal is THE RUN'S OWN WORD that a press cannot change this outcome, and it is
 // the door's function of the same name, word for word: the third thing the 04:32Z run owed.
 //
@@ -4802,7 +4831,15 @@ export function updateAnswer(view: any = undefined) {
   // The restart countdown comes first: the update is installed and the
   // piercloud restarts by itself when the instant passes. Its one action is the
   // countdown's own pair, Restart now and Not now.
-  if (view.restart !== null && view.restart !== undefined && typeof view.restart === "object") {
+  // ... AND NOT OVER A NEWER RELEASE (user-walk run 85, NEW-85-B): a countdown is about the
+  // release it just installed, and it is not a reason for the NEXT one to go unmentioned. tutto's
+  // card, having checked fresh, drew only "Restarting 0.3.186 / The restart has not started yet"
+  // while its own door said "Version 0.3.187 is available" and the offer block below stayed
+  // hidden -- two halves of one card disagreeing about what was waiting, because this arm (and
+  // that block's gate) treated any standing countdown as "nothing else to say". Where the offer
+  // is a newer release, the offer arm below answers, exactly as updateNextStep already does.
+  const countedRestart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
+  if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {
     return { headline: restartLine(view.restart, view.restart.remaining_seconds), action: { kind: "countdown", restart: view.restart } };
   }
   // THE UPDATE THAT WENT BACK comes here, and it is the one arm that OUTRANKS a chain
