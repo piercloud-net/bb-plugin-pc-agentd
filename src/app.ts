@@ -429,6 +429,80 @@ export function cardAvailable(card: any = undefined, logins: any = undefined) {
   return card.kind === "key" || (Array.isArray(logins) && logins.includes(card.provider));
 }
 
+// --- the first paint (user-walk run 72, NEW-72-B) --------------------------
+//
+// THE FINDING, measured on both hosted slices and reproduced 11 times out of 11
+// (test 8/8, tutto 3/3, 2026-12-21 01:1xZ, CacheDisabled, a fresh tab): for
+// 0.05-0.33 s after a cold load of /settings/agent the page read
+//
+//   Claude "Needs a piercloud update" / ChatGPT "Needs a piercloud update" /
+//   GitHub Copilot "Needs a piercloud update", no connected line, no
+//   confidential block -- 1218 characters on test against 1482 settled,
+//
+// and one load kept that frame for 0.4 s, long enough for the walk's own settle
+// detector to accept it as the page (text stable, aria-busy 0). A person who
+// landed there read that his subscriptions need a newer piercloud while his
+// slice ran the newest release and his key was connected and in use.
+//
+// THE CAUSE is one default. The page reads model.status and provider.list in one
+// Promise.all, and until it answered `logins` was [], which is indistinguishable
+// from "the relay names no sign-in": cardAvailable said no, the card's line was
+// the release sentence, and the connected line and the featured block were read
+// off an answer that had not arrived. Every sentence the page prints about THIS
+// piercloud is a claim, and a claim may only be drawn over an answer.
+//
+// THE FIX is the shape the sister fix on bb's own /settings document uses
+// (pc-tenant #3859: one role="status" line that says work is running, until
+// content arrives), and the same shape this plugin's Updates page already has
+// for a card whose first read is out (UPDATE_COPY.loading, NEW-51-2): the
+// page holds ONE answer or none, and while it has none it
+//
+//   - says so once, in the slot the connected line takes, as a role="status"
+//     line (so a screen reader hears work is running), and marks the section
+//     aria-busy="true" (so nothing reports a reading page as settled);
+//   - draws every card's PLAN -- a fact about the card, true before any read --
+//     instead of a sentence about a piercloud it has not asked, and offers no
+//     sign-in press, because a press over an unread relay is a guess;
+//   - draws neither the connected line nor the confidential block, because
+//     neither exists until an answer does. Their absence claims nothing; the
+//     line above says why the page is thin.
+export const CONNECT_COPY: Record<string, any> = {
+  // The register is the Updates page's own ("Checking for updates…"): a sentence
+  // about work under way, naming the subject it is about -- never the page's
+  // plumbing (run 57, NEW-57-4) and never a state of the piercloud's.
+  checking: "Checking which AI this piercloud offers…",
+  // The sentence under a sign-in whose relay row is not there. It is a claim
+  // about this piercloud's release, so it may only be drawn over an ANSWER, and
+  // this is the only place it is written (the walk quotes it verbatim).
+  needsUpdate: "Needs a piercloud update",
+};
+
+// readAnswered is the page's whole state in one predicate: the three facts
+// arrive together (one Promise.all, one batch of setState), so the answer is one
+// object and a null is exactly "this page has read nothing yet".
+export function readAnswered(read: any = undefined) {
+  return read !== null && read !== undefined && typeof read === "object";
+}
+
+// connectLines is what the page prints above the choices: the answer's own line
+// once it has one (statusLines), and while it has none the line that says it is
+// reading. A read that FAILED is not a read under way, so its failure speaks
+// alone: the section draws that sentence as its alert, and this returns nothing.
+export function connectLines(read: any = undefined, failure: any = "") {
+  if (readAnswered(read)) return statusLines(read.status, read.rows);
+  return failure === "" ? [{ kind: "checking", text: CONNECT_COPY.checking }] : [];
+}
+
+// cardLine is the sentence under a card's name. A card's plan is its own fact
+// ("Pro or Max" is what the sign-in requires, whoever is reading), so it stays
+// through every state; the release sentence replaces it only where an ANSWER
+// left this card's provider out.
+export function cardLine(card: any = undefined, read: any = undefined) {
+  if (!readAnswered(read)) return card.plan;
+  const logins = Array.isArray(read.logins) ? read.logins : [];
+  return cardAvailable(card, logins) ? card.plan : CONNECT_COPY.needsUpdate;
+}
+
 function SignIn({ card, onDone, onCancel }: any = undefined) {
   const rpc = useRpc();
   const [view, setView] = useState(null as any);
@@ -530,9 +604,12 @@ const CONNECT_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text
 
 export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) {
   const rpc = useRpc();
-  const [status, setStatus] = useState(null as any);
-  const [rows, setRows] = useState([] as any[]);
-  const [logins, setLogins] = useState([] as string[]);
+  // ONE ANSWER, OR NONE (NEW-72-B). status, the rows and the sign-ins are three
+  // facts of ONE read (a single Promise.all, one batch of setState), so the page
+  // holds them as one object: a null is the state a browser paints first, and
+  // "the relay named nothing" is an object that carries nothing. Kept as three
+  // separate []s, the first paint could not tell them apart, which is the bug.
+  const [read, setRead] = useState(null as any);
   const [open, setOpen] = useState(null as any);
   const [later, setLater] = useState(false);
   const [message, setMessage] = useState("");
@@ -540,9 +617,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   const refresh = useCallback(async () => {
     try {
       const [nextStatus, listed]: any = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
-      setStatus(nextStatus);
-      setRows(listed.providers ?? []);
-      setLogins(listed.logins ?? []);
+      setRead({ status: nextStatus, rows: listed.providers ?? [], logins: listed.logins ?? [] });
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
     }
@@ -555,8 +630,12 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     if (typeof onSetupStarted === "function") onSetupStarted();
   };
   const done = useCallback(() => { setOpen(null); void refresh(); }, [refresh]);
-  // The one state the page used to draw as nothing: no key, no line (run 43).
-  const lines = statusLines(status, rows);
+  // The one state the page used to draw as nothing: no key, no line (run 43) --
+  // and, since NEW-72-B, the state no claim of the piercloud's may be drawn over:
+  // nothing read.
+  const answered = readAnswered(read);
+  const rows = answered ? read.rows : [];
+  const lines = connectLines(read, message);
 
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
@@ -578,14 +657,16 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     // shape so a person reads the same thing whether they came through a
     // section or the confidential block.
     const cardButton = (card: any) => {
-      const available = cardAvailable(card, logins);
+      const available = cardAvailable(card, answered ? read.logins : []);
       return h("button", {
         key: card.id, type: "button", disabled: !available, onClick: () => choose(card),
         "data-connect-card": card.id,
         className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised disabled:opacity-50",
       },
       h("span", { className: "font-medium" }, card.title),
-      h("span", { className: "text-xs text-muted-foreground" }, available ? card.plan : "Needs a piercloud update"));
+      // The sentence is cardLine's, so "needs a piercloud update" cannot be drawn
+      // over a read that has not answered (NEW-72-B).
+      h("span", { className: "text-xs text-muted-foreground" }, cardLine(card, read)));
     };
     const featured = featuredRows(rows).map((row: any) => {
       const { name, note } = featuredLabel(row);
@@ -625,15 +706,23 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       }, h("span", { className: "font-medium" }, "Not now"), h("span", { className: "text-xs text-muted-foreground" }, "Connect one later in Settings")) : null,
     );
   }
-  return h("section", { className: "flex flex-col gap-3", "aria-label": "Connect your AI" },
+  const shell: any = { className: "flex flex-col gap-3", "aria-label": "Connect your AI" };
+  // ... AND THE PAINT SAYS SO TO ANYTHING THAT ASKS (the Updates page's waiting block, run 57
+  // NEW-57-4): the walk's own settle detector believed the 0.15-0.33 s frame because nothing on
+  // it reported a read outstanding, so this is what stops a page that is reading from settling.
+  if (!answered) shell["aria-busy"] = "true";
+  return h("section", shell,
     inGuide ? h("div", { className: "flex flex-col gap-1" },
       h("h3", { className: "text-base font-medium" }, "Which AI do you already use?"),
       h("p", { className: "text-sm text-muted-foreground" },
         "Connect whichever you already have. Both kinds stay encrypted in your piercloud.")) : null,
     lines.map((line: any) => h("p", {
       key: line.kind,
-      className: line.kind === "none" ? "text-sm text-muted-foreground" : "text-sm",
+      className: line.kind === "connected" ? "text-sm" : "text-sm text-muted-foreground",
       "data-connect-status": line.kind,
+      // The wait is said to a screen reader too, in the vocabulary pc-tenant #3859's
+      // line uses: a paint that is reading is not a paint that settled.
+      role: line.kind === "checking" ? "status" : undefined,
     }, line.text)),
     content,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),

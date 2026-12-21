@@ -194,6 +194,11 @@ const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and neve
 const OS_PACKAGES_CLAIM = "the release sentence is about the release, and a waiting OS count says which count it is, and what happens to the packages nothing installs";
 const READ_DEADLINE_CLAIM = "a read that never answers is refused, counted and retried, so a card cannot wait on silence for ever";
 const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never drawn as a date, whichever clock wrote it";
+// NEW-72-B (user-walk run 72, both hosted slices, 11 of 11 cold loads): the Model key page's
+// first paint drew the release sentence ("Needs a piercloud update") on three cards, with no
+// connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
+// and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
+const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
@@ -3153,6 +3158,43 @@ const allMutants = [
     from: '  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(wanted) ? wanted : "";',
     to: "  return wanted;",
     case: "paneRouting",
+  },
+  {
+    // NEW-72-B's own frame, put back: the sentence the walk photographed, drawn over a page
+    // that has read nothing (the shipped state of the card's line).
+    claim: FIRST_PAINT_CLAIM,
+    name: "the first paint tells three sign-ins the piercloud needs an update",
+    file: "src/app.ts",
+    from: '  if (!readAnswered(read)) return card.plan;',
+    to: '  if (!readAnswered(read)) return CONNECT_COPY.needsUpdate;',
+    case: "settingsFirstPaint",
+  },
+  {
+    // Run 43's other half: the slot is blank again until an answer arrives.
+    claim: FIRST_PAINT_CLAIM,
+    name: "the first paint draws no line at all where the connected line goes",
+    file: "src/app.ts",
+    from: '  return failure === "" ? [{ kind: "checking", text: CONNECT_COPY.checking }] : [];',
+    to: "  return [];",
+    case: "settingsFirstPaint",
+  },
+  {
+    // A read that FAILED is not a read under way, so its own sentence must not come back as a wait.
+    claim: FIRST_PAINT_CLAIM,
+    name: "a read that failed draws the checking line again",
+    file: "src/app.ts",
+    from: '  return failure === "" ? [{ kind: "checking", text: CONNECT_COPY.checking }] : [];',
+    to: '  return [{ kind: "checking", text: CONNECT_COPY.checking }];',
+    case: "settingsFirstPaint",
+  },
+  {
+    // The walk's settle detector believed the frame because nothing reported a read outstanding.
+    claim: FIRST_PAINT_CLAIM,
+    name: "the paint reports itself settled while it is still reading",
+    file: "src/app.ts",
+    from: '  if (!answered) shell["aria-busy"] = "true";',
+    to: '  if (!answered) shell["aria-busy"] = "false";',
+    case: "settingsFirstPaint",
   },
 ];
 

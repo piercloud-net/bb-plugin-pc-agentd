@@ -189,6 +189,24 @@ Cases: `updatesWithheldPress` (the platform's release drawn and the replaced one
 
 Owed live, on the release that carries this: tutto's card, with the console offering a release the slice's staged tree does not carry, reads that release with one press and no block for the stale one; and an idle card's check line says its age.
 
+### NEW-72-B, the Model key page's first paint claimed a state it had not read (user-walk run 72, 20261221T0118Z)
+
+One finding of that walk, and it is this plugin's. `/settings/agent` (which redirects to `/settings/plugins/provider-pi-durable`) painted, for **0.05-0.33 s on every cold load** — reproduced 11 times out of 11, test 8/8 and tutto 3/3, CacheDisabled with a fresh tab — Claude, ChatGPT and GitHub Copilot each reading **"Needs a piercloud update"**, with no connected line and no confidential block: 1218 characters on test against 1482 settled (shots `test-14-agent.png` and `repro-test-agent-needs-update-0.png`). One load kept that frame for 0.4 s and the walk's own settle detector accepted it as the page (text stable, `aria-busy` 0), so it is not a sub-perceptual flash: a person landing on it read that his subscriptions need a newer piercloud while his slice ran the newest release and his key was connected and in use.
+
+The cause is one default. The page reads `model.status` and `provider.list` in one `Promise.all`, and until it answered `logins` was `[]` — indistinguishable from "the relay names no sign-in" — so `cardAvailable` said no, the card's line was the release sentence, and the connected line and the featured block were read off an answer that had not arrived. Every one of those is a claim about THIS piercloud.
+
+The page now holds **one answer or none**: `read` is the `{status, rows, logins}` the one read returned, or `null`, and `readAnswered` is the whole state in one predicate (the three facts arrive in one batch of `setState`, so they cannot be half-known). While it has none:
+
+- `connectLines` draws **one `role="status"` line**, `CONNECT_COPY.checking` — "Checking which AI this piercloud offers…" — in the slot the connected line takes, and the section carries `aria-busy="true"`, which is the vocabulary the sister fix on bb's own `/settings` document uses (pc-tenant #3859) and the one the walk's settle detector reads;
+- `cardLine` draws **the plan the card requires** ("Pro or Max", "Plus or Pro", "Any Copilot plan") — a fact about the card, true before any read — and the release sentence is drawn only where an ANSWER left that card's provider out. No sign-in is pressable before the relay names it, because a press over an unread relay is a guess;
+- neither the connected line nor the confidential block is drawn, and their absence claims nothing: the line above says why the page is thin.
+
+A read that FAILED speaks alone (the section's `role="alert"`), never as a check under way — `connectLines(read, failure)` returns nothing once a failure is named.
+
+Case `settingsFirstPaint`: the same component rendered twice, with `null` (each `useState`'s initial value, which is exactly what a browser paints first) and with the answer the walk found settled — the connected line naming DeepSeek V4.1 Flash 1017, the Maple block, Claude offered and ChatGPT "Needs a piercloud update". Four mutants over one claim: the release sentence drawn over an unread page (the shipped state); the slot blank again until an answer arrives; a failed read drawn as a check under way; and the paint reporting itself settled while it is still reading.
+
+Owed live, on the release that carries this: a cold load of `/settings/agent` on a hosted slice, sampled repeatedly with CacheDisabled, must never show "Needs a piercloud update" before the connected line, and the settled page must be the one this case holds.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

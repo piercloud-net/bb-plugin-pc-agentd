@@ -1595,9 +1595,11 @@ cases.app = async () => {
     check("the notice links this plugin's own settings page",
       appSource.includes('return "/settings/plugins/provider-pi-durable";'));
     // run 43: the page the banner's button lands on draws THAT slot from the one
-    // exported answer, so no state is left as an empty box again.
+    // exported answer, so no state is left as an empty box again -- and since run
+    // 72 (NEW-72-B) that answer carries the wait too, so no claim is left over a
+    // read that has not come back either.
     check("the Model key page draws its status from the one answer",
-      appSource.includes("const lines = statusLines(status, rows);")
+      appSource.includes("const lines = connectLines(read, message);")
       && appSource.includes("lines.map(") && appSource.includes('"data-connect-status": line.kind'));
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
