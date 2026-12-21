@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- 'Update now' links to the piercloud's passkey page, never a session-only apply (closes #382)
+
+
 ## [0.2.71] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
