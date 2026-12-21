@@ -2365,7 +2365,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // which names it), and the piercloud's own check has its own sentence
   // (releaseCheck, dated from the document's generated_at).
   patchSecondary: "System patches install by themselves.",
-  patchSecondaryUnknown: "System patches install by themselves. It has run, but the time of the last run is not known.",
+  // ONE FACT, ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop slice, 2026-12-21
+  // 14:58:38Z). This line said "System patches install by themselves. It has run, but the time
+  // of the last run is not known." and, four lines under it, patchLastRunUnknown said "The last
+  // system patch run happened, but the time of that run is not known." -- one run whose time is
+  // missing, claimed twice in two vocabularies, on a card that dated the restart for updates to
+  // the second four lines above. The run's own line (patchLastRun/patchLastRunUnknown) is the
+  // one that NAMES the run and says what is missing, so this line keeps the half that is about
+  // the patches and claims no time at all.
   // ONE SENTENCE FOR A WAITING COUNT (owner report 2026-12-18: "39 other updates
   // are waiting." on one piercloud and "121 security updates are waiting." on
   // another read as two vocabularies for one fact). They are two different
@@ -2465,6 +2472,23 @@ export const UPDATE_COPY: Record<string, any> = {
   // author here would be a second thing this card and /pc-update/ could disagree
   // about.
   chainInPlace: "The update is in place.",
+  // ... AND WHAT RUNS, WHERE THE CHAIN NAMED IT (user walk run 113, NEW-113-B). chainInPlace is
+  // the sentence for a release the card cannot compare with its boot chain; where the chain's
+  // own record names the release this piercloud RUNS, the lead says so and nothing has to be
+  // inferred from an update the card also said was done.
+  chainRuns: (version: any) => "Version " + version + " is running.",
+  // The close of that block, in the one question a person has left: do I have to do something?
+  // A chain the updater refused or could not install is not re-armed by a restart (the release
+  // is applied) and the NEXT release carries a new one, so the answer is nothing at all -- and
+  // it is said, because a card that stops after the fault leaves the person holding it.
+  chainNothingToDo: "Nothing here is for you to do: the next update brings the new boot chain again.",
+  // WHAT THE RESTART IS FOR (main's ruling, 2026-12-21, off run 113's NEW-113-B). "Ready to
+  // restart 0.3.194001" over a release the card has just said it runs names a version and no
+  // purpose: a person reads it as the update not being finished. Where the release's chain WAS
+  // installed (boot_chain.outcome "armed") the restart is exactly the act that starts it, and
+  // the card says so in one sentence. Where the chain did not take, no restart is offered at
+  // all (updateRestartCannotFinish) and this sentence is never drawn.
+  restartChainPurpose: (version: any) => "Restart to start on the new boot chain of " + version + ".",
   // THE ONE ACT THE CARD HAS NO TAP FOR (BYOH canary, 2026-12-19, lane canary-ux,
   // measured by lane byoh-canary-h on 0.3.169002). A release's own boot chain is armed
   // only after the tenant approves it with their passkey, and that ceremony lives on
@@ -3413,6 +3437,9 @@ function UpdatesSection() {
   // updateAnswer gives where the same fact is read.
   const platformFailed = view.state === "unreadable" ? platformAttempt(view) : null;
   const nextStep = updateNextStep(view);
+  // THE ONE COUNTDOWN THIS PAGE MAY DRAW (NEW-113-B): the document's restart record where it is
+  // a restart that can finish the chain it came with, and nothing where the chain did not take.
+  const shownRestart = updateRestartThatFinishes(view);
   // ONE clock for both readers (the news and the last line): they ask the same
   // record whether it is news, and two calls to Date.now() across a midnight (or
   // across a slice's own skew) could draw the same update twice.
@@ -3492,8 +3519,14 @@ function UpdatesSection() {
             : h("p", { className: "text-muted-foreground" }, updateFailureDetail(view)))
         : null,
     h(UpdateProgress, { view }),
-    (view as any).restart ? h(RestartCountdown, { restart: (view as any).restart, busy, onTap: tap }) : null,
-    (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
+    // ... AND THE COUNTDOWN IS DRAWN ONLY WHEN IT IS THE RESTART THAT FINISHES SOMETHING
+    // (NEW-113-B): the rest of this page reads the same record through this one variable, so a
+    // card whose chain did not take has no countdown, no Restart now and no "Not now" -- and
+    // the blocks below are not folded away by a countdown that is not there.
+    shownRestart === null ? null : h(RestartCountdown, { restart: shownRestart, busy, onTap: tap }),
+    updateRestartPurpose(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, updateRestartPurpose(view)),
+    (view as any).state !== "applying" && updateWaitingNow(view) && shownRestart === null
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
     // THE MOVE THAT IS RUNNING, WHERE A PERSON COMES TO WATCH IT (NEW-90-A). This page and home
@@ -3504,7 +3537,7 @@ function UpdatesSection() {
     // and the one act is the page that shows each step -- which is the door, one link away.
     // The slab stands aside for every arm that owns the page: a bar this piercloud is drawing
     // for the same move, an owed restart, and a run that ended without applying.
-    endedRun !== null || updateInFlight(view) || sliceInstallRunning(view) || (view as any).restart
+    endedRun !== null || updateInFlight(view) || sliceInstallRunning(view) || shownRestart !== null
       || movingPlatform === null || releasedWithdrawn(view, movingPlatform.to) ? null : h("div", {
       className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
     },
@@ -3523,7 +3556,7 @@ function UpdatesSection() {
     // "Your piercloud runs version 0.3.170. It is up to date." twice while the door, one
     // click away, held 0.3.175 behind a live approval.
     endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)
-      || (view as any).restart || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))
+      || shownRestart !== null || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))
       || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {
       className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
     },
@@ -3563,8 +3596,7 @@ function UpdatesSection() {
       // standing countdown for 0.3.186 and no offer drawn over 0.3.187, which the door named).
       // One rule for the headline and for this block, so the answer and the block under it
       // cannot disagree about whether the offer is being drawn (offerAboveCountdown).
-      || ((view as any).restart !== null && (view as any).restart !== undefined
-        && typeof (view as any).restart === "object" && !offerAboveCountdown(view, primary.version))
+      || (shownRestart !== null && !offerAboveCountdown(view, primary.version))
       ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
       offer: primary,
@@ -3643,11 +3675,15 @@ function UpdatesSection() {
       : null,
     nextStep === "chain"
       ? h("div", { className: "flex flex-col gap-2" },
-        h("p", { className: "text-muted-foreground" }, UPDATE_COPY.chainInPlace),
+        // ... AND THE LEAD NAMES THE VERSION WHEN THE CHAIN NAMED IT (NEW-113-B): "The update is
+        // in place." under "Updated to 0.3.194001" is a third way of saying it; the release the
+        // record is about is the one that runs, and saying so is what lets the next two lines
+        // stand: the chain did not take, and nothing is left to press.
+        h("p", { className: "text-muted-foreground" }, chainRunsTheCardSays(view)),
         typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
           ? h("p", { className: "text-muted-foreground" }, (view as any).boot_chain.detail)
           : null,
-        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainRetries))
+        h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.chainNothingToDo))
       : null,
     switchedOff ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.switchedOff) : null,
     h(PatchLines, { patch: view.patch, inFlight, window }),
@@ -3769,8 +3805,10 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
     const waiting = patchWaitingLines(patch);
     if (security > 0) lines.push(...waiting);
     else {
-      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);
-      else lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);
+      // The unknown time is the RUN's line and only that one (NEW-113-A): with a stamp this
+      // page cannot vouch for, this says what the patches do and the run's own line at the
+      // bottom of the block says that it happened and that its time is gone.
+      lines.push(patch.last_success === "" && !lastRunUnknown ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);
       lines.push(...waiting);
     }
     const parts = severityParts(patch.severity_counts);
@@ -5024,9 +5062,33 @@ export function updateAnswer(view: any = undefined) {
   // hidden -- two halves of one card disagreeing about what was waiting, because this arm (and
   // that block's gate) treated any standing countdown as "nothing else to say". Where the offer
   // is a newer release, the offer arm below answers, exactly as updateNextStep already does.
-  const countedRestart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
+  // A RESTART THAT CANNOT FINISH ITS CHAIN ASKS NOTHING, AND SAYS WHAT RUNS (user walk run 113,
+  // NEW-113-B; pier's own laptop slice, 2026-12-21 14:58Z). The card carried only "Your
+  // piercloud restarts tonight at 04:00 AM ... [Restart now]" over a release that was already
+  // installed and running and a chain that had been refused one minute after the apply: the
+  // one sentence a person needs -- what runs, that its new boot chain was not installed, and
+  // that nothing is owed -- was on neither surface of the card. The updater's own sentence is
+  // drawn verbatim under it (boot_chain.detail), exactly as this file draws every other chain
+  // fact.
+  if (updateRestartCannotFinish(view)) {
+    return {
+      headline: chainRunsTheCardSays(view),
+      detail: typeof (view as any).boot_chain?.detail === "string" && (view as any).boot_chain.detail !== ""
+        ? (view as any).boot_chain.detail + " " + UPDATE_COPY.chainNothingToDo
+        : UPDATE_COPY.chainNothingToDo,
+      action: null,
+    };
+  }
+  // ... AND WHERE IT CAN FINISH ONE, THE ANSWER SAYS WHAT THE RESTART IS FOR (NEW-113-B):
+  // "Ready to restart 0.3.194001" names a version and no purpose, and a person who has just
+  // read that the update is in place cannot tell what the restart is doing.
+  const countedRestart = updateRestartThatFinishes(view) !== null;
   if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {
-    return { headline: restartLine(view.restart, countdownLeft(view.restart)), action: { kind: "countdown", restart: view.restart } };
+    return {
+      headline: restartLine((view as any).restart, countdownLeft((view as any).restart)),
+      detail: updateRestartPurpose(view),
+      action: { kind: "countdown", restart: (view as any).restart },
+    };
   }
   // THE UPDATE THAT WENT BACK comes here, and it is the one arm that OUTRANKS a chain
   // waiting for a passkey and an owed restart: both would act on the release the
@@ -5459,6 +5521,12 @@ export function updateProgressLine(view: any = undefined, homeCard: boolean = fa
 export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const phase = view === null || view === undefined ? "" : view.phase;
   if (!(phase in UPDATE_COPY.phase)) return null;
+  // A RESTART THAT CANNOT FINISH ITS CHAIN DRAWS NO CLOCK (NEW-113-B): the slice's own phase
+  // is "ready" for a countdown, and this bar's first line for it is "Ready to restart
+  // 0.3.194001" -- the sentence the walk read over a release that was already running and a
+  // chain that had been refused. Nothing else on the card is drawn from that phase; the
+  // countdown's own line is the chain's (updateRestartThatFinishes).
+  if ((phase === "ready" || phase === "restarting") && updateRestartCannotFinish(view)) return null;
   const homeProgress = homeCard ? homeCardProgress(view) : null;
   const shownPhase = homeProgress === null ? phase : "installing";
   const percent = homeProgress !== null
@@ -5934,7 +6002,12 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   // A CHAIN WAITING FOR THE PERSON COMES BEFORE THE RESTART IT LEADS TO: the restart
   // offered here would boot the chain the arm has not been made for yet.
   if (updateChainAwaitingApproval(view) !== null) return "approve-chain";
-  const countdown = view.restart !== null && view.restart !== undefined && typeof view.restart === "object";
+  // ... AND A COUNTDOWN FOR A CHAIN THAT DID NOT TAKE IS NOT A RESTART THAT FINISHES
+  // ANYTHING (user walk run 113, NEW-113-B, pier 2026-12-21 14:58Z): the release is applied
+  // and running, its chain was refused, and the card still offered "Ready to restart
+  // 0.3.194001 / Restart now" under "Updated to 0.3.194001". updateRestartThatFinishes is
+  // the only reader of the restart record, so the bar, this order and home's answer agree.
+  const countdown = updateRestartThatFinishes(view) !== null;
   if (countdown) return "countdown";
   if (updateInFlight(view)) return "";
   // A CHAIN THAT DID NOT TAKE OUTRANKS AN OWED RESTART, whatever the document's
@@ -6005,6 +6078,79 @@ export function updateChainDidNotTake(view: any = undefined) {
   if (chain.outcome === "fault" || chain.outcome === "refused") return true;
   const live = updateBootChainLive(view);
   return live !== null && live.state === "did-not-start";
+}
+
+// chainRunsTheCardSays is the lead of the "a chain did not take" block: the release the chain's
+// own record names, where that is the release this card says runs, and chainInPlace where the
+// two cannot be compared. One sentence either way, and never a guess.
+function chainRunsTheCardSays(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return UPDATE_COPY.chainInPlace;
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return UPDATE_COPY.chainInPlace;
+  const version = typeof chain.version === "string" && RELEASE_RE.test(chain.version) ? chain.version : "";
+  const runs = typeof view.running === "string" && RELEASE_RE.test(view.running) ? view.running : "";
+  return version !== "" && runs !== "" && version === runs ? UPDATE_COPY.chainRuns(version) : UPDATE_COPY.chainInPlace;
+}
+
+// updateRestartCannotFinish: THE RESTART THIS DOCUMENT COUNTS DOWN CANNOT FINISH ITS
+// BOOT CHAIN (user walk run 113, NEW-113-B; pier's own laptop slice, 2026-12-21 14:58Z).
+//
+// Measured: pier went 0.3.192001 -> 0.3.194001, the converge applied the userspace, and the
+// chain install was REFUSED one line later -- PCREL-BOOT-INSTALL release=0.3.194001
+// outcome=refused reason=anchor -- so the document carries boot_chain {version 0.3.194001,
+// outcome "refused"} AND a countdown for that same release (PCREL-RESTART-DUE, the window).
+// The card drew "Updated to 0.3.194001 today at 14:57, from 0.3.192001." over "Ready to
+// restart 0.3.194001 / Restart now", and the door said "runs version 0.3.194001" over the
+// same prompt: one release, installed, running, and waiting to restart to itself.
+//
+// The fact is pc-release-update's own (BOOT_CHAIN_NO_RESTART, and the door's own sentence
+// for it): a release whose chain was tried and did not take is APPLIED, so nothing re-arms
+// that chain -- the next update carries a new one -- and the restart its countdown stands
+// for finishes nothing the person can hold. So it is not offered as one, on any surface.
+//
+// ONLY THE SAME RELEASE: a countdown for a release whose chain installed cleanly, or a chain
+// record about an OLDER release this slice has since moved past, is exactly what it was.
+export function updateRestartCannotFinish(view: any = undefined) {
+  if (!updateChainDidNotTake(view)) return false;
+  const chain = view.boot_chain;
+  const chainVersion = typeof chain.version === "string" && RELEASE_RE.test(chain.version) ? chain.version : "";
+  if (chainVersion === "") return false;
+  const countdown = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
+    && typeof view.restart.version === "string" && RELEASE_RE.test(view.restart.version)
+    ? view.restart.version : "";
+  const named = countdown !== "" ? countdown
+    : typeof view.running === "string" && RELEASE_RE.test(view.running) ? view.running : "";
+  return named !== "" && named === chainVersion;
+}
+
+// updateRestartThatFinishes is the countdown the card may draw: the document's own restart
+// record where it is a restart that can do what it says, and null where the chain it came
+// with did not take (updateRestartCannotFinish). ONE reader, so the bar, the countdown and
+// home's answer cannot disagree about whether there is a restart to offer.
+export function updateRestartThatFinishes(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const restart = view.restart;
+  if (restart === null || restart === undefined || typeof restart !== "object" || Array.isArray(restart)) return null;
+  if (updateRestartCannotFinish(view)) return null;
+  return restart;
+}
+
+// updateRestartPurpose is WHAT THE RESTART DOES, or "" where the card may not say: a chain the
+// updater INSTALLED (outcome "armed") for the release this restart is about is started by that
+// restart, and that is the one sentence a countdown owes a reader who has just been told the
+// update is in place. A chain that did not take answers "" here -- the card offers no restart
+// over it at all (updateRestartThatFinishes) and says the chain's own sentence instead.
+export function updateRestartPurpose(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return "";
+  if (chain.outcome !== "armed") return "";
+  const version = typeof chain.version === "string" && RELEASE_RE.test(chain.version) ? chain.version : "";
+  if (version === "") return "";
+  const restart = view.restart !== null && view.restart !== undefined && typeof view.restart === "object"
+    && typeof view.restart.version === "string" ? view.restart.version : "";
+  const named = restart !== "" ? restart : typeof view.running === "string" ? view.running : "";
+  return named === version ? UPDATE_COPY.restartChainPurpose(version) : "";
 }
 
 // updateChainArmNotThisBoot: an ARMED chain whose boot's verdict is not this
