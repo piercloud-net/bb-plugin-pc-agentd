@@ -2025,6 +2025,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // promise about a release nothing would ever try again. The fact comes from the document's
   // own held record (heldRelease); this is what the card says instead.
   approveWindowHeld: "Your window tried it once and it did not finish, so the window will not install it by itself: the next attempt needs your approval.",
+  // ... AND WHAT THE WINDOW CANNOT REACH AT ALL (pier's laptop slice, 2026-12-21; pc-tenant's
+  // chain_gate). A release that brings new boot files is HELD by the slice's own updater until
+  // its chain is approved: pc-release-update's chain gate runs before the approval is spent and
+  // before anything is installed, and it runs on EVERY door to an apply, the window's included.
+  // So "it installs by itself in your window" was a promise about a release no window can
+  // install. The sentence drawn there is the updater's own (boot_chain.detail, the bytes the
+  // door draws verbatim); these are the door's own fallback words for a document that carries
+  // none (pc-tenant's update_page.html composes exactly these from the release), and this card
+  // writes no third one.
+  chainGateSaid: (version: any) => "Version " + version
+    + " also updates the software your piercloud starts with. Approve it with your passkey to install both. Nothing has changed until you do.",
   windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
@@ -2933,7 +2944,7 @@ export function platformSignedLine(view: any = undefined) {
   return "";
 }
 
-function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachine, withheld, withheldSays, pressLabel }: any = undefined) {
+function UpdateOffer({ offer, running, windowSet, held, chainHeld, busy, onApply, ownMachine, withheld, withheldSays, pressLabel }: any = undefined) {
   const here = tapHere(offer);
   const headline = offer.kind === "boot-image"
     ? UPDATE_COPY.bootAvailable(running === "" ? "the last one" : running, offer.version)
@@ -2962,9 +2973,14 @@ function UpdateOffer({ offer, running, windowSet, held, busy, onApply, ownMachin
     // date the update installs by itself (owner report 2026-12-16, "3/17/2027"),
     // which only a window does. A set window is the one thing that installs an
     // unapproved update, so only then does the card say so.
+    // ... AND OVER A RELEASE THIS PIERCLOUD'S UPDATER IS HOLDING FOR ITS BOOT CHAIN (pier's
+    // laptop slice, 2026-12-21) the promise is not made at all: chain_gate runs on every door to
+    // an apply, the window's included, so no window installs it. The sentence drawn there is what
+    // the door says over that release -- the updater's own line, or the door's own fallback words
+    // -- and it comes first because the hold is the updater's and outranks a window's past try.
     windowSet
       ? h("p", { className: "text-xs text-muted-foreground" },
-        held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)
+        chainHeld !== "" ? chainHeld : held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)
       : null,
     // A platform update is the tenant's own tap (owner ruling 2026-12-12, ADR
     // 2026-12-17): its passkey's relying party is the piercloud's own identity
@@ -3196,6 +3212,10 @@ function UpdatesSection() {
   // drawn only when it names the offer ON SCREEN -- a hold about another release is that
   // release's history, and this card would be describing an update nobody is looking at.
   const heldHere = haveDoc ? heldRelease(view) : "";
+  // ... AND THE RELEASE IT IS HOLDING FOR ITS BOOT CHAIN (chainHeldRelease): a release that brings
+  // new boot files installs nothing until the passkey approves that chain, so the window's own
+  // promise is not one this card may make over it. Read once, like the hold above.
+  const chainHeldHere = haveDoc ? chainHeldRelease(view) : "";
   // A FORM OVER A WINDOW NOBODY HAS READ IS NOT A FORM: with no document its sentence and its
   // controls would be this browser's guesses, and Save would write them over the window the
   // piercloud really set.
@@ -3499,6 +3519,9 @@ function UpdatesSection() {
       // The window will not install THIS release by itself (heldRelease): a promise the
       // updater's own hold has already answered otherwise.
       held: heldHere !== "" && heldHere === primary.version,
+      // THE SENTENCE THAT TAKES THE PROMISE'S PLACE, and the door's own (chainHeldSaid): drawn
+      // only where the hold names the release this block is drawing.
+      chainHeld: chainHeldHere !== "" && chainHeldHere === primary.version ? chainHeldSaid(view) : "",
       // THE PRESS THIS BLOCK MAY NOT DRAW (NEW-58-B, and NEW-59-A's own second half): the
       // release it names is the one an attempt just failed on, and the platform's answer does
       // not vouch for a retry. The version is the one THIS block names, because a press is
@@ -5724,6 +5747,46 @@ export function updateChainAwaitingApproval(view: any = undefined) {
   if (chain.outcome !== "awaiting-consent") return null;
   if (typeof chain.version !== "string" || chain.version === "") return null;
   return chain;
+}
+
+// chainHeldRelease is the release the slice's own updater is HOLDING for its boot chain, or "".
+//
+// A release that brings new boot files is not installed until its chain is approved: this
+// piercloud's updater checks the chain BEFORE the approval is spent and before anything is
+// written (pc-release-update's chain_gate, its record staged_chain_waiting), and it checks it on
+// EVERY door to an apply -- the window, the door's press, home's "Update now", the console's
+// approval record. The door says so itself (update_page.html's chainWaitsFor: it is the one
+// press that installs both halves, and "Install it" alone is never drawn for it).
+//
+// Measured on pier's own laptop slice, 2026-12-21: 0.3.192001 staged with its chain awaiting
+// consent, a window saved, and the card promising "If you do not approve it, it installs by
+// itself in your window" over a release the window cannot install. The fact is the record's:
+// the chain's own outcome word and the release it is about, and it is drawn only where it names
+// the release ON SCREEN (heldRelease's rule one surface over). The comparison against what runs
+// is the door's too: a chain record that names the release which runs is not a release waiting
+// to be installed -- it is the mixed state, and its sentence is the updater's own.
+export function chainHeldRelease(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const chain = view.boot_chain;
+  if (chain === null || chain === undefined || typeof chain !== "object" || Array.isArray(chain)) return "";
+  if (chain.outcome !== "awaiting-consent") return "";
+  const version = typeof chain.version === "string" && RELEASE_RE.test(chain.version) ? chain.version : "";
+  if (version === "") return "";
+  const runs = typeof view.running === "string" && RELEASE_RE.test(view.running) ? view.running : "";
+  if (runs !== "" && runs === version) return "";
+  return version;
+}
+
+// chainHeldSaid is WHAT THE DOOR SAYS over that release, for the card to draw in the place of a
+// promise it cannot keep: the updater's own sentence (boot_chain.detail, written where the fact
+// is recorded and drawn verbatim by both surfaces) and, where a document carries none, the
+// door's own fallback words. One sentence, and no claim that anything installs by itself.
+export function chainHeldSaid(view: any = undefined) {
+  const version = chainHeldRelease(view);
+  if (version === "") return "";
+  const detail = (view as any).boot_chain !== null && typeof (view as any).boot_chain === "object"
+    && typeof (view as any).boot_chain.detail === "string" ? (view as any).boot_chain.detail : "";
+  return detail !== "" ? detail : UPDATE_COPY.chainGateSaid(version);
 }
 
 // withdrawnRelease is THE SLICE'S OWN WITHDRAWAL, and releasedWithdrawn answers whether a

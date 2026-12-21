@@ -6502,8 +6502,15 @@ cases.updatesFellBack = async () => {
       view = await registered.handlers["updates.status"]({});
       {
         const pill = String(app.loaded.updateAnswer(view)?.headline);
+        // WHICH ONE RELEASE IS NOT THIS TEST'S CHOICE ANY MORE (pc-tenant #4139, fcde89661;
+        // cases.updatesChainHeld): the arm's record names the release whose chain faulted
+        // (0.3.178009) and the release this boot came up on (0.3.175008), and a chain record
+        // that did NOT take is not the "own chain, awaiting or armed" exception, so the boot's
+        // word outranks the marker and pc-status/6's "release" -- the fact this card reads --
+        // names 0.3.175008. What this check exists for is unchanged: ONE number on the pill,
+        // never the chain's words, never a second release in it.
         check("the pill names one release over a chain a release behind",
-          /0\.3\.178009/.test(pill) && !/0\.3\.175008/.test(pill) && !CHAIN_WORDS.test(pill), pill);
+          /0\.3\.175008/.test(pill) && !/0\.3\.178009/.test(pill) && !CHAIN_WORDS.test(pill), pill);
         check("... and the waiting packages stay the pill's own detail",
           /39 other updates are waiting/.test(app.loaded.updateAnswer(view)?.detail),
           app.loaded.updateAnswer(view)?.detail);
@@ -7176,6 +7183,170 @@ cases.updatesWindowHeld = async () => {
     }
   } finally {
     if (before === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// THE HELD RELEASE THE WINDOW CANNOT REACH, AND THE RELEASE THAT RUNS IS THE PUBLISHED ONE
+// (pier, 2026-12-21; pc-tenant's contract at fcde89661, its #4139). Two defects on ONE card,
+// both visible on pier's own laptop slice: booted 0.3.175008, 0.3.178009 fell back, 0.3.192001
+// staged and HELD until its boot chain is approved.
+//
+//   (1) "If you do not approve it, it installs by itself in your window." stood over 0.3.192001,
+//       a release whose boot chain nobody has approved. pc-release-update's chain gate runs
+//       BEFORE the approval is spent and before anything is installed, and it runs on EVERY door
+//       to an apply -- pc-tenant's own comment names the window first -- so the window installs
+//       nothing of it. The card says what the door says over that release instead: the updater's
+//       own sentence (boot_chain.detail) drawn verbatim, the door's fallback words where a
+//       document carries none, and never the promise.
+//   (2) the card's left side read "0.3.178009" -- the userspace MARKER, the release that did
+//       NOT take -- while the machine booted 0.3.175008 and pc-tenant's own publication
+//       (pc-status/6 "release", computed by updateRunningToPublish) names the booted one. The
+//       decider gains #4139's second leg: pc-status/11 "booted" outranks a claim that sorts
+//       above it, EXCEPT where the chain record names the claim itself and is awaiting consent
+//       or armed (the userspace ahead on purpose, which pier ran for a day), and an empty
+//       "booted" names no chain and changes nothing.
+cases.updatesChainHeld = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-chain-held-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // The env names this case reads and restores, in one map: it is read by key at the end, so
+  // the map is typed here rather than at every read.
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // No console: every sentence this case reads is the slice's own, and a slice with no handle
+  // name makes no request for an offer.
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const window = { v: 1, timezone: "Europe/Rome", slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "04:00", minutes: 60 }] };
+  const staged = { version: "0.3.192001", severity: "low", security: false, summary: "", arrived_at: stamp(now - 3600_000) };
+  // THE UPDATER'S OWN HELD SENTENCE, pc-release-update's CHAIN_GATE_DETAIL["awaiting-consent"]:
+  // the bytes the door draws verbatim and this card must draw instead of its promise.
+  const heldSaid = "Version 0.3.192001 also updates the software your piercloud starts with. "
+    + "Approve it with your passkey to install both. Nothing has changed until you do.";
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "staged", generated_at: stamp(now), running: { version: "0.3.178009" },
+    staged, window, boot: null, boot_chain: null, fell_back: null, ...extra,
+  }));
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-chain-held-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node !== "object") return "";
+    if (typeof node.type === "function") return text(node.type(node.props || {}));
+    return Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+  const pane = (view: any) => {
+    capture.hookIndex = 0;
+    capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+    capture.hasFirstState = true;
+    const tree = section.component({ subPath: "updates" });
+    const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+      && node.type.name === "UpdatesSection");
+    check("the updates page draws the updates section", bodyEl !== undefined);
+    return text(bodyEl.type(bodyEl.props || {}));
+  };
+  try {
+    // (2) PIER'S DOCUMENT. The marker says 0.3.178009, the boot chain says this boot came up on
+    // 0.3.175008, and the release the updater is holding for the passkey is 0.3.192001.
+    doc({ boot_chain: { version: "0.3.192001", outcome: "awaiting-consent", detail: heldSaid, booted: "0.3.175008" } });
+    let view = await read();
+    eq("the release the card reports running is the one the publication names (pc-status/11 booted)",
+      view.running, "0.3.175008");
+    eq("... and the release the updater is holding for its boot chain is named by one decider",
+      loaded.chainHeldRelease(view), "0.3.192001");
+    let drawn = pane(view);
+    check("the offer's left side is the release this piercloud runs as published",
+      /Update available: 0\.3\.175008 \u2192 0\.3\.192001\./.test(drawn), drawn);
+    check("... and never the userspace marker's release", !/0\.3\.178009/.test(drawn), drawn);
+    check("the window's promise is not made over a release the updater is holding",
+      !/it installs by itself in your window/.test(drawn), drawn);
+    check("... the updater's own held sentence is drawn instead, in its own bytes",
+      drawn.includes(heldSaid), drawn);
+    // ... AND WHERE THE DOCUMENT CARRIES NO SENTENCE, the door's own fallback words are drawn:
+    // pc-tenant's page composes exactly these from the release it is holding.
+    doc({ boot_chain: { version: "0.3.192001", outcome: "awaiting-consent", booted: "0.3.175008" } });
+    view = await read();
+    drawn = pane(view);
+    check("a chain record with no sentence draws the door's own fallback words",
+      drawn.includes(loaded.UPDATE_COPY.chainGateSaid("0.3.192001")), drawn);
+    check("... and still never the promise", !/it installs by itself in your window/.test(drawn), drawn);
+    // A CHAIN RECORD ABOUT ANOTHER RELEASE IS THAT RELEASE'S, NOT THE OFFER'S: the card keeps
+    // the sentence it always made over the release it is drawing.
+    doc({ boot_chain: { version: "0.3.191001", outcome: "awaiting-consent", detail: heldSaid, booted: "0.3.175008" } });
+    view = await read();
+    eq("a hold that names another release is not this offer's", loaded.chainHeldRelease(view), "0.3.191001");
+    drawn = pane(view);
+    check("... so the window's own promise stands over the release it is about",
+      /it installs by itself in your window/.test(drawn), drawn);
+    // (3) NOTHING IS INVENTED WHERE THE RECORD SAYS NOTHING: an empty "booted" names no chain,
+    // and a claim at or below it is already the answer.
+    doc({ boot_chain: { version: "0.3.192001", outcome: "awaiting-consent", detail: heldSaid } });
+    view = await read();
+    eq("an empty booted names no chain, so the marker's claim stands", view.running, "0.3.178009");
+    doc({ running: { version: "0.3.175008" }, boot_chain: { version: "0.3.192001", outcome: "awaiting-consent", detail: heldSaid, booted: "0.3.175008" } });
+    view = await read();
+    eq("a claim at the booted release is not outranked by it", view.running, "0.3.175008");
+    // (4) THE SHAPE THE RULE MUST NOT TOUCH (pc-tenant's own second test, and what pier ran for
+    // a day): the userspace converged and RUNS 0.3.178009 over 0.3.175008's chain while its own
+    // chain waits for the passkey. That state IS the release, and the card names it.
+    for (const outcome of ["awaiting-consent", "armed"]) {
+      doc({ boot_chain: { version: "0.3.178009", outcome, detail: heldSaid, booted: "0.3.175008" } });
+      view = await read();
+      eq("a release whose own chain is " + outcome + " is the release that runs", view.running, "0.3.178009");
+    }
+    // ... AND A SLICE WITH NO CHAIN RECORD AT ALL KEEPS THE SENTENCE IT ALWAYS MADE.
+    doc({ running: { version: "0.3.175008" } });
+    view = await read();
+    eq("an ordinary slice keeps its own running release", view.running, "0.3.175008");
+    eq("... and holds nothing for a chain", loaded.chainHeldRelease(view), "");
+    drawn = pane(view);
+    check("... so its window keeps the promise", /it installs by itself in your window/.test(drawn), drawn);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(appDir, { recursive: true, force: true });
+    const names: any = [
+      ["status", "PC_UPDATE_STATUS_FILE"], ["spool", "PC_UPDATE_SPOOL"],
+      ["failed", "PC_CONVERGE_FAILED_FILE"], ["reason", "PC_CONVERGE_REASON_FILE"],
+      ["stopped", "PC_CONVERGE_STOPPED_FILE"], ["intent", "PC_UPDATE_INTENT_URL"], ["alias", "PC_TENANT_USER"],
+    ];
+    for (const [key, name] of names) {
+      if (before[key] === undefined) delete process.env[name]; else process.env[name] = before[key];
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 };

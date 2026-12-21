@@ -322,6 +322,41 @@ Illusions of parity, named: pc-tenant's `updateFallbackFor` and this `updateBoot
 
 Owed live, on the release that carries this and a slice in pier's shape: the card and the home rail name 0.3.175008 (the booted release) and never "the current release", the fallback block is drawn with what did not take and when, and the home rail's card is busy with its checking line until its own read answers. A slice pinned before v0.2.36-20261220.0 (`c452569`, #211) has no hold line at all — pier's first load is what that build paints, so the pin bump is half of this fix.
 
+### The release a held update names, and the promise a window cannot reach (pier, 2026-12-21)
+
+pier's laptop slice, read at 12:2xZ on the release of #337 (`8e775af`, `1399500`): booted 0.3.175008, 0.3.178009 applied and fell back (its fall-back record aged out after three days), 0.3.192001 staged and HELD until its boot chain is approved, a window saved. Two sentences on that card were wrong, and both are the same rule read from the wrong end: which release is "what runs", and who may promise an install.
+
+**(2) The left side of the arrow is the release the publication names.** pc-status/6's `release` is pc-tenant's `updateRunningToPublish` — the userspace marker, corrected by the fall-back record while it stands, and then by #4139's own leg (`fcde89661`, `updateBootedOutranks`): pc-status/11's `booted` — the release of the boot chain THIS boot came up on — outranks a claim that sorts above it. The exception is the one shape where the userspace ahead of the chain IS the state: the chain record names the claim itself and is `awaiting-consent` or `armed`. An empty `booted` names no chain and changes nothing, and a claim at or below it is already the answer. This artifact cannot read the signed publication (it is POSTed to the console, not written to the slice), so the decider MIRRORS pc-tenant's rather than deriving a second answer:
+
+```
+server.ts  updateBooted(marker, fellBack, chain)  the fall-back leg, then the boot's own word over a claim above it
+           updateBootedOutranks(release, chain)   pc-tenant #4139's leg, its guard list and its fail-closed read
+           view.running                           the decider's answer; every sentence is built from it
+```
+
+Before this, pier's card drew "Update available: **0.3.178009** → 0.3.192001" — the marker, the release that did not take — over a machine that booted 0.3.175008 and a publication that has named 0.3.175008 since #4139.
+
+**(1) A held release owes no window promise.** A release that brings new boot files is not installed until its chain is approved: pc-release-update's `chain_gate` runs BEFORE the approval is spent and before anything is written, and it runs on EVERY door to an apply — pc-tenant's own comment names the window first. So "If you do not approve it, it installs by itself in your window" was a promise about a release no window installs. The card now says what the door says over that release, in the door's own bytes:
+
+```
+  app.ts  chainHeldRelease(view)   the release the updater holds for its boot chain (boot_chain.outcome
+                                   awaiting-consent, its version, and never the release that runs) —
+                                   the door's own chainWaitsFor, one surface over
+          chainHeldSaid(view)      boot_chain.detail verbatim, the updater's line the door draws; where a
+                                   document carries none, the door's own fallback words
+                                   (UPDATE_COPY.chainGateSaid), never a third sentence
+          UpdateOffer              the window line draws that sentence in place of the promise; the hold is
+                                   read only where it names the offer ON SCREEN
+```
+
+Case `updatesChainHeld` drives pier's document through `updates.status` and renders the updates pane: `view.running` is 0.3.175008, `chainHeldRelease` is 0.3.192001, the offer's left side is 0.3.175008, the updater's held sentence is drawn and the promise is not; then the no-detail shape (the door's fallback words), a hold naming ANOTHER release (the promise stands over the release it is about), an empty `booted` (the marker's claim stands), a claim at the booted release, the userspace-ahead shape in both of its words (`awaiting-consent` and `armed` keep the claim), and the ordinary slice that keeps the sentence it always made.
+
+Four mutants, every one red: the boot's word never outranking the marker; the userspace-ahead guard dropped; the promise drawn over the held release; and no release ever read as held.
+
+Illusions of parity, named again: pc-tenant's `updateRunningToPublish` and this decider answer one question on two machines, and its own DOOR still draws `updateRunningOnScreen` (no #4139 leg) — so on the one shape where a chain record faulted over a claim above it, pc-status/6 and the door's page can differ. This card follows the publication, which is the contract; the doctrine that a card and a door may not tell one person two versions is the door's own to keep.
+
+Owed live, on the release that carries this: pier's card reads "Update available: 0.3.175008 → 0.3.192001", the held release's own sentence where the window's promise stood, and no promise anywhere over 0.3.192001 until its chain is approved.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

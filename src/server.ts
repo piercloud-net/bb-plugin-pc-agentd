@@ -1440,11 +1440,52 @@ function updateUpdated(updated: any = undefined, now: number = Date.now()) {
 // chain that came up on 0.3.175008). pc-tenant's own publication answers the same question the
 // same way since its #4011 (it publishes the booted release), so the two documents a person can
 // read about one machine agree.
-function updateBooted(running: any = "", fellBack: any = undefined) {
+//
+// TWO LEGS, AND BOTH ARE pc-tenant's: the fall-back record's back_to while it stands (above),
+// and the boot chain's own "booted" over a claim that sorts above it (updateBootedOutranks,
+// #4139). The composed answer is what pc-status/6 "release" carries -- pc-tenant's
+// updateRunningToPublish is that same rule, and this decider mirrors it rather than deriving a
+// second answer the card and the publication could disagree about.
+function updateBooted(running: any = "", fellBack: any = undefined, chain: any = undefined) {
   const backTo = fellBack !== null && fellBack !== undefined && typeof fellBack.back_to === "string"
     ? fellBack.back_to : "";
-  if (backTo !== "" && updateVersion(backTo) !== "") return updateVersion(backTo);
-  return typeof running === "string" ? running : "";
+  const release = backTo !== "" && updateVersion(backTo) !== ""
+    ? updateVersion(backTo)
+    : typeof running === "string" ? running : "";
+  return updateBootedOutranks(release, chain);
+}
+
+// THE BOOT'S OWN WORD OVER A CLAIM THAT SORTS ABOVE IT is the second half of pc-tenant's own
+// decider (#4139, fcde89661, its `updateBootedOutranks`), and it is here for the reason that
+// half exists: the rule above corrects the marker only while a fall-back record still stands,
+// and the record is kept for three days and dropped the moment the piercloud moves past it, so
+// a machine that went back once and stayed there is left with the MARKER alone -- the release
+// whose chain never booted. Measured on pier's laptop slice: the marker named 0.3.178009, the
+// boot came up on 0.3.175008, the record had aged out, and the card drew
+// "Update available: 0.3.178009 -> 0.3.192001" over a machine running 0.3.175008 while
+// pc-tenant's publication (pc-status/6 "release") had named the booted one since its #4139.
+//
+// The input is pc-status/11's "booted" (boot_chain.booted, BOOT_CHAIN_LIVE in
+// scripts/pc-release-update): the release of the boot chain THIS boot came up on. It is read
+// ONLY for this comparison, and it names no chain when it is empty -- an older updater, a
+// release tree already reaped, a value outside the version grammar -- so nothing changes.
+//
+// ONE SHAPE IS THE OTHER WAY ROUND, and it is why this is not "always publish booted": a
+// release whose userspace converged and RUNS on the chain before it, while its own chain is
+// armed or waiting for the owner's passkey (chain_unapproved; pier ran 0.3.178009's userspace
+// over 0.3.175008's chain for a day). There the userspace ahead of the chain is the state
+// itself, the page says so, and the record says WHICH release is pending: the release that runs
+// is that one. A chain record with no readable release is no record at all, which is
+// pc-tenant's own fail-closed read (its updateBootChain answers nil), so the claim stands.
+const UPDATE_CHAIN_HELD = ["awaiting-consent", "armed"];
+function updateBootedOutranks(release: any = "", chain: any = undefined) {
+  const record = chain !== null && chain !== undefined && typeof chain === "object"
+    && !Array.isArray(chain) && updateVersion(chain.version) !== "" ? chain : null;
+  const booted = record === null ? "" : updateVersion(record.booted);
+  if (booted === "" || typeof release !== "string" || release === "") return release;
+  if (compareVersions(release, booted) <= 0) return release;
+  if (record.version === release && UPDATE_CHAIN_HELD.includes(record.outcome)) return release;
+  return booted;
 }
 
 // updateFellBack reads the one record that says a restart came up on the chain this
@@ -1841,12 +1882,15 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
   // next press retry it), and it is never offered again -- the door draws no press over
   // it either (pc-tenant f122acec), and a version is never re-issued (owner ruling
   // 2026-12-20): a slice that fell back gets its fix as a HIGHER release.
+  // THE BOOT CHAIN, READ ONCE: the decider below needs its "booted" (pc-status/11) and the view
+  // draws the rest, and two reads of one record are two answers waiting to disagree.
+  const chain = updateBootChain(doc.boot_chain);
   const fellBack = updateFellBack(doc.fell_back, marker, Date.now());
   // ... AND THE RELEASE THIS PIERCLOUD RUNS IS THE ONE THAT BOOTED (see updateFellBack, and
   // main's ruling of 2026-12-21 above). The record answers where it stands, the marker
   // everywhere else: one decider, and every sentence below is built from its answer, so no
   // surface can name a second release of its own.
-  const running = updateBooted(marker, fellBack);
+  const running = updateBooted(marker, fellBack, chain);
   const offers = [];
   const staged = updateOffer(doc.staged, "release");
   // An offer that is not above the running version is not one the root tool
@@ -1899,7 +1943,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // What became of the boot chain this release brought: absent when the release
     // brought none (or an updater older than the arm wrote the document), which is
     // also the fail-closed answer -- an absent record makes no claim either way.
-    boot_chain: updateBootChain(doc.boot_chain),
+    boot_chain: chain,
     switched_off: Array.isArray(doc.switched_off)
       ? doc.switched_off.filter((unit: any) => typeof unit === "string" && unit !== "").slice(0, 4).map(updateText) : [],
     last_result: lastRaw === null ? null : {
