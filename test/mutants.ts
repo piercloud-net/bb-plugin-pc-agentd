@@ -3249,8 +3249,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the withdrawal is told in the card's own words over the console's sentence",
     file: "src/app.ts",
-    from: '    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
-    to: '    return withdrawn.said !== "" ? UPDATE_COPY.offerWithdrawn(withdrawn.version) : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    from: '  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    to: '  const base = withdrawn.said !== "" ? UPDATE_COPY.offerWithdrawn(withdrawn.version) : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
     case: "updatesPlatform",
   },
   {
@@ -3267,8 +3267,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the fallback names the staged release over the one the console took back",
     file: "src/app.ts",
-    from: '    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
-    to: '    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(version);',
+    from: '  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    to: '  const staged = Array.isArray(view?.offers) && view.offers[0] ? view.offers[0].version : withdrawn.version;\n  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(staged);',
     case: "updatesPlatform",
   },
   {
@@ -4148,8 +4148,8 @@ const PROVENANCE_MUTANTS = [
     claim: CHECK_ANSWER_CLAIM,
     name: "a read that did not happen replaces the answer the card already held",
     file: "src/server.ts",
-    from: "        if (!updateIntentIsAnswer(value)) return { at: 0, value };",
-    to: "        if (false) return { at: 0, value };",
+    from: "        if (!updateIntentIsAnswer(value)) return { at: 0, value, staged: want };",
+    to: "        if (false) return { at: 0, value, staged: want };",
     case: "updatesCheckStamp",
   },
   {
