@@ -4980,6 +4980,17 @@ export function runEndedNoPress(view: any = undefined) {
   return retryReplaysARefusal(view, ended.to) ? ended : null;
 }
 
+// runEndedNoPressOn is runEndedNoPress asked about ONE release: the no-press ending is
+// this block's only where the ending is about the release the block names (the door's
+// sameRelease filter). A block for another release keeps its press. An absent version
+// asks about the ending on screen.
+export function runEndedNoPressOn(view: any = undefined, version: any = undefined) {
+  const ended = runEndedNoPress(view);
+  if (ended === null) return false;
+  const named = RELEASE_RE.test(String(version)) ? String(version) : "";
+  return named === "" || sameRelease(ended.to, named);
+}
+
 // runEndedNotInstalled is THE RUN ENDED WITHOUT INSTALLING THIS RELEASE, WHATEVER A
 // PRESS COULD DO ABOUT IT. It exists for the ending the chain gate writes: the ring's
 // PCREL-NOT-APPLIED <v> staged reason=chain-not-approved says NOTHING WAS INSTALLED,
@@ -5026,7 +5037,14 @@ export function platformPressWithheld(view: any = undefined, version: any = unde
   // reason=no-intent. A press there re-records the same approval for the same release and the
   // next run refuses the same way (retryReplaysARefusal, the door's own function and its one
   // reason); the account's answer cannot overrule the run's.
-  if (retryReplaysARefusal(view, RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view))) return true;
+  // ... AND ONLY WHERE THAT RUN ENDED WITHOUT AN ATTEMPT STARTING (NEW-129-A, user walk run
+  // 129, tenant test, 2026-12-21 19:18Z): the slice keeps its last run_end (unapplied
+  // reason=no-intent for a release it holds) beside a later failed attempt for the same
+  // release. updateRunEnded's own rule -- "an attempt that started is not a run that never
+  // applied" -- is what decides whether the ending is the subject; retryReplaysARefusal alone
+  // read the stale ending over the failure, withheld the retry the door and the console both
+  // offered, and said "Your piercloud's own next run tries it ... nothing here to press."
+  if (runEndedNoPressOn(view, version)) return true;
   // AND NOBODY PRESSES INTO A RUN (NEW-69-B): the slice's own record of the converge on the
   // root is the newest fact either file carries, and a press over it starts a second attempt.
   if (sliceInstallRunning(view)) return true;
@@ -5058,8 +5076,9 @@ export function pressWithheldSays(view: any = undefined, version: any = undefine
   // ... AND OVER A RUN THAT ENDED WITHOUT APPLYING IT, the card says who tries again: this
   // piercloud's own next run. It is the door's sentence for the same shape, and it promises no
   // install -- there is nothing here to press, and the run that was launched for the release
-  // already refused.
-  if (retryReplaysARefusal(view, RELEASE_RE.test(named) ? named : pressTarget(view))) return UPDATE_COPY.runEndedNext;
+  // already refused. The same updateRunEnded guard as platformPressWithheld (NEW-129-A): an
+  // attempt that started is the failure arms' subject, never this ending's.
+  if (runEndedNoPressOn(view, named)) return UPDATE_COPY.runEndedNext;
   const attempt = platformAttempt(view);
   if (attempt !== null && attempt.retry === false && (named === "" || attempt.to === named)) return UPDATE_COPY.nextNoRetry;
   return UPDATE_COPY.pressUnsaid(named);

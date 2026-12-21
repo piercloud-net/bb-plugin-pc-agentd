@@ -12160,6 +12160,105 @@ cases.updatesRunEnded = async () => {
   }
 };
 
+// THE CARD MUST TAKE THE SAME DECIDER'S ANSWER AS THE DOOR AND THE CONSOLE (NEW-129-A,
+// user walk run 129, tenant test, 2026-12-21 19:18Z).
+//
+// The view below is test's own updates.status on 0.3.195, verbatim from the plugin's
+// server half at 19:41Z: the 0.3.198 attempt failed at 18:34Z, the document still stages
+// 0.3.198, and a later hourly run ended "unapplied reason=no-intent" for the same release
+// (the release is held on its failed attempt). The door drew the failed attempt with
+// "Try again" and the console answered last_attempt.retry=true ("Try again with your
+// passkey on your piercloud's own update page"), while this card read the no-intent
+// run_end through retryReplaysARefusal WITHOUT updateRunEnded's "an attempt that started
+// is not a run that never applied" guard: it withheld the press and said "Your piercloud's
+// own next run tries it, and this page follows it. There is nothing here to press."
+cases.updatesFailedRetryCard = async () => {
+  const app = await loadAppInTemp("pc-failed-retry-card-");
+  try {
+    const view = {
+      state: "failed", running: "0.3.195", applying: "0.3.198", unreadable_reason: "",
+      offers: [{ version: "0.3.198", kind: "release", severity: "low", security: false,
+        summary: "", arrived_at: "2026-12-21T18:21:51Z", signer: "platform" }],
+      window: null, held: { version: "0.3.198", reason: "attempt-failed", at: "2026-12-21T19:00:02Z" },
+      withdrawn: null, release_restart: false, restart_owed: false, own_machine: false,
+      boot_chain: null, switched_off: [],
+      last_result: { action: "apply", version: "0.3.198", at: "2026-12-21T18:21:51Z",
+        outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+      converge: { task: "Ensure the certificate issuance gate is enabled and running", role: "slice_caddy", rc: 2, at: "2026-12-21T18:34:13Z" },
+      converge_running: null,
+      run: { result: "unapplied", reason: "no-intent", ended_at: "2026-12-21T19:00:03Z", candidate: "0.3.198" },
+      story: null, phase: "updated", percent: 100, eta_seconds: 0, partial: "0.3.198",
+      platform: { state: "available", from: "0.3.195", to: "0.3.198", offer: "0.3.198", reason: "",
+        attempt: { state: "failed", to: "0.3.198", at: "2026-12-21T18:37:14Z", retry: true },
+        signed_by: "piercloud", said: "", since: "" },
+    };
+    eq("the console's retry vouches for the press over the failed attempt",
+      app.loaded.platformPressWithheld(view, "0.3.198"), false);
+    eq("... so home keeps the retry link", app.loaded.updateAnswer(view)?.action?.label,
+      app.loaded.UPDATE_COPY.retryApprove);
+    eq("... named Try again with your passkey", app.loaded.UPDATE_COPY.retryApprove, "Try again with your passkey");
+    eq("... and its target is the door", /\/pc-update\/$/.test(String(app.loaded.updateAnswer(view)?.action?.href)), true);
+    check("... and the card never says a next run tries it instead",
+      app.loaded.pressWithheldSays(view, "0.3.198") !== app.loaded.UPDATE_COPY.runEndedNext,
+      String(app.loaded.pressWithheldSays(view, "0.3.198")));
+    eq("... and the next step is the offer it draws", app.loaded.updateNextStep(view), "offer");
+    // THE RENDER: the updates page draws the retry link and none of the no-press sentence.
+    const rendered = await loadAppInTemp("pc-failed-retry-render-", { captureTree: true });
+    try {
+      const elements = (node: any): any[] => {
+        if (node === null || node === undefined || typeof node === "boolean") return [];
+        if (Array.isArray(node)) return node.flatMap(elements);
+        if (typeof node !== "object") return [];
+        return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+      };
+      const said = (node: any): string => {
+        if (node === null || node === undefined || typeof node === "boolean") return "";
+        if (Array.isArray(node)) return node.map(said).join("");
+        if (typeof node === "string" || typeof node === "number") return String(node);
+        return typeof node === "object" && Array.isArray(node.children) ? node.children.map(said).join("") : "";
+      };
+      const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+      const priorWindow = (globalThis as any).window;
+      (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+      try {
+        const section = rendered.loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+        check("the updates page is the section this case renders", typeof section?.component === "function");
+        rendered.capture.hookIndex = 0;
+        rendered.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+        rendered.capture.hasFirstState = true;
+        const tree = section.component({ subPath: "updates" });
+        const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+          && node.type.name === "UpdatesSection");
+        check("the updates page draws the updates section", bodyEl !== undefined);
+        const card = bodyEl.type(bodyEl.props || {});
+        // The staged offer is a component element (h(UpdateOffer, ...)), so the offer block
+        // is drawn by calling it on the props the card passed: its own tree is what the
+        // person reads under the failure.
+        const offerEl = elements(card).find((node: any) => typeof node.type === "function"
+          && node.type.name === "UpdateOffer");
+        check("the card draws the staged offer over the failed attempt", offerEl !== undefined);
+        const offer = offerEl.type(offerEl.props || {});
+        const cardText = said(card) + said(offer);
+        const approveLinks = elements(offer).filter((node: any) => node.type === "a"
+          && /\/pc-update\/$/.test(String(node.props?.href)));
+        check("the card draws the retry link the door and console name",
+          cardText.includes("Try again with your passkey"), cardText);
+        eq("... once, as the one press", approveLinks.length, 1);
+        check("... and never says a next run tries it instead",
+          !cardText.includes(rendered.loaded.UPDATE_COPY.runEndedNext), cardText);
+      } finally {
+        if (hadWindow) (globalThis as any).window = priorWindow;
+        else delete (globalThis as any).window;
+      }
+    } finally {
+      rmSync(rendered.dir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
 // ONE FAILED INSTALL, ONE INSTANT, ONE WARNING (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z).
 //
 // On "test" the same failed 0.3.184 install was dated on the slice's own two surfaces 23 minutes
