@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A hosted restart that is owed links to the passkey approval on the update page (closes #386)
+
+
 ## [0.2.72] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
