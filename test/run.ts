@@ -2151,6 +2151,49 @@ cases.app = async () => {
     eq("... and an arm that is this boot's did not fail to take",
       loaded.updateChainDidNotTake({ boot_id: thisBoot,
         boot_chain: { ...armedChain, live: { state: "armed-this-boot", boot_id: thisBoot } } }), false);
+
+    // THE RESTART THAT WOULD FINISH NOTHING, OVER THE RELEASE IT ALREADY RUNS (user walk run
+    // 113, NEW-113-B; pier's own laptop slice, 2026-12-21 14:58:38Z). pier went 0.3.192001 ->
+    // 0.3.194001: the converge applied the userspace and the boot chain install was REFUSED
+    // (PCREL-BOOT-INSTALL release=0.3.194001 outcome=refused reason=anchor), so the document
+    // carries boot_chain {version 0.3.194001, outcome "refused", detail "The new boot chain was
+    // not installed, because a check refused it. Your piercloud keeps starting the current
+    // one."} AND a countdown for the same release (PCREL-RESTART-DUE, the window at 03:00Z).
+    // The card read "Updated to 0.3.194001 today at 14:57, from 0.3.192001." over "Ready to
+    // restart 0.3.194001 / Restart now" -- one card saying the update is done, the machine
+    // runs it, and it is waiting to restart to it -- and nothing said what the restart was
+    // for. The countdown's restart cannot finish a chain that was refused: the release is
+    // applied, so nothing re-arms it, and the next update carries the new chain.
+    const pierRestart = { version: "0.3.194001", due_at: "2026-12-22T03:00:00Z",
+      remaining_seconds: 43482, set_by: "window", overdue: false, unlock: "passkey", window_next: null };
+    const pierChain = { version: "0.3.194001", outcome: "refused",
+      detail: "The new boot chain was not installed, because a check refused it. Your piercloud keeps starting the current one." };
+    const pierCard = { state: "up_to_date", running: "0.3.194001", offers: [], restart_owed: true,
+      boot_chain: pierChain, restart: pierRestart, phase: "ready" };
+    eq("a refused chain takes the countdown that cannot finish it off the card",
+      loaded.updateNextStep(pierCard), "chain");
+    eq("... so the card offers no restart at all", loaded.updateAnswer(pierCard)?.action, null);
+    eq("... and its line names the version that runs",
+      loaded.updateAnswer(pierCard)?.headline, "Version 0.3.194001 is running.");
+    check("... the updater's own sentence under it, and nothing left to do",
+      String(loaded.updateAnswer(pierCard)?.detail).includes(pierChain.detail)
+      && String(loaded.updateAnswer(pierCard)?.detail).includes("Nothing here is for you to do"),
+      JSON.stringify(loaded.updateAnswer(pierCard)));
+    eq("... the bar does not read Ready to restart over it either",
+      loaded.UpdateProgress({ view: pierCard }), null);
+    eq("a refused chain for ANOTHER release leaves this restart alone",
+      loaded.updateNextStep({ ...pierCard, boot_chain: { ...pierChain, version: "0.3.193001" } }), "countdown");
+    // AND WHEN THE CHAIN WAS INSTALLED, THE RESTART SAYS WHAT IT DOES (main, 2026-12-21):
+    // "Ready to restart 0.3.194001" over an armed chain says a version, never a purpose.
+    eq("an installed chain gives the restart its purpose, in one sentence",
+      loaded.updateRestartPurpose({ ...pierCard, boot_chain: { ...pierChain, outcome: "armed" } }),
+      "Restart to start on the new boot chain of 0.3.194001.");
+    eq("... which a chain that did not take does not claim", loaded.updateRestartPurpose(pierCard), "");
+    eq("... and an installed chain still counts down",
+      loaded.updateNextStep({ ...pierCard, boot_chain: { ...pierChain, outcome: "armed" } }), "countdown");
+    eq("... with the purpose under its clock, where the countdown stands",
+      loaded.updateAnswer({ ...pierCard, boot_chain: { ...pierChain, outcome: "armed" } })?.detail,
+      "Restart to start on the new boot chain of 0.3.194001.");
     // (9) A FAILED ATTEMPT IS THE CARD'S SUBJECT, IN THE PIERCLOUD'S OWN PAGE'S
     // WORDS. pier's converge failed at 23:31Z on 2026-12-18 inside 16 s: the
     // document went "applying" -> "failed" and the home card drew the install
@@ -2962,9 +3005,20 @@ cases.app = async () => {
     "The last system patch run happened, but the time of that run is not known.");
   eq("the security line no longer dates a run of its own, so one instant is one sentence",
     loaded.UPDATE_COPY.patchSecondary, "System patches install by themselves.");
-  eq("... and its unknown-time form names the same run",
-    loaded.UPDATE_COPY.patchSecondaryUnknown,
-    "System patches install by themselves. It has run, but the time of the last run is not known.");
+  // ... AND ONE FACT IS ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop
+  // slice, 2026-12-21 14:58:38Z): the card said the system patch run's time was unknown
+  // TWICE, four lines apart -- "System patches install by themselves. It has run, but the
+  // time of the last run is not known." and "The last system patch run happened, but the
+  // time of that run is not known." -- while four lines up it dated the last restart for
+  // updates to the second. The run's own line (patchLastRun/patchLastRunUnknown) is the one
+  // that names the run and says what is missing, so the line above it keeps its sentence and
+  // claims nothing about a time it does not have.
+  eq("the security line stops at what the patches do",
+    loaded.UPDATE_COPY.patchSecondaryUnknown, undefined);
+  eq("... so one run is said once, by the line that names it",
+    loaded.patchLines({ pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
+      unattended: true, last_success: "", last_success_untrusted: true }, false, null)
+      .filter((line: string) => /not known/.test(line)).length, 1);
   // THE PIERCLOUD'S OWN CHECK, DATED: generated_at is the last run of the updater
   // (pc-release-update.service), hourly on a hosted slice, and it is the number a
   // person needs to see that the check itself is alive.
@@ -7063,14 +7117,20 @@ cases.updatesClock = async () => {
     const app = await loadAppInTemp("pc-updates-clock-copy-");
     try {
       const unknown = app.loaded.UPDATE_COPY.patchLastRunUnknown;
-      const secondaryUnknown = app.loaded.UPDATE_COPY.patchSecondaryUnknown;
       const honestLines = app.loaded.patchLines({ ...view.patch, last_success: "2026-12-19T06:00:00Z", last_success_untrusted: false }, false, null);
       check("an honest stamp draws its date", honestLines.some((line: any) => /last system patch run finished/.test(line)), JSON.stringify(honestLines));
       const unknownLines = app.loaded.patchLines(view.patch, false, null);
       check("... and a wrapped one draws the run without a time", unknownLines.includes(unknown), JSON.stringify(unknownLines));
       check("no line of it names a year in the future", !unknownLines.some((line: any) => /22[0-9]{2}/.test(line)), JSON.stringify(unknownLines));
-      eq("the security line says the same thing where it is the one drawn",
-        app.loaded.patchLines({ ...view.patch, last_success_untrusted: true }, false, null).includes(secondaryUnknown), true);
+      // ONE FACT, ONE SENTENCE (user walk run 113, NEW-113-A): the security line said the
+      // run's time was unknown and the run's own line said it again. The run's line is the
+      // one that names the run, so a card whose stamp is unreadable says it there and only
+      // there -- and the line above it keeps the sentence it has without a stamp.
+      const unknownOnce = app.loaded.patchLines({ ...view.patch, last_success_untrusted: true }, false, null);
+      eq("an unreadable stamp is said once", app.loaded.UPDATE_COPY.patchSecondaryUnknown, undefined);
+      eq("... by the line that names the run", unknownOnce.filter((line: string) => /not known/.test(line)).length, 1);
+      check("... and the security line under it claims no time at all",
+        unknownOnce.includes(app.loaded.UPDATE_COPY.patchSecondary), JSON.stringify(unknownOnce));
       const legacy = app.loaded.patchLines({ ...view.patch, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
       check("a document carrying the wrapped instant gets no date out of this page either",
         legacy.includes(unknown) && !legacy.some((line: any) => /2217/.test(line)), JSON.stringify(legacy));
