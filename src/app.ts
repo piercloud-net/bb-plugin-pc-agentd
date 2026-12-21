@@ -1908,6 +1908,17 @@ export const UPDATE_COPY: Record<string, any> = {
   updatingTo: (to: any) => "Your piercloud is updating to " + to + ".",
   updatingFromTo: (from: any, to: any) => "Your piercloud is updating to " + to + " from " + from + ".",
   updatingDetail: "It keeps working while the update runs. Your piercloud's update page shows each step.",
+  // WHEN THE MOVE BEGAN (NEW-90-A, user walk run 90, tenant test, 2026-12-21 07:39:38Z): the
+  // console's updating answer carries the instant the tenant's tap was kept, which its own page
+  // draws as the time the update started. It is drawn as an AGE and not as a clock because the
+  // page keeps itself fresh (updateMoving's 5 s while an install runs), so "8 minutes ago" stays
+  // true while a clock would go stale. Under a minute there is no line at all: a card that said
+  // "0 minutes ago" would be reading its own stopwatch.
+  updatingSince: (age: any) => "The update started " + age + ".",
+  // THE SIDEBAR ROW'S NAME WHILE A MOVE RUNS (the same walk, the same minute): the row read
+  // "Your piercloud" over a card that offered nothing, while tutto's said "An update to 0.3.188
+  // needs your approval". The move is the newer business and it is what the row is a door to.
+  badgeUpdating: (to: any) => "An update to " + to + " is installing",
   // The one act while a move runs: the page that shows it, never a press this card cannot take.
   seeUpdate: "Open your piercloud's update page",
   // The owner's three labels (2026-12-13): "This update is low." was broken copy,
@@ -3165,6 +3176,14 @@ function UpdatesSection() {
   const pending = updatesPendingLines(read, waited);
   const window = haveDoc ? view.window : null;
   const primary = haveDoc ? primaryOffer(view) : null;
+  // THE MOVE THE CONSOLE SAYS IS RUNNING (NEW-90-A, user walk run 90, tenant test, 2026-12-21
+  // 07:39:38Z): 0.3.188 had been approved and was installing, and this page drew only "Your
+  // piercloud runs version 0.3.187." -- no offer (there was none to take: the press was already
+  // made), no bar (this piercloud's own document had not seen the move start), and no word about
+  // the move at all. The platform's answer is the one that knew, and the page had no arm for it;
+  // home's answer block did, so the two surfaces of one card disagreed in the same minute.
+  // It is read ONCE here so the block below cannot ask the same question twice.
+  const movingPlatform = haveDoc ? platformUpdating(view) : null;
   // The release the updater has stopped relaunching by itself (heldRelease), or "": the one
   // fact that makes the window's promise false for the update this card is drawing. It is
   // drawn only when it names the offer ON SCREEN -- a hold about another release is that
@@ -3395,6 +3414,26 @@ function UpdatesSection() {
     (view as any).state !== "applying" && updateWaitingNow(view) && !(view as any).restart
       ? h("p", { className: "font-medium" }, (updateAnswer(view as any) as any).headline)
       : null,
+    // THE MOVE THAT IS RUNNING, WHERE A PERSON COMES TO WATCH IT (NEW-90-A). This page and home
+    // are one card's two surfaces, so the sentence is home's own answer line (updateAnswer's
+    // moving arm) and not a second account of the same fact. HOME NAMES THE RELEASE IT CAME FROM
+    // and this page does not: the release line above already says what runs, and the walk's
+    // standing rule is one release named once. Nothing here is a control: the approval is given,
+    // and the one act is the page that shows each step -- which is the door, one link away.
+    // The slab stands aside for every arm that owns the page: a bar this piercloud is drawing
+    // for the same move, an owed restart, and a run that ended without applying.
+    endedRun !== null || updateInFlight(view) || sliceInstallRunning(view) || (view as any).restart
+      || movingPlatform === null || releasedWithdrawn(view, movingPlatform.to) ? null : h("div", {
+      className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
+    },
+    h("p", { className: "font-medium" }, UPDATE_COPY.updatingTo(movingPlatform.to)),
+    h("p", { className: "text-muted-foreground" }, UPDATE_COPY.updatingDetail),
+    updateAge(movingPlatform.since) === ""
+      ? null
+      : h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.updatingSince(updateAge(movingPlatform.since))),
+    // The approval page is another origin (the identity label), like every other of this file's
+    // approval anchors: same rel, same one page.
+    h("a", { href: approvalPageURL(), rel: "noreferrer", className: "underline" }, UPDATE_COPY.seeUpdate)),
     // THE OFFER THE SLICE HAS NOT STAGED (user-walk 2026-12-20, run 29, V1): the platform's
     // own answer, drawn exactly where a staged offer's block sits -- its release, the one
     // act it takes, and the page that act lives on. This is the page whose only job is
@@ -4736,7 +4775,12 @@ export function windowHeldShown(held: any = undefined, primary: any = undefined,
 export function updateBadgeLabel(view: any = undefined) {
   const answer = updateAnswer(view);
   if (answer === null || answer.action === null || answer.action.kind === undefined) return "";
-  if (answer.action.kind === "link") return "";
+  // THE ONE LINK ARM IS THE MOVE UNDER WAY, AND IT NAMES ITS RELEASE (NEW-90-A): "" left the row
+  // saying "Your piercloud" over a card whose one sentence was that 0.3.188 was installing.
+  if (answer.action.kind === "link") {
+    const moving = platformUpdating(view);
+    return moving === null ? "" : UPDATE_COPY.badgeUpdating(moving.to);
+  }
   const version = typeof answer.action.version === "string" ? answer.action.version : "";
   if (answer.action.kind === "restart") {
     return version === ""
@@ -4755,7 +4799,18 @@ export function platformUpdating(view: any = undefined) {
   const to = typeof platform.to === "string" && RELEASE_RE.test(platform.to) ? platform.to : "";
   if (to === "") return null;
   const from = typeof platform.from === "string" && RELEASE_RE.test(platform.from) ? platform.from : "";
-  return { from, to };
+  // THE MOVE THE CONSOLE NAMES IS OVER WHERE THIS PIERCLOUD RUNS ITS TARGET (NEW-90-A). The
+  // console's record is the platform's, and it can lag a slice by hours: measured on tenant test
+  // at 08:4xZ, the intent still said "updating 0.3.187 to 0.3.188 since 07:39:38Z" long after the
+  // move had ended. "Updating to X" over a piercloud that RUNS X is the same defect one state
+  // over from the offer this file already refuses at that release (updatePlatformOnScreen's
+  // comparison), so the slice's own record ends the move here too.
+  const running = typeof view.running === "string" ? view.running : "";
+  if (running !== "" && running === to) return null;
+  // ... AND WHEN IT STARTED, on this state only, and only when it parses: an instant this card
+  // cannot place draws no time at all ("The update started ." is not a sentence).
+  const since = platform.since;
+  return { from, to, since: typeof since === "string" && since.length <= 64 && Number.isFinite(Date.parse(since)) ? since : "" };
 }
 
 // updateFellBack: the record of an update the restart did NOT finish, as this bundle

@@ -1973,7 +1973,7 @@ const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
  * release names, and the reason kept for a log or a test, never for the card. */
 function updateIntentUnknown(reason: any = "") {
   return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "",
-    said: "", attempt: null, signed_by: "" };
+    said: "", attempt: null, signed_by: "", since: "" };
 }
 
 // WHO SIGNED THE RELEASE THE CONSOLE OFFERS (user walk run 74, NEW-74-B, tenant test,
@@ -2034,6 +2034,18 @@ function updateIntentView(raw: any = undefined) {
   // know. The console always names it (pc-control's withdrawn arm carries the release the
   // platform took back), and the card's own sentence from that answer names it too.
   if (raw.state === "withdrawn" && to === "") return updateIntentUnknown("release");
+  // WHEN THE MOVE BEGAN, ON THE ONE STATE THAT CARRIES IT (NEW-90-A, user walk run 90, tenant test,
+  // 2026-12-21 07:39:38Z). pc-control's updating answer names the instant the tenant's tap was
+  // kept ("since", the same fact its own page draws as the time the update started), and this
+  // reader rebuilt the answer out of four fields and dropped it, so the card could not say how
+  // long 0.3.188 had been installing. Read strictly like every other instant here: bounded, and
+  // kept only when it parses -- a card that cannot place a time draws none.
+  // ... AND THE CONSOLE'S STEP NAME IS DELIBERATELY NOT READ: pc-control carries it for the
+  // disclosure on its own page, and this card has nowhere to put a machinery word (the rule
+  // NEW-61 set for the step a converge stopped at), so no field is invented for a reader there
+  // is none of.
+  const since = raw.state === "updating" && typeof raw.since === "string" && raw.since.length <= 64
+    && Number.isFinite(Date.parse(raw.since)) ? raw.since : "";
   // AN ATTEMPT THIS BUILD CANNOT READ IS NO ATTEMPT, AND IT DOES NOT SINK THE OFFER: the two
   // facts ride on one answer and neither is a reason to drop the other (the fallback a
   // malformed field earns is the word "no claim", not "unreadable").
@@ -2051,7 +2063,9 @@ function updateIntentView(raw: any = undefined) {
     attempt: updateAttemptView(raw.last_attempt),
     // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
     // offer has no release whose signature it could be naming.
-    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "" };
+    signed_by: raw.state === "available" && UPDATE_INTENT_SIGNERS.includes(raw.signed_by) ? raw.signed_by : "",
+    // ... THE MOVE'S OWN INSTANT, read on the state that has one and "" everywhere else.
+    since };
 }
 
 // The last answer and when it was read. The plugin's server half outlives every page, so
@@ -2184,7 +2198,12 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // The console's sentence travels as it was read, on the one state that carries one: this
   // function adds the comparison, never a second account of the fact.
   const said = state === "withdrawn" && typeof base.said === "string" ? base.said : "";
-  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed, said };
+  // The move's start travels as it was read: updateIntentView is the one strict reader of that
+  // answer (it is the one that knows which state carries an instant), and a second gate here would
+  // be a rule no test could reach and two readers could disagree about -- the rule this function's
+  // own comment above already follows for the state word.
+  const since = typeof base.since === "string" ? base.since : "";
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed, said, since };
 }
 
 function windowProblem(window: any = undefined) {

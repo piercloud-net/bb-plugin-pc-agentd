@@ -7606,9 +7606,11 @@ cases.platformUpdating = async () => {
     ...extra,
   });
   const moving = view({ state: "updating", from: "0.3.175", to: "0.3.182", offer: "" });
-  // ONE READER: the move is the intent's own two release names, re-checked for shape.
+  // ONE READER: the move is the intent's own two release names, re-checked for shape, and the
+  // instant the console says it began (NEW-90-A: the card says how long the move has been
+  // running; this fixture carries no "since", so the field is "" and no age is drawn).
   eq("the platform's 'updating' is a move this build can name",
-    loaded.platformUpdating(moving), { from: "0.3.175", to: "0.3.182" });
+    loaded.platformUpdating(moving), { from: "0.3.175", to: "0.3.182", since: "" });
   const answer = loaded.updateAnswer(moving);
   eq("... and the card says which release it moves to, and from which",
     answer.headline, "Your piercloud is updating to 0.3.182 from 0.3.175.");
@@ -9516,6 +9518,25 @@ cases.updatesPlatform = async () => {
     eq("a console that names no signer makes no claim", (await read()).platform.signed_by, "");
     answer = { state: "current", from: "0.3.170", to: "0.3.170", signed_by: "piercloud" };
     eq("the signer is read off an answer, never off a release name", (await read()).platform.signed_by, "");
+    // WHEN THE MOVE BEGAN, AND THE STEP THAT IS NOT READ (NEW-90-A, user walk run 90, tenant test,
+    // 2026-12-21 07:39:38Z). pc-control's updating answer is exactly {"state":"updating",
+    // "from":"0.3.187","to":"0.3.188","step":"incus.volume.release.ensure","since":"2026-12-21T07:39:38Z"}
+    // (read off the live endpoint for test), and this reader rebuilt the answer out of four fields:
+    // the card could say a move was running and not how long. The instant is read strictly; the step
+    // name is deliberately not read at all, because this card has nowhere to put a machinery word.
+    answer = { state: "updating", from: "0.3.187", to: "0.3.188",
+      step: "incus.volume.release.ensure", since: "2026-12-21T07:39:38Z" };
+    eq("the console's move carries the instant it began", (await read()).platform.since, "2026-12-21T07:39:38Z");
+    eq("... and the console's step name is not read into the card's own view",
+      (await read()).platform.step, undefined);
+    answer = { state: "updating", from: "0.3.187", to: "0.3.188", since: "not-an-instant" };
+    eq("an instant this build cannot place is no instant", (await read()).platform.since, "");
+    answer = { state: "updating", from: "0.3.187", to: "0.3.188", since: "x".repeat(200) };
+    eq("... and neither is one past the bound every text here has", (await read()).platform.since, "");
+    answer = { state: "available", from: "0.3.187", to: "0.3.188", since: "2026-12-21T07:39:38Z" };
+    eq("the move's instant is read on the move and on no other state", (await read()).platform.since, "");
+    eq("... and the offer it does read is the whole of what that answer adds",
+      [(await read()).platform.state, (await read()).platform.offer], ["available", "0.3.188"]);
     // An offer at or below the release this view runs is not an offer: nothing may invite a
     // person to approve what they already boot.
     answer = { state: "available", from: "0.3.165", to: "0.3.170" };
@@ -10228,6 +10249,139 @@ cases.updatesRestartNewerOffer = async () => {
       [hasOfferBlock(same), countdown(same), countdown(newer)], [false, true, true]);
     eq("... and its answer is the countdown's own sentence",
       loaded.updateAnswer(view([offer("0.3.186")])).headline, loaded.UPDATE_COPY.restartOverdue);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.updatesPlatformMove: AN UPDATE THE CONSOLE SAYS IS RUNNING IS DRAWN, ON THE PAGE THE
+// CONSOLE'S OWN CARD SENDS THE PERSON TO (user walk run 90, NEW-90-A, tenant test, 2026-12-21
+// 07:37-07:41Z).
+//
+// The measurement: 0.3.188 was approved and installing -- id.test's door said "Updating your
+// piercloud to version 0.3.188. Running 0.3.187." -- while home.test's "Your piercloud" page said
+// only "Your piercloud runs version 0.3.187." with no update line and no control, and its sidebar
+// row was a bare "Your piercloud". tutto, same release, same minute, offered 0.3.188 correctly.
+// The console's own answer for test at 07:39:38Z was {"state":"updating","from":"0.3.187",
+// "to":"0.3.188","step":"incus.volume.release.ensure","since":"2026-12-21T07:39:38Z"}: this card
+// could read the move (updateAnswer has the arm home draws) and had no surface for it, because
+// the answer's headline was gated on a boot-converge wait that an install never satisfies.
+cases.updatesPlatformMove = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-platform-move-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the updates page is the section this case renders", typeof section?.component === "function");
+    const page = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const stamp = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // THE VIEW TEST'S OWN SLICE HAD AT 07:40:39Z, in the shapes the walk recorded: a document
+    // that named the release it runs and nothing else, and the console's updating answer.
+    const movingView = (extra: any = {}) => ({
+      state: "up_to_date", running: "0.3.187", offers: [], restart_owed: false, restart: null,
+      window: null, patch: null, own_machine: false,
+      last_result: { action: "apply", version: "0.3.187", at: stamp(70), outcome: "applied", detail: "" },
+      platform: { state: "updating", from: "0.3.187", to: "0.3.188", offer: "", reason: "", attempt: null,
+        signed_by: "", said: "", since: stamp(9) },
+      ...extra,
+    });
+    const moved = page(movingView());
+    const movedText = text(moved);
+    check("the page says the move that is running",
+      movedText.includes(loaded.UPDATE_COPY.updatingTo("0.3.188")), movedText);
+    // ONE SENTENCE FOR ONE FACT: the sentence is home's own line, drawn once.
+    eq("... once, in the card's own words, not two accounts of it",
+      count(movedText, loaded.UPDATE_COPY.updatingDetail), 1);
+    eq("... and the release it installs is named once",
+      count(movedText, "0.3.188"), 1);
+    // IT DOES NOT SAY WHAT RUNS IS CURRENT over a move that is running, and it still says what
+    // runs (the release line is the fact the move is measured from).
+    check("... it never reads as up to date over the move",
+      !movedText.includes(loaded.UPDATE_COPY.upToDate("0.3.187")), movedText);
+    check("... and the release this piercloud runs is still named",
+      movedText.includes(loaded.UPDATE_COPY.running("0.3.187")), movedText);
+    // WHEN IT STARTED, from the console's own instant, and as an age (the page keeps itself
+    // fresh, so a clock would go stale).
+    const age = loaded.updateAge(movingView().platform.since);
+    check("... with the instant the console says it started", age !== "", age);
+    check("... said in the card's own sentence", movedText.includes(loaded.UPDATE_COPY.updatingSince(age)), movedText);
+    // THE ONE ACT IS THE PAGE THAT SHOWS EACH STEP, and it is the piercloud's own approval page.
+    const link = elements(moved).find((node: any) => node.type === "a"
+      && text(node) === loaded.UPDATE_COPY.seeUpdate);
+    check("... and the one act is the page that shows each step", link !== undefined, movedText);
+    eq("... on the piercloud's own identity name, one label over",
+      [link?.props?.href, link?.props?.rel], ["https://id.test.example/pc-update/", "noreferrer"]);
+    // A CONSOLE INSTANT THIS CARD CANNOT PLACE DRAWS NO TIME AT ALL rather than a sentence with a
+    // hole in it ("The update started .").
+    const undated = page(movingView({ platform: { state: "updating", from: "0.3.187", to: "0.3.188",
+      offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "not-an-instant" } }));
+    check("an instant this card cannot read draws no started line",
+      !text(undated).includes("The update started"), text(undated));
+    check("... and the move is still said", text(undated).includes(loaded.UPDATE_COPY.updatingTo("0.3.188")), text(undated));
+    // THE INSTALL THIS PIERCLOUD IS DRAWING ITSELF IS NOT SAID TWICE: with a document that says
+    // applying, the bar is the page's line and the move's slab stands aside. (The bar is its own
+    // component and the tree capture never calls it, so it is rendered here the way the page
+    // renders it, with the props the page hands it -- the shape the offer block's checks use.)
+    const applyingView = movingView({ state: "applying", phase: "installing", applying: "0.3.188",
+      progress: { step: 4, of: 24, pass: 1, passes: 2 }, percent: 13, eta_seconds: 600 });
+    const applying = page(applyingView);
+    check("an install this piercloud is drawing keeps the move's slab off the page",
+      !text(applying).includes(loaded.UPDATE_COPY.updatingTo("0.3.188")), text(applying));
+    const bar = text(loaded.UpdateProgress({ view: applyingView }));
+    eq("... and the bar's own phase word is the one that names the release",
+      [count(bar, "0.3.188"), count(bar, loaded.UPDATE_COPY.phase.installing)], [1, 1]);
+    // THE CONSOLE'S MOVE ENDS WHERE THIS PIERCLOUD RUNS ITS TARGET: the platform's record lagged
+    // the slice by hours on test (the intent still said "updating 0.3.187 to 0.3.188" at 08:4xZ),
+    // and "Updating to X" over a piercloud that runs X is the same lie as an offer of it.
+    const arrived = { ...movingView(), running: "0.3.188",
+      platform: { ...movingView().platform, from: "0.3.187", to: "0.3.188" } };
+    eq("a move the console still names over the release this piercloud runs is over",
+      loaded.platformUpdating(arrived), null);
+    check("... and the page reads as the release that runs, with nothing moving",
+      !text(page(arrived)).includes("is updating to 0.3.188"), text(page(arrived)));
+    // A CONSOLE THAT SAID NOTHING DRAWS NOTHING: no move, no sentence.
+    const silent = movingView({ platform: { state: "unknown", from: "", to: "", offer: "", reason: "http",
+      attempt: null, signed_by: "", said: "", since: "" } });
+    check("a platform that did not answer draws no move at all",
+      !text(page(silent)).includes("is updating to"), text(page(silent)));
+    // AND THE SIDEBAR ROW IS A DOOR TO IT (the same walk: test's row read a bare "Your piercloud"
+    // while tutto's said "An update to 0.3.188 needs your approval").
+    eq("the sidebar row names the move",
+      loaded.updateBadgeLabel(movingView()), loaded.UPDATE_COPY.badgeUpdating("0.3.188"));
+    check("... in words a screen reader can use",
+      loaded.UPDATE_COPY.badgeUpdating("0.3.188") === "An update to 0.3.188 is installing",
+      loaded.UPDATE_COPY.badgeUpdating("0.3.188"));
+    eq("... and a card with no move keeps its plain row",
+      loaded.updateBadgeLabel(movingView({ platform: { state: "current", from: "", to: "0.3.187", offer: "",
+        reason: "", attempt: null, signed_by: "", said: "", since: "" } })), "");
+    // HOME IS UNCHANGED: it names the release the move came from, because it has no release line
+    // of its own to say it with.
+    eq("home's own answer line still names the pair",
+      loaded.updateAnswer(movingView()).headline, loaded.UPDATE_COPY.updatingFromTo("0.3.187", "0.3.188"));
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });
