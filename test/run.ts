@@ -10388,6 +10388,130 @@ cases.updatesPlatformMove = async () => {
   }
 };
 
+// cases.updatesRunEndPersisted: THE ENDING THE CARD COULD NOT SEE (user walk run 91, NEW-91-A,
+// tenant tutto, 2026-12-21 08:00-08:02Z).
+//
+// tutto's own update page said "The update to version 0.3.188 did not start: the run that installs
+// updates ended without applying it." while its Updates card said only "Your piercloud runs version
+// 0.3.187." and home said "Your piercloud is updating to 0.3.188 from 0.3.187" -- the console's
+// answer, nineteen minutes after the run had died. The document carried no run_end (tutto ran
+// 0.3.187, cut before the writer that records it), and the only witness left is pc-install's
+// systemd read, which a card cannot make. pc-install now persists what its door draws; this case
+// pins the card's half: the ending rides the view, the card says the ending and never "updating",
+// and a document that speaks for itself is never overruled by the fallback.
+cases.updatesRunEndPersisted = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-run-end-persisted-"));
+  const statusPath = join(dir, "update-status.json");
+  const runEndPath = join(dir, "run-end.json");
+  const intent = createHttpServer((req, res) => {
+    void req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ state: "updating", from: "0.3.187", to: "0.3.188",
+      since: new Date(Date.now() - 19 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z") }));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, runEnd: process.env.PC_UPDATE_RUN_END_FILE,
+    intent: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, running: process.env.PC_CONVERGE_RUNNING_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_RUN_END_FILE = runEndPath;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  // tutto's own document at 08:00Z: a release staged, an approval standing above the release it
+  // runs, and no ending of its own.
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "staged", generated_at: stamp(now), running: { version: "0.3.187" },
+    staged: { version: "0.3.188", severity: "low", security: false, summary: "",
+      arrived_at: stamp(now - 30 * 60_000), cap_seconds: 0, deadline_reached: false, signer: "platform" },
+    ...extra,
+  }));
+  const ending = { result: "unapplied", reason: "no-intent", rc: 3, ended_at: stamp(now - 19 * 60_000),
+    launched: "0.3.188", candidate: "0.3.188" };
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  try {
+    const app = await loadAppInTemp("pc-run-end-card-");
+    try {
+      doc();
+      // (1) NO ENDING, NO SIDECAR: the console's word stands, and the card says the move.
+      let view = await read();
+      eq("a document with no ending and no persisted one carries no ending", view.run, null);
+      eq("... and the platform's move is the answer it has",
+        app.loaded.updateAnswer(view).headline, app.loaded.UPDATE_COPY.updatingFromTo("0.3.187", "0.3.188"));
+      // (2) THE ENDING PC-INSTALL PERSISTED RIDES THE VIEW, in the door's own shape.
+      writeFileSync(runEndPath, JSON.stringify(ending) + "\n");
+      view = await read();
+      // The card keeps the fields it draws and no machinery: rc and the launched release are the
+      // door's disclosure rows (updateRunEnd's own rule), so the view carries the ending's words.
+      eq("the ending the door drew is on the card's view", view.run,
+        { result: "unapplied", reason: "no-intent", ended_at: ending.ended_at, candidate: "0.3.188" });
+      // ... AND IT IS THE CARD'S ANSWER: never "updating", never an install (NEW-91-A).
+      const answer = app.loaded.updateAnswer(view);
+      eq("... the answer is the ending, not the console's move", answer.headline, app.loaded.UPDATE_COPY.runEndedLead("0.3.188"));
+      eq("... with what still runs, and no press", [answer.detail, answer.action],
+        [app.loaded.UPDATE_COPY.runEndedRuns("0.3.187"), null]);
+      check("... and the console's sentence is nowhere on it",
+        !String(answer.headline).includes("is updating") && !String(answer.detail || "").includes("is updating"),
+        answer.headline);
+      // (3) A DOCUMENT THAT SPEAKS FOR ITSELF IS NEVER OVERRULED: its own run_end wins.
+      doc({ run_end: { result: "unapplied", reason: "attempt-failed", rc: 1, ended_at: stamp(now - 60 * 60_000) } });
+      writeFileSync(runEndPath, JSON.stringify({ ...ending, reason: "no-intent", ended_at: stamp(now - 19 * 60_000) }) + "\n");
+      view = await read();
+      eq("the document's own ending is the one the card draws", view.run.reason, "attempt-failed");
+      // (4) A FILE THIS CARD CANNOT VOUCH FOR SAYS NOTHING -- and the card keeps the console's
+      // answer rather than inventing an ending out of a truncated write.
+      doc();
+      writeFileSync(runEndPath, '{"result":"unappl');
+      view = await read();
+      eq("a truncated ending is no ending", view.run, null);
+      writeFileSync(runEndPath, JSON.stringify({ result: "maybe", candidate: "0.3.188" }));
+      eq("... and neither is a result word this build does not know", (await read()).run, null);
+      // ... AND AN ENDING THAT NAMES NO RELEASE IS STILL AN ENDING (updateRunEnd's own rule: the
+      // candidate is kept only where it is a release this card would print, and a record that names
+      // none is drawn for the release the card is about -- app.ts's updateRunEnded accepts exactly
+      // that, and the door's arm is the same one field over).
+      writeFileSync(runEndPath, JSON.stringify({ result: "unapplied", ended_at: stamp(now - 19 * 60_000) }));
+      view = await read();
+      eq("... and an ending that names no release keeps its result and no candidate",
+        [view.run.result, view.run.candidate], ["unapplied", ""]);
+      // (5) THE FILE'S OWN BOUND: a record past it is not read at all.
+      writeFileSync(runEndPath, JSON.stringify({ result: "unapplied", candidate: "0.3.188",
+        reason: "x".repeat(5000) }));
+      eq("a record past the reader's bound is no record", (await read()).run, null);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.runEnd === undefined) delete process.env.PC_UPDATE_RUN_END_FILE; else process.env.PC_UPDATE_RUN_END_FILE = before.runEnd;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.running === undefined) delete process.env.PC_CONVERGE_RUNNING_FILE; else process.env.PC_CONVERGE_RUNNING_FILE = before.running;
+    intent.close();
+  }
+};
+
 cases.updatesPendingPage = async () => {
   const { dir, loaded } = await loadAppInTemp("pc-updates-pending-", { captureTree: true });
   const elements = (node: any): any[] => {

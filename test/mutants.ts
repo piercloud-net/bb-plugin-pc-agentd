@@ -179,6 +179,7 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 // approval installs, while the STAGED block beside it said "Signed by piercloud." for the same
 // fact. The console's own answer carries it (pc-control's updateSignedByPlatform, "piercloud"),
 // and this plugin's reader rebuilt the answer without it.
+const RUN_END_PERSISTED_CLAIM = "the ending the slice persisted is the card's answer over the console's move";
 const PLATFORM_MOVE_CLAIM = "a move the console says is running is drawn on the card, once, with the instant it began";
 const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts the console stated: the signer it named, and what an update keeps";
 
@@ -3782,6 +3783,45 @@ const PROVENANCE_MUTANTS = [
     from: '    && Number.isFinite(Date.parse(raw.since)) ? raw.since : "";',
     to: '    ? raw.since : "";',
     case: "updatesPlatform",
+  },
+  // ===== the ending the slice persisted is the card's answer (NEW-91-A) =====
+  {
+    // THE WALK'S OWN SHAPE: tutto's door said the run ended without applying while its card drew
+    // the console's "updating" nineteen minutes later.
+    claim: RUN_END_PERSISTED_CLAIM,
+    name: "the persisted ending is never read, so the card draws the console's move over a dead run",
+    file: "src/server.ts",
+    from: "      if ((view as any).run === null || (view as any).run === undefined) {",
+    to: "      if (false) {",
+    case: "updatesRunEndPersisted",
+  },
+  {
+    // A DOCUMENT THAT SPEAKS IS NEVER OVERRULED: the fallback is for the document that has none.
+    claim: RUN_END_PERSISTED_CLAIM,
+    name: "the persisted ending overrules the document's own ending",
+    file: "src/server.ts",
+    from: "      if ((view as any).run === null || (view as any).run === undefined) {",
+    to: "      if (true) {",
+    case: "updatesRunEndPersisted",
+  },
+  {
+    // A file this card cannot vouch for says nothing: the validator is the same one the document's
+    // block goes through.
+    claim: RUN_END_PERSISTED_CLAIM,
+    name: "the persisted file rides the view unvalidated",
+    file: "src/server.ts",
+    from: "        (view as any).run = updateRunEnd(await runEndSnapshot());",
+    to: "        (view as any).run = await runEndSnapshot();",
+    case: "updatesRunEndPersisted",
+  },
+  {
+    // ... and so is the bound every reader here has (a truncated write is the commonest shape).
+    claim: RUN_END_PERSISTED_CLAIM,
+    name: "the persisted file's size bound is dropped",
+    file: "src/server.ts",
+    from: "    if (!info.isFile() || info.size > UPDATE_RUN_END_MAX) return null;",
+    to: "    if (!info.isFile()) return null;",
+    case: "updatesRunEndPersisted",
   },
   {
     claim: PLATFORM_PROVENANCE_CLAIM,
