@@ -2434,7 +2434,7 @@ const allMutants = [
     claim: INSTALL_RESTART_CLAIM,
     name: "the offer promises a restart the piercloud performs itself",
     file: "src/app.ts",
-    from: '  installBody: "This update keeps your data. Your piercloud installs it while it keeps working; when it is done, press Restart now here to finish it.",',
+    from: '  installBody: "This update keeps your data. Approve it with your passkey on your piercloud\'s own page; it installs while your piercloud keeps working, and when it is done you press Restart now here to finish it.",',
     to: '  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",',
     case: "app",
   },
