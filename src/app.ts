@@ -29,7 +29,13 @@
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
-import { definePluginApp, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  definePluginApp,
+  experimental_usePluginId,
+  useBbContext,
+  useBbNavigate,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -2507,6 +2513,22 @@ export const UPDATE_COPY: Record<string, any> = {
   // nothing.
   releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
     + (age === "" ? "" : " (" + age + ")") + ".",
+  // ... AND WHY THAT IS NOT A LIVE LOOK, where it is not (user-walk run 115, NEW-115-C, pier,
+  // 2026-12-21). pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM
+  // (38 minutes ago)" in run 115 and "(17 minutes ago)" in run 114 -- one instant, two runs --
+  // while the same card's own "This page last read your piercloud's updates at …" advanced on
+  // every load and test/tutto's cards re-checked inside the run. The stamp was true and the
+  // sentence was not false; it was INCOMPLETE, and incomplete in the one direction that matters:
+  // the line dats the slice's own hourly run and says nothing about the look the page also makes,
+  // which on pier was not answering at all (the console refused every read: platform.state
+  // "unknown", reason "http"). A person reads a growing age over a moving read clock as a check
+  // that has stopped, and the card never said why it would move on the hour.
+  //
+  // Two ways to be a check that is not a live one, one sentence each, and nothing where the line
+  // above IS a live look (the console answered, so checked_at is that answer's own instant):
+  checkOwn: "This piercloud builds its own releases, so this check is its own: it runs once an hour.",
+  checkUnasked: (why: any) => "piercloud's own answer about a new release " + String(why)
+    + ", so this is the check your piercloud made by itself.",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
   // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
@@ -2853,6 +2875,58 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
       ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+}
+
+// checkWhyLine is ONE sentence saying why the check line above is not a live look at the
+// platform, or "" where it is one (user-walk run 115, NEW-115-C). It is the second half of
+// releaseCheckLine's fact and it has the same rule: it claims nothing the view does not carry.
+//
+//   - no dated check at all: nothing here -- the missing line is already the fact;
+//   - the console ANSWERED this page (platformAnswered): checked_at is that answer's instant, so
+//     the line IS the look and nothing is added. (An answer that has gone stale while later reads
+//     failed is still the last answer the console gave, dated with the moment it was read: that is
+//     what "Checked … (N minutes ago)" means, and this file says nothing it cannot vouch for.)
+//   - a machine of the person's own: its check IS its own hourly run (pc-release-update, rendered
+//     hourly), and the console never offers it a release at all (pc-tenant #3418), so the line is
+//     complete only once it says which check it is;
+//   - a hosted piercloud whose platform read was not an answer: the instant is the slice's own
+//     run, and the sentence names what the platform did (unaskedWhy) instead of leaving the age to
+//     be read as a check that stopped.
+export function checkWhyLine(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  // THE LINE ABOVE, NOT A STAMP OF MY OWN (maintainer pass on this branch): releaseCheckLine refuses
+  // a stamp no clock can vouch for (updateWhen's wrapped-clock rule) and draws nothing for one, so a
+  // stamp test here would put this sentence under NO line at all -- an explanation of a check the
+  // card never dated. The one reader of "is there a dated check" is the function that draws it.
+  if (releaseCheckLine(view) === "") return "";
+  // AN ANSWER IS A LIVE LOOK, on a hosted piercloud and on a machine of the person's own alike:
+  // checked_at is the instant the console's answer was read, so the line above dates a look that
+  // happened and this function adds nothing to it.
+  if (platformAnswered(view)) return "";
+  if (view.own_machine === true) return UPDATE_COPY.checkOwn;
+  return UPDATE_COPY.checkUnasked(unaskedWhy(view));
+}
+
+// unaskedWhy is what the platform's read DID, in this card's own words: the reason server.ts kept
+// (updateIntentUnknown) mapped to a clause, and one clause for a view that carries none, so the
+// sentence is always sayable and never invents a failure. The words are the read's, not the
+// machine's plumbing: no URL, no status code, no header reaches a person's card.
+export function unaskedWhy(view: any = undefined) {
+  const platform = view !== null && view !== undefined && typeof view === "object"
+    && view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null) return "has not come back";
+  if (platform.state === "unavailable") return "could not be read: piercloud's own executor could not be asked";
+  const reason = typeof platform.reason === "string" ? platform.reason : "";
+  // NOT "was refused": server.ts keeps "http" for ANY non-2xx that is not the console's own shaped
+  // 404, so a 500 or a proxy's page would become a refusal the view does not carry. The one thing
+  // every one of those shares is that no answer came back.
+  if (reason === "http") return "did not answer";
+  if (reason === "timeout") return "did not come back in time";
+  if (reason === "unreachable") return "could not be reached";
+  if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
+    || reason === "release") return "came back in a shape this page cannot read";
+  if (reason === "no-alias") return "cannot be asked from this piercloud's name";
+  return "has not come back";
 }
 
 // updateAge is how long ago an instant was, in the words a person uses for it: "" when the
@@ -3560,6 +3634,10 @@ function UpdatesSection() {
     // "Security updates" because it is about the system patches.
     releaseCheckLine(view) === "" ? null
       : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+    // ... AND, UNDER IT, WHICH CHECK THAT IS, where it is not a live look (NEW-115-C): one
+    // sentence, the second half of the same fact, drawn only where checkWhyLine has one.
+    checkWhyLine(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
     // (updateFailure) and the plain reason under it (updateFailureDetail). The step the
     // converge stopped at is NOT drawn here: it is the platform's own vocabulary, and this
@@ -6992,6 +7070,395 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
   );
 }
 
+// --- the name chip (owner decision 2026-12-21: "A home, B thread, A setup") ---
+//
+// One small pill in the top right corner of the pages where a person arrives rather
+// than works — the home and every settings page — showing the account behind the
+// passkey that opened this browser: the initial, the name, and the slice. Behind it:
+// who is signed in, Switch account and Sign out. Threads keep their corner: a chip
+// there costs the title the room it needs on a phone (the decision's own note), and a
+// person in a conversation already knows who they are.
+//
+// IT IS AN APP OVERLAY, bb's one app-wide React owner for floating plugin UI
+// (frontend-core-slots.md, experimental_appOverlay): bb draws no chrome for it, so the
+// corner, the size and the visibility are this component's, which is why the
+// placement below measures the page it is on instead of assuming a header. And it
+// draws NOTHING on a page it is not for: an overlay is mounted once per window and
+// outlives every route change, so showsChip is the one gate.
+//
+// NOTHING IS DRAWN WITHOUT AN ANSWER. The read is this plugin's own route
+// (GET /api/v1/plugins/<id>/http/whoami, src/whoami.ts): the gate's identity header,
+// the console's name off the slice's enrolled record. A slice with no session, a bb
+// that refuses the read, an older pin — every one of those draws no chip at all, never
+// an empty one and never a guess.
+export const NAME_CHIP_COPY: Record<string, any> = {
+  signedInAs: "Signed in as",
+  switchAccount: "Switch account",
+  signOut: "Sign out",
+};
+
+/** A path the chip belongs on: the home, and every settings page below it. The plugin
+ * panel (/plugins/<id>/...) is where a person works on the piercloud, and a thread is
+ * where they work with the agent: neither draws the chip (the owner's decision named
+ * exactly these three surfaces, and B was "no chip" for the thread). */
+export function showsChip(pathname: any) {
+  const path = typeof pathname === "string" && pathname !== "" ? pathname : "/";
+  if (path === "/") return true;
+  return path === "/settings" || path.startsWith("/settings/");
+}
+
+/** The chip's label: the account's name where the slice carries one, the alias where
+ * it does not. Never both, and never a name composed here — whoami.ts already decided
+ * which of the two this session has. */
+export function chipName(answer: any = undefined) {
+  const source = answer !== null && typeof answer === "object" ? answer : {};
+  const named = typeof source.name === "string" ? source.name.trim() : "";
+  if (named !== "") return named;
+  return typeof source.alias === "string" ? source.alias.trim() : "";
+}
+
+/** The avatar's one letter: the name's first, and a question mark rather than a blank
+ * where there is nothing to draw (the chip is not drawn then, so this is the shape's
+ * floor, not a state a person sees). */
+export function chipInitial(answer: any = undefined) {
+  const label = chipName(answer);
+  return label === "" ? "?" : label.slice(0, 1).toUpperCase();
+}
+
+/** The line under "Signed in as": the handle the gate knows, and the slice it is a
+ * handle on. Both come off the answer; nothing here composes an address. */
+export function chipHandle(answer: any = undefined) {
+  const source = answer !== null && typeof answer === "object" ? answer : {};
+  const alias = typeof source.alias === "string" ? source.alias : "";
+  const slice = typeof source.slice === "string" ? source.slice : "";
+  if (alias === "") return "";
+  return slice === "" || slice === alias ? "@" + alias : "@" + alias + " \u00b7 " + slice;
+}
+
+function whoamiEndpoint(pluginId: any) {
+  return "/api/v1/plugins/" + String(pluginId) + "/http/whoami";
+}
+
+// The chip's own stylesheet. It is INJECTED rather than imported because this plugin
+// ships no app.css and bb's Tailwind build carries only the classes bb's own sources
+// name — a utility this file invented would be a class with no rule behind it. The
+// palette is bb's: the variables below are the ones its theme sets, so the chip follows
+// a tenant's theme instead of pinning colours of its own.
+const NAME_CHIP_CSS = [
+  "#pc-whoami{position:fixed;z-index:40;font-family:inherit;-webkit-font-smoothing:antialiased}",
+  "#pc-whoami *{box-sizing:border-box}",
+  "#pc-whoami .pcw-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 4px;",
+  "border-radius:999px;border:1px solid var(--border);background:var(--background);color:var(--foreground);",
+  "font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;max-width:100%}",
+  "#pc-whoami .pcw-btn:hover{background:var(--accent)}",
+  "#pc-whoami .pcw-btn:focus-visible{outline:2px solid var(--ring);outline-offset:1px}",
+  "#pc-whoami[data-open='1'] .pcw-btn{background:var(--accent);border-color:var(--ring)}",
+  "#pc-whoami .pcw-av{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;",
+  "border-radius:999px;background:var(--muted);color:var(--foreground);font-size:10px;font-weight:600}",
+  "#pc-whoami .pcw-nm{font-weight:500;max-width:150px;overflow:hidden;text-overflow:ellipsis}",
+  "#pc-whoami .pcw-sep{color:var(--muted-foreground);opacity:.7}",
+  "#pc-whoami .pcw-sl{color:var(--muted-foreground);max-width:88px;overflow:hidden;text-overflow:ellipsis}",
+  "#pc-whoami .pcw-chev{transition:transform .12s ease;opacity:.7;flex:none}",
+  "#pc-whoami[data-open='1'] .pcw-chev{transform:rotate(180deg)}",
+  // A tight corner (a phone with page actions beside it) keeps the slice and the
+  // avatar and drops the name: the chip is a who, and the alias is still a who.
+  "#pc-whoami[data-tight='1'] .pcw-nm,#pc-whoami[data-tight='1'] .pcw-sep{display:none}",
+  // A PHONE KEEPS THE NAME AND DROPS THE SLICE. The corner is 390 px wide and the pages
+  // that carry a title need theirs (AppPageHeader truncates it, and at 390 the chip and a
+  // two-word title are the whole row). The name IS the chip; the slice is the context
+  // behind the menu, which still prints it. One rule, no measuring, so the corner cannot
+  // oscillate between two widths.
+  "@media (max-width:520px){#pc-whoami .pcw-nm{max-width:96px}"
+  + "#pc-whoami .pcw-sl,#pc-whoami .pcw-sep{display:none}}",
+  "#pc-whoami .pcw-menu{position:absolute;top:34px;right:0;width:236px;padding:4px;border-radius:10px;",
+  "border:1px solid var(--border);background:var(--popover);color:var(--popover-foreground);",
+  "box-shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);display:none}",
+  "#pc-whoami[data-open='1'] .pcw-menu{display:block}",
+  "#pc-whoami .pcw-who{display:flex;flex-direction:column;gap:2px;padding:8px 8px 7px}",
+  "#pc-whoami .pcw-lab{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-foreground)}",
+  "#pc-whoami .pcw-who .pcw-n{font-size:13px;font-weight:600;overflow-wrap:anywhere}",
+  "#pc-whoami .pcw-who .pcw-u{font-size:11px;color:var(--muted-foreground);overflow-wrap:anywhere}",
+  "#pc-whoami .pcw-rule{height:1px;background:var(--border);margin:3px 4px}",
+  "#pc-whoami .pcw-it{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:6px;",
+  "background:none;border:0;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer}",
+  "#pc-whoami .pcw-it:hover{background:var(--accent)}",
+  "#pc-whoami .pcw-it:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}",
+].join("");
+
+const NAME_CHIP_ID = "pc-whoami";
+const NAME_CHIP_STYLE_ID = "pc-whoami-css";
+
+/** The chevron and the two menu icons, drawn here because this plugin ships no icon
+ * set and bb's own components are not a plugin's to import. */
+function chipIcon(path: any, size: any, className: any, stroke: any = 2) {
+  return h(
+    "svg",
+    {
+      className,
+      width: size,
+      height: size,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": stroke,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    },
+    h("path", { d: path }),
+  );
+}
+
+const CHEVRON_PATH = "M6 9l6 6 6-6";
+const SWAP_PATH = "M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4";
+const OUT_PATH = "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9";
+
+/** leaveThisBrowser ends the two sessions a person's sign-in consists of, in the only
+ * order that works, and lands them where a signed-out person belongs.
+ *
+ *   1. the GATE'S OWN sign-out clears its cookie (_pc_home) — a server fact, so it is
+ *      asked with a request of its own before anything navigates away. redirect:
+ *      "manual" keeps the answer from being followed: the 302 the gate sends goes to a
+ *      page the browser is no longer signed in for, and following it here would hand
+ *      the flow to a redirect chain this function does not control.
+ *   2. POCKET ID HOLDS A SESSION OF ITS OWN, and without ending it the next request is
+ *      signed back in silently: the gate is configured with --skip-oidc-discovery (no
+ *      end-session endpoint of its own) and the IdP answers its authorize leg from the
+ *      session it already has. So the person is sent to the IdP's own end-session
+ *      endpoint — the one its discovery document publishes —
+ *      which is what makes "signed out" mean signed out, and what leaves the next
+ *      person at the passkey prompt to pick their own account.
+ *
+ * A slice whose address names no IdP (a LAN name, a BYOH box's own address) gets the
+ * gate's half only: the answer carries idp "", and the chip says nothing it cannot do.
+ */
+export async function leaveThisBrowser(answer: any = undefined, fetchImpl: any = undefined, navigate: any = undefined) {
+  const source = answer !== null && typeof answer === "object" ? answer : {};
+  const ask = typeof fetchImpl === "function" ? fetchImpl : (typeof fetch === "function" ? fetch : null);
+  if (ask !== null) {
+    try {
+      await ask("/oauth2/sign_out", { redirect: "manual", credentials: "same-origin", cache: "no-store" });
+    } catch {
+      // A sign-out the network refused is not a reason to stay: the navigation below is
+      // the half that ends the IdP session, and a page that kept a person signed in
+      // because one request failed would be a worse answer than the one it has.
+    }
+  }
+  const idp = typeof source.idp === "string" && source.idp !== "" ? source.idp : "";
+  const go = idp === "" ? "/" : idp + "/api/oidc/end-session";
+  const move = typeof navigate === "function" ? navigate : (value: any) => window.location.assign(value);
+  move(go);
+  return go;
+}
+
+/** placeChip puts the chip in the corner the PAGE keeps free, and stops the page's own
+ * title before it. Both numbers are measured, not assumed: bb's home has no header at
+ * all (its top right is the right-panel toggle) and a settings header puts whatever
+ * page actions it has in the same corner. The rule is pc-chip-shots' (lane chip-shots,
+ * 2026-12-21, whose mocks were measured on the live pages): sit immediately left of the
+ * leftmost control the page already keeps in that corner, and give the title the room
+ * that is left — at 390 px the mock had to clamp it, and so does a real build.
+ *
+ * data-tight is the phone's answer when the room left is too small to be a title: the
+ * name goes and the avatar and the slice stay, rather than a chip that eats the page. */
+export function placeChip(chip: any, win: any = undefined) {
+  const view = win !== null && typeof win === "object" ? win : (typeof window === "object" ? window : null);
+  if (chip === null || typeof chip !== "object" || view === null) return null;
+  const vw = Number(view.innerWidth) || 0;
+  const vh = Number(view.innerHeight) || 0;
+  if (vw <= 0) return null;
+  const root = view.document;
+  if (root === null || typeof root !== "object") return null;
+  // The anchor: the page's own top-right control, the same scan the mocks used, bounded
+  // to the top band so a control down the page is never an anchor.
+  let anchor: any = null;
+  const controls = root.querySelectorAll ? root.querySelectorAll("button, a[role=button], [role=button], a") : [];
+  for (const element of controls) {
+    const box = element.getBoundingClientRect ? element.getBoundingClientRect() : null;
+    if (box === null || box.width < 8 || box.height < 8) continue;
+    if (box.top > 70 || box.bottom < 0) continue;
+    if (box.left < vw * 0.45) continue;
+    const main = typeof element.closest === "function" ? element.closest("main") : null;
+    if (main === null) continue;
+    if (anchor === null || box.left < anchor.left) anchor = box;
+  }
+  const right = anchor === null ? 16 : Math.max(16, Math.round(vw - anchor.left + 6));
+  const top = anchor === null ? 10 : Math.max(4, Math.round(anchor.top + (anchor.height - 28) / 2));
+  chip.style.right = right + "px";
+  chip.style.top = top + "px";
+  // The title's room. bb's own settings header is AppPageHeader's content row, whose
+  // first child holds the title; nothing else on these pages is a corner title, so a
+  // page without one (the home) is left alone.
+  const host = root.querySelector ? root.querySelector("[data-testid=\"app-page-header-content-row\"]") : null;
+  const title = host !== null && host.firstElementChild ? host.firstElementChild : null;
+  const before = title !== null ? title.style.maxWidth : "";
+  let tight = "0";
+  if (title !== null) {
+    const titleBox = title.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    const room = Math.floor(chipBox.left - titleBox.left - 12);
+    // The floor a title needs to be a title (a breadcrumb's first word). Below it the
+    // name goes and the avatar and the slice stay: the chip is a who, and the alias is
+    // still a who, while a title squeezed to nothing is a page that cannot be read.
+    if (room < 120) {
+      tight = "1";
+    } else if (room < titleBox.width) {
+      title.style.maxWidth = room + "px";
+    }
+  }
+  chip.setAttribute("data-tight", tight);
+  return { right, top, tight: tight === "1", title: title, restore: before };
+}
+
+/** The chip itself. bb mounts an app overlay ONCE per window and keeps it across
+ * every route, so the route gates the render rather than the mount (showsChip), and
+ * the placement effect runs on the routes the chip is on, measuring the page it has
+ * been drawn over. */
+export function NameChip(props: any = undefined) {
+  const pluginId = experimental_usePluginId();
+  const [answer, setAnswer] = useState(null);
+  const [open, setOpen] = useState(false);
+  // Navigation subscription, and the route read from the address: bb's context names
+  // the project, the thread and a plugin panel, never a pathname, but it is derived
+  // from useLocation — so this component re-renders on every route change and the
+  // address it reads is the one that was just entered.
+  useBbContext();
+  const here = showsChip(typeof window === "object" && window.location !== undefined
+    ? String(window.location.pathname || "/")
+    : "/");
+  // THE READ. Once per mount, same origin, behind bb's session: the route answers the
+  // gate's identity and the console's name, and anything else — no session, a bb
+  // without the surface, a slice whose record carries no name — answers null and the
+  // chip is not drawn.
+  useEffect(() => {
+    if (typeof fetch !== "function") return undefined;
+    let live = true;
+    fetch(whoamiEndpoint(pluginId), { credentials: "same-origin", cache: "no-store" })
+      .then((response: any) => (response && response.ok ? response.json() : null))
+      .then((payload: any) => {
+        if (!live) return;
+        setAnswer(payload !== null && typeof payload === "object" ? payload : null);
+      })
+      .catch(() => {
+        if (live) setAnswer(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [pluginId]);
+  // THE CORNER. The stylesheet goes in once, the chip is measured into the corner the
+  // page keeps free, and the page's title is given the room that is left. On the way out
+  // the title gets its own style back: this component never leaves the page a
+  // measurement of a chip that is not there.
+  useEffect(() => {
+    if (!here || answer === null) return undefined;
+    if (typeof document !== "object" || document === null) return undefined;
+    if (document.getElementById(NAME_CHIP_STYLE_ID) === null) {
+      const style = document.createElement("style");
+      style.id = NAME_CHIP_STYLE_ID;
+      style.textContent = NAME_CHIP_CSS;
+      document.head.appendChild(style);
+    }
+    const chip = document.getElementById(NAME_CHIP_ID);
+    if (chip === null) return undefined;
+    let placed: any = null;
+    const settle = () => {
+      if (placed !== null && placed.title !== null && placed.title.style !== undefined) {
+        placed.title.style.maxWidth = placed.restore;
+      }
+      placed = placeChip(chip, window);
+    };
+    settle();
+    window.addEventListener("resize", settle);
+    return () => {
+      window.removeEventListener("resize", settle);
+      if (placed !== null && placed.title !== null && placed.title.style !== undefined) {
+        placed.title.style.maxWidth = placed.restore;
+      }
+    };
+  }, [here, answer]);
+  // A menu that stays open over a click somewhere else is a menu a person has to
+  // escape from, so the outside click and the Escape key both close it.
+  useEffect(() => {
+    if (!open) return undefined;
+    if (typeof document !== "object" || document === null) return undefined;
+    const away = (event: any) => {
+      const chip = document.getElementById(NAME_CHIP_ID);
+      if (chip !== null && event && event.target && chip.contains(event.target)) return;
+      setOpen(false);
+    };
+    const key = (event: any) => {
+      if (event && event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  if (!here || answer === null) return null;
+  const alias = typeof answer.alias === "string" ? answer.alias : "";
+  if (alias === "") return null;
+  // THE PILL READS "name · slice" (the decision's own screenshot: "Anya · test"), and
+  // the slice is only worth drawing beside a NAME: a slice's own tenant has the same
+  // alias twice ("test · test"), so the chip says the alias once when that is all there
+  // is, and never repeats itself.
+  const label = chipName(answer);
+  const named = typeof answer.name === "string" && answer.name.trim() !== "";
+  const slice = named && typeof answer.slice === "string" && answer.slice !== "" ? answer.slice : "";
+  const handle = chipHandle(answer);
+  const leave = () => {
+    void leaveThisBrowser(answer);
+  };
+  return h(
+    "div",
+    { id: NAME_CHIP_ID, "data-open": open ? "1" : "0", "data-tight": "0" },
+    h(
+      "button",
+      {
+        type: "button",
+        className: "pcw-btn",
+        "aria-haspopup": "menu",
+        "aria-expanded": open ? "true" : "false",
+        "aria-label": NAME_CHIP_COPY.signedInAs + " " + label,
+        onClick: () => setOpen(!open),
+      },
+      h("span", { className: "pcw-av" }, chipInitial(answer)),
+      label !== "" ? h("span", { className: "pcw-nm" }, label) : null,
+      slice !== ""
+        ? h("span", { className: "pcw-sep", "aria-hidden": "true" }, "\u00b7")
+        : null,
+      slice !== "" ? h("span", { className: "pcw-sl" }, slice) : null,
+      chipIcon(CHEVRON_PATH, 12, "pcw-chev", 2.2),
+    ),
+    h(
+      "div",
+      { className: "pcw-menu", role: "menu" },
+      h(
+        "div",
+        { className: "pcw-who" },
+        h("span", { className: "pcw-lab" }, NAME_CHIP_COPY.signedInAs),
+        h("span", { className: "pcw-n" }, label),
+        handle !== "" ? h("span", { className: "pcw-u" }, handle) : null,
+      ),
+      h("div", { className: "pcw-rule" }),
+      h(
+        "button",
+        { type: "button", className: "pcw-it", role: "menuitem", onClick: leave },
+        chipIcon(SWAP_PATH, 14, "pcw-ic", 2),
+        NAME_CHIP_COPY.switchAccount,
+      ),
+      h(
+        "button",
+        { type: "button", className: "pcw-it", role: "menuitem", onClick: leave },
+        chipIcon(OUT_PATH, 14, "pcw-ic", 2),
+        NAME_CHIP_COPY.signOut,
+      ),
+    ),
+  );
+}
+
 export default definePluginApp((app: any) => {
   // The section: one destination in bb's own navigation (New thread, Search
   // threads, Plugins, and every plugin's navPanel), the rows in its sidebar, and
@@ -7038,4 +7505,13 @@ export default definePluginApp((app: any) => {
   // artifact's MODEL_ROUTE_RENDERER. The person's own rows are edited in the
   // Model settings section, which renders the same summary this card does.
   app.slots.pendingInteraction({ id: "model-route", component: ModelRouteCard });
+  // The name chip (owner decision 2026-12-21: "A home, B thread, A setup"). An
+  // app overlay is the one slot that is mounted once per window and outlives every
+  // route, which is exactly what a corner chip is: it draws itself on the home and
+  // the settings pages and nowhere else (showsChip), so the thread keeps its corner
+  // and the plugin panel its own chrome. A bb without the surface draws nothing, the
+  // same way a bb without the setup guide draws no guide section.
+  if (typeof app.slots.experimental_appOverlay === "function") {
+    app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
+  }
 });

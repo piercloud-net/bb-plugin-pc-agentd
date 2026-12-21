@@ -229,6 +229,11 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     type: "module",
     exports: { "./app": "./app/index.js" },
   }) + "\n");
+  // A bb before the app-overlay slot (0.42.0) is a bb this plugin must not throw on:
+  // the option above drops the registration line and the app proves it offers nothing.
+  const overlayLines = options.noOverlaySlot === true
+    ? []
+    : ["    experimental_appOverlay: (spec) => { slots.push({ ...spec, kind: 'appOverlay' }); return spec; },"];
   writeFileSync(join(sdk, "app", "index.js"), [
     "export const definePluginApp = (factory) => {",
     "  const slots = [];",
@@ -240,12 +245,18 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "    experimental_tab: (spec) => { slots.push({ ...spec, kind: 'tab' }); return spec; },",
     "    messageAction: (spec) => { slots.push({ ...spec, kind: 'messageAction' }); return spec; },",
     "    internal_DO_NOT_USE_setupGuideSection: (spec) => { slots.push({ ...spec, kind: 'setupGuideSection' }); return spec; },",
+    ...overlayLines,
     "  } });",
     "  return { slots };",
     "};",
     "export const useRpc = () => ({ call: async () => ({}) });",
     "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
     "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
+    // The name chip's two SDK reads: the plugin's own id (the route's address) and
+    // the navigation subscription (bb's context re-renders an overlay on every route
+    // change, which is what the chip gates on).
+    "export const experimental_usePluginId = () => 'provider-pi-durable';",
+    "export const useBbContext = () => ({ projectId: null, threadId: null, experimental_pluginPanel: null });",
     "",
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
@@ -1423,7 +1434,13 @@ cases.app = async () => {
     // plugin approval card's.
     // Eight since the model route card (lane classifier-models): the agent's
     // request to add or edit one of the person's model provider rows.
-    eq("the app registers eight slots", app.slots.length, 8);
+    // Nine since the name chip (owner decision 2026-12-21, "A home, B thread, A
+    // setup"): an app overlay, the one slot bb mounts once per window, gated by the
+    // route to the home and the settings pages.
+    eq("the app registers nine slots", app.slots.length, 9);
+    const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
+    eq("one slot is the name chip's app overlay", chip?.id, "whoami");
+    eq("... drawing NameChip", chip?.component?.name, "NameChip");
     const guide = app.slots.find((slot: any) => slot.kind === "setupGuideSection");
     eq("one slot is the setup guide's connect section", guide?.id, "connect-ai");
     check("the guide section has a component", typeof guide?.component === "function");
@@ -3079,10 +3096,20 @@ cases.app = async () => {
   // its enroll POST are the only URLs this artifact may name, and both are
   // relative to ACCESS_BASE ("/pc-admin-access/").
   const fetches = source.match(/fetch\(\s*[A-Za-z_$][\w$]*(\s*\+\s*"[^"]*")?/g) ?? [];
-  check("the app's only fetch calls are the admin-access panel's two",
-    fetches.length === 2
-    && fetches.every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
+  // THREE SINCE THE NAME CHIP (owner decision 2026-12-21): the chip asks THIS PLUGIN's
+  // own route who is signed in (src/whoami.ts — the gate's identity header and the
+  // console's name off the slice's enrolled record). Same origin, behind bb's session,
+  // and the app names no URL of its own for it: whoamiEndpoint builds it from the plugin
+  // id bb handed the component, so the count stays a pin a reader can hold.
+  const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
+  check("the app's fetch calls are the admin-access panel's two and the chip's own read",
+    fetches.length === 3
+    && chipRead.length === 1
+    && fetches.filter((call) => chipRead.indexOf(call) === -1)
+      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
     fetches.join(" | "));
+  check("... and the chip's read is this plugin's own http namespace",
+    source.includes('"/api/v1/plugins/" + String(pluginId) + "/http/whoami"'));
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
@@ -12051,6 +12078,98 @@ cases.connectReadBound = async () => {
   }
 };
 
+// cases.checkWhy: WHICH CHECK THE CARD IS DATING (user-walk run 115, NEW-115-C, pier, 2026-12-21
+// 14:19Z and 14:39Z).
+//
+// pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM (38 minutes ago)" in
+// run 115 and "(17 minutes ago)" over the SAME instant in run 114, while the card's own "This page
+// last read your piercloud's updates at 3:40:32 PM" advanced inside the run and test/tutto re-checked
+// at 3:39-3:40 PM. The view explains it and the sentence did not: the stamp was the slice's own
+// hourly run (generated_at 14:02:20Z), the console's look never answered on pier (platform.state
+// "unknown", reason "http", so checked_at ""), and pier is a machine of the person's own (own_machine
+// true) -- whose check is its own hourly run by construction (pc-release-update renders
+// OnCalendar=hourly) and which the console never offers a release to (pc-tenant #3418). A true
+// instant under a sentence that does not say WHICH check it dates reads as a check that stopped.
+//
+// The claim: one sentence under the dated line says which check that is, or nothing is added where
+// the line already dates the console's own answer.
+cases.checkWhy = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-check-why-");
+  try {
+    const pierCard = {
+      own_machine: true,
+      checked_at: "",
+      generated_at: "2026-12-21T14:02:20Z",
+      platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
+    };
+    eq("a check the piercloud makes by itself says so",
+      loaded.checkWhyLine(pierCard), loaded.UPDATE_COPY.checkOwn);
+    check("... and it says how often that check runs, because that is the thing a reader is timing",
+      /once an hour/.test(loaded.checkWhyLine(pierCard)), loaded.checkWhyLine(pierCard));
+
+    // THE SAME FAILED LOOK ON A HOSTED SLICE: the console did not answer, so the line dates the
+    // slice's own run, and the sentence names what the platform did rather than the machine's
+    // plumbing.
+    const hostedUnasked = {
+      own_machine: false,
+      checked_at: "",
+      generated_at: "2026-12-21T14:02:20Z",
+      platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
+    };
+    const hostedSaid = loaded.checkWhyLine(hostedUnasked);
+    eq("a hosted piercloud whose platform did not answer says what the platform did",
+      hostedSaid, loaded.UPDATE_COPY.checkUnasked("did not answer"));
+    for (const plumbing of ["http", "://", "429", "500", "GET ", "fetch"]) {
+      check("... and no plumbing reaches the card: " + plumbing, !hostedSaid.includes(plumbing), hostedSaid);
+    }
+    eq("... the three ways that read can miss say three different things",
+      [loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }),
+        loaded.unaskedWhy({ platform: { state: "unknown", reason: "timeout" } }),
+        loaded.unaskedWhy({ platform: { state: "unknown", reason: "unreachable" } })],
+      ["did not answer", "did not come back in time", "could not be reached"]);
+    // "http" is EVERY non-2xx that is not the console's shaped 404 (server.ts's one reason word), so
+    // it may not become a claim about what the platform meant: a 500 and a refusal look the same
+    // here, and the sentence says only the thing both of them are.
+    check("... and a 500 is not dressed as a refusal the view does not carry",
+      !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
+    eq("... a reason this build does not know says only that nothing came back",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
+    eq("... and the console saying its executor could not be asked is its own clause",
+      loaded.unaskedWhy({ platform: { state: "unavailable", reason: "" } }),
+      "could not be read: piercloud's own executor could not be asked");
+
+    // AN ANSWER: the line dates the console's own look (checked_at), so nothing is added -- over a
+    // sentence that is already the live one.
+    eq("a card whose check line dates the console's own answer adds nothing",
+      loaded.checkWhyLine({ own_machine: false, checked_at: "2026-12-21T14:39:27Z",
+        generated_at: "2026-12-21T14:02:20Z", platform: { state: "current" } }), "");
+    // ... including on a machine of the person's own that the console did answer for: the answer is
+    // the fresher fact, and the hourly sentence would be a step backwards.
+    eq("... and an answered read on a machine of the person's own is still an answer",
+      loaded.checkWhyLine({ own_machine: true, checked_at: "2026-12-21T14:39:27Z",
+        generated_at: "2026-12-21T14:02:20Z", platform: { state: "current" } }), "");
+    // NO DATED CHECK, NO LINE ABOVE IT, NOTHING TO EXPLAIN: a card that could not date a check
+    // draws one fewer sentence, never a sentence about a check it did not make.
+    eq("a card with no dated check explains nothing", loaded.checkWhyLine({ own_machine: true }), "");
+    // ... AND "A DATED CHECK" IS THE LINE'S OWN ANSWER, not a stamp this function can parse: a stamp
+    // releaseCheckLine refuses (a clock no reader can vouch for) draws no line, and a sentence under
+    // it would explain a check the card never dated.
+    const refusedStamp = { own_machine: true, checked_at: "", generated_at: "2025-06-01T10:00:00Z",
+      platform: { state: "unknown", reason: "http" } };
+    eq("a stamp the card will not draw is not one this sentence explains",
+      [loaded.releaseCheckLine(refusedStamp), loaded.checkWhyLine(refusedStamp)], ["", ""]);
+    eq("... and neither does a view that is not one", [loaded.checkWhyLine(null), loaded.checkWhyLine("x")], ["", ""]);
+
+    // THE RENDER DRAWS IT, and under the line it explains (one fact, two halves).
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the card draws which check it is dating, under the dated line",
+      appSource.includes("checkWhyLine(view) === \"\" ? null")
+      && appSource.indexOf("checkWhyLine(view) === \"\" ? null") > appSource.indexOf("releaseCheckLine(view) === \"\" ? null"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.settingsFirstPaint: the Model key page's FIRST paint (user-walk run 72, NEW-72-B).
 //
 // THE FINDING, on both hosted slices and reproducible 11 of 11 (test 8/8, tutto 3/3, 2026-12-21
@@ -12220,7 +12339,9 @@ cases.updatesReleaseRoute = async () => {
       onDispose: () => {},
       rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
     };
-    if (withHttp) bb.http = { route: (...args: any[]) => { route = args; } };
+    // This plugin offers more than one route since the name chip (lane chip-build,
+    // 2026-12-21): what this case is about is the Updates one, so it is the one held.
+    if (withHttp) bb.http = { route: (...args: any[]) => { if (args[1] === "/update-release") route = args; } };
     server.default(bb);
     return { registered, route, module: server };
   };
@@ -12285,6 +12406,261 @@ cases.updatesReleaseRoute = async () => {
     if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+
+// THE NAME CHIP (owner decision 2026-12-21, "A home, B thread, A setup"): who this
+// browser is signed in as, on the home and the settings pages, with a sign-out and a
+// switch account behind it — and no chip on a thread. Two claims hold it: the answer
+// the slice can actually reach (src/whoami.ts: the gate's identity and the console's
+// name off the enrolled record), and the corner the page keeps free (placeChip, whose
+// numbers are the ones lane chip-shots measured on the live pages).
+cases.nameChip = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-name-chip-"));
+  const record = join(dir, "tenant.json");
+  const before = process.env.PC_TENANT_RECORD;
+  process.env.PC_TENANT_RECORD = record;
+  try {
+    // A v4 record: the console's two parts, the slice's alias, and the address a v5
+    // payload adds. The chip reads the first three and never the address.
+    const write = (extra: any = {}) => writeFileSync(record, JSON.stringify({
+      alias: "test", family_name: "Cadoppi", given_name: "Pier Carlo",
+      invite_pub: "cHVibGlj", v: 1, ...extra,
+    }));
+    write();
+    const load = async (withHttp: any = true) => {
+      const server = await loadServer(undefined);
+      let route: any = null;
+      const bb: any = {
+        providers: { register: () => ({ dispose: () => {} }) },
+        onDispose: () => {},
+        rpc: { register: () => {} },
+      };
+      if (withHttp) bb.http = { route: (...args: any[]) => { route = args; } };
+      server.default(bb);
+      return { route, module: server };
+    };
+    // A request as the gate hands it over: the identity is a header, and the handler is
+    // the one reader of it.
+    const ask = async (live: any, headers: any = {}) => {
+      const context = { req: { header: (name: any) => (name in headers ? headers[name] : null) } };
+      const answer = await live.route[2](context);
+      return { status: answer.status, body: JSON.parse(await answer.text()), headers: answer.headers };
+    };
+    // The identity module's own reads, loaded as the source file they are: the route
+    // below is the other half of the same module.
+    const who = await import(pathToFileURL(join(pluginDir, "src", "whoami.ts")).href + "?whoami=" + Math.random());
+    const gate = { "x-forwarded-preferred-username": "test", host: "home.test.piercloud.net" };
+    let live = await load(true);
+    check("the plugin offers the chip's read at all", live.route !== null, "no route on a bb that has the surface");
+    eq("... as a GET on the plugin's own http namespace", [live.route?.[0], live.route?.[1]], ["GET", "/whoami"]);
+    eq("... behind the session, never a public read", live.route?.[3], { auth: "local" });
+    const named = await ask(live, gate);
+    eq("the answer is the person, the console's name, the slice and its IdP",
+      named.body, { alias: "test", name: "Pier Carlo Cadoppi", slice: "test", idp: "https://id.test.piercloud.net" });
+    eq("... answered 200 and never cached", [named.status, named.headers.get("cache-control")], [200, "no-store"]);
+    // THE NAME IS THE CONSOLE'S, JOINED THE WAY THE CONSOLE JOINS IT: two fields the
+    // sign-up screen captured, one space between them (pc-control owner_name.go).
+    eq("the name is the record's two parts, one space between",
+      who.displayName("Pier Carlo", "Cadoppi"), "Pier Carlo Cadoppi");
+    eq("... a record with one part has one name", who.displayName("Pier", ""), "Pier");
+    eq("... and a record with none has none", who.displayName("", ""), "");
+    // THE ALIAS IS THE GATE'S. A session that names somebody else — the shared space's
+    // member — is answered with their alias and NO name: the owner's name is not this
+    // page's to print over another person's session.
+    eq("a member's session carries their alias and not the owner's name",
+      (await ask(live, { ...gate, "x-forwarded-preferred-username": "anya" })).body,
+      { alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net" });
+    // A REQUEST THE GATE WROTE NOTHING ON IS NOT A SESSION: 401, no alias, and the page
+    // draws no chip rather than an empty one.
+    const anon = await ask(live, { host: "home.test.piercloud.net" });
+    eq("no identity header is no session", [anon.status, anon.body.alias], [401, ""]);
+    eq("... and an ill-shaped handle is not a handle",
+      (await ask(live, { ...gate, "x-forwarded-preferred-username": "not a handle" })).status, 401);
+    // The email claim slot carries the same preferred_username (the IdP stores no
+    // address), so a gate that set only that one still names the person.
+    eq("the alias is read from the gate's other two slots too",
+      (await ask(live, { "x-forwarded-email": "test", host: "home.test.piercloud.net" })).body.alias, "test");
+    // A SLICE ENROLLED BEFORE THE NAME PARTS (payload v3): the alias is all there is,
+    // and the chip says the alias rather than a name made out of one field.
+    write({ family_name: undefined, given_name: undefined });
+    eq("a record with no name parts answers the alias alone",
+      (await ask(live, gate)).body, { alias: "test", name: "", slice: "test", idp: "https://id.test.piercloud.net" });
+    // A NAME IS FREE TEXT THE PERSON TYPED: a control mark or a part past the console's
+    // own bound is dropped, never repaired into a string nobody wrote.
+    write({ given_name: "Pier\u202eCarlo", family_name: "Cadoppi" });
+    eq("a name part carrying a direction mark is not a name", (await ask(live, gate)).body.name, "Cadoppi");
+    write({ given_name: "x".repeat(61), family_name: "" });
+    eq("a name part past the console's bound is not a name", (await ask(live, gate)).body.name, "");
+    // THE ADDRESS THE RECORD MAY CARRY IS NOT THIS CHIP'S TO PRINT.
+    write({ email: "pier@example.test" });
+    const addressed = await ask(live, gate);
+    check("the record's address is not in the answer",
+      !JSON.stringify(addressed.body).includes("example.test"), JSON.stringify(addressed.body));
+    write();
+    // A SLICE REACHED BY A NAME THAT IS NOT THE HOME'S HAS NO IDP THIS PAGE CAN NAME,
+    // and the chip's actions then do the half they can do (the gate's) instead of
+    // guessing an address.
+    eq("a host that is not home.<slice>.<domain> names no IdP",
+      (await ask(live, { ...gate, host: "192.168.1.20:8443" })).body.idp, "");
+    eq("... and a plain hostname is not the home's either", who.idpOrigin("home.test"), "");
+    // BEHIND A PROXY THE ORIGINAL NAME IS IN X-Forwarded-Host (Caddy's reverse_proxy and
+    // the gate both write it, and bb refuses a Host it was not configured for), so a
+    // request that arrived on bb's own address still names the slice's IdP.
+    eq("a proxied request names the slice's IdP from the forwarded host",
+      (await ask(live, { ...gate, host: "127.0.0.1:38930", "x-forwarded-host": "home.test.piercloud.net" })).body.idp,
+      "https://id.test.piercloud.net");
+    eq("... and a direct Host the browser really used wins over a forwarded one",
+      (await ask(live, { ...gate, "x-forwarded-host": "home.evil.piercloud.net" })).body.idp,
+      "https://id.test.piercloud.net");
+    eq("a BYOH box's own home name still names its own IdP",
+      who.idpOrigin("home.pier.piercloud.site"), "https://id.pier.piercloud.site");
+    // AN UNREADABLE RECORD IS AN ANSWER, NOT A THROW: the alias still draws, and no
+    // name is claimed.
+    rmSync(record, { force: true });
+    eq("a record this process cannot read answers the alias and no name",
+      (await ask(live, gate)).body, { alias: "test", name: "", slice: "", idp: "https://id.test.piercloud.net" });
+    writeFileSync(record, "not json");
+    eq("... and neither is a record that is not this document", (await ask(live, gate)).body.slice, "");
+    // A bb WITHOUT THE PLUGIN HTTP SURFACE OFFERS NO ROUTE AND THROWS NOTHING (the pin
+    // that ships before the release carrying it).
+    live = await load(false);
+    eq("a bb with no plugin http surface offers no route", live.route, null);
+    // THE CHIP ITSELF. The app module is loaded the way bb bundles it (its two imports
+    // stubbed on disk) and its component is called with an answer in its first state.
+    const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-name-chip-app-", { captureTree: true });
+    try {
+      eq("the chip is on the home", loaded.showsChip("/"), true);
+      eq("... and on settings and its sub-pages",
+        ["/settings", "/settings/plugins", "/settings/plugins/provider-pi-durable"].map((path: any) => loaded.showsChip(path)),
+        [true, true, true]);
+      eq("... and NOWHERE on a thread or a panel",
+        ["/threads/thr_abc12345", "/projects/proj_1/threads/thr_abc12345", "/plugins/some-plugin/notes/work"].map((path: any) => loaded.showsChip(path)),
+        [false, false, false]);
+      // WHAT THE CHIP SAYS: the name where the slice carries one, the alias where it
+      // does not, and never both in the one label.
+      eq("the label is the account's name", loaded.chipName({ name: "Pier Carlo Cadoppi", alias: "test" }), "Pier Carlo Cadoppi");
+      eq("... or the alias when the slice has no name", loaded.chipName({ name: "", alias: "test" }), "test");
+      eq("... and nothing when there is no session", loaded.chipName(null), "");
+      eq("the avatar is the label's first letter",
+        [loaded.chipInitial({ name: "Pier Carlo Cadoppi" }), loaded.chipInitial({ alias: "anya" }), loaded.chipInitial(null)],
+        ["P", "A", "?"]);
+      eq("the menu's handle line is the alias and the slice it is a handle on",
+        [loaded.chipHandle({ alias: "test", slice: "test" }), loaded.chipHandle({ alias: "anya", slice: "test" }), loaded.chipHandle(null)],
+        ["@test", "@anya \u00b7 test", ""]);
+      // THE RENDER: the three strings the decision asked for, on the answer's own words.
+      const answer = { alias: "test", name: "Pier Carlo Cadoppi", slice: "test", idp: "https://id.test.piercloud.net" };
+      const text = (node: any): string => {
+        if (node === null || node === undefined) return "";
+        if (typeof node === "string") return node;
+        if (Array.isArray(node)) return node.map(text).join("\u0001");
+        return (node.children || []).map(text).join("\u0001");
+      };
+      // The stub's hook counter runs per window and never rewinds by itself, so one
+      // render is one pass from zero — the same place a fresh mount starts.
+      const draw = (state: any) => {
+        capture.hookIndex = 0;
+        capture.hasFirstState = true;
+        capture.firstState = state;
+        return text(loaded.NameChip({}));
+      };
+      const rendered = draw(answer);
+      check("the chip renders the person and the slice",
+        rendered.includes("Pier Carlo Cadoppi") && rendered.includes("test"), rendered.slice(0, 200));
+      // THE SLICE IS DRAWN ONLY BESIDE A NAME: a slice whose tenant is the alias has
+      // the same word twice in a 28 px pill, so it says it once.
+      const unnamed = draw({ alias: "test", name: "", slice: "test", idp: "" });
+      check("a slice with no name draws its alias and no second one",
+        unnamed.includes("test") && !unnamed.includes("\u00b7"), unnamed.slice(0, 160));
+      check("... opens on the sign-in line", rendered.includes("Signed in as"));
+      check("... offers Switch account", rendered.includes("Switch account"));
+      check("... and Sign out", rendered.includes("Sign out"));
+      check("... and names the alias it is a handle on", rendered.includes("@test"));
+      // NO ANSWER, NO CHIP: a page that could not read who is signed in draws nothing.
+      eq("no answer draws no chip", draw(null), "");
+      // THE TWO ITEMS END THE TWO SESSIONS A SIGN-IN IS MADE OF, in the only order that
+      // works: the gate's cookie first, then the IdP's own session — without the second
+      // the next request is signed back in silently (the gate runs with
+      // --skip-oidc-discovery and the IdP answers its authorize leg from the session it
+      // already holds).
+      const calls: any[] = [];
+      const moved: any[] = [];
+      const outcome = await loaded.leaveThisBrowser(answer,
+        (url: any, options: any) => { calls.push([url, options]); return Promise.resolve({ ok: true }); },
+        (url: any) => { moved.push(url); });
+      eq("the sign-out asks the gate first", calls.map((call: any) => call[0]), ["/oauth2/sign_out"]);
+      eq("... as a request that is not followed",
+        [calls[0]?.[1]?.redirect, calls[0]?.[1]?.credentials], ["manual", "same-origin"]);
+      eq("... then ends the IdP's own session", moved, ["https://id.test.piercloud.net/api/oidc/end-session"]);
+      eq("... and the navigation is what it answered", outcome, "https://id.test.piercloud.net/api/oidc/end-session");
+      // A slice whose address names no IdP lands home: the gate's half is all there is,
+      // and the chip does not invent an address to send a person to.
+      moved.length = 0;
+      await loaded.leaveThisBrowser({ ...answer, idp: "" }, () => Promise.resolve({ ok: true }), (url: any) => { moved.push(url); });
+      eq("a slice with no IdP address lands on its own home", moved, ["/"]);
+      // A GATE THAT DID NOT ANSWER IS NOT A REASON TO STAY: the IdP half still runs.
+      moved.length = 0;
+      await loaded.leaveThisBrowser(answer, () => Promise.reject(new Error("offline")), (url: any) => { moved.push(url); });
+      eq("a sign-out the network refused still ends the IdP session", moved, ["https://id.test.piercloud.net/api/oidc/end-session"]);
+    } finally {
+      rmSync(appDir, { recursive: true, force: true });
+    }
+    // THE CORNER: the numbers are measured off the page, not assumed. bb's home has no
+    // header at all and its top right is the right-panel toggle; a settings page puts
+    // its actions in the same corner. The chip sits immediately left of the leftmost
+    // one and the title keeps what is left (lane chip-shots' rule, on the live pages).
+    const fakeWindow = (width: any, anchorBox: any = null, titleBox: any = null) => {
+      const chip: any = { style: {}, attrs: {}, setAttribute: (key: any, value: any) => { chip.attrs[key] = value; } };
+      const title: any = titleBox === null ? null : { style: { maxWidth: "" }, getBoundingClientRect: () => titleBox };
+      const host: any = title === null ? null : { firstElementChild: title };
+      const doc: any = {
+        querySelectorAll: () => anchorBox === null ? [] : [{ getBoundingClientRect: () => anchorBox, closest: () => ({}) }],
+        querySelector: () => host,
+      };
+      chip.getBoundingClientRect = () => ({
+        left: width - Number(String(chip.style.right || "16").replace("px", "")) - 210,
+        top: Number(String(chip.style.top || "10").replace("px", "")),
+        width: 210,
+        height: 28,
+      });
+      return { window: { innerWidth: width, innerHeight: 844, document: doc }, chip, title };
+    };
+    const bare = fakeWindow(1280);
+    const placed = loaded.placeChip(bare.chip, bare.window);
+    eq("a page with no corner control gets the base corner", [placed.right, placed.top], [16, 10]);
+    eq("... and no title to clamp leaves no style behind", [placed.tight, placed.title], [false, null]);
+    const beside = fakeWindow(1280, { left: 1200, top: 6, width: 32, height: 32 });
+    eq("the chip sits left of the control the page already keeps",
+      loaded.placeChip(beside.chip, beside.window).right, 86);
+    eq("... centred on it", [beside.chip.style.top], ["8px"]);
+    // AT 390 THE TITLE MUST NOT BE CRUSHED: a settings header whose chip leaves under
+    // 120 px is a corner with no room for a name, so the name goes and the title keeps
+    // its room (the mock's own clamp, in a real build).
+    const tight = fakeWindow(390, { left: 330, top: 4, width: 32, height: 32 }, { left: 16, width: 300 });
+    const tightPlaced = loaded.placeChip(tight.chip, tight.window);
+    eq("a phone corner too narrow for a name drops the name", tightPlaced.tight, true);
+    eq("... and leaves the title its own width", [tight.title.style.maxWidth], [""]);
+    // A CORNER WITH ROOM CLAMPS THE TITLE, IT DOES NOT EAT IT.
+    const roomy = fakeWindow(390, { left: 366, top: 4, width: 24, height: 24 }, { left: 16, width: 350 });
+    const roomyPlaced = loaded.placeChip(roomy.chip, roomy.window);
+    eq("a phone corner with room keeps the name", roomyPlaced.tight, false);
+    // 390 - (390 - 366 + 6) - 210 = 150 is the chip's left edge; the title starts at 16
+    // and stops 12 px short of it.
+    eq("... and stops the title before the chip", roomy.title.style.maxWidth, "122px");
+    eq("... which the caller can put back", roomyPlaced.restore, "");
+    // A bb whose slots table has no overlay is not an error: the chip is simply not
+    // offered, exactly as a bb with no setup guide draws no guide section.
+    const older = await loadAppInTemp("pc-name-chip-old-", { noOverlaySlot: true });
+    try {
+      eq("a bb with no app-overlay slot registers no chip",
+        older.loaded.default.slots.filter((slot: any) => slot.kind === "appOverlay").length, 0);
+    } finally {
+      rmSync(older.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before === undefined) delete process.env.PC_TENANT_RECORD; else process.env.PC_TENANT_RECORD = before;
     rmSync(dir, { recursive: true, force: true });
   }
 };

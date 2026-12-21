@@ -22,6 +22,7 @@ import { request } from "node:http";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { registerWhoamiRoute } from "./whoami.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 // The relay's own provider-id rule: a
@@ -4286,4 +4287,9 @@ export default function plugin(bb: any = undefined) {
   // The one route: a page of bb's, same origin, asking this plugin what the
   // piercloud's own card already answers. See registerUpdateReleaseRoute.
   registerUpdateReleaseRoute(bb, handlersFor);
+  // The name chip's read (owner decision 2026-12-21): who the gate says is signed
+  // in, on the plugin's own HTTP namespace, because the identity is a REQUEST fact
+  // and only an http handler is handed the headers the gate wrote. See whoami.ts
+  // for the one name it answers with and the two rulings behind it.
+  registerWhoamiRoute(bb);
 }

@@ -14,6 +14,8 @@ declare module "react" {
 
 declare module "@get-bb/plugin-sdk/app" {
   export const definePluginApp: any;
+  export const experimental_usePluginId: any;
+  export const useBbContext: any;
   export const useBbNavigate: any;
   export const useRpc: any;
   export const useSdk: any;
