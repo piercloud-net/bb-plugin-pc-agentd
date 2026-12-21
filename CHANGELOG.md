@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.56] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Updates card no longer offers you an update that cannot happen. When the run that installs an update ends without applying it — you approved the version, the updater was launched for it, and it applied nothing — the card used to go on printing "Update available: A → B" with an Approve button, and pressing it re-recorded the same approval for the same release, so the next run refused the same way. The card now says what your piercloud's own update page says, in the same words: "The update to version B did not start: the run that installs updates ended without applying it", what your piercloud still runs, when that run ended, and that your piercloud's own next run tries it — with no button, because there is nothing left to press, and the sidebar's update mark goes dark with it. It does that only for the one reason a press cannot change; where an update ended for want of an approval, or on a failed attempt, the offer and the button stay, because a press is exactly what those need.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
