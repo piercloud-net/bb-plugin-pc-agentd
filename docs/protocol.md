@@ -39,6 +39,15 @@ the two cannot drift silently.
 | \`model-route-result\` | answer a model route request (lane classifier-models, 2026-12-18): the owner approved or declined one add or edit of a `custom-*` provider row — `added`, `updated`, `declined`, `refused` or `failed` — with the row id, its host and the model table's version after the write (0 when nothing was written). The row itself is committed by the agent's `model_route` tool, dry-run and carded by bb, and written only on the owner's tap |
 | \`list\` / \`site-result\` | the read verbs: what the daemon knows, and the sites registry's answer |
 
+### Shared spaces: the `space` field (lane member-frame)
+
+`submit` and `steer` accept an optional `space` object, sent only in a shared space with more
+than one member: `{ members: [alias, ...], sender?: alias }`. The aliases come from the gate's
+authenticated identity (`pc-attribution`), never from message text. With it pc-agentd frames the
+message as `<message from="NAME" member-id="NAME">…</message>` (escaping frame-looking tags in
+the body) and renders the members in the `space` system-prompt section; absent, the text and the
+prompt stay byte-identical to what a dedicated slice sent before.
+
 ## Rules a client must not break
 
 - **Ids and text are capped** (\`maxLength\` in the schema: 256 chars for ids, 262 144 for a prompt). A

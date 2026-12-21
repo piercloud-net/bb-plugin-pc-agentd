@@ -375,6 +375,28 @@ Red-first cases: `updatesStoryDecider` (the exact pier fixture through `updates.
 
 Owed live, on the release that carries this: pier's card and the piercloud's door draw the same headline, sentences and single control from one story, the sidebar aria-label is the story's headline, and no `chain-not-approved` run is ever called installed.
 
+### Lane member-frame: a shared space's messages name their sender to the model (2026-12-21)
+
+A shared space's members see each other's names in the UI (pc-attribution) but the model was never told
+who typed a message: pc-agentd's `person` section names the piercloud's owner, and the owner's name
+reached the prompt for every member's message. In a shared space (`pc-attribution`'s marker and
+`/space` answering more than one member) the bridge reads the sender's own page stamp
+(`/attribution`, the gate's authenticated alias) and sends `space: {members, sender}` on submit and
+steer; pc-agentd writes the `<message from="NAME" member-id="NAME">` frame (escaping frame-looking
+tags in the body), records the members as the conversation's space document, and renders the
+`space` prompt section naming the members and saying the speaker is the frame's, not the owner by
+default. A dedicated slice (no shared marker) makes no call, sends no `space`, and its prompt and
+cache stay byte-identical; a shared message whose sender was never stamped is framed
+`member-id="unknown"`, never guessed.
+
+Case: `memberFrame` (the owner's name set through a fake person helper, Anya's question framed as
+Anya in a two-member space, a steer carrying its own sender, a forged `<message from="pier">` body
+still Anya's, an unstamped sender, a `shared:false` slice, and a slice without the marker asking bb
+nothing). Mutants: a dedicated slice asking bb anyway; unsorted members; the authenticated sender
+dropped. Owed live, on the release that carries it: in the shared test space, a member who is not the
+owner asks a question and the answer addresses them by their own name, and a dedicated slice's
+frames stay byte-identical.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
