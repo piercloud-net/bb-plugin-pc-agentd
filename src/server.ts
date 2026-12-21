@@ -1291,6 +1291,49 @@ async function convergeStep(version: any = undefined) {
   return { task, role, rc: rc >= 1 && rc <= 255 ? rc : 0, at: failed === null ? "" : convergeAt(CONVERGE_FAILED_FILE) };
 }
 
+// convergePartial is the release whose own converge RAN AND STOPPED over a piercloud that
+// still runs an older one, or "" when the slice's record cannot say it.
+//
+// IT IS pc-tenant's OWN RULE, LINE FOR LINE (update_serve.go's updatePartial, served to the
+// door as /pc-update/progress's partial, and scripts/pc-release-update's left_part, which
+// writes the ring's words): "PCREL-UPDATE-FAILED release=0.3.184 running=0.3.175 partial=yes
+// rc=2 (not switched; part of 0.3.184 may be in place)". That line is written FROM this file,
+// which this process already reads, so the fact needs no second source.
+//
+// WHY IT IS HERE (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z): one failed 0.3.184 install
+// was drawn on the slice's own two surfaces as two different events. home said "stopped
+// partway ... what it had already set up may be left switched off"; the Updates card said
+// only "did not install" and read as a clean no-op over a pass that had already rewritten
+// units, installed packages and rewritten the tenant's own pi settings.
+//
+// It fails closed on every count a reader cannot come back from: no record, one this build
+// cannot read exactly, one whose release is unknown (the root-space preflight writes "-"),
+// one naming the release the slice RUNS (a boot converge that failed leaves the release in
+// place unchanged), one naming a release BELOW it, and two releases written in different
+// numberings -- a self-built X.Y.(base*1000+local) does not sort against a platform X.Y.Z by
+// the triple alone (pc-tenant's updateOneNumbering).
+async function convergePartial(running: any = undefined) {
+  const failed = CONVERGE_FAILED_RE.exec(await convergeText(CONVERGE_FAILED_FILE, CONVERGE_FAILED_MAX));
+  if (failed === null) return "";
+  const release = [failed[2], failed[3], failed[4]].join(".");
+  if (typeof running !== "string" || running === "" || release === running) return "";
+  if (!oneNumbering(release, running)) return "";
+  return compareVersions(release, running) > 0 ? release : "";
+}
+
+// oneNumbering reports whether two releases are written in ONE numbering: both platform
+// releases, or both self-built ones. pc-tenant's updateOneNumbering, rule for rule, because
+// the two readers of one record must not read the same two releases differently.
+function oneNumbering(a: any = undefined, b: any = undefined) {
+  const left = String(a).split(".");
+  const right = String(b).split(".");
+  if (left.length !== 3 || right.length !== 3) return false;
+  const patchA = Number(left[2]);
+  const patchB = Number(right[2]);
+  if (!Number.isInteger(patchA) || !Number.isInteger(patchB)) return false;
+  return (patchA >= 1000) === (patchB >= 1000);
+}
+
 // convergeAt is the instant a converge record was written, from the file itself, or "".
 function convergeAt(path: any = undefined) {
   try {
@@ -1613,6 +1656,9 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     converge_running: null,
     // No withdrawal was read: a document this build could not vouch for withdraws nothing.
     withdrawn: null,
+    // No release's pass ran and stopped: a document this build could not vouch for leaves
+    // nothing switched off that it would say.
+    partial: "",
     // One closed word, or "": why this page could not read the record, so the card
     // can say which of the four it is instead of one sentence with the wrong advice.
     unreadable_reason: UPDATE_READ_REASONS.includes(problem) ? problem : "",
@@ -3660,12 +3706,30 @@ function handlers(bb: any = undefined) {
       // records, never from this reader's reasoning, and it is read only for an
       // attempt the document itself says ended: a run that is under way is not
       // the run a failure record can be about.
-      if (view.state === "failed") {
-        const last = view.last_result;
-        const attempted = last !== null && typeof last.version === "string" && last.version !== ""
-          ? last.version : view.offers.length > 0 ? view.offers[0].version : "";
+      //
+      // ... AND THE STATE WORD IS ONLY ONE OF THE WAYS A DOCUMENT NAMES ONE (user-walk run 71,
+      // NEW-71-B, 2026-12-21). pc-tenant's updater rewrites the word long after the attempt:
+      // on test, its 01:00:02Z run retired the withdrawn 0.3.184 stage and wrote
+      // "up_to_date" while last_result still named the attempt that failed at 00:23:13Z. A
+      // reader gated on "failed" alone then held the failure with no record to date it with,
+      // and the card's foot line fell back to last_result.at -- the instant the run BEGAN --
+      // while home, reading the same document from the converge record, said
+      // "It failed at 1:23:13 AM". The record is therefore read for THE ATTEMPT THE DOCUMENT
+      // HOLDS, whatever word the state carries: the attempt ended without switching anything.
+      const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+      const attempted = last !== null && typeof last.version === "string" && last.version !== ""
+        ? last.version : view.offers.length > 0 ? view.offers[0].version : "";
+      const endedWithoutSwitch = last !== null
+        && (last.outcome === "failed" || last.outcome === "interrupted");
+      if (view.state === "failed" || endedWithoutSwitch) {
         (view as any).converge = await convergeStep(attempted);
       }
+      // THE RELEASE WHOSE PASS RAN AND STOPPED ABOVE THE ONE THIS PIERCLOUD RUNS (run 71,
+      // NEW-71-B): the fact "what it had already set up may be left switched off" turns on,
+      // read from the same record the step is read from and by pc-tenant's own rule. It is
+      // attached with no state word's permission and drawn only where a sentence is about
+      // that release, so a slice whose record names another release says nothing new.
+      (view as any).partial = await convergePartial(view.running);
       // THE PLATFORM'S OFFER, judged against the release this view says it runs (which the
       // arms above may have just rewritten): the card's own two surfaces read this one
       // field, so the home line, the Updates page and the sidebar's door cannot answer it

@@ -9876,6 +9876,149 @@ cases.updatesOneRecord = async () => {
   }
 };
 
+// ONE FAILED INSTALL, ONE INSTANT, ONE WARNING (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z).
+//
+// On "test" the same failed 0.3.184 install was dated on the slice's own two surfaces 23 minutes
+// apart, in the same minute. home said "It failed at 12/21/2026, 1:23:13 AM" -- the slice's
+// converge record, converge.failed's own mtime -- while the Updates card's foot line said "The
+// update to version 0.3.184 did not install (12/21/2026, 1:00:04 AM)", which is the instant the
+// updater's run BEGAN: the same second the document's own generated_at carries, because the
+// hourly tick started the attempt. The parenthesis sits inside the words "did not install", so it
+// reads as the failure's instant. And the card dropped the fact home carried beside it: "what it
+// had already set up may be left switched off", which the ring wrote as partial=yes and the
+// slice's own record carries as converge.failed naming a release ABOVE the one it runs.
+//
+// What this case pins: ONE field dates the failure on both surfaces -- the slice's own record,
+// converge.failed's mtime, the instant /pc-update/progress already serves as stopped.at -- and
+// the card's sentence carries the partial warning the other two surfaces carry, drawn only where
+// that record names the release the sentence is about.
+cases.updatesFailedInstant = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-failed-instant-");
+  try {
+    const at = (iso: string) => loaded.updateWhen(iso);
+    // test's 01:00:02Z rewrite of its document: the withdrawn stage retired, and the attempt
+    // that failed still the last one the document records.
+    const testDoc = {
+      state: "up_to_date", running: "0.3.175", offers: [], restart: null, restart_owed: false,
+      generated_at: "2026-12-21T01:00:02Z", withdrawn: null,
+      last_result: { action: "apply", version: "0.3.184", at: "2026-12-21T00:00:04Z", outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+      // converge.failed, written 00:23:13Z, naming 0.3.184: the slice's own record of the stop.
+      converge: { task: "", role: "", rc: 2, at: "2026-12-21T00:23:13Z" },
+      partial: "0.3.184",
+    };
+    eq("the card dates the failed install by the instant the slice's own record carries",
+      loaded.updateLastLine(testDoc),
+      "The update to version 0.3.184 did not install (" + at("2026-12-21T00:23:13Z")
+        + "), and what it had already set up may be left switched off.");
+    check("... and never by the moment that run began",
+      !loaded.updateLastLine(testDoc).includes(at("2026-12-21T00:00:04Z")), loaded.updateLastLine(testDoc));
+    // home draws the same document from the same record, so the two surfaces cannot name one
+    // stop two ways.
+    check("home dates the same stop at the same instant, out of the same field",
+      loaded.updateFailureDetail(testDoc).includes("It failed at " + at("2026-12-21T00:23:13Z")),
+      loaded.updateFailureDetail(testDoc));
+    // THE OTHER DIRECTION: an instant this card cannot place is one it does not draw. Never the
+    // run's start wearing the failure's words.
+    eq("a record that cannot date this attempt draws the sentence with no instant at all",
+      loaded.updateLastLine({ ...testDoc, converge: null, partial: "" }),
+      "The update to version 0.3.184 did not install.");
+    // ... AND THE WARNING IS THE RECORD'S, NOT THE SENTENCE'S: a record that names no release
+    // above the one this piercloud runs (the root-space preflight's "release=-", a pass that
+    // stopped over the release already in place) says nothing about what was left switched off.
+    eq("a record with no release above the running one dates the stop and warns of nothing",
+      loaded.updateLastLine({ ...testDoc, partial: "" }),
+      "The update to version 0.3.184 did not install (" + at("2026-12-21T00:23:13Z") + ").");
+    check("... and the words home uses for it are the words the card uses",
+      loaded.UPDATE_COPY.partway("", "").includes("what it had already set up may be left switched off")
+      && loaded.updateLastLine(testDoc).includes("what it had already set up may be left switched off"),
+      loaded.UPDATE_COPY.partway("", ""));
+    // THE THIRD SURFACE READS THE WITHDRAWAL THIS TIME. Run 71 could not see it on any of them
+    // (test's document had no block yet), and the block is present exactly when there is nothing
+    // to install -- so it reaches home over the attempt it is about, not only over an offer.
+    const said = "Version 0.3.184 was withdrawn (it failed on a test slice); your piercloud keeps version 0.3.175. A fixed version will be offered.";
+    eq("home says the withdrawal in the writer's own sentence, over the attempt it names",
+      loaded.updateAnswer({ ...testDoc,
+        withdrawn: { version: "0.3.184", running: "0.3.175", said, at: "2026-12-21T00:33:10Z" } })?.headline,
+      said);
+    eq("... and offers nothing over it",
+      loaded.updateAnswer({ ...testDoc,
+        withdrawn: { version: "0.3.184", running: "0.3.175", said, at: "2026-12-21T00:33:10Z" } })?.action,
+      null);
+    // ... while a block about a release this document never touched withdraws nothing.
+    eq("a withdrawal this document never attempted is not home's sentence",
+      loaded.updateAnswer({ ...testDoc,
+        withdrawn: { version: "0.3.183", running: "0.3.175", said, at: "2026-12-21T00:33:10Z" } })?.headline === said,
+      false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// The slice's own record beside an attempt the document no longer calls "failed" (run 71, 01:00Z:
+// the updater's run retired the withdrawn 0.3.184 stage and wrote up_to_date, while last_result
+// still named the attempt that failed). server.ts used to attach view.converge only when
+// view.state === "failed", so from that rewrite on the card had the failure and no record to date
+// it with, and its foot line fell back to the instant the run began. The partial fact -- the
+// release whose pass ran and stopped above the one the slice runs -- is pc-tenant's own rule
+// (updatePartial), read here from the same file.
+cases.updatesFailedRecord = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-failed-record-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    running: process.env.PC_CONVERGE_RUNNING_FILE, stopped: process.env.PC_CONVERGE_STOPPED_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const convergeFailed = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_FAILED_FILE = convergeFailed;
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    writeFileSync(statusPath, JSON.stringify({
+      v: 1, state: "up_to_date", generated_at: "2026-12-21T01:00:02Z",
+      running: { version: "0.3.175" }, staged: null,
+      last_result: { action: "apply", version: "0.3.184", at: "2026-12-21T00:00:04Z", outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+    }));
+    const stop = new Date("2026-12-21T00:23:13Z");
+    writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.184\n");
+    utimesSync(convergeFailed, stop, stop);
+    let view = await registered.handlers["updates.status"]({});
+    eq("the slice's record is read beside an attempt the document no longer calls failed",
+      view.converge?.at, "2026-12-21T00:23:13Z");
+    eq("... and the release whose pass ran and stopped travels with it",
+      view.partial, "0.3.184");
+    // A PASS OF THE RELEASE THIS PIERCLOUD RUNS IS NOT PART OF A NEW ONE (pc-tenant's rule).
+    writeFileSync(convergeFailed, "PCCONVERGE-FAIL phase=full rc=2 release=0.3.175\n");
+    utimesSync(convergeFailed, stop, stop);
+    view = await registered.handlers["updates.status"]({});
+    eq("a pass of the release this piercloud runs is not part of a new one", view.partial, "");
+    // ... AND NO RECORD AT ALL IS THE CARD THAT SHIPPED BEFORE THE FIELD EXISTED.
+    rmSync(convergeFailed, { force: true });
+    view = await registered.handlers["updates.status"]({});
+    eq("no record, no instant and no warning", [view.converge, view.partial], [null, ""]);
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.running === undefined) delete process.env.PC_CONVERGE_RUNNING_FILE; else process.env.PC_CONVERGE_RUNNING_FILE = before.running;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
