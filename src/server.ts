@@ -2109,10 +2109,41 @@ function updateIntentView(raw: any = undefined) {
     since };
 }
 
-// The last answer and when it was read. The plugin's server half outlives every page, so
-// this is the cache a second load draws from.
-let updateIntentCache: any = { at: 0, value: null };
+// THE NEWEST ANSWER AND WHEN IT WAS READ, AS ONE OBJECT (NEW-92-B, user walk run 92, tenant tutto,
+// 2026-12-21 08:18-08:25Z). The plugin's server half outlives every page, so this is what a second
+// load draws from -- and it is a PAIR for a measured reason: the two facts are one. The card drew
+// "Checked for a new piercloud version 9:17:48 AM" at 08:18:01Z, "9:00:03 AM (21/22/23 minutes
+// ago)" at 08:21:28-08:23:07Z and "9:23:17 AM" again at 08:23:22Z, renaming its one press from
+// "Try again with your passkey" to "Approve the update" and back -- because the answer and its
+// instant were read from two different places (the value this call returned, the write instant of
+// whatever read landed last), so a read that did not happen could date an answer it had not made
+// and could REPLACE an answer with the unknown state. One object cannot say the second thing about
+// the first.
+let updateIntentAnswer: any = { at: 0, value: null };
+// When a read was last STARTED, so a console that is not answering is asked at a bounded pace
+// instead of once per load: a refused read no longer resets the answer's own clock, so that clock
+// can no longer pace the asks. The floor is the page's OWN fastest poll while an install runs
+// (app.ts's APPLY_POLL_MS, 5 s): a slice may ask the console no faster than a page could change its
+// mind, which bounds a console that is down at twelve attempts a minute and not one per load.
+const UPDATE_INTENT_RETRY_MS = 5_000;
+let updateIntentTriedAt = 0;
 let updateIntentPending: any = null;
+// THE FIVE ANSWERS THIS CARD CAN DATE (see UPDATE_INTENT_STATES): the console's four about an offer
+// plus its own "no offer". "unknown" is a read that did not happen and "unavailable" is the console
+// saying its executor could not be asked -- neither is an answer about a release, and neither may
+// stand where an answer already does (app.ts's platformAnswered and releaseCheckLine draw the same
+// five, which is why this list is the one both halves read).
+const UPDATE_INTENT_ANSWERS = ["available", "current", "updating", "none", "withdrawn"];
+function updateIntentIsAnswer(value: any) {
+  return value !== null && typeof value === "object" && UPDATE_INTENT_ANSWERS.includes(value.state);
+}
+
+/** updateIntentStamp is the instant a read happened, in the stamp shape the view carries, or "".
+ * It is only ever asked of a pair whose value is an ANSWER: a read that did not answer dates
+ * nothing (the card then falls back to the slice's own document, app.ts's releaseCheckLine). */
+function updateIntentStamp(at: any) {
+  return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
+}
 
 /** updateIntentFetch is one read of the console's answer, bounded and total: every way it
  * can fail answers the unknown view, so no rejection reaches the card. */
@@ -2179,37 +2210,48 @@ async function updateIntentRefusal(response: any): Promise<string> {
   return error;
 }
 
-/** updateIntentRead is the platform's answer for this card: the cache while it is fresh,
- * the stale answer while a refresh runs, and (only when nothing was ever read) the read
- * itself, which the handler awaits BESIDE the document rather than after it. */
+/** updateIntentRead is the platform's answer for this card, AS THE PAIR IT IS: the newest answer
+ * the console gave and the instant this server read it. Three arms, and each one is a fact about
+ * what happened:
+ *
+ *   - the newest answer, while a fresh read is not due (the common case: two loads inside
+ *     UPDATE_INTENT_TTL_MS are one read);
+ *   - the newest answer, with a refresh running beside it, when one is due (a read that is late is
+ *     never a card that waits -- the money rule the platform read has always had);
+ *   - and, only when the console has never answered, the read itself, which the handler awaits
+ *     BESIDE the document rather than after it.
+ *
+ * WHAT IS NEVER RETURNED AS AN ANSWER (NEW-92-B): a read that did not happen. It cannot replace the
+ * answer already held, so it cannot re-date the check line backwards (app.ts's releaseCheckLine
+ * dates the answer with this pair's instant) and it cannot take the platform's last_attempt off the
+ * card -- which is the whole difference between "Try again with your passkey" and "Approve the
+ * update" on one unchanged state (retryOfOffered, and the same rename the walk measured).
+ *
+ * WHY A REFUSED READ MAY NOT REPLACE ONE: the answer is the console's, the age printed beside it is
+ * the read's, and both are true of the same moment. A card that swapped an answer for "I could not
+ * ask" would be reporting its own plumbing as news about the piercloud -- and a card that kept the
+ * answer WITHOUT its instant would be claiming a fresher check than it made, which is why the pair
+ * travels together instead of the value alone (the handler used to read the cache's write instant
+ * for the stamp and the returned value for the facts, so a failed read at 08:20:05 made the card
+ * date an 08:17:48 answer with 08:20:05). */
 function updateIntentRead(now: number = Date.now()) {
-  const fresh = updateIntentCache.value !== null && now - updateIntentCache.at < UPDATE_INTENT_TTL_MS;
-  if (!fresh && updateIntentPending === null) {
+  const held = updateIntentAnswer;
+  const fresh = held.value !== null && now - held.at < UPDATE_INTENT_TTL_MS;
+  const due = held.value === null || now - updateIntentTriedAt >= UPDATE_INTENT_RETRY_MS;
+  if (!fresh && due && updateIntentPending === null) {
+    updateIntentTriedAt = now;
     updateIntentPending = updateIntentFetch()
       .then((value: any) => {
-        updateIntentCache = { at: Date.now(), value };
-        return value;
+        // ONLY AN ANSWER IS KEPT, and it is kept with the instant it was read.
+        if (!updateIntentIsAnswer(value)) return { at: 0, value };
+        updateIntentAnswer = { at: Date.now(), value };
+        return updateIntentAnswer;
       })
       .finally(() => { updateIntentPending = null; });
   }
-  if (updateIntentCache.value === null) return updateIntentPending as Promise<any>;
-  return Promise.resolve(updateIntentCache.value);
-}
-
-/** updateIntentCheckedAt is WHEN THE ANSWER THIS CARD IS DRAWING WAS READ, or "" when no
- * answer was ever read. It is the check line's own instant (app.ts's releaseCheckLine,
- * NEW-68-A, 2026-12-21).
- *
- * WHY IT IS NOT THE DOCUMENT'S generated_at: that is when the updater last WROTE its record,
- * and the two answers a person reads on this card come from two different acts. On tutto and
- * test, 2026-12-21 00:00:04Z, both cards moved their stamp to the same second -- the hourly
- * run that rewrites the document -- and then read "Checked for a new piercloud version
- * 1:00:04 AM" for twenty-two minutes while the attempt under it failed at 1:16:10 and a retry
- * started at 1:21:41. The line claimed a check nobody had made since. The check this card
- * actually makes is the one above, and its instant is the cache's. */
-function updateIntentCheckedAt() {
-  const at = updateIntentCache.value === null ? 0 : updateIntentCache.at;
-  return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
+  // Nothing was ever answered: this read is all the card has, and it is drawn as itself.
+  if (held.value === null) return updateIntentPending as Promise<any>;
+  return Promise.resolve(held);
 }
 
 /** updatePlatformOnScreen is the platform's answer plus the ONE decision this slice makes
@@ -3946,7 +3988,7 @@ function handlers(bb: any = undefined) {
       // arms above may have just rewritten): the card's own two surfaces read this one
       // field, so the home line, the Updates page and the sidebar's door cannot answer it
       // two ways.
-      (view as any).platform = updatePlatformOnScreen(platform, view);
+      (view as any).platform = updatePlatformOnScreen(platform.value, view);
       // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
       // release was taken back. The document is the record the withdrawal is written into
       // (updateWithdrawn), so the offer and the press fall away HERE, once, rather than in
@@ -3969,8 +4011,12 @@ function handlers(bb: any = undefined) {
       // checked_at "" and the card then dates the DOCUMENT's last write as "the check",
       // which is the whole defect NEW-68-A closed -- reintroduced through a word the reader
       // had just learned. One list, and the states that are an answer are the ones in it.
-      (view as any).checked_at = ["available", "current", "updating", "none", "withdrawn"].includes((view as any).platform.state)
-        ? updateIntentCheckedAt() : "";
+      // THE INSTANT IS THE ONE THAT CAME WITH THE ANSWER (NEW-92-B): platform.at is when THIS
+      // pair's answer was read, never the write instant of whatever read landed last, so the
+      // check line cannot claim a check the answer above it did not make -- and, because only an
+      // answer is ever kept, it cannot move backwards either (updateIntentRead).
+      (view as any).checked_at = UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
+        ? updateIntentStamp(platform.at) : "";
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
