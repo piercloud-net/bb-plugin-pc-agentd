@@ -2202,11 +2202,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // repo) and the tasks are idempotent, so the second run mostly re-checks. The sentence
   // promises the attempt and never a resumption.
   //
-  // THE PARTIAL CLAUSE IS THIS SLICE'S OWN WORD, AND EITHER RECORD IS THAT WORD: the ring's
-  // partial=yes (view.partial, read by server.ts's convergePartial) and this piercloud's own
-  // unconverged pass (convergeRecordedLater) both say part of the release may be on the disk,
-  // because a pass that ran and stopped rewrote units on its way to the failure. Where
-  // neither exists the sentence claims nothing about the disk.
+  // THE PARTIAL CLAUSE IS THIS SLICE'S OWN WORD, AND EITHER RECORD IS THAT WORD: this
+  // piercloud's own unconverged pass (convergeRecordedLater) and the ring's partial=yes
+  // (view.partial, read by server.ts's convergePartial) both say part of the release may be on
+  // the disk, because a pass that ran and stopped rewrote units on its way to the failure.
+  // "EITHER" IS AN OR AND NOT A FALLBACK, and the ring's half is COMPARED: the clause names
+  // the release the sentence names, so a partial record about ANOTHER release earns nothing
+  // (pc-tenant #3953) and a mismatched one may not suppress the pass arm either. Where
+  // neither record says it, the sentence claims nothing about the disk.
   failStory: (version: any, partial: any) => "The update to "
     + (version === "" ? "the new version" : "version " + version)
     + " did not finish: your piercloud was not switched to it"
@@ -4027,23 +4030,64 @@ export function updateFailureDetail(view: any = undefined) {
   return [plain, failureInstant(view)].filter((part: any) => part !== "").join(" ");
 }
 
+// releaseKey is a release name as four numbers, and sameRelease the question two names answer:
+// THE SAME RELEASE, never a text comparison and never one with an operator on it. It is
+// pc-tenant's own releaseKey/sameRelease (update_page.html), rule for rule and fold for fold,
+// because the two surfaces of one sentence may not read the same two names differently: a
+// patch at or above 1000 is a self-built X.Y.(base*1000+local), so 0.3.185000 and 0.3.185 are
+// one release and 0.3.162 vs 0.3.162002 are two. Anything that is not a release answers null,
+// and null is never equal to anything -- a name this card cannot read earns no claim.
+export function releaseKey(value: any = undefined) {
+  const parts = String(value === null || value === undefined ? "" : value).split(".");
+  if (parts.length !== 3) return null;
+  const out: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9]+$/.test(part)) return null;
+    out.push(parseInt(part, 10));
+  }
+  const patch = out[2];
+  return patch >= 1000 ? [out[0], out[1], Math.floor(patch / 1000), patch % 1000] : [out[0], out[1], patch, 0];
+}
+
+export function sameRelease(a: any = undefined, b: any = undefined) {
+  const left = releaseKey(a);
+  const right = releaseKey(b);
+  if (left === null || right === null) return false;
+  return left[0] === right[0] && left[1] === right[1] && left[2] === right[2] && left[3] === right[3];
+}
+
 // failStoryPartial is whether the ONE sentence may say part of the release is already on the
 // disk, and it is the SAME TEST pc-tenant's own page makes (its failStory is drawn with
-// `part || !!partialRelease()`, and neither reads a release name): the ring's partial=yes
-// (view.partial, which server.ts's convergePartial fills from the slice's own record), and a
-// pass this document does not account for (convergeRecordedLater, the arm N60-3 added because
-// "Nothing changed" was false over it). Either word is enough, because a pass that ran and
-// stopped rewrote units before it failed.
+// `part || sameRelease(partialRelease(), shown)`): an OR over two records, ONE of which is
+// compared. Either record is enough, because a pass that ran and stopped rewrote units on its
+// way to the failure.
 //
-// ... AND THE RELEASE NAMES ARE NOT COMPARED, HERE OR THERE. The clause is about the DISK this
-// slice's own pass left, and the two surfaces must decide it the same way or one of them says
-// what the other does not; a rule stricter on this side would be a second arm on one fact. The
-// foot of the card (updateLastLine) does compare, and it says something else: which sentence
-// names the release the attempt was for.
-export function failStoryPartial(view: any = undefined) {
+//   - a pass this document does not account for (convergeRecordedLater, the arm N60-3 added
+//     because "Nothing changed" was false over it) needs no comparison at all: its record is
+//     newer than the attempt on screen, so it is that move's pass by construction. It is the
+//     page's `part`;
+//   - the ring's partial=yes (view.partial, which server.ts's convergePartial fills from the
+//     slice's own record) earns it ONLY where that record names the release this sentence is
+//     about (attempted). It used to be the record's existence alone, and that left one state
+//     in which the sentence was simply false: an attempt for 0.3.184 beside a ring whose
+//     partial=yes belonged to a LATER 0.3.185 (a converge for it that ran and stopped) said
+//     part of 0.3.184 was in place on a disk holding part of 0.3.185 (pc-tenant #3953). It is
+//     the page's sameRelease(partialRelease(), shown).
+//
+// THE TWO RECORDS ARE AN OR AND NOT AN IF/ELSE, on both surfaces: a ring record naming some
+// OTHER release may not SUPPRESS the pass arm -- that would be the stricter side of one
+// sentence, which is the disagreement NEW-75-A ended, and it is reachable (an attempt this
+// document cannot name, beside a converge the slice did record).
+//
+// THE COMPARISON IS THE PAGE'S, releaseKey and sameRelease below, rule for rule AND FOLD FOR
+// FOLD (a patch at or above 1000 is a self-built X.Y.(base*1000+local), so 0.3.185000 and
+// 0.3.185 are one release): one name read two ways by two surfaces is the same defect. Both
+// halves ship in one release train, and each repo's suite draws the match, the mismatch, the
+// fold and the pass record's own arm.
+export function failStoryPartial(view: any = undefined, attempted: any = "") {
   if (view === null || view === undefined || typeof view !== "object") return false;
-  if (typeof view.partial === "string" && view.partial !== "") return true;
-  return convergeRecordedLater(view);
+  const partial = typeof view.partial === "string" ? view.partial : "";
+  return convergeRecordedLater(view) || (partial !== "" && sameRelease(partial, attempted));
 }
 
 export function updateFailure(view: any = undefined) {
@@ -4081,7 +4125,7 @@ export function updateFailure(view: any = undefined) {
   // "Nothing changed" would be false over it. This is the arm the card used to answer with
   // that pledge plus "a later try stopped inside your piercloud" -- one sentence saying a
   // pass ran and the sentence before it saying nothing had.
-  return UPDATE_COPY.failStory(attempted, failStoryPartial(view));
+  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));
 }
 
 // updateAnswer is the ONE answer to "is anything waiting for this piercloud",
