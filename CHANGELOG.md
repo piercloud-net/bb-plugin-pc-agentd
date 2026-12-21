@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- One record answers the offer, the press and the withdrawal, and the check line dates the real check (closes #263) ([#264](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/264))
+
+
 ## [0.2.47] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
