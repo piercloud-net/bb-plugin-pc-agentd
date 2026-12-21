@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.60] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+When your piercloud's card cannot ask the platform whether a new version is out, it now keeps the last answer it got instead of forgetting it. On one piercloud the card's "Checked for a new piercloud version" line went backwards — 9:17 AM, then 9:00 AM from your piercloud's own hourly record, then forward again — and the one button under it renamed itself from "Try again with your passkey" to "Approve the update" and back, over one update that had not changed. A check that could not be made is no longer allowed to re-date the check or to take away what your piercloud's account already said about the attempt that failed, so the line only ever moves forward and one state keeps one button name. A card that cannot reach the platform now asks again at most every five seconds, instead of on every load.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
