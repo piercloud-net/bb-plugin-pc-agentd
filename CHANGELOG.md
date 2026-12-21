@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.55] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
 The sentence your card prints after a failed update no longer claims that part of a version it does not name may be on your machine. It reads "the update to version X did not finish … part of it may already be in place", and "it" is X: the clause was switched on by any record of a stopped install, so a piercloud whose last attempt was for one version, and whose later and stopped pass was for the next one, told you that part of the FIRST was on a disk holding part of the second. The clause is drawn only when the record names the same release the sentence names, with the same comparison your piercloud's own update page makes — one sentence, one answer, on both surfaces — and a pass this card recorded itself still earns it on its own, because that pass is the move you are looking at.
