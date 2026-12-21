@@ -12013,7 +12013,7 @@ cases.checkWhy = async () => {
     };
     const hostedSaid = loaded.checkWhyLine(hostedUnasked);
     eq("a hosted piercloud whose platform did not answer says what the platform did",
-      hostedSaid, loaded.UPDATE_COPY.checkUnasked("was refused"));
+      hostedSaid, loaded.UPDATE_COPY.checkUnasked("did not answer"));
     for (const plumbing of ["http", "://", "429", "500", "GET ", "fetch"]) {
       check("... and no plumbing reaches the card: " + plumbing, !hostedSaid.includes(plumbing), hostedSaid);
     }
@@ -12021,7 +12021,12 @@ cases.checkWhy = async () => {
       [loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }),
         loaded.unaskedWhy({ platform: { state: "unknown", reason: "timeout" } }),
         loaded.unaskedWhy({ platform: { state: "unknown", reason: "unreachable" } })],
-      ["was refused", "did not come back in time", "could not be reached"]);
+      ["did not answer", "did not come back in time", "could not be reached"]);
+    // "http" is EVERY non-2xx that is not the console's shaped 404 (server.ts's one reason word), so
+    // it may not become a claim about what the platform meant: a 500 and a refusal look the same
+    // here, and the sentence says only the thing both of them are.
+    check("... and a 500 is not dressed as a refusal the view does not carry",
+      !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
     eq("... a reason this build does not know says only that nothing came back",
       loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
     eq("... and the console saying its executor could not be asked is its own clause",
@@ -12041,6 +12046,13 @@ cases.checkWhy = async () => {
     // NO DATED CHECK, NO LINE ABOVE IT, NOTHING TO EXPLAIN: a card that could not date a check
     // draws one fewer sentence, never a sentence about a check it did not make.
     eq("a card with no dated check explains nothing", loaded.checkWhyLine({ own_machine: true }), "");
+    // ... AND "A DATED CHECK" IS THE LINE'S OWN ANSWER, not a stamp this function can parse: a stamp
+    // releaseCheckLine refuses (a clock no reader can vouch for) draws no line, and a sentence under
+    // it would explain a check the card never dated.
+    const refusedStamp = { own_machine: true, checked_at: "", generated_at: "2025-06-01T10:00:00Z",
+      platform: { state: "unknown", reason: "http" } };
+    eq("a stamp the card will not draw is not one this sentence explains",
+      [loaded.releaseCheckLine(refusedStamp), loaded.checkWhyLine(refusedStamp)], ["", ""]);
     eq("... and neither does a view that is not one", [loaded.checkWhyLine(null), loaded.checkWhyLine("x")], ["", ""]);
 
     // THE RENDER DRAWS IT, and under the line it explains (one fact, two halves).

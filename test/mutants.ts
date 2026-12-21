@@ -3524,6 +3524,26 @@ const allMutants = [
     case: "checkWhy",
   },
   {
+    // The sentence explains a check the card never dated: the guard becomes its own stamp test, so a
+    // stamp releaseCheckLine refuses still gets a sentence under no line at all (maintainer pass).
+    claim: CHECK_WHY_CLAIM,
+    name: "the sentence explains a check the card never dated",
+    file: "src/app.ts",
+    from: '  if (releaseCheckLine(view) === "") return "";',
+    to: '  if (typeof view.generated_at !== "string" && typeof view.checked_at !== "string") return "";',
+    case: "checkWhy",
+  },
+  {
+    // A 500 is dressed as a refusal: "http" is server.ts's word for every non-2xx that is not the
+    // console's own shaped 404, and the card may only say what all of them share.
+    claim: CHECK_WHY_CLAIM,
+    name: "every failed read is dressed as the platform refusing",
+    file: "src/app.ts",
+    from: '  if (reason === "http") return "did not answer";',
+    to: '  if (reason === "http") return "was refused";',
+    case: "checkWhy",
+  },
+  {
     // The card's own sentence is drawn over an ANSWER, which is a claim the view does not carry:
     // every hosted card would then say the platform has not answered while it had.
     claim: CHECK_WHY_CLAIM,
