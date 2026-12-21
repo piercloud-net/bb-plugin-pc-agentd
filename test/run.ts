@@ -6191,7 +6191,19 @@ cases.updatesFellBack = async () => {
       const answer = app.loaded.updateAnswer(view);
       check("the card says what did not take",
         /The update to 0\.3\.178009 did not take/.test(String(answer?.headline)), answer?.headline);
-      check("... what runs", /runs version 0\.3\.175008/.test(String(answer?.headline)), answer?.headline);
+      // ONE SENTENCE, NO SECOND VERSION (owner ruling 2026-12-21 02:16Z, relayed by main:
+      // "all that fallback logic to show two different versions is bullshit and should be
+      // gone"): the fallback's own half says what did not take and that nothing was lost.
+      // The chain tail this sentence used to carry -- "the screens that start and unlock
+      // your piercloud are still from version X" -- is DELETED, not reworded, and so is
+      // the release it used to name as what runs: the card names one release, and this
+      // sentence names none.
+      eq("... and nothing else: no second release, no chain", String(answer?.headline),
+        "The update to 0.3.178009 did not take. Nothing was lost, and there is nothing here"
+        + " to press: the next release is offered when it arrives.");
+      check("... never a release that runs and never the chain",
+        !/runs version/.test(String(answer?.headline)) && !/still from version/.test(String(answer?.headline)),
+        answer?.headline);
       check("... that nothing was lost", /Nothing was lost/.test(String(answer?.headline)), answer?.headline);
       check("... and that nothing is left to press",
         /nothing here to press/.test(String(answer?.headline)), answer?.headline);
@@ -6261,16 +6273,15 @@ cases.updatesFellBack = async () => {
       doc({ running: { version: "0.3.179000" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
       eq("a fallback the piercloud applied past is not drawn", view.fell_back, null);
-      // A RECORD NAMING THE RELEASE THAT RUNS IS THE MIXED STATE (main's ruling, 2026-12-20,
-      // lane pier-version-story; pier's own ring): the release's userspace applied and the
-      // chain that came up is the one before it, so back_to is the CHAIN and the record is
-      // the move's own account of it. One number is still never both the move that failed
-      // and the one that boots -- which is what back_to answers now.
+      // A RECORD NAMING THE RELEASE THAT RUNS IS NO MOVE THIS CARD STATES (pc-control
+      // #2354, and owner ruling 2026-12-21 02:16Z: the two-version display is gone). The
+      // release's userspace applied and the chain that came up is the one before it, so
+      // that half is the boot chain's own fault word (boot_chain.outcome, the document's
+      // "chain_unapproved") and never a sentence with two releases in it.
       doc({ running: { version: "0.3.178009" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a record naming the release that runs, over another chain, is the mixed state",
-        view.fell_back, fell);
-      // ... AND ONE WITH NOTHING ON THE OTHER LAYER NAMES NO MOVE.
+      eq("a record naming the release that runs, over another chain, is no move", view.fell_back, null);
+      // ... AND ONE WITH NOTHING ON THE OTHER LAYER NAMES NO MOVE EITHER.
       doc({ running: { version: "0.3.178009" },
         fell_back: { version: "0.3.178009", back_to: "", at: stamp(now - 15 * 60_000) },
         staged: null, boot: null, boot_chain: null, restart_owed: false });
@@ -6293,62 +6304,55 @@ cases.updatesFellBack = async () => {
         view = await registered.handlers["updates.status"]({});
         eq(what + " is no fallback", view.fell_back, null);
       }
-      // THE VERSION STORY THIS PIERCLOUD IS REALLY IN, IN THE DOCUMENT ITS OWN UPDATER NOW
-      // WRITES (main's ruling, 2026-12-20; user walk runs 48-63 on pier; lane
-      // pier-version-story). Two layers, two fields, two sentences, and the same words the
-      // door uses: the release the userspace runs (release.current) and the boot chain this
-      // boot came up on (boot_chain.booted). The card and the home pill used to draw "runs
-      // version 0.3.178009, the current release" / "Everything is up to date. Version
-      // 0.3.178009." over a chain of 0.3.175008 that the door, one click away, named.
+      // ONE VERSION, ON EVERY ARM (owner ruling 2026-12-21 02:16Z, relayed by main: "all
+      // that fallback logic to show two different versions is bullshit and should be
+      // gone", and "The card shows ONE version. booted stays only as a fault detector").
+      // v0.2.44 taught this card and the home pill to print a SECOND release -- the one
+      // the boot chain starts from -- in a sentence of its own, and v0.2.51 taught the
+      // pill's last two arms. That sentence is deleted, not reworded: the words are gone
+      // from the source, and no arm of any surface prints them again.
+      const CHAIN_WORDS = /still from version|screens that start and unlock your piercloud|they move with a later update/;
+      const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+      check("the two-version sentence is gone from the card's source", !CHAIN_WORDS.test(appSource));
+      check("... and so is the predicate and the pill that composed it",
+        !/chainSentence|CHAIN_PILL_CLAIM|layered/.test(appSource));
+      // THE MIXED STATE THE SECOND SENTENCE WAS INVENTED FOR: the release is installed and
+      // the chain that starts it is one release behind. The card says the release it runs,
+      // once, and nothing about a second one -- what the boot came up on is a fault
+      // detector now (boot_chain.outcome), never a version this card prints.
       doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, fell_back: null,
         boot: null, restart_owed: false,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" } });
       view = await registered.handlers["updates.status"]({});
       {
         const lines = app.loaded.updateVersionLines(view, now).map((line: any) => line.text).join(" ");
-        check("the card names the release the userspace runs", /Your piercloud runs version 0\.3\.178009\./.test(lines), lines);
-        check("... and the chain it starts with, in the door's own words",
-          /The screens that start and unlock your piercloud are still from version 0\.3\.175008; they move with a later update\./.test(lines), lines);
-        check("... and calls neither of them current",
-          !/current release/.test(lines) && !/Everything is up to date/.test(lines), lines);
-        check("... and never names the chain as the release that runs",
-          !/runs version 0\.3\.175008/.test(lines), lines);
-        // THE PILL'S OWN ARM HERE IS THE CHAIN'S ("The update is installed, and its new
-        // boot chain is waiting for your approval"): a chain waiting for the person is a
-        // step, and it is drawn as one -- what the pill may not do is call this piercloud
-        // up to date. The two-layer pill is measured below, over the document that carries
-        // no waiting chain.
+        check("the card names the release it runs", /0\.3\.178009/.test(lines), lines);
+        check("... once, and no second release on any line",
+          !CHAIN_WORDS.test(lines) && !/0\.3\.175008/.test(lines), lines);
         const pill = app.loaded.updateAnswer(view);
-        check("the pill never calls a piercloud with an older chain up to date",
-          !/Everything is up to date/.test(String(pill?.headline))
-          && !/current release/.test(String(pill?.headline)), pill?.headline);
+        check("the pill names that one release too, and never two",
+          !CHAIN_WORDS.test(String(pill?.headline)) && !/0\.3\.175008/.test(String(pill?.headline)), pill?.headline);
       }
-      // THE SAME MACHINE WITH THE FALLBACK ITS OLDER UPDATER WROTE: the record names the
-      // release that runs and the chain it came up on, and the card draws it in the chain's
-      // words -- never "so your piercloud runs version 0.3.175008", which called the chain
-      // what runs.
-      doc({ running: { version: "0.3.178009" }, state: "fell_back", staged: null, boot: null,
+      // THE SAME MACHINE WITH THE FALLBACK AN UPDATER WROTE, a record naming the release
+      // that runs and the chain it came up on. That record is no move this card can state:
+      // one number is never both the move that failed and the one that boots, and with the
+      // chain's sentence gone the mixed state is the mixed state, not two versions.
+      doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, boot: null,
         restart_owed: false,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" },
         fell_back: { version: "0.3.178009", back_to: "0.3.175008", at: stamp(now - 15 * 60_000) } });
       view = await registered.handlers["updates.status"]({});
+      eq("a record naming the release that runs, over another chain, is no move this card states",
+        view.fell_back, null);
       {
         const answer = app.loaded.updateAnswer(view);
         const headline = String(answer?.headline);
-        check("the fallback says what did not take", /The update to 0\.3\.178009 did not take\./.test(headline), headline);
-        check("... and names the chain it starts with, not the release",
-          /still from version 0\.3\.175008; they move with a later update\./.test(headline)
-          && !/runs version 0\.3\.175008/.test(headline), headline);
-        check("... that nothing was lost and nothing is left to press",
-          /nothing here to press/.test(headline), headline);
-        eq("... so neither surface carries an action", answer?.action, null);
-        check("... and the home pill says the same two things",
-          /0\.3\.178009/.test(String(answer?.headline))
-          && /still from version 0\.3\.175008; they move with a later update\./.test(String(answer?.headline)),
-          answer?.headline);
-        eq("... and the version line under it stands aside", app.loaded.updateVersionLines(view, now), []);
+        check("... so the card never names the chain and never a second release",
+          !CHAIN_WORDS.test(headline) && !/0\.3\.175008/.test(headline), headline);
+        check("... and no line under it names a second release either",
+          !CHAIN_WORDS.test(app.loaded.updateVersionLines(view, now).map((line: any) => line.text).join(" ")));
         // AND A STALE "restarting to finish the update" IS NOT THE FOOT OF THIS CARD.
-        eq("the dangling restart line is not drawn over the fallback",
+        eq("the dangling restart line is not drawn over the mixed state",
           app.loaded.updateLastLine({ ...view, restart_owed: true, last_result: { action: "restart",
             version: "0.3.178009", at: stamp(now - 900_000), outcome: "",
             detail: "restarting to finish the update" } }, now), "");
@@ -6358,16 +6362,11 @@ cases.updatesFellBack = async () => {
       view = await registered.handlers["updates.status"]({});
       eq("a slice that never fell back is up to date, as before",
         app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
-      // THE SAME ONE-LINE-ONE-LAYER RULE IN THE PILL'S OTHER TWO ARMS (user-walk runs 72-73
-      // on pier's own BYOH slice, 2026-12-21; lane byoh-card-truth). The card's version line
-      // already refuses "the current release" and "Everything is up to date" over a chain
-      // that starts an older release, and the home pill's waiting-packages arm and its
-      // up-to-date arm drew both anyway -- they are the same sentence table, so they are the
-      // same rule. The document is pier's own: 39 operating-system packages waiting behind a
-      // security feed that is up to date, state up_to_date, no offer, no restart, no fallback
-      // record -- and a boot chain the slice arms itself whose trial did not take, which is
-      // what boot_chain.booted names. Nothing here is new copy: the two sentences are the
-      // card's and the door's (update_page.html's mixedSaid).
+      // ... AND NO ARM OF ANY SURFACE PRINTS TWO VERSIONS (v0.2.51's own document, kept
+      // because it was the measurement: 39 operating-system packages waiting behind a
+      // security feed that is up to date, state up_to_date, no offer, no restart, no
+      // fallback record, and a boot chain whose trial did not take). The pill says the one
+      // release on every arm -- never a chain sentence, never a second number.
       const mine = { running: { version: "0.3.178009" }, state: "up_to_date", staged: null,
         boot: null, restart_owed: false, fell_back: null,
         boot_chain: { version: "0.3.178009", outcome: "fault", detail: "the arm failed",
@@ -6377,33 +6376,37 @@ cases.updatesFellBack = async () => {
           pending: { upgradable: 39, security: 0 } } };
       doc(mine);
       view = await registered.handlers["updates.status"]({});
-      const chainSaid = "The screens that start and unlock your piercloud are still from version"
-        + " 0.3.175008; they move with a later update.";
       {
         const pill = String(app.loaded.updateAnswer(view)?.headline);
-        check("a chain that starts an older release is not \"the current release\" on the pill",
-          !/current release/.test(pill), pill);
-        check("... the pill names the release and the chain it starts with",
-          /Your piercloud runs version 0\.3\.178009\./.test(pill)
-          && pill.includes(chainSaid), pill);
+        check("the pill names one release over a chain a release behind",
+          /0\.3\.178009/.test(pill) && !/0\.3\.175008/.test(pill) && !CHAIN_WORDS.test(pill), pill);
         check("... and the waiting packages stay the pill's own detail",
           /39 other updates are waiting/.test(app.loaded.updateAnswer(view)?.detail),
           app.loaded.updateAnswer(view)?.detail);
       }
-      // ... AND WITH NOTHING WAITING IT IS NOT "EVERYTHING IS UP TO DATE" EITHER: the
-      // release is current and the screens are a release behind, which is one sentence per
-      // layer and never one word for the whole machine.
-      doc({ ...mine, apt: { unattended: true, kernel_blacklist: "release-owned",
-        kernel: { running: "7.0.0-44-generic", release: "7.0.0-44-generic" },
-        pending: { upgradable: 0, security: 0 } } });
-      view = await registered.handlers["updates.status"]({});
-      {
-        const pill = String(app.loaded.updateAnswer(view)?.headline);
-        check("\"everything is up to date\" is not said over a chain a release behind",
-          !/Everything is up to date/.test(pill), pill);
-        check("... the pill says what runs, then what it starts with",
-          /Your piercloud runs version 0\.3\.178009\./.test(pill) && pill.includes(chainSaid), pill);
-        eq("... and offers nothing to press", app.loaded.updateAnswer(view)?.action, null);
+      // THE SENTENCES EVERY ARM OF BOTH SURFACES CAN PRINT, OVER EVERY DOCUMENT THAT HAS
+      // ONE (the sweep the source check above is not enough for on its own): none of them
+      // carries the chain's words or a second release.
+      for (const [what, runningVersion, extra] of [
+        ["the mixed state", "0.3.178009", { state: "up_to_date",
+          boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" } }],
+        ["a fallback", "0.3.175008", { state: "fell_back", fell_back: fell,
+          boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" } }],
+        ["a chain waiting for a passkey", "0.3.178009", { state: "up_to_date",
+          boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "Approve the new boot chain." } }],
+        ["an update whose chain nobody approved", "0.3.178009", { state: "chain_unapproved",
+          boot_chain: { version: "0.3.178009", outcome: "awaiting-consent" } }],
+        ["an offer standing", "0.3.175008", { state: "staged", boot: { version: "0.3.179", outcome: "" } }],
+      ] as any[]) {
+        doc({ running: { version: runningVersion }, staged: null, boot: null, boot_chain: null,
+          restart_owed: false, fell_back: null, ...extra });
+        view = await registered.handlers["updates.status"]({});
+        const said = [
+          ...app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+          String(app.loaded.updateAnswer(view)?.headline ?? ""),
+          String(app.loaded.updateAnswer(view)?.detail ?? ""),
+        ].join(" ");
+        check("no arm prints a second release over " + what, !CHAIN_WORDS.test(said), said);
       }
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
@@ -6566,8 +6569,13 @@ cases.updatesFellBackState = async () => {
       doc({ running: { version: "" }, boot_chain: { version: "0.3.178009", outcome: "armed", booted: "0.3.175008" } });
       view = await read();
       eq("the boot's own release is read", view.boot_chain.booted, "0.3.175008");
-      check("... and it is what the card says runs when the document names no release",
-        /runs version 0\.3\.175008/.test(String(app.loaded.updateAnswer(view)?.headline)),
+      // THE BOOT'S RELEASE IS A FAULT DETECTOR, NOT A VERSION THE CARD PRINTS (owner ruling
+      // 2026-12-21 02:16Z: "The card shows ONE version. booted stays only as a fault
+      // detector"). The fallback's sentence names no release to run at all, and it invents
+      // none from the chain either.
+      check("... and the card says what did not take, naming no release that runs",
+        /The update to 0\.3\.178009 did not take/.test(String(app.loaded.updateAnswer(view)?.headline))
+        && !/runs version/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
       doc({ running: { version: "" }, boot_chain: { version: "0.3.178009", outcome: "armed", booted: "../../etc/shadow" } });
       view = await read();
@@ -6577,14 +6585,116 @@ cases.updatesFellBackState = async () => {
           doc({ boot_chain: { version: "0.3.178009", outcome: "armed" } });
           return read();
         })()).boot_chain ?? {}), ["version", "outcome", "detail", "live"]);
-      check("... and the card invents none: it says the version it had",
-        /runs the version it had/.test(String(app.loaded.updateAnswer(view)?.headline)),
+      check("... and the card invents none: the sentence stays what did not take",
+        /The update to 0\.3\.178009 did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
   } finally {
     intent.close();
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// AN UPDATE WHOSE BOOT CHAIN NOBODY APPROVED (pc-tenant #3914, ee8e94771; owner ruling
+// 2026-12-21 02:13Z: "boot and release are one and they ship together never weird mixes of
+// version"). The updater writes one more closed word, chain_unapproved: the release is
+// installed and its boot chain waits for the owner's passkey. That word was outside this
+// build's vocabulary, so the whole document failed closed -- the card said it could not
+// read the state and claimed nothing about the update it had just installed. The card now
+// knows the word and says ONE line, with the one door that can approve the chain (the
+// piercloud's own update page), and it never says "up to date" over it and never prints a
+// second version.
+cases.updatesChainUnapproved = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-chain-unapproved-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE, intent: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // No console and no alias: the platform's offer is out of the way, so what is measured
+  // is the slice's own document and nothing the console might add to it.
+  delete process.env.PC_TENANT_USER;
+  delete process.env.PC_UPDATE_INTENT_URL;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  // pier's own laptop slice, 2026-12-20: the release applied and the arm found a UKI with
+  // no consent line, so the restart came up on the chain before it.
+  const doc = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "chain_unapproved", generated_at: stamp(now), running: { version: "0.3.178009" },
+    staged: null, boot: null, boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" },
+    restart_owed: false, fell_back: null, ...extra,
+  }));
+  try {
+    const app = await loadAppInTemp("pc-chain-unapproved-app-");
+    try {
+      const read = async () => {
+        const server = await loadServer(undefined);
+        let registered: any;
+        server.default({
+          providers: { register: () => ({ dispose: () => {} }) },
+          onDispose: () => {},
+          rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+        });
+        return registered.handlers["updates.status"]({});
+      };
+      doc();
+      const view = await read();
+      eq("the word the updater writes now is a state this build reads", view.state, "chain_unapproved");
+      const answer = app.loaded.updateAnswer(view);
+      eq("the card's one line says the update waits for the approval",
+        answer?.headline, "Your update is waiting for your approval.");
+      eq("... and its one action is the slice's update page, in the shape every approval has",
+        [answer?.action?.kind, answer?.action?.label, /\/pc-update\/$/.test(String(answer?.action?.href))],
+        ["approve", "Approve the update", true]);
+      check("... never \"up to date\" and never \"the current release\" over it",
+        !/up to date|current release/i.test(String(answer?.headline)), answer?.headline);
+      check("... and never a second release", !/still from version/.test(String(answer?.headline))
+        && !/0\.3\.175008/.test(String(answer?.headline)), answer?.headline);
+      eq("... and the card's own read-state line stands aside, so that line is the card's subject",
+        app.loaded.homeStateLine({ state: "read", reason: "" }, view), "");
+      eq("... the version line under it names the release it runs, once",
+        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        ["Your piercloud runs version 0.3.178009."]);
+      eq("... and the page's one ask is that page, not a restart",
+        app.loaded.updateNextStep(view), "approve-chain");
+      // THE SAME DOCUMENT WITH THE ARM STILL ARMED IS NOT THIS WORD: a chain that is
+      // installed is today's arm and keeps its own words. The new line is the one the
+      // updater writes when the chain was never put on the ESP.
+      doc({ boot_chain: { version: "0.3.178009", outcome: "armed", detail: "" } });
+      const armed = await read();
+      eq("an armed chain is not the unapproved word", armed.state, "chain_unapproved");
+      check("... and the card says the same one line over it",
+        /waiting for your approval/.test(String(app.loaded.updateAnswer(armed)?.headline)),
+        app.loaded.updateAnswer(armed)?.headline);
+      // AND A DOCUMENT THAT NAMES NO RELEASE INVENTS NONE, AND STILL NEVER SAYS UP TO DATE.
+      doc({ running: { version: "" } });
+      const empty = await read();
+      check("a document naming no release claims neither a version nor that it is current",
+        !/up to date|current release/i.test(String(app.loaded.updateAnswer(empty)?.headline))
+        && !/\d+\.\d+\.\d+/.test(String(app.loaded.updateAnswer(empty)?.headline)),
+        app.loaded.updateAnswer(empty)?.headline);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
     if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;

@@ -726,7 +726,13 @@ const UPDATE_SEMVER = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // ("We cannot show your piercloud's updates right now") on the one slice whose truth was
 // in that document. The word is read as "nothing else is happening": the record below is
 // what says what happened, and the state never draws a sentence of its own.
-const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back"];
+// ... AND "chain_unapproved" (pc-tenant #3914, ee8e94771; owner ruling 2026-12-21 02:13Z:
+// "boot and release are one and they ship together never weird mixes of version"): the
+// release is installed and its boot chain waits for the owner's passkey, because the arm
+// found a UKI with no consent line. It is NOT up_to_date -- the half of the update that
+// starts the machine is not in force -- and a word outside this list would print that
+// document as one this build could not read, which claims nothing at all.
+const UPDATE_STATES = ["never_checked", "up_to_date", "staged", "applying", "failed", "fell_back", "chain_unapproved"];
 const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 // The key a staged release verified under, as the slice's one verifier recorded it
 // (pc-tenant scripts/pc-release-update scan, staged.signer): "platform" is the
@@ -1448,13 +1454,13 @@ function updateFellBack(fell: any = undefined, running: any = "", now: number = 
   const age = now - Date.parse(at);
   if (age < -60_000 || age > UPDATED_KEEP_MS) return null;
   const runs = typeof running === "string" ? running : "";
-  // A RECORD NAMING THE RELEASE THAT RUNS IS THE MIXED STATE, NOT A RETRACTION (main's
-  // ruling, 2026-12-20, from pier's own ring: PCBOOT-CHAIN 0.3.175008 while
-  // PCREL-LAUNCH-UP-TO-DATE read running=0.3.178009). The release's userspace applied and
-  // the chain that came up is the one before it, so the record's back_to is the CHAIN and
-  // "running" is the release. A record with no back_to, or one naming the release that
-  // runs, still says no move: there is nothing to name on the other layer.
-  if (runs !== "" && runs === version) return backTo === "" || backTo === version ? null : { version, back_to: backTo, at };
+  // ONE NUMBER IS NEVER BOTH THE MOVE THAT FAILED AND THE ONE THAT BOOTS (pc-control
+  // #2354). A record naming the release that runs is the mixed state -- the userspace
+  // applied and the chain did not -- so it is the boot chain's own fault word
+  // (boot_chain.outcome, and from pc-tenant #3914 the document's own "chain_unapproved"
+  // state) and never a move this card states: with the two-version display deleted (owner
+  // ruling 2026-12-21 02:16Z) there is no sentence for it and no second release to print.
+  if (runs !== "" && runs === version) return null;
   if (runs !== "" && compareVersions(runs, version) > 0) return null;
   return { version, back_to: backTo, at };
 }
