@@ -9692,6 +9692,14 @@ cases.updatesWithheldPress = async () => {
       [true, "link"]);
     check("... it says which release is moving instead",
       /0\.3\.184/.test(loaded.updateAnswer(moving).headline), loaded.updateAnswer(moving).headline);
+    // ... AND THE SIDEBAR'S DOOR COUNTS WHAT THE CARD WOULD OFFER, not what the slice still holds
+    // (NEW-67-A's other surface): on tutto the icon stood lit over 0.3.183 for as long as the slice
+    // kept those bytes, thirty pixels from a card offering 0.3.184.
+    eq("the door is lit for the release the card offers, and dark over the one the platform replaced",
+      [loaded.updateDoorOffered(replaced), loaded.updateDoorOffered(sameRelease),
+        loaded.updateDoorOffered({ ...replaced, platform: { state: "current", from: "", to: "0.3.175", offer: "", reason: "", attempt: null } }),
+        loaded.updateDoorOffered(silentPlatform)],
+      [true, true, false, true]);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });

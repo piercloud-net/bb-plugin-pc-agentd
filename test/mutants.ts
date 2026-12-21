@@ -477,7 +477,8 @@ const allMutants = [
     claim: UPDATE_DOOR_CLAIM,
     name: "the door is drawn for any document, offer or not",
     file: "src/app.ts",
-    from: '  return primaryOffer(view) !== null || platformOffer(view) !== "";',
+    from: '  return (staged !== null && !platformReplacesStaged(view, staged))\n'
+      + '    || platformOffer(view) !== "";',
     to: "  return view !== null && view !== undefined;",
     case: "app",
   },
@@ -2526,8 +2527,11 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the sidebar's door stays dark over an offer the person can approve",
     file: "src/app.ts",
-    from: '  return primaryOffer(view) !== null || platformOffer(view) !== "";',
-    to: '  return primaryOffer(view) !== null;',
+    from: '  const staged = primaryOffer(view);\n'
+      + '  return (staged !== null && !platformReplacesStaged(view, staged))\n'
+      + '    || platformOffer(view) !== "";',
+    to: '  const staged = primaryOffer(view);\n'
+      + '  return staged !== null && !platformReplacesStaged(view, staged);',
     case: "platformCard",
   },
   {
@@ -2689,6 +2693,14 @@ const allMutants = [
     from: "  if (about !== null && about.retry === true) return UPDATE_COPY.stillWaiting;",
     to: "  if (about !== null && about.retry === true) return UPDATE_COPY.nextWaiting;",
     case: "app",
+  },
+  {
+    claim: STAGED_OFFER_CLAIM,
+    name: "the sidebar's door lights over a release the card no longer offers",
+    file: "src/app.ts",
+    from: '  return (staged !== null && !platformReplacesStaged(view, staged))',
+    to: "  return staged !== null;",
+    case: "updatesWithheldPress",
   },
   {
     claim: STAGED_OFFER_CLAIM,
