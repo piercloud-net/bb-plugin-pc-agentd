@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.51] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your front page no longer calls your piercloud current, or everything up to date, when its own boot screens belong to an older release. An update can install the new release and still come up on the boot chain before it — that is the mixed state, and it has two facts, not one: the version your piercloud runs, and the version its screens start with. The Updates card has said both since v0.2.44; the line on your front page named the first and called it current anyway. Now the two say the same thing in the same words, including when operating system packages are waiting, so a card and a front page thirty seconds apart can no longer describe one piercloud as current and as starting a release behind.
+<!-- USER-EDITABLE SECTION END -->
+
+### Other
+
+- The home card names the release it runs and the boot chain that starts it, in the door's own words, in its waiting-package and up-to-date answers (closes #280)
+
 ## [0.2.50] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
