@@ -6,11 +6,13 @@ All notable changes to this project will be documented in this file.
 
 <!-- USER-EDITABLE SECTION START -->
 An update that is installing now says so on your Updates page. While an update ran on one of your pierclouds, the card said only which version you were on: nothing about the update that was installing, no button (there was nothing left to press, you had already approved it), and nothing on its row in the sidebar either — while your piercloud's own update page was saying the update was running. The card now says "Your piercloud is updating to version X" in the same words that page uses, adds when it started, and its one link opens the page that shows each step. It also stops saying it the moment your piercloud actually runs that version, which the platform's own record can lag by hours.
+And a card whose piercloud says an update did not start no longer goes on saying it is updating. On one piercloud the update page said the run that installs updates had ended without applying anything, while the card home drew the platform's "updating to version X" nineteen minutes after that run had died — because the record of the ending lived only where the page that installs updates can read it. Your piercloud now writes that record where your card can read it too, so the card says what happened ("The update to version X did not start…", what still runs, and that nothing here can be pressed) instead of a move that is not happening.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
 - A move the console says is running is drawn, with the instant it began (closes #323)
+- The ending the slice persisted is the card's answer over the console's move (closes #323)
 
 
 ## [0.2.58] - 2026-12-21
