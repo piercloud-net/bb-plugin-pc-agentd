@@ -246,14 +246,11 @@ const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never dr
 // connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
 // and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
 const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
+const CHECK_WHY_CLAIM = "the dated check line says which check it is: a machine of the person's own names the hourly run it dates, a platform that did not answer says what it did, and an answered read adds nothing";
 // user-walk run 115, NEW-115-B (tutto, 2026-12-21): the Model key page sat 9.27 s on
 // "Checking which AI this piercloud offers…" with aria-busy still 1, on the one slice with no
 // model key. A wait is not a state: it ends, and the page says what happened.
 const CONNECT_BOUND_CLAIM = "the Model key page's wait has an end: past its bound the section says the relay did not answer and stops reporting itself busy, and a settings read is bounded in seconds rather than in a write's thirty";
-// user-walk run 115, NEW-115-C (pier, 2026-12-21): "Checked for a new piercloud version 12/21/2026,
-// 3:02:20 PM (38 minutes ago)" over one instant two runs apart, on a card whose own read clock moved
-// every load. The line was true and did not say WHICH check it dated.
-const CHECK_WHY_CLAIM = "the dated check line says which check it is: a machine of the person's own names the hourly run it dates, a platform that did not answer says what it did, and an answered read adds nothing";
 // NEW-75-A (user walk run 75, 2026-12-21 02:38Z): one failed update told two stories on two
 // pages in one minute. The sentence is now one function, in pc-tenant's own bytes, and the card
 // prints it -- or the platform's own answer where that answer says a press cannot retry it.
@@ -3507,7 +3504,7 @@ const allMutants = [
     to: "  return wanted;",
     case: "paneRouting",
   },
-  // NEW-115-C: the half-sentence that read as a check that had stopped. Three ways back.
+// NEW-115-C: the half-sentence that read as a check that had stopped. Three ways back.
   {
     // The line dates the slice's own run and the card says nothing about it: the run-115 frame.
     claim: CHECK_WHY_CLAIM,
@@ -3525,6 +3522,26 @@ const allMutants = [
     file: "src/app.ts",
     from: '  return UPDATE_COPY.checkUnasked(unaskedWhy(view));',
     to: '  return "";',
+    case: "checkWhy",
+  },
+  {
+    // The sentence explains a check the card never dated: the guard becomes its own stamp test, so a
+    // stamp releaseCheckLine refuses still gets a sentence under no line at all (maintainer pass).
+    claim: CHECK_WHY_CLAIM,
+    name: "the sentence explains a check the card never dated",
+    file: "src/app.ts",
+    from: '  if (releaseCheckLine(view) === "") return "";',
+    to: '  if (typeof view.generated_at !== "string" && typeof view.checked_at !== "string") return "";',
+    case: "checkWhy",
+  },
+  {
+    // A 500 is dressed as a refusal: "http" is server.ts's word for every non-2xx that is not the
+    // console's own shaped 404, and the card may only say what all of them share.
+    claim: CHECK_WHY_CLAIM,
+    name: "every failed read is dressed as the platform refusing",
+    file: "src/app.ts",
+    from: '  if (reason === "http") return "did not answer";',
+    to: '  if (reason === "http") return "was refused";',
     case: "checkWhy",
   },
   {

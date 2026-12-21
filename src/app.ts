@@ -2888,10 +2888,11 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
 //     be read as a check that stopped.
 export function checkWhyLine(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return "";
-  const stamp = typeof view.checked_at === "string" && view.checked_at !== "" ? view.checked_at
-    : typeof view.generated_at === "string" && view.generated_at !== "" ? view.generated_at : "";
-  // No dated check, no line above, nothing to explain.
-  if (stamp === "") return "";
+  // THE LINE ABOVE, NOT A STAMP OF MY OWN (maintainer pass on this branch): releaseCheckLine refuses
+  // a stamp no clock can vouch for (updateWhen's wrapped-clock rule) and draws nothing for one, so a
+  // stamp test here would put this sentence under NO line at all -- an explanation of a check the
+  // card never dated. The one reader of "is there a dated check" is the function that draws it.
+  if (releaseCheckLine(view) === "") return "";
   // AN ANSWER IS A LIVE LOOK, on a hosted piercloud and on a machine of the person's own alike:
   // checked_at is the instant the console's answer was read, so the line above dates a look that
   // happened and this function adds nothing to it.
@@ -2910,7 +2911,10 @@ export function unaskedWhy(view: any = undefined) {
   if (platform === null) return "has not come back";
   if (platform.state === "unavailable") return "could not be read: piercloud's own executor could not be asked";
   const reason = typeof platform.reason === "string" ? platform.reason : "";
-  if (reason === "http") return "was refused";
+  // NOT "was refused": server.ts keeps "http" for ANY non-2xx that is not the console's own shaped
+  // 404, so a 500 or a proxy's page would become a refusal the view does not carry. The one thing
+  // every one of those shares is that no answer came back.
+  if (reason === "http") return "did not answer";
   if (reason === "timeout") return "did not come back in time";
   if (reason === "unreachable") return "could not be reached";
   if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
