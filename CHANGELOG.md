@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The partial clause is drawn only where the partial names the release the sentence names (closes #300)
+
+
 ## [0.2.54] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
