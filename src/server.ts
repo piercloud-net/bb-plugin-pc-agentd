@@ -746,6 +746,20 @@ const UPDATE_STATUS = process.env.PC_UPDATE_STATUS_FILE || "/var/lib/pc-update/u
 // no ending of its own, that file is the ending.
 const UPDATE_RUN_END = process.env.PC_UPDATE_RUN_END_FILE || "/var/lib/pc-update/run-end.json";
 const UPDATE_RUN_END_MAX = 4096;
+// THE DECIDER'S ONE STORY (main's ruling 2026-12-21; door-stale-approval owns the
+// decider in pc-install's serveUpdateProgress, /pc-update/progress). pc-install
+// persists the exact story object served there to this file, 0644, atomically,
+// and this card renders it verbatim instead of composing update-state sentences
+// of its own. The shape is the agreed contract: {state, version, headline,
+// sentences, action, facts}; facts are diagnostic only and never rendered.
+const UPDATE_STORY = process.env.PC_UPDATE_STORY_FILE || "/var/lib/pc-update/story.json";
+const UPDATE_STORY_MAX = 16384;
+const UPDATE_STORY_ACTIONS = ["chain", "install", "restart"];
+const UPDATE_STORY_SENTENCES_MAX = 16;
+const UPDATE_STORY_HEADLINE_MAX = 400;
+const UPDATE_STORY_SENTENCE_MAX = 1000;
+const UPDATE_STORY_LABEL_MAX = 80;
+const UPDATE_STORY_STATE_RE = /^[a-z0-9_-]{1,64}$/;
 const UPDATE_SPOOL = process.env.PC_UPDATE_SPOOL || "/run/pc-slice/update-requests";
 const UPDATE_STATUS_MAX = 64 * 1024;
 const UPDATE_TEXT = 200;
@@ -1869,6 +1883,67 @@ function updateRunEnd(raw: any = undefined) {
  * discipline as the document read above and for the same reason: a record this card may not
  * open, one that is not a regular file, one too big to be a record and one that is not JSON are
  * each no ending at all, and none of them is an error the card would draw. */
+// updateStory is the decider's ONE story as this card will render it, or null
+// where the file is absent, unreadable or not a shape this build can vouch for.
+// Text is carried verbatim: this reader maps no word, adds no full stop and
+// invents no sentence. Facts are diagnosis for the decider, never a branch here,
+// so they are carried untouched and the app never reads them.
+export function updateStoryView(raw: any = undefined) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (typeof raw.state !== "string" || !UPDATE_STORY_STATE_RE.test(raw.state)) return null;
+  if (typeof raw.headline !== "string" || raw.headline === "" || raw.headline.length > UPDATE_STORY_HEADLINE_MAX) return null;
+  if (raw.version !== undefined && (typeof raw.version !== "string" || updateVersion(raw.version) === "")) return null;
+  if (!Array.isArray(raw.sentences) || raw.sentences.length > UPDATE_STORY_SENTENCES_MAX) return null;
+  const sentences: string[] = [];
+  for (const line of raw.sentences) {
+    if (typeof line !== "string" || line.length > UPDATE_STORY_SENTENCE_MAX) return null;
+    sentences.push(line);
+  }
+  let action: any = null;
+  if (raw.action !== undefined && raw.action !== null) {
+    if (typeof raw.action !== "object" || Array.isArray(raw.action)) return null;
+    if (!UPDATE_STORY_ACTIONS.includes(raw.action.kind)) return null;
+    if (typeof raw.action.label !== "string" || raw.action.label === "" || raw.action.label.length > UPDATE_STORY_LABEL_MAX) return null;
+    if (typeof raw.action.version !== "string" || updateVersion(raw.action.version) === "") return null;
+    action = { kind: raw.action.kind, label: raw.action.label, version: raw.action.version };
+  }
+  const story: any = { state: raw.state };
+  if (raw.version !== undefined) story.version = raw.version;
+  story.headline = raw.headline;
+  story.sentences = sentences;
+  story.action = action;
+  if (raw.facts !== undefined && raw.facts !== null && typeof raw.facts === "object" && !Array.isArray(raw.facts)) {
+    story.facts = raw.facts;
+  }
+  return story;
+}
+
+// storySnapshot reads the decider's persisted story with the same discipline as
+// the document and run-end reads above: regular file, bounded, JSON, and no
+// error a card would draw. Anything else is no story at all (fail closed).
+async function storySnapshot() {
+  let fh;
+  try {
+    fh = await open(UPDATE_STORY, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile() || info.size > UPDATE_STORY_MAX) return null;
+    const text = await fh.readFile("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
 async function runEndSnapshot() {
   let fh;
   try {
@@ -1909,6 +1984,9 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     // No run's ending was read: a document this build could not vouch for says nothing about a
     // run that ended (see updateRunEnd).
     run: null,
+    // No decider story was read: this card composes no update-state story of its own from a
+    // record it could not vouch for (see updateStoryView).
+    story: null,
     // No withdrawal was read: a document this build could not vouch for withdraws nothing.
     withdrawn: null,
     // No release's pass ran and stopped: a document this build could not vouch for leaves
@@ -4037,8 +4115,13 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, platform] = await Promise.all([updatesSnapshot(), updateIntentRead()]);
+      const [read, platform, story] = await Promise.all([updatesSnapshot(), updateIntentRead(), storySnapshot()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
+      // THE DECIDER'S STORY IS THE CARD'S ONE UPDATE-STATE ACCOUNT (main's ruling 2026-12-21):
+      // it is attached whole from the file pc-install persists, validated and unmapped, so
+      // home, the Updates pane, the badge and the sidebar icon render the same bytes the
+      // door draws. Absent or malformed is null and the card fails closed.
+      (view as any).story = updateStoryView(story);
       // THE ENDING THE SLICE PERSISTED FOR THIS CARD (NEW-91-A): the document's own run_end first,
       // and pc-install's record of the ending the door is drawing where the document has none. Read
       // through the same validator the document's block goes through (updateRunEnd), so a file this

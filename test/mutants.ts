@@ -255,6 +255,10 @@ const CONNECT_BOUND_CLAIM = "the Model key page's wait has an end: past its boun
 // pages in one minute. The sentence is now one function, in pc-tenant's own bytes, and the card
 // prints it -- or the platform's own answer where that answer says a press cannot retry it.
 const FAIL_STORY_CLAIM = "a failed update is ONE sentence in pc-tenant's own bytes, its partial clause turns only on this release's own records, and nothing is said twice under it";
+// NEW-119-A/C AND NEW-120 (main's one-decider ruling, 2026-12-21): the decider's one
+// story is the card's one update-state account, the sidebar label is its headline, and
+// a not-applied run is never called installed.
+const STORY_DECIDER_CLAIM = "the decider's one story is the card's one update-state account: headline, sentences and one action verbatim, sidebar label from the story, a not-applied run never called installed, and absent or malformed fails closed";
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
@@ -3163,8 +3167,8 @@ const allMutants = [
     claim: CHAIN_HELD_CLAIM,
     name: "the window's promise is drawn over a release the updater is holding for its boot chain",
     file: "src/app.ts",
-    from: '        chainHeld !== "" ? chainHeld : held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)',
-    to: '        held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)',
+    from: '    windowSet && !heldForChain',
+    to: '    windowSet',
     case: "updatesChainHeld",
   },
   {
@@ -3456,7 +3460,7 @@ const allMutants = [
     claim: HOME_STATE_LINE_CLAIM,
     name: "the home card drops its own read-state line and falls back to an empty title",
     file: "src/app.ts",
-    from: "  const stateLine = homeStateLine(read, view);",
+    from: '  const stateLine = story === null ? homeStateLine(read, view) : "";',
     to: '  const stateLine = "";',
     case: "homeStateLine",
   },
@@ -3464,8 +3468,8 @@ const allMutants = [
     claim: HOME_STATE_LINE_CLAIM,
     name: "the unreadable sentence is drawn twice, once by the read and once by the answer",
     file: "src/app.ts",
-    from: '  const headline = answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""\n    ? answer.headline : "";',
-    to: "  const headline = answer !== null && !countdown && !barShown ? answer.headline : \"\";",
+    from: '  const headline = story === null && answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""\n    ? answer.headline : "";',
+    to: '  const headline = story === null && answer !== null && !countdown && !updateBarOnHome(view)\n    ? answer.headline : "";',
     case: "homeStateLine",
   },
   {
@@ -3828,8 +3832,8 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "home goes on offering the update the run ended without applying",
     file: "src/app.ts",
-    from: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null) {",
-    to: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null && false) {",
+    from: "  const endedRun = runEndedNotInstalled(view);\n  if (endedRun !== null) {",
+    to: "  const endedRun = runEndedNotInstalled(view);\n  if (endedRun !== null && false) {",
     case: "updatesRunEnded",
   },
   {
@@ -3837,8 +3841,8 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "the card still counts the ended run's release as its next step",
     file: "src/app.ts",
-    from: '  if (runEndedNoPress(view) !== null) return "";',
-    to: '  if (runEndedNoPress(view) !== null && false) return "";',
+    from: '  if (runEndedNotInstalled(view) !== null) return "";',
+    to: '  if (runEndedNotInstalled(view) !== null && false) return "";',
     case: "updatesRunEnded",
   },
   {
@@ -3877,8 +3881,8 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "the sidebar icon lights over an ending no press can answer",
     file: "src/app.ts",
-    from: '  if (runEndedNoPress(view) !== null) return false;',
-    to: '  if (runEndedNoPress(view) !== null && false) return false;',
+    from: '  if (runEndedNotInstalled(view) !== null) return false;',
+    to: '  if (runEndedNotInstalled(view) !== null && false) return false;',
     case: "updatesRunEnded",
   },
   {
@@ -4173,6 +4177,79 @@ const PROVENANCE_MUTANTS = [
     from: '    state: UPDATE_STATES.includes(source.state) ? source.state : "",',
     to: '    state: typeof source.state === "string" ? source.state : "",',
     case: "updatesReleaseRoute",
+  },
+  // --- NEW-119-A/C AND NEW-120: THE ONE STORY ---
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the reader refuses the install action kind, so a staged approved release falls back to the legacy story",
+    file: "src/server.ts",
+    from: 'const UPDATE_STORY_ACTIONS = ["chain", "install", "restart"];',
+    to: 'const UPDATE_STORY_ACTIONS = ["chain", "restart"];',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "an oversized story file is read instead of failing closed",
+    file: "src/server.ts",
+    from: '    if (!info.isFile() || info.size > UPDATE_STORY_MAX) return null;',
+    to: '    if (!info.isFile() || info.size > (1 << 30)) return null;',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "an action kind this build cannot map is accepted",
+    file: "src/app.ts",
+    from: '    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart") return null;',
+    to: '    if (raw.action.kind === "") return null;',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the story's sentences are dropped from the block",
+    file: "src/app.ts",
+    from: '    story.sentences.map((line: string, index: number) =>',
+    to: '    ([] as string[]).map((line: string, index: number) =>',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the story's action label is rewritten instead of drawn verbatim",
+    file: "src/app.ts",
+    from: '    return { kind: "approve", href: approvalPageURL(), label: story.action.label, version: story.action.version };',
+    to: '    return { kind: "approve", href: approvalPageURL(), label: story.action.label + "!", version: story.action.version };',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the sidebar label goes back to its own state word over the story",
+    file: "src/app.ts",
+    from: '  if (story !== null) return story.headline;',
+    to: '  if (story !== null) return "An update to " + String(answer.action.version || "") + " needs your approval";',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the sidebar door darkens over an install story",
+    file: "src/app.ts",
+    from: '  if (story !== null) return story.action !== null && (story.action.kind === "chain" || story.action.kind === "install");',
+    to: '  if (story !== null) return story.action !== null && story.action.kind === "chain";',
+    case: "updatesStoryDecider",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "a run that ended without installing the release is not read as not installed",
+    file: "src/app.ts",
+    from: '  return ended.run.reason === "chain-not-approved" ? ended : null;',
+    to: '  return null;',
+    case: "updatesCardNotInstalled",
+  },
+  {
+    claim: STORY_DECIDER_CLAIM,
+    name: "the held chain's own sentence is replaced by the nothing-to-approve line again",
+    file: "src/app.ts",
+    from: '      heldForChain\n        ? chainHeld',
+    to: '      heldForChain\n        ? UPDATE_COPY.ownMachineNothingToApprove',
+    case: "updatesCardNotInstalled",
   },
 ];
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any);
