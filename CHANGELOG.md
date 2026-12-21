@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.68] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your Updates card and home card now draw the same one update story your piercloud's own update page draws: one headline, its sentences in order, and at most one control, with no second account composed by the card. The sidebar's update label is that headline too. A run that ended without installing its update is no longer called installed, and an update held for its boot chain no longer says there is nothing to approve beside the approval prompt.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Draw pc-install's one update story verbatim and never call a not-applied run installed (closes #369)
+
+
 ## [0.2.67] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
