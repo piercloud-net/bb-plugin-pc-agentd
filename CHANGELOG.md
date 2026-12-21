@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.59] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An update that is installing now says so on your Updates page. While an update ran on one of your pierclouds, the card said only which version you were on: nothing about the update that was installing, no button (there was nothing left to press, you had already approved it), and nothing on its row in the sidebar either — while your piercloud's own update page was saying the update was running. The card now says "Your piercloud is updating to version X" in the same words that page uses, adds when it started, and its one link opens the page that shows each step. It also stops saying it the moment your piercloud actually runs that version, which the platform's own record can lag by hours.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
