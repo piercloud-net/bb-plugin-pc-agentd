@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.73] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+A hosted piercloud whose update is installed and owes a restart now sends you to its own update page to approve the restart with your passkey, instead of offering a local Restart now that no host carries out. The card and the Updates page link "Approve with your passkey" to https://id.<alias>/pc-update/ for the decider's one action kind approve, and both read the corrected 0.3.200 story from pc-install.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A hosted restart that is owed links to the passkey approval on the update page (closes #386)
+
+
 ## [0.2.72] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
