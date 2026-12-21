@@ -287,6 +287,20 @@ const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record
 // publication answers the same way since its #4011. Half of the claim is the decider, the other
 // half is the sentence that may not be printed over it.
 const BOOTED_RELEASE_CLAIM = "the release a document reports running is the one its fallback record says booted, never the userspace marker's";
+// THE RELEASE THE UPDATER IS HOLDING, AND THE WINDOW THAT CANNOT REACH IT (pier's laptop slice,
+// 2026-12-21: booted 0.3.175008, 0.3.178009 fell back and its record aged out, 0.3.192001 staged
+// with its boot chain awaiting consent, a window saved).
+//
+// One card, two lies. (1) "If you do not approve it, it installs by itself in your window" stood
+// over a release pc-release-update's chain_gate holds until the passkey approves its chain -- and
+// the gate runs on EVERY door to an apply, the window's included, so no window installs it. The
+// sentence drawn there now is what the door says (boot_chain.detail verbatim, the door's own
+// fallback words where a document carries none). (2) the card's left side was the userspace
+// marker, the release that did NOT take, while the machine booted 0.3.175008 and pc-status/6's
+// "release" named it: the decider gains pc-tenant #4139's second leg -- pc-status/11 "booted"
+// over a claim that sorts above it, save where the chain record is the claim's own and is
+// awaiting consent or armed, and empty meaning no chain named at all.
+const CHAIN_HELD_CLAIM = "a release the updater is holding for its boot chain is not promised to the window: the card says what the door says, and the release it names is the one the publication names";
 const CURRENT_RELEASE_CLAIM = "the current-release sentence is printed only where the document supports it: never over a release it went back from, one it staged, or a boot chain waiting for a passkey";
 // LANE plugin-0252 (pc-tenant #3914, ee8e94771; owner ruling 2026-12-21 02:13Z, "boot and
 // release are one and they ship together never weird mixes of version"): the updater writes one
@@ -3078,9 +3092,50 @@ const allMutants = [
     claim: BOOTED_RELEASE_CLAIM,
     name: "the view reports the userspace marker's release instead of the one that booted",
     file: "src/server.ts",
-    from: '  if (backTo !== "" && updateVersion(backTo) !== "") return updateVersion(backTo);',
-    to: '  if (false) return "";',
+    from: '  const release = backTo !== "" && updateVersion(backTo) !== ""',
+    to: '  const release = false && backTo !== "" && updateVersion(backTo) !== ""',
     case: "updatesFellBack",
+  },
+  {
+    // pc-tenant #4139's second leg, dropped: the card goes back to the userspace marker's
+    // release, and pier's card reads "Update available: 0.3.178009 -> 0.3.192001" over a
+    // machine booting 0.3.175008.
+    claim: CHAIN_HELD_CLAIM,
+    name: "the boot chain's own release never outranks the userspace marker, so the card draws the release that did not take",
+    file: "src/server.ts",
+    from: '  if (booted === "" || typeof release !== "string" || release === "") return release;',
+    to: '  return release;',
+    case: "updatesChainHeld",
+  },
+  {
+    // ... AND THE SHAPE THAT LEG MUST NOT TOUCH (pc-tenant's own second test): the userspace
+    // converged and runs 0.3.178009 over 0.3.175008's chain while its own chain waits for the
+    // passkey. Without the guard the card would name the OLD chain's release as what runs.
+    claim: CHAIN_HELD_CLAIM,
+    name: "a release whose own chain is awaiting or armed is outranked by the chain before it",
+    file: "src/server.ts",
+    from: '  if (record.version === release && UPDATE_CHAIN_HELD.includes(record.outcome)) return release;',
+    to: '  if (false) return release;',
+    case: "updatesChainHeld",
+  },
+  {
+    // THE PROMISE ITSELF: the sentence the card must not make over a release its updater holds.
+    claim: CHAIN_HELD_CLAIM,
+    name: "the window's promise is drawn over a release the updater is holding for its boot chain",
+    file: "src/app.ts",
+    from: '        chainHeld !== "" ? chainHeld : held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)',
+    to: '        held === true ? UPDATE_COPY.approveWindowHeld : UPDATE_COPY.approveWindow)',
+    case: "updatesChainHeld",
+  },
+  {
+    // ... AND THE DECIDER UNDER IT: no release is ever read as held, so nothing ever replaces
+    // the promise and the card goes back to promising what the gate refuses.
+    claim: CHAIN_HELD_CLAIM,
+    name: "no release is read as held for its boot chain",
+    file: "src/app.ts",
+    from: '  if (chain.outcome !== "awaiting-consent") return "";',
+    to: '  return "";',
+    case: "updatesChainHeld",
   },
   {
     claim: CURRENT_RELEASE_CLAIM,
