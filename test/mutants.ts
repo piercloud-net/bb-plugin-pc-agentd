@@ -207,6 +207,10 @@ const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on 
 // it had said ran 0.3.175 thirty-nine minutes earlier, because the finished update beside a fresh
 // apply is still the PREVIOUS update's record. The from rides the record the instant came from.
 const FROM_RECORD_CLAIM = "a release an update came from is named from the record its instant came from, never from the update before it";
+// Run 85, NEW-85-B (tutto, 2026-12-21 05:59Z): a card that had just checked fresh drew only
+// "Restarting 0.3.186 / The restart has not started yet" while its own door said 0.3.187 was
+// available -- a standing restart is not a reason to withhold the NEXT release.
+const NEWER_OFFER_CLAIM = "an offer newer than a standing restart is the card's answer and its block, while the release that restart is about keeps the countdown";
 // The name left the sentence (NEW-61, 2026-12-20) and the instant stayed: the claim is the
 // half a person can act on, and the half the card must never invent.
 const STOPPED_TASK_CLAIM = "the card names the instant the pass stopped and never the class that names the switch, another move's record, or the press";
@@ -3608,6 +3612,25 @@ const allMutants = [
     from: '  const namedFrom = instantFromFinished && typeof updated.from_version === "string" && updated.from_version !== ""',
     to: '  const namedFrom = typeof updated.from_version === "string" && updated.from_version !== ""',
     case: "app",
+  },
+  {
+    // The defect of run 85 as it shipped, on the answer: a standing countdown answers every
+    // question, so the newer release the door names is never mentioned.
+    claim: NEWER_OFFER_CLAIM,
+    name: "a standing restart withholds a newer offer from the card's answer",
+    file: "src/app.ts",
+    from: "  if (countedRestart && !(primary !== null && offerAboveCountdown(view, primary.version))) {",
+    to: "  if (countedRestart) {",
+    case: "app",
+  },
+  {
+    // ... and the same defect one block down: the answer names the offer and the page draws none.
+    claim: NEWER_OFFER_CLAIM,
+    name: "the offer block is withheld over a standing restart even for a newer release",
+    file: "src/app.ts",
+    from: '        && typeof (view as any).restart === "object" && !offerAboveCountdown(view, primary.version))',
+    to: '        && typeof (view as any).restart === "object")',
+    case: "updatesRestartNewerOffer",
   },
 ];
 
