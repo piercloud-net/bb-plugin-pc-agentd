@@ -4968,7 +4968,8 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   // to offer, so the release the slice still stages is not this card's next step and no press
   // rides on it.
   if (platformSaysNoOffer(view) && view.own_machine !== true) return "";
-  if (primaryOffer(view) !== null || platformOffer(view) !== "") return "offer";
+  if (primaryOffer(view) !== null) return "offer";
+  if (platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
   // did not come up, no restart (both would act on the release the piercloud went back
   // from) and no retry (the door draws no press over it either, pc-tenant f122acec).
@@ -5313,7 +5314,15 @@ export function updateDoorOffered(view: any = undefined) {
   // by their passkey on the piercloud's own page, which is a press this card's link
   // reaches. A badge that stood dark over it was the same contradiction the card's line
   // carried, one surface over.
-  return primaryOffer(view) !== null || platformOffer(view) !== "";
+  //
+  // ... AND THE ONE THE PLATFORM REPLACED IS NOT (user-walk run 67, NEW-67-A, todo's other
+  // half): the icon stands for "there is an update you can get", and it read the slice's staged
+  // release, so on tutto it lit over 0.3.183 for as long as the slice kept those bytes -- while
+  // this card, thirty pixels away, offered 0.3.184. An offer the person can act on is the one
+  // platformReplacesStaged's rule leaves standing, asked once, for both surfaces.
+  const staged = primaryOffer(view);
+  return (staged !== null && !platformReplacesStaged(view, staged))
+    || platformOffer(view) !== "";
 }
 
 /** publishUpdateDoor writes the answer where the patched sidebar chunk reads it
