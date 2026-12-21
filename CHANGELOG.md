@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Read step_started_at and say step N since its own clock, never the consent time as the step start (closes #389)
+
+
 ## [0.2.73] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
