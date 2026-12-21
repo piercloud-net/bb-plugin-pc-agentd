@@ -7486,7 +7486,7 @@ cases.updatesOfferStale = async () => {
       eq("the converge's own record says a run is under way", view.converge_running?.version, "0.3.154001");
       const live = app.loaded.updateAnswer(view);
       check("the card says it is installing, not that it failed",
-        /^Installing 0\.3\.154001/.test(live?.headline ?? ""), live?.headline);
+        /^Approved, and installing 0\.3\.154001/.test(live?.headline ?? ""), live?.headline);
       eq("... and offers nothing to press over it", live?.action, null);
       // A MARKER LEFT BY A KILLED RUN IS NOT A RUN: the ceiling is pc-tenant's own
       // (29 minutes, pc-host's ReleaseConvergeBound).
@@ -7594,9 +7594,9 @@ cases.updatesProgress = async () => {
       // and only when there is more than one (a single-pass run is one number).
       eq("the card says which pass, because the step count goes backwards at the boundary",
         app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
-        "Installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
+        "Approved, and installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
-        /^Installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
+        /^Approved, and installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
         app.loaded.updateAnswer(view)?.headline);
       // A CONVERGE THAT WRITES NO PASS PAIR IS READ EXACTLY AS BEFORE: the pair is
       // optional on the line, and the card promised nothing it cannot read.
@@ -7605,12 +7605,12 @@ cases.updatesProgress = async () => {
         [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0, part: 0, parts: 0 }, "installing", 8]);
       eq("... and the card's sentence is the one it has always said",
         app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
-        "Installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
+        "Approved, and installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
       // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
       view = await progress("step=3 of=24 pass=1 passes=1\n");
       eq("a single-pass line carries no pass word in the card", view.progress, { step: 3, of: 24, pass: 1, passes: 1, part: 0, parts: 0 });
       eq("... and its sentence is the same one", app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, ""),
-        "Installing 0.3.168002: step 3 of 24. Your piercloud keeps working while it runs.");
+        "Approved, and installing 0.3.168002: step 3 of 24. Your piercloud keeps working while it runs.");
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }
@@ -7718,9 +7718,9 @@ cases.updatesPosition = async () => {
       // THE CARD'S ONE LINE, in the page's own words and order.
       eq("the card's sentence is the page's sentence",
         app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt)),
-        "Installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago. Your piercloud keeps working while it runs.");
+        "Approved, and installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
-        /^Installing 0\.3\.192: part 2 of 2, step 15 of 33, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
+        /^Approved, and installing 0\.3\.192: part 2 of 2, step 15 of 33, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
         app.loaded.updateAnswer(view)?.headline);
       // THE LINE UNDER THE BAR IS THE SAME ONE, and it is where the walk read
       // "Preparing 0.3.192": the card's phase word may not say "Preparing" over a
@@ -7993,7 +7993,7 @@ cases.platformUpdating = async () => {
     { state: "applying", progress: { step: 4, of: 32, pass: 0, passes: 0 },
       attempt_started: new Date().toISOString() }));
   check("the slice's own step outranks the platform's word",
-    /^Installing /.test(applying.headline) && /step 4 of 32/.test(applying.headline), applying.headline);
+    /^Approved, and installing /.test(applying.headline) && /step 4 of 32/.test(applying.headline), applying.headline);
   // SHAPES THIS BUILD CANNOT READ ARE NO CLAIM: a move to something that is not a release,
   // a state outside the four, and a console that did not answer all leave the card its own
   // line.
@@ -11363,6 +11363,62 @@ cases.updatesOneClock = async () => {
       app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
     check("... and no instant on it carries the browser's am/pm",
       !/\d\d?:\d\d:\d\d\s*[ap]\.?m\.?$/i.test(app.loaded.updateWhen(stamp, now)), app.loaded.updateWhen(stamp, now));
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
+// THE COPY THAT ASKED A READER FOR SOMETHING THEY HAD ALREADY DONE (user-walk run 112,
+// NEW-112-C, test AND tutto read at 2026-12-21T13:43Z, both mid-install of 0.3.194). The
+// pane's subtitle and the window's line are the two sentences a reader takes for the card's
+// subject, and both of them asked for an approval that had happened twenty minutes earlier
+// ("Approve an update, or set the window in which it installs by itself." over the body
+// "Installing 0.3.194 / About 1 minute left"; "No window is set, so an update waits for your
+// approval" four lines under it). The console card of the same minute carried the record --
+// "approved by test at 14:38:54" -- and this card carried nothing, so a person had to guess
+// why it was installing. Three sentences, one claim: what is installing is APPROVED, the
+// schedule's line is about the update after it, and the pane's own description addresses
+// nobody.
+cases.updatesInstallingCopy = async () => {
+  const app = await loadAppInTemp("pc-updates-installing-copy-");
+  try {
+    const copy = app.loaded.UPDATE_COPY;
+    // (1) THE PANE'S DESCRIPTION IS A DESCRIPTION. It is drawn as the subtitle of the whole
+    // Updates pane, in every state, so an imperative on it orders a press the card below may
+    // already have recorded -- or, on a slice with a window, one nobody may ever make.
+    check("the pane's description is not an instruction to approve",
+      !/approve/i.test(copy.sectionDescription), copy.sectionDescription);
+    check("... and it still says what the pane is for",
+      /updates/.test(copy.sectionDescription) && /window/.test(copy.sectionDescription),
+      copy.sectionDescription);
+    // (2) THE WINDOW'S LINE IS ABOUT THE NEXT UPDATE, and it is the sentence the walk read
+    // under a live install. "an update waits for your approval" is false over one that is
+    // installing; "the next update" is true with and without an install running.
+    eq("the window's line names the update it is about", copy.windowNone,
+      "No window is set, so the next update waits for your approval.");
+    // (3) THE INSTALL SAYS IT IS APPROVED, and it still names the release, the position and
+    // when the attempt began -- the three facts the sentence had before this change.
+    const said = copy.installing("0.3.194", { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },
+      new Date(Date.now() - 120_000).toISOString());
+    check("the installing sentence says the update is approved", /^Approved, and installing /.test(said), said);
+    check("... and still names the release, the position and when it started",
+      said.includes("0.3.194") && said.includes("part 2 of 2, step 2 of 6") && said.includes("started 2 min ago"), said);
+    check("... and never asks for an approval it already has", !/approval/.test(said), said);
+    // (4) THE CARD DRAWS THAT SENTENCE, not a copy of it: the headline of an applying view is
+    // the one exported line, so a mutant that moves either one reds here.
+    const applying = {
+      state: "applying", running: "0.3.193", phase: "installing", percent: 40, eta_seconds: 60,
+      attempt_started: new Date(Date.now() - 120_000).toISOString(),
+      progress: { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },
+      offers: [], last_result: null, window: null, release_restart: false, switched_off: [],
+    };
+    // (the arm names the release only where the document carries an offer, so the
+    // headline's own version is the empty one this view has: same sentence, same words)
+    eq("the card's headline is the approved sentence", app.loaded.updateAnswer(applying)?.headline,
+      copy.installing("", applying.progress, applying.attempt_started));
+    check("... and it is the approved sentence, not a second copy of it",
+      /^Approved, and installing /.test(app.loaded.updateAnswer(applying)?.headline ?? ""),
+      app.loaded.updateAnswer(applying)?.headline);
   } finally {
     rmSync(app.dir, { recursive: true, force: true });
   }

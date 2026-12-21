@@ -1766,7 +1766,16 @@ function CertificatesSection() {
 //
 // Copy (V10): "your piercloud", never "slice"; no em dash; device neutral.
 export const UPDATE_COPY: Record<string, any> = {
-  sectionDescription: "Approve an update, or set the window in which it installs by itself.",
+  // THE PANE'S OWN DESCRIPTION, WHICH IS TRUE IN EVERY STATE (user-walk run 112, NEW-112-C,
+  // test AND tutto, 2026-12-21T13:43Z). It was an INSTRUCTION -- "Approve an update, or set
+  // the window in which it installs by itself." -- drawn as the whole pane's subtitle, and the
+  // walk read that line over a card whose body said "Installing 0.3.194 / About 1 minute left":
+  // the update had been approved twenty minutes earlier (the console card carries the record,
+  // "approved by test at 14:38:54"), so the one sentence a reader takes for the page's subject
+  // asked them for something they had already done. A description of a pane may not be an
+  // address to the reader at all: it names what the pane is for, and the card below says what
+  // is happening to this piercloud right now.
+  sectionDescription: "Your piercloud's updates, and the window in which they install by themselves.",
   loading: "Checking for updates…",
   // ... AND THE CHECKING LINE IS A WINDOW, NOT A STATE (user-walk run 51, NW51-2, on a hosted
   // slice, 2026-12-20 18:18Z): the first open of the Updates page drew this one line over the
@@ -2070,7 +2079,15 @@ export const UPDATE_COPY: Record<string, any> = {
       && Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
       && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
       ? ", pass " + String(progress.pass) + " of " + String(progress.passes) : "";
-    return "Installing " + (version === "" ? "the update" : version)
+    // AND THE SENTENCE NAMES WHY IT IS INSTALLING (user-walk run 112, NEW-112-C): the console
+    // card had the record of the approval and this card had none of it, so the body of the card
+    // said "Installing 0.3.194" with nothing anywhere on it to say an approval had happened.
+    // "Approved" is the word this card already uses for exactly this fact on the arm beside it
+    // (waiting: "The update to X is approved."), and it is true for both ways an install starts:
+    // a press on the piercloud's own page, and a window the owner set (drawn by the updater from
+    // the same approval). The instant stays the attempt's own -- this card does not read the
+    // platform's approvals, so it dates the install, never claims when the press was made.
+    return "Approved, and installing " + (version === "" ? "the update" : version)
       + (progress !== null && typeof progress === "object" ? ": " + UPDATE_COPY.position(progress) : "")
       + pass
       + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
@@ -2141,7 +2158,13 @@ export const UPDATE_COPY: Record<string, any> = {
   // line. A page that cannot name the release it would schedule restarts of may not offer to
   // schedule them; it says what it could not read and shows the form off.
   windowUnreadable: "This page cannot read your piercloud's update state, so it does not show the window your piercloud set or save a new one.",
-  windowNone: "No window is set, so an update waits for your approval.",
+  // ... AND IT IS ABOUT THE UPDATE THAT COMES NEXT (user-walk run 112, NEW-112-C, the same
+  // card, the same minute). "No window is set, so an update waits for your approval." was drawn
+  // four lines under "Installing 0.3.194: started 2 min ago": read together, one screen said an
+  // update was installing and that an update was waiting for a press. The sentence is about the
+  // schedule -- with no window, nothing installs by itself -- and the one that is installing now
+  // is not waiting for anything, so it says which update it means.
+  windowNone: "No window is set, so the next update waits for your approval.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
   windowDay: "Day",
   windowEveryDay: "Every day",
