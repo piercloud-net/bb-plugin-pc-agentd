@@ -199,12 +199,35 @@ function declaration() {
 
 // --- the relay's admin socket ---------------------------------------------
 
+// A SETTINGS PAGE MAY NOT WAIT THIRTY SECONDS ON A READ THAT DRAWS ONE LINE
+// (user-walk run 115, 2026-12-21, NEW-115-A and NEW-115-B, tenant tutto).
+//
+// tutto's /settings/agent sat 9.27 s on "Checking which AI this piercloud offers…" with
+// the section's aria-busy still 1, and /settings/updates jammed the tab for 53.49 s in the
+// same run, while the same two pages on test took 1.85 s and 1.44 s. tutto is the one
+// slice of the three with NO model key. The two verbs that page draws its Model-key
+// section from -- model.status and provider.list -- are reads, they answer one line of
+// copy, and their whole budget was this module's own 30 s socket default: the longest
+// bound in the plugin, written for a key write. So a relay that took a moment to answer
+// (no key to name, a relay restarting under the converge) held a person's settings page
+// for as long as node's socket would wait, and everything that page queues behind it.
+//
+// THE BOUND IS A READ'S, AND IT IS SHORT: five seconds is more than a local unix socket
+// that is up needs (measured: 80-150 ms on every slice this plugin runs on) and less than
+// a person's patience for a sentence. A read that misses it answers the same one error a
+// refusal does, in the same words, and the page draws that sentence instead of a spinner.
+// Writes keep the long default: a key write or a device sign-in is a keystroke the tenant
+// is watching, not a line of copy.
+const ADMIN_READ_TIMEOUT_MS = 5000;
+
 // adminRequest sends one admin request over the unix socket and returns the
 // decoded JSON answer. A non-2xx answer becomes an Error naming the relay's
 // status and nothing else: the refusal body is a peer's free text, and "the key
 // is never echoed, never in an error" has to be this code's guarantee rather
-// than the relay's good behaviour.
-function adminRequest(method: any = undefined, path: any = undefined, body: any = undefined) {
+// than the relay's good behaviour. options.timeoutMs bounds the one call (a
+// READ's bound is ADMIN_READ_TIMEOUT_MS); the default is the write's 30 s.
+function adminRequest(method: any = undefined, path: any = undefined, body: any = undefined, options: any = undefined) {
+  const bound = Number.isInteger(options?.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 30000;
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(body, "utf8");
     const req = request({
@@ -214,7 +237,7 @@ function adminRequest(method: any = undefined, path: any = undefined, body: any 
       headers: payload
         ? { "Content-Type": "application/json", "Content-Length": String(payload.length) }
         : {},
-      timeout: 30000,
+      timeout: bound,
     }, (res) => {
       const chunks: any = [];
       let size = 0;
@@ -3890,7 +3913,10 @@ function handlers(bb: any = undefined) {
     },
     // The Certificates card's only verb: a read of the witness's documents.
     "certificates.status": async () => witnessView(),
-    "model.status": async () => statusView(await adminRequest("GET", "/v1/status")),
+    // THE TWO READS A SETTINGS PAGE DRAWS WAIT ON A READ'S BOUND, NOT A WRITE'S
+    // (NEW-115-B): see ADMIN_READ_TIMEOUT_MS. One line of copy may not hold a page for
+    // thirty seconds, and on tutto it held one for as long as the socket would wait.
+    "model.status": async () => statusView(await adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })),
     "model.set": async (input: any) => {
       // The key is used once, here, and dropped with this stack frame. The
       // provider and the key always change together: the relay binds the
@@ -3912,7 +3938,7 @@ function handlers(bb: any = undefined) {
       await adminRequest("DELETE", "/v1/model");
       return { ok: true };
     },
-    "provider.list": async () => providersView(await adminRequest("GET", "/v1/providers")),
+    "provider.list": async () => providersView(await adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })),
     // The Models form's three row verbs (lane classifier-models, #2815 item 7).
     // The agent has no route to any of them: an agent's row reaches this socket
     // through the owner's card and nothing else, and a delete is not something an

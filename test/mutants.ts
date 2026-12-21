@@ -246,6 +246,10 @@ const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never dr
 // connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
 // and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
 const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
+// user-walk run 115, NEW-115-B (tutto, 2026-12-21): the Model key page sat 9.27 s on
+// "Checking which AI this piercloud offers…" with aria-busy still 1, on the one slice with no
+// model key. A wait is not a state: it ends, and the page says what happened.
+const CONNECT_BOUND_CLAIM = "the Model key page's wait has an end: past its bound the section says the relay did not answer and stops reporting itself busy, and a settings read is bounded in seconds rather than in a write's thirty";
 // NEW-75-A (user walk run 75, 2026-12-21 02:38Z): one failed update told two stories on two
 // pages in one minute. The sentence is now one function, in pc-tenant's own bytes, and the card
 // prints it -- or the platform's own answer where that answer says a press cannot retry it.
@@ -3532,9 +3536,40 @@ const allMutants = [
     claim: FIRST_PAINT_CLAIM,
     name: "the paint reports itself settled while it is still reading",
     file: "src/app.ts",
-    from: '  if (!answered) shell["aria-busy"] = "true";',
+    from: '  if (state.busy) shell["aria-busy"] = "true";',
     to: '  if (!answered) shell["aria-busy"] = "false";',
     case: "settingsFirstPaint",
+  },
+  // NEW-115-B: the wait that never ended. Three ways to put it back.
+  {
+    // The page goes on reporting itself busy after it gave up: a screen reader is told a
+    // settled page has not arrived, which is the run-115 frame exactly.
+    claim: CONNECT_BOUND_CLAIM,
+    name: "a page that gave up still reports itself busy",
+    file: "src/app.ts",
+    from: '  return { busy: lines.some((line: any) => line.kind === "checking"), lines, alert: said };',
+    to: "  return { busy: !readAnswered(read), lines, alert: said };",
+    case: "connectReadBound",
+  },
+  {
+    // The give-up sentence becomes the checking line again: the page reads as working when
+    // nobody is working, which is the sentence the walk photographed.
+    claim: CONNECT_BOUND_CLAIM,
+    name: "a read that did not answer keeps saying it is checking",
+    file: "src/app.ts",
+    from: '  const said = failure === "" && missed ? CONNECT_COPY.noAnswer : (typeof failure === "string" ? failure : "");',
+    to: '  const said = typeof failure === "string" ? failure : "";',
+    case: "connectReadBound",
+  },
+  {
+    // The server half keeps a write's bound on a read: the page's own bound then waits on a
+    // socket that may hold it for thirty seconds, and the run-115 frame is one relay away.
+    claim: CONNECT_BOUND_CLAIM,
+    name: "the settings reads keep a write's thirty-second bound",
+    file: "src/server.ts",
+    from: 'await adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })',
+    to: 'await adminRequest("GET", "/v1/providers")',
+    case: "connectReadBound",
   },
   // NEW-75-A : the one sentence, and the three ways it can be broken.
   {
