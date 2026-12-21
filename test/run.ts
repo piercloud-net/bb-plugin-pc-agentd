@@ -2028,6 +2028,28 @@ cases.app = async () => {
       loaded.updateNextStep(chainCard({ boot_chain: chainFaulted, restart_owed: true })), "chain");
     eq("... a refused chain is the same rule",
       loaded.updateNextStep(chainCard({ boot_chain: { ...chainFaulted, outcome: "refused" } })), "chain");
+    // ... AND A NEWER OFFER IS NOT TAKEN AWAY BY A STANDING RESTART (user-walk run 85,
+    // NEW-85-B, tutto, 2026-12-21 05:59Z): the card had checked fresh, drew only "Restarting
+    // 0.3.186 / The restart has not started yet" and offered nothing, while the slice's own door
+    // said "Version 0.3.187 is available" and test's card offered 0.3.186 → 0.3.187 four minutes
+    // earlier. A countdown is about the release it just installed.
+    const countedRestart = { version: "0.3.186", remaining_seconds: 0, overdue: true, set_by: "default",
+      unlock: "auto", window_next: null };
+    const newerOfferCard = { state: "staged", running: "0.3.186", restart_owed: true,
+      offers: [{ ...releaseOffer, version: "0.3.187" }], restart: countedRestart };
+    eq("a newer offer outranks a standing restart",
+      loaded.updateAnswer(newerOfferCard)?.headline, "Update available: 0.3.186 → 0.3.187.");
+    eq("... and its own press is the card's one action",
+      [loaded.updateAnswer(newerOfferCard)?.action?.kind, loaded.updateAnswer(newerOfferCard)?.action?.version],
+      ["approve", "0.3.187"]);
+    eq("a countdown about the release it just installed keeps the card",
+      loaded.updateAnswer({ ...newerOfferCard, offers: [{ ...releaseOffer, version: "0.3.186" }] })?.headline,
+      loaded.UPDATE_COPY.restartOverdue);
+    eq("... and a release this card cannot compare is no offer either",
+      loaded.updateAnswer({ ...newerOfferCard, restart: { ...countedRestart, version: "latest" } })?.headline,
+      loaded.UPDATE_COPY.restartOverdue);
+    eq("... while the newer offer is what the card would press (one next step, decided once)",
+      loaded.updateNextStep(newerOfferCard), "offer");
     // ... AND THE CHAIN THAT WAITS FOR THE PERSON IS ITS OWN STEP, WITH A LINK
     // (lane byoh-canary-h's finding, 2026-12-19; lane canary-ux). It is not one that did
     // not take, and it is not the restart either: the restart offered here would boot
@@ -10094,6 +10116,80 @@ cases.updatesWithheldPress = async () => {
         loaded.updateDoorOffered({ ...replaced, platform: { state: "current", from: "", to: "0.3.175", offer: "", reason: "", attempt: null } }),
         loaded.updateDoorOffered(silentPlatform)],
       [true, true, false, true]);
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.updatesRestartNewerOffer: A STANDING RESTART IS NOT A REASON TO WITHHOLD THE NEXT
+// RELEASE (user-walk run 85, NEW-85-B, tutto, 2026-12-21 05:59Z). tutto's card had just checked
+// ("Checked for a new piercloud version 6:59:28 AM") and drew only "Restarting 0.3.186 / The
+// restart has not started yet", while its own door said "Version 0.3.187 is available" and test's
+// card offered 0.3.186 → 0.3.187 four minutes earlier. The countdown is about the release it just
+// installed; the newer release is the newer business, and the answer and the block under it say so
+// together -- the page drew no offer block for 0.3.187 at all before this fix.
+cases.updatesRestartNewerOffer = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-restart-newer-offer-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    check("the updates page is the section this case renders", typeof section?.component === "function");
+    const page = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const counted = { version: "0.3.186", due_at: "2027-03-17T00:00:00Z", set_by: "default", unlock: "auto",
+      summary: "", window_next: null, overdue: true, remaining_seconds: 0 };
+    const offer = (version: string) => ({ kind: "release", version, severity: "low", security: false,
+      summary: "", deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" });
+    const view = (offers: any[]) => ({ state: "staged", running: "0.3.186", offers, restart_owed: true,
+      restart: counted, window: null, patch: null, platform: null, last_result: null });
+    // THE OFFER BLOCK IS ITS OWN COMPONENT and the tree capture never calls it, so the block is
+    // rendered here the way the page renders it, with the props the page hands it (UpdateOffer
+    // takes no hooks) -- the same shape cases.updatesWithheldPress uses.
+    const offerElement = (tree: any) => elements(tree).find((node: any) => typeof node.type === "function"
+      && node.type.name === "UpdateOffer") || null;
+    const hasOfferBlock = (tree: any) => offerElement(tree) !== null;
+    const offerText = (tree: any) => {
+      const element = offerElement(tree);
+      return element === null ? "" : text(element.type(element.props || {}));
+    };
+    const newer = page(view([offer("0.3.187")]));
+    check("the page draws the block that offers the newer release", hasOfferBlock(newer), text(newer));
+    check("... and names it there, as the door does",
+      offerText(newer).includes(loaded.UPDATE_COPY.available("0.3.186", "0.3.187")), offerText(newer));
+    eq("... the card's answer is the offer, not the countdown",
+      loaded.updateAnswer(view([offer("0.3.187")])).headline, loaded.UPDATE_COPY.available("0.3.186", "0.3.187"));
+    // THE CONTROL: the same countdown over the release it just installed is still the countdown,
+    // with no second offer drawn -- an offer of the release that is already there is not news.
+    const same = page(view([offer("0.3.186")]));
+    const countdown = (tree: any) => elements(tree).some((node: any) => typeof node.type === "function"
+      && node.type.name === "RestartCountdown");
+    eq("a countdown about the release it just installed still stands alone",
+      [hasOfferBlock(same), countdown(same), countdown(newer)], [false, true, true]);
+    eq("... and its answer is the countdown's own sentence",
+      loaded.updateAnswer(view([offer("0.3.186")])).headline, loaded.UPDATE_COPY.restartOverdue);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow; else delete (globalThis as any).window;
     rmSync(dir, { recursive: true, force: true });
