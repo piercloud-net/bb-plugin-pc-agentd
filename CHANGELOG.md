@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Every instant on the Updates card is the one 24-hour style a person says, and an install under way reads as approved (closes #347)
+
+
 ## [0.2.63] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
