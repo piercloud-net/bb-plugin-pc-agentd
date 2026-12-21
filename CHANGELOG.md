@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A shared space's messages carry their authenticated member sender to pc-agentd (closes #373)
+
+
 ## [0.2.68] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
