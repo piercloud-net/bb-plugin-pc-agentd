@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - Over a fallback it names the release that runs and when it went back, and the restart countdown is the slice own instant (closes #317)
+- The window form is drawn only where the window was read (closes #319)
 
 
 ## [0.2.57] - 2026-12-21
