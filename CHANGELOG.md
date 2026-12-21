@@ -2,10 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.58] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+After an update your piercloud could not finish, your Updates card now tells you what it is running again and when it went back. On Pier's own laptop the card named the release that did not take and then said nothing about the machine at all — no version, no date — so a rollback from the evening before read like something that had just happened. It now says "Your piercloud went back to 0.3.175008 on 12/20/2026, 5:04:22 PM when the update it tried did not take", with the same reassurance as before: nothing was lost, and the next release is offered when it arrives. One release is still named, and a record whose instant cannot be read draws no date rather than "just now".
+The restart countdown is now your piercloud's own instant, counted down by your clock. The card counted from the seconds it had read plus the moment the card appeared, so a reload could show the same number twice — "Restart in 41 s" and, a minute and a half later, "Restart in 40 s" — while the piercloud's own page counted properly. Reload, leave the tab open, open it on your phone: the seconds agree, and the number cannot start over.
+And a card that cannot read your piercloud no longer shows you its own defaults. The window's form — Every day, 04:00, 1 h, your time zone — used to be drawn (disabled) under "We cannot show your piercloud's updates right now", where a first option reads as the setting your piercloud has. On Pier's laptop that said "no window" for four minutes while the console said the window was set to every day, 04:00-05:00, Rome. Where the window has not been read, the card now says only that.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
