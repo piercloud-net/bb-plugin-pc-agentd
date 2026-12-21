@@ -2678,8 +2678,11 @@ const allMutants = [
     claim: LAST_RUN_CLAIM,
     name: "a run whose instant is not printable reads as up to date",
     file: "src/app.ts",
-    from: "      if (lastRunUnknown) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
-    to: "      if (false) lines.push(UPDATE_COPY.patchSecondaryUnknown);",
+    // The line moved with NEW-113-A: the security line neither dates the run nor says its time is
+    // unknown, and the one that does is patchLastRunUnknown. The mutant is the same claim: a run
+    // this card cannot date drawn as the up-to-date verdict.
+    from: '      lines.push(patch.last_success === "" && !lastRunUnknown ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);',
+    to: '      lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);',
     case: "updatesClock",
   },
   {
@@ -2905,8 +2908,8 @@ const allMutants = [
     claim: STAGED_OFFER_CLAIM,
     name: "the page's platform block is hidden while the slice still holds a staged release",
     file: "src/app.ts",
-    from: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || (view as any).restart || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))\n      || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {',
-    to: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || (view as any).restart || platformOffer(view) === "" || primary !== null ? null : h("div", {',
+    from: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || shownRestart !== null || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))\n      || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {',
+    to: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || shownRestart !== null || platformOffer(view) === "" || primary !== null ? null : h("div", {',
     case: "updatesWithheldPress",
   },
   {
@@ -3843,8 +3846,10 @@ const allMutants = [
     claim: NEWER_OFFER_CLAIM,
     name: "the offer block is withheld over a standing restart even for a newer release",
     file: "src/app.ts",
-    from: '        && typeof (view as any).restart === "object" && !offerAboveCountdown(view, primary.version))',
-    to: '        && typeof (view as any).restart === "object")',
+    // The gate reads the one countdown reader now (NEW-113-B): the mutant is the same claim, a
+    // standing countdown withholding the offer block over a NEWER release.
+    from: '      || (shownRestart !== null && !offerAboveCountdown(view, primary.version))',
+    to: '      || (shownRestart !== null)',
     case: "updatesRestartNewerOffer",
   },
   {
