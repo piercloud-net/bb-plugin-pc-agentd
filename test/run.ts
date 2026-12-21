@@ -1595,9 +1595,11 @@ cases.app = async () => {
     check("the notice links this plugin's own settings page",
       appSource.includes('return "/settings/plugins/provider-pi-durable";'));
     // run 43: the page the banner's button lands on draws THAT slot from the one
-    // exported answer, so no state is left as an empty box again.
+    // exported answer, so no state is left as an empty box again -- and since run
+    // 72 (NEW-72-B) that answer carries the wait too, so no claim is left over a
+    // read that has not come back either.
     check("the Model key page draws its status from the one answer",
-      appSource.includes("const lines = statusLines(status, rows);")
+      appSource.includes("const lines = connectLines(read, message);")
       && appSource.includes("lines.map(") && appSource.includes('"data-connect-status": line.kind'));
     // U6 (owner report 2026-12-18): "Save gives no inline confirmation". The
     // confirmation is a status under the buttons it answers, a failure is an
@@ -10058,6 +10060,132 @@ cases.updatesFailedRecord = async () => {
     if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
     if (before.running === undefined) delete process.env.PC_CONVERGE_RUNNING_FILE; else process.env.PC_CONVERGE_RUNNING_FILE = before.running;
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.settingsFirstPaint: the Model key page's FIRST paint (user-walk run 72, NEW-72-B).
+//
+// THE FINDING, on both hosted slices and reproducible 11 of 11 (test 8/8, tutto 3/3, 2026-12-21
+// 01:1xZ, CacheDisabled, fresh tab): for 0.05-0.33 s after a cold load of /settings/agent (which
+// redirects to /settings/plugins/provider-pi-durable) Claude, ChatGPT and GitHub Copilot each read
+// "Needs a piercloud update", the connected line was absent and the confidential block was gone --
+// 1218 characters on test against 1482 settled, shots shots/20261221T0118Z/test-14-agent.png and
+// repro-test-agent-needs-update-0.png. One load kept that frame for 0.4 s and the walk's own settle
+// detector accepted it as the page (aria-busy 0, text stable), so it is not a sub-perceptual flash:
+// a person landing there read that his subscriptions need a newer piercloud while his slice ran the
+// newest release and his key was connected and in use.
+//
+// THE CLAIM, and it is the page's own: a sentence about THIS piercloud may only be drawn over an
+// answer this page has read. The cards' release sentence is such a sentence; so is the connected
+// line and so is the confidential block. This case renders the same component twice -- with nothing
+// read (the state a browser paints first, which is each useState's initial value) and with the
+// answer -- and holds both frames.
+cases.settingsFirstPaint = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-settings-first-paint-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  // One line of prose, so a sentence that wraps in the source reads as the sentence it is.
+  const said = (tree: any) => text(tree).replace(/\s+/g, " ");
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.id === "model-key");
+    check("the Model key page is the section this case renders", typeof section?.component === "function");
+    // The section itself calls no hooks, so the first state ConnectAI asks for is its one read.
+    const paint = (read: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = read;
+      capture.hasFirstState = true;
+      const tree = section.component({});
+      const pageEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "ConnectAI");
+      check("the section draws the connect page", pageEl !== undefined);
+      return pageEl.type(pageEl.props || {});
+    };
+    const statusSlot = (tree: any) => elements(tree).find((node: any) => node.props?.["data-connect-status"] !== undefined);
+
+    // (1) THE COLD PAINT: nothing read, so nothing said about this piercloud's release.
+    const cold = paint(null);
+    const coldSaid = said(cold);
+    check("a cold paint claims nothing about this piercloud's release",
+      !coldSaid.includes("Needs a piercloud update"), coldSaid);
+    // (2) ... and it is not silent either: the slot that carries the connected line says it is checking.
+    eq("the slot above the choices says the page is reading, where the connected line goes",
+      [statusSlot(cold)?.props?.["data-connect-status"], text(statusSlot(cold))], ["checking", loaded.CONNECT_COPY.checking]);
+    eq("... in the vocabulary a screen reader hears", statusSlot(cold)?.props?.role, "status");
+    eq("... and the paint does not report itself settled", cold.props?.["aria-busy"], "true");
+    // (3) THE FACTS IT DOES KNOW STAY: a card's plan is the card's own, true before any read, and the
+    // five choices are drawn -- what is missing is only what this page has not read.
+    for (const plan of ["Pro or Max", "Plus or Pro", "Any Copilot plan"]) {
+      check("a cold paint still names the plan " + plan, coldSaid.includes(plan), coldSaid);
+    }
+    const buttons = elements(cold).filter((node: any) => node.props?.["data-connect-card"] !== undefined
+      && node.type === "button");
+    const signIns = ["claude", "chatgpt", "copilot"];
+    const signInButtons = buttons.filter((node: any) => signIns.includes(node.props["data-connect-card"]));
+    eq("all six choices are drawn before the read", buttons.filter((node: any) => node.props["data-connect-card"] !== "later").length, 6);
+    check("... and no sign-in can be pressed before the relay names it",
+      signInButtons.length === 3 && signInButtons.every((node: any) => node.props.disabled === true),
+      JSON.stringify(signInButtons.map((node: any) => [node.props["data-connect-card"], node.props.disabled])));
+    // (4) ... AND NOTHING OF THE ANSWER IS DRAWN OVER NOTHING READ: no connected line, no block.
+    check("a cold paint draws neither a connected line nor the confidential block",
+      !coldSaid.includes("Connected to") && !coldSaid.includes("Confidential inference"), coldSaid);
+
+    // (5) THE ANSWER, and it is the frame the walk found settled: the connected line naming the model
+    // in use, the confidential block, and the one sentence the cards are allowed to say now.
+    const answer = {
+      status: { key_set: true, provider: "mistral", auth: "key", providers: [{ id: "mistral", label: "Mistral" }] },
+      rows: [
+        { id: "mistral", label: "Mistral", default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017" },
+        { id: "maple", label: "Maple (confidential inference, attested by the local proxy)", managed_proxy: "maple" },
+      ],
+      logins: ["anthropic"],
+    };
+    const settled = paint(answer);
+    const settledSaid = said(settled);
+    check("the answer's own line takes the slot",
+      settledSaid.includes("Connected to Mistral with an API key. Your agent uses DeepSeek V4.1 Flash 1017."), settledSaid);
+    check("... the checking line is gone", !settledSaid.includes(loaded.CONNECT_COPY.checking), settledSaid);
+    check("... the confidential block is drawn from the rows that answered",
+      settledSaid.includes("Confidential inference") && settledSaid.includes("Maple"), settledSaid);
+    eq("... and the paint no longer reports itself busy", settled.props?.["aria-busy"], undefined);
+    const settledButtons = elements(settled).filter((node: any) => node.type === "button"
+      && node.props?.["data-connect-card"] !== undefined);
+    eq("a sign-in the relay names is offered",
+      settledButtons.find((node: any) => node.props["data-connect-card"] === "claude")?.props.disabled, false);
+    eq("... and one it does not is off, over an answer",
+      settledButtons.find((node: any) => node.props["data-connect-card"] === "chatgpt")?.props.disabled, true);
+    check("... saying the sentence the walk found, now that it has been read",
+      settledSaid.includes("Needs a piercloud update"), settledSaid);
+
+    // (6) THE ANSWERS THEMSELVES, so a mutant can move one and the render cannot drift from it.
+    eq("the page's lines are the wait, then the answer",
+      [loaded.connectLines(null).map((line: any) => line.kind), loaded.connectLines(answer).map((line: any) => line.kind)],
+      [["checking"], ["connected"]]);
+    eq("a read that failed names its failure and claims nothing",
+      loaded.connectLines(null, "the relay did not answer"), []);
+    eq("a card's line is its plan until an answer arrives",
+      [loaded.cardLine(loaded.CONNECT_CARDS[0], null), loaded.cardLine(loaded.CONNECT_CARDS[0], answer)],
+      ["Pro or Max", "Pro or Max"]);
+    eq("... and only an answer that leaves the card out says the release is too old",
+      [loaded.cardLine(loaded.CONNECT_CARDS[1], null), loaded.cardLine(loaded.CONNECT_CARDS[1], answer)],
+      ["Plus or Pro", "Needs a piercloud update"]);
+    // (7) ... and the render reads those two answers and not a copy of them.
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the page's lines are the one exported answer",
+      appSource.includes("const lines = connectLines(read, message);"));
+    check("... and a card's sentence is cardLine's",
+      appSource.includes("cardLine(card, read)"));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
