@@ -2,10 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.53] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The card and the front page say ONE version again. A piercloud that has taken a release and come up on the boot chain before it was told both numbers — the release it runs and the release its screens start with — and the second sentence is gone, with the pill and the tests that pinned it: one number per surface, and nothing on a card compares two. The fact itself did not go anywhere: the slice publishes it to the platform, which treats a mismatch as a fault and pages its operator, and no surface shows it to you.
+The card also knows the updater's new word, "chain_unapproved": a release whose userspace is in place and whose boot chain waits for your passkey now says "Your update is waiting for your approval", beside the same Approve control, instead of quietly claiming nothing about the update.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
