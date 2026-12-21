@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The platform's offer names the signer the console named, and what the update keeps (closes #284)
+
+
 ## [0.2.51] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
