@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.64] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
 Every time on your Updates card is now written the way a person says it. The card used to carry one clock in the style you installed piercloud in — "Updated to 0.3.193 today at 13:51" — beside two stamps in an American date and a 12-hour clock: "Checked for a new piercloud version 12/21/2026, 2:18:32 PM" and "This page last read your piercloud's updates at 12/21/2026, 2:18:44 PM". Two clocks in two formats on one card cannot be compared, and they were not even the same fact: the check is your piercloud's own look for a new version, which moves when your piercloud runs, and the read is this page's, which moves on every load — so one of them stood still while the other advanced, and the card never said why. Both now read "today at 14:18", and so does every other instant on the card, including a failure's ("It failed today at 14:47"). The check still says how old it is, so a check that has stopped still reads as stopped rather than as fresh. Nothing your piercloud does changed: how often it checks, what it offers and when it installs are the same. While an update is installing, the card also says so: it is approved and installing, with the step it is on and how long ago it started, and the window line above it is about the update that comes next rather than the one already running.
