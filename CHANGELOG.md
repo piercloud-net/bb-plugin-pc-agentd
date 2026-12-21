@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.54] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+Your card no longer tells one failed update's story twice, or in words that contradict your piercloud's own page. On a slice where an update stopped partway you read "stopped partway … may be left switched off" and, directly under it, "could not be set up, so it was not switched to it" — two sentences about one failure, one saying part is there and the other that it is not, while the piercloud's own update page said "did not apply". There is one sentence now, the same bytes on your card, on your front page and on that page: what did not finish, that your piercloud was not switched to the new version, what may already be on the disk, and that approving it again retries it. Nothing promises that a second try picks up where the first stopped, because it does not: the pass runs again from its first step.
+The paragraph under it keeps the one fact the sentence cannot carry — when it stopped — instead of saying what did not happen a second time. And where the platform has already taken the release back, or says a press cannot change the outcome, the platform's own answer still speaks, because "approving it again retries it" would not be true there.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The pins this repository carries get a config (closes #290)
+- A failed update is ONE sentence in the piercloud's own page's bytes, and the updater's second telling under it is gone (closes #294)
+
+
 ## [0.2.53] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
