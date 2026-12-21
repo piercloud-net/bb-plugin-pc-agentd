@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.63] - 2026-12-21
+
+<!-- USER-EDITABLE SECTION START -->
+While an update is installing, your home card now says where the install is, in the same words as your piercloud's own update page: "Installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago." A full install runs in two parts, and each part counts its steps from one; the card read only the step count, so on a piercloud that names the part it is on — every line of that install — it saw no count at all and said "Preparing 0.3.192" with no step, no part and no estimate, while your piercloud's own update page was counting two thirds of it. The card now reads the part, counts the bar the way that page counts it (47 of 66, not 14 of 33), and where a line names a part it cannot stand behind it keeps the count it always drew rather than inventing one. How an update runs is unchanged.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The progress line's half of a full pass is read, and the card draws it (closes #344)
+
+
 ## [0.2.62] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
