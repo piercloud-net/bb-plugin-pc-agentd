@@ -1141,8 +1141,8 @@ const allMutants = [
     // never drawn -- so the pass the record saw leaves no trace on the card at all. Its case
     // moved with the fact: updatesStoppedTask's slice also carries the ring's own partial=yes,
     // so only the case whose partial comes from the pass alone can see this.
-    from: "  return convergeRecordedLater(view);",
-    to: "  return false;",
+    from: '  return convergeRecordedLater(view) || (partial !== "" && sameRelease(partial, attempted));',
+    to: '  return partial !== "" && sameRelease(partial, attempted);',
     case: "updatesFailStory",
   },
   {
@@ -3326,7 +3326,7 @@ const allMutants = [
     claim: FAIL_STORY_CLAIM,
     name: "a failed attempt goes back to a sentence of its own, with a pledge under it",
     file: "src/app.ts",
-    from: "  return UPDATE_COPY.failStory(attempted, failStoryPartial(view));",
+    from: "  return UPDATE_COPY.failStory(attempted, failStoryPartial(view, attempted));",
     to: "  return UPDATE_COPY.failed(attempted, running, next);",
     case: "updatesFailStory",
   },
@@ -3336,8 +3336,40 @@ const allMutants = [
     claim: FAIL_STORY_CLAIM,
     name: "the ring's own partial record is dropped, so only a stopped pass can earn the clause",
     file: "src/app.ts",
-    from: '  if (typeof view.partial === "string" && view.partial !== "") return true;',
-    to: "  if (false) return true;",
+    from: '  return convergeRecordedLater(view) || (partial !== "" && sameRelease(partial, attempted));',
+    to: "  return convergeRecordedLater(view) || false;",
+    case: "updatesFailStory",
+  },
+  {
+    // The mismatch pc-tenant #3953 drew (an attempt for 0.3.185 beside a ring whose
+    // partial=yes belongs to another release): the sentence claiming part of the release it
+    // NAMES is on a disk that holds part of a different one. The clause has to name a release.
+    claim: FAIL_STORY_CLAIM,
+    name: "any partial record earns the clause, whatever release it names",
+    file: "src/app.ts",
+    from: '  return convergeRecordedLater(view) || (partial !== "" && sameRelease(partial, attempted));',
+    to: '  return convergeRecordedLater(view) || partial !== "";',
+    case: "updatesFailStory",
+  },
+  {
+    // The ring's record and the pass record are an OR on both surfaces. An if/else is the
+    // stricter side of one sentence: a partial about ANOTHER release would suppress the pass
+    // this card did record, while the page draws the clause for it.
+    claim: FAIL_STORY_CLAIM,
+    name: "a ring record about another release suppresses the pass this card recorded",
+    file: "src/app.ts",
+    from: '  return convergeRecordedLater(view) || (partial !== "" && sameRelease(partial, attempted));',
+    to: '  return partial !== "" ? sameRelease(partial, attempted) : convergeRecordedLater(view);',
+    case: "updatesFailStory",
+  },
+  {
+    // A self-built release is numbered X.Y.(base*1000+local), so the page folds the name back
+    // to its base before comparing. A card that compares the raw triple calls one release two.
+    claim: FAIL_STORY_CLAIM,
+    name: "the self-built numbering is compared as a text triple, so one release reads as two",
+    file: "src/app.ts",
+    from: "  return patch >= 1000 ? [out[0], out[1], Math.floor(patch / 1000), patch % 1000] : [out[0], out[1], patch, 0];",
+    to: "  return [out[0], out[1], patch, 0];",
     case: "updatesFailStory",
   },
   {
