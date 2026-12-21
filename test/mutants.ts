@@ -1128,6 +1128,14 @@ const allMutants = [
     case: "updatesFailedRecord",
   },
   {
+    claim: ONE_INSTANT_CLAIM,
+    name: "a superseded failure is dated by its run's start again",
+    file: "src/app.ts",
+    from: 'UPDATE_COPY.lastFailedSuperseded(last.version, convergeFailureSaid(view))),',
+    to: 'UPDATE_COPY.lastFailedSuperseded(last.version, updateWhen(last.at))),',
+    case: "updatesSupersededFailure",
+  },
+  {
     claim: FAILED_STEP_CLAIM,
     name: "an attempt whose run was killed reads as a run that refused",
     file: "src/app.ts",
