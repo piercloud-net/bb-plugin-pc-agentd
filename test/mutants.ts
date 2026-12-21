@@ -246,6 +246,10 @@ const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never dr
 // connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
 // and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
 const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
+// user-walk run 115, NEW-115-C (pier, 2026-12-21): "Checked for a new piercloud version 12/21/2026,
+// 3:02:20 PM (38 minutes ago)" over one instant two runs apart, on a card whose own read clock moved
+// every load. The line was true and did not say WHICH check it dated.
+const CHECK_WHY_CLAIM = "the dated check line says which check it is: a machine of the person's own names the hourly run it dates, a platform that did not answer says what it did, and an answered read adds nothing";
 // NEW-75-A (user walk run 75, 2026-12-21 02:38Z): one failed update told two stories on two
 // pages in one minute. The sentence is now one function, in pc-tenant's own bytes, and the card
 // prints it -- or the platform's own answer where that answer says a press cannot retry it.
@@ -3498,6 +3502,36 @@ const allMutants = [
     from: '  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(wanted) ? wanted : "";',
     to: "  return wanted;",
     case: "paneRouting",
+  },
+  // NEW-115-C: the half-sentence that read as a check that had stopped. Three ways back.
+  {
+    // The line dates the slice's own run and the card says nothing about it: the run-115 frame.
+    claim: CHECK_WHY_CLAIM,
+    name: "a machine of the person's own dates its hourly run as if it were a live look",
+    file: "src/app.ts",
+    from: "  if (view.own_machine === true) return UPDATE_COPY.checkOwn;",
+    to: '  if (view.own_machine === true) return "";',
+    case: "checkWhy",
+  },
+  {
+    // A platform that did not answer is left unnamed, so the growing age is the only thing the
+    // person has to go on.
+    claim: CHECK_WHY_CLAIM,
+    name: "a platform that did not answer is silently dated by the slice's own run",
+    file: "src/app.ts",
+    from: '  return UPDATE_COPY.checkUnasked(unaskedWhy(view));',
+    to: '  return "";',
+    case: "checkWhy",
+  },
+  {
+    // The card's own sentence is drawn over an ANSWER, which is a claim the view does not carry:
+    // every hosted card would then say the platform has not answered while it had.
+    claim: CHECK_WHY_CLAIM,
+    name: "an answered read is still told the platform did not answer",
+    file: "src/app.ts",
+    from: "  if (platformAnswered(view)) return \"\";",
+    to: "  if (false) return \"\";",
+    case: "checkWhy",
   },
   {
     // NEW-72-B's own frame, put back: the sentence the walk photographed, drawn over a page

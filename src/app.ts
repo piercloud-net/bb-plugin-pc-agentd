@@ -2432,6 +2432,22 @@ export const UPDATE_COPY: Record<string, any> = {
   // nothing.
   releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
     + (age === "" ? "" : " (" + age + ")") + ".",
+  // ... AND WHY THAT IS NOT A LIVE LOOK, where it is not (user-walk run 115, NEW-115-C, pier,
+  // 2026-12-21). pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM
+  // (38 minutes ago)" in run 115 and "(17 minutes ago)" in run 114 -- one instant, two runs --
+  // while the same card's own "This page last read your piercloud's updates at …" advanced on
+  // every load and test/tutto's cards re-checked inside the run. The stamp was true and the
+  // sentence was not false; it was INCOMPLETE, and incomplete in the one direction that matters:
+  // the line dats the slice's own hourly run and says nothing about the look the page also makes,
+  // which on pier was not answering at all (the console refused every read: platform.state
+  // "unknown", reason "http"). A person reads a growing age over a moving read clock as a check
+  // that has stopped, and the card never said why it would move on the hour.
+  //
+  // Two ways to be a check that is not a live one, one sentence each, and nothing where the line
+  // above IS a live look (the console answered, so checked_at is that answer's own instant):
+  checkOwn: "This piercloud builds its own releases, so this check is its own: it runs once an hour.",
+  checkUnasked: (why: any) => "piercloud's own answer about a new release " + String(why)
+    + ", so this is the check your piercloud made by itself.",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
   // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
@@ -2778,6 +2794,54 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
       ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+}
+
+// checkWhyLine is ONE sentence saying why the check line above is not a live look at the
+// platform, or "" where it is one (user-walk run 115, NEW-115-C). It is the second half of
+// releaseCheckLine's fact and it has the same rule: it claims nothing the view does not carry.
+//
+//   - no dated check at all: nothing here -- the missing line is already the fact;
+//   - the console ANSWERED this page (platformAnswered): checked_at is that answer's instant, so
+//     the line IS the look and nothing is added. (An answer that has gone stale while later reads
+//     failed is still the last answer the console gave, dated with the moment it was read: that is
+//     what "Checked … (N minutes ago)" means, and this file says nothing it cannot vouch for.)
+//   - a machine of the person's own: its check IS its own hourly run (pc-release-update, rendered
+//     hourly), and the console never offers it a release at all (pc-tenant #3418), so the line is
+//     complete only once it says which check it is;
+//   - a hosted piercloud whose platform read was not an answer: the instant is the slice's own
+//     run, and the sentence names what the platform did (unaskedWhy) instead of leaving the age to
+//     be read as a check that stopped.
+export function checkWhyLine(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const stamp = typeof view.checked_at === "string" && view.checked_at !== "" ? view.checked_at
+    : typeof view.generated_at === "string" && view.generated_at !== "" ? view.generated_at : "";
+  // No dated check, no line above, nothing to explain.
+  if (stamp === "") return "";
+  // AN ANSWER IS A LIVE LOOK, on a hosted piercloud and on a machine of the person's own alike:
+  // checked_at is the instant the console's answer was read, so the line above dates a look that
+  // happened and this function adds nothing to it.
+  if (platformAnswered(view)) return "";
+  if (view.own_machine === true) return UPDATE_COPY.checkOwn;
+  return UPDATE_COPY.checkUnasked(unaskedWhy(view));
+}
+
+// unaskedWhy is what the platform's read DID, in this card's own words: the reason server.ts kept
+// (updateIntentUnknown) mapped to a clause, and one clause for a view that carries none, so the
+// sentence is always sayable and never invents a failure. The words are the read's, not the
+// machine's plumbing: no URL, no status code, no header reaches a person's card.
+export function unaskedWhy(view: any = undefined) {
+  const platform = view !== null && view !== undefined && typeof view === "object"
+    && view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null) return "has not come back";
+  if (platform.state === "unavailable") return "could not be read: piercloud's own executor could not be asked";
+  const reason = typeof platform.reason === "string" ? platform.reason : "";
+  if (reason === "http") return "was refused";
+  if (reason === "timeout") return "did not come back in time";
+  if (reason === "unreachable") return "could not be reached";
+  if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
+    || reason === "release") return "came back in a shape this page cannot read";
+  if (reason === "no-alias") return "cannot be asked from this piercloud's name";
+  return "has not come back";
 }
 
 // updateAge is how long ago an instant was, in the words a person uses for it: "" when the
@@ -3485,6 +3549,10 @@ function UpdatesSection() {
     // "Security updates" because it is about the system patches.
     releaseCheckLine(view) === "" ? null
       : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+    // ... AND, UNDER IT, WHICH CHECK THAT IS, where it is not a live look (NEW-115-C): one
+    // sentence, the second half of the same fact, drawn only where checkWhyLine has one.
+    checkWhyLine(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
     // THE ATTEMPT THAT DID NOT SWITCH ANYTHING, in the document's own two words
     // (updateFailure) and the plain reason under it (updateFailureDetail). The step the
     // converge stopped at is NOT drawn here: it is the platform's own vocabulary, and this
