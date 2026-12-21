@@ -1866,7 +1866,16 @@ const UPDATE_INTENT_BYTES = 8 * 1024;
 // carried: "Update available: 0.3.175 -> 0.3.183" with a live Approve nineteen minutes after
 // the withdraw, beside a console that said it had nothing. Every other non-answer stays
 // unknown, which makes no claim at all.
-const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable", "none"];
+//
+// THE SIXTH WORD IS THE CONSOLE'S ANSWER ABOUT A RELEASE IT TOOK BACK (user walk NEW-75-C,
+// 2026-12-21, tutto; the word is pc-control's pcUpdateIntentWithdrawn since NEW-69-C, and since
+// #2833 that answer travels in a 200 with the release and its sentence). This reader's closed
+// set did not carry it, so the answer every client that ASKS about a withdrawal gets was read
+// here as "unknown" -- a read that did not happen -- and an unknown makes no claim: the card
+// went on drawing the release the slice's own record still held. The 404 arm below closed that
+// hole for the console's "there is no update to offer"; the withdrawn arm is the same fact said
+// in the console's own words, and a set that knows one and not the other reopens it.
+const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable", "none", "withdrawn"];
 // pc-control's own alias rule (internal/web/pc_update.go aliasRE, the signup alias
 // shape), so a name this build cannot read never becomes a URL it composes.
 const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -1875,7 +1884,7 @@ const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
  * release names, and the reason kept for a log or a test, never for the card. */
 function updateIntentUnknown(reason: any = "") {
   return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "",
-    attempt: null, signed_by: "" };
+    said: "", attempt: null, signed_by: "" };
 }
 
 // WHO SIGNED THE RELEASE THE CONSOLE OFFERS (user walk run 74, NEW-74-B, tenant test,
@@ -1930,10 +1939,26 @@ function updateIntentView(raw: any = undefined) {
   // either): the console's one offer state has to name the release, so a body that says
   // "available" and no readable version is a shape this build does not know.
   if (raw.state === "available" && to === "") return updateIntentUnknown("release");
+  // A WITHDRAWAL WHOSE RELEASE THIS BUILD CANNOT READ IS NOT A WITHDRAWAL (and not "no offer"
+  // either): the answer exists to say WHICH release was taken back, so a body that says
+  // "withdrawn" and no release in this build's own three-part shape is a shape it does not
+  // know. The console always names it (pc-control's withdrawn arm carries the release the
+  // platform took back), and the card's own sentence from that answer names it too.
+  if (raw.state === "withdrawn" && to === "") return updateIntentUnknown("release");
   // AN ATTEMPT THIS BUILD CANNOT READ IS NO ATTEMPT, AND IT DOES NOT SINK THE OFFER: the two
   // facts ride on one answer and neither is a reason to drop the other (the fallback a
   // malformed field earns is the word "no claim", not "unreadable").
   return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "",
+    // THE CONSOLE'S OWN SENTENCE ABOUT THE RELEASE IT TOOK BACK, carried verbatim (bounded like
+    // every other text this reader keeps). It is drawn instead of this card composing a second
+    // account of the same fact -- the rule withdrawalOverFailure already follows for the slice's
+    // own record -- and it is the only field of the answer that NAMES the release as taken back,
+    // so a card that composed its own sentence would have to guess which release it is about.
+    // Read on the one state that has it.
+    // ... AND BOUNDED LIKE A LABEL, because it is drawn as one (a card's headline): over the cap,
+    // carrying a control character or a bidi override, it is no sentence this build will print,
+    // and the card then falls back to its own words about the release the console named.
+    said: raw.state === "withdrawn" ? boundedLabel(raw.detail) : "",
     attempt: updateAttemptView(raw.last_attempt),
     // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
     // offer has no release whose signature it could be naming.
@@ -1967,7 +1992,7 @@ async function updateIntentFetch() {
       // did not happen.
       if (response.status === 404) {
         const refused = await updateIntentRefusal(response);
-        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };
+        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, said: "", attempt: null };
       }
       return updateIntentUnknown("http");
     }
@@ -2067,7 +2092,10 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // The signer is the READER's answer too, carried as it was read: a console that named no
   // signer leaves "" here, and "" is what the pane draws nothing for.
   const signed = typeof base.signed_by === "string" ? base.signed_by : "";
-  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed };
+  // The console's sentence travels as it was read, on the one state that carries one: this
+  // function adds the comparison, never a second account of the fact.
+  const said = state === "withdrawn" && typeof base.said === "string" ? base.said : "";
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed, said };
 }
 
 function windowProblem(window: any = undefined) {
@@ -3773,13 +3801,18 @@ function handlers(bb: any = undefined) {
         if ((view as any).platform.offer === withdrawn.version) {
           // The console's offer of that release is not an offer -- and its own sentence is
           // replaced by the writer's, in ONE place, so the card cannot word it twice.
-          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, attempt: null, signed_by: "" };
+          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, said: "", attempt: null, signed_by: "" };
         }
       }
       // THE CHECK LINE'S OWN INSTANT (NEW-68-A): the answer drawn above, when the console
       // answered it. A platform that did not answer leaves this "", and the card then dates
       // the document's own last run -- the check the slice itself made.
-      (view as any).checked_at = ["available", "current", "updating", "none"].includes((view as any).platform.state)
+      // ... AND EVERY ANSWER OF THE CONSOLE'S IS ONE OF THEM, which is why the list gains the
+      // withdrawal too (review of #299, 2026-12-21): a state this line does not know leaves
+      // checked_at "" and the card then dates the DOCUMENT's last write as "the check",
+      // which is the whole defect NEW-68-A closed -- reintroduced through a word the reader
+      // had just learned. One list, and the states that are an answer are the ones in it.
+      (view as any).checked_at = ["available", "current", "updating", "none", "withdrawn"].includes((view as any).platform.state)
         ? updateIntentCheckedAt() : "";
       return view;
     },

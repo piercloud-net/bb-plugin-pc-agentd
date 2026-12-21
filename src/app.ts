@@ -4183,17 +4183,65 @@ export function platformAnswered(view: any = undefined) {
   // "none" is the console's own "there is no update to offer this piercloud right now."
   // (NEW-59-A): an ANSWER, and the only one that says an offer the slice still holds is no
   // longer the platform's.
-  return state === "available" || state === "current" || state === "updating" || state === "none";
+  //
+  // "withdrawn" IS THE SAME FACT SAID IN THE CONSOLE'S OWN WORDS (user walk NEW-75-C,
+  // 2026-12-21, tutto): pc-control answers {"state":"withdrawn","to":"<release>","detail":
+  // "Version <release> was withdrawn, so there is nothing to approve."} about a release it had
+  // offered and the host took back. It was outside this reader's set, so the card read it as a
+  // read that did not happen and kept offering the release the slice's own record held.
+  return state === "available" || state === "current" || state === "updating" || state === "none"
+    || state === "withdrawn";
 }
 
 // platformSaysNoOffer is the console's own refusal: it has no update to offer this
 // piercloud, so a release the slice's staged tree still names is a release the platform took
 // back (user walk run 59, NEW-59-A: tutto and test both drew "Update available: 0.3.175 ->
 // 0.3.183" with a live Approve nineteen minutes after the withdraw).
+// platformWithdrawal is the console's own answer for a release it took back, or null: the
+// release it named and the sentence it wrote about it (pc-control's withdrawn arm carries
+// both). It is a SECOND SOURCE for the fact withdrawalOverFailure reads off the slice's own
+// record, and it is read the same way -- strictly, one shape, and nothing invented: a body
+// that says withdrawn and names no release this build can read is not this, it is an unknown
+// (server.ts's updateIntentView refuses it before this function ever sees it).
+export function platformWithdrawal(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null || platform.state !== "withdrawn") return null;
+  const version = RELEASE_RE.test(String(platform.to)) ? String(platform.to) : "";
+  if (version === "") return null;
+  return { version, said: typeof platform.said === "string" ? platform.said : "" };
+}
+
+// noOfferSays is the one sentence a card draws where the console says it has nothing to offer
+// this piercloud. TWO ANSWERS, ONE RULE: "none" is the console's refusal with no release in it
+// (NEW-59-A), and "withdrawn" is the same fact about a named release (NEW-75-C) -- and where
+// the console wrote the sentence about that release, THIS CARD DRAWS THOSE BYTES rather than
+// composing a second account (the rule withdrawalOverFailure and pressWithheldSays already
+// follow). Naming the release from the slice's own staged tree here would be the one thing the
+// card must never do: the staged release is not always the one taken back, and a sentence that
+// said so would take back a release the platform never touched.
+export function noOfferSays(view: any = undefined, version: any = undefined) {
+  const withdrawn = platformWithdrawal(view);
+  if (withdrawn !== null) {
+    // ... AND WHERE THE CONSOLE WROTE NO SENTENCE, THE RELEASE IT NAMED IS STILL THE SUBJECT:
+    // the answer says which release it took back, so the fallback names THAT one, never the
+    // release the slice's own record happens to hold (review of #299: staged 0.3.185 under a
+    // withdrawal of 0.3.184 read "0.3.185 was taken back").
+    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
+  }
+  return UPDATE_COPY.offerWithdrawn(version);
+}
+
 export function platformSaysNoOffer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
-  return platform !== null && platform.state === "none";
+  if (platform === null) return false;
+  // A RELEASE TAKEN BACK IS NOT AN OFFER, said either way the console says it: "none" is its
+  // "there is no update to offer this piercloud right now" (NEW-59-A), and "withdrawn" is the
+  // same fact about a named release (NEW-75-C). Everything downstream -- the card's headline,
+  // the press withheld, the next step -- already reads this one word, so the two answers take
+  // one path and the card cannot treat one of them as news and the other as silence.
+  return platform.state === "none" || platform.state === "withdrawn";
 }
 
 // platformReplacesStaged is whether the PLATFORM's answer REPLACES the release the slice staged:
@@ -4396,7 +4444,7 @@ export function pressWithheldSays(view: any = undefined, version: any = undefine
     const named = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
     if (named === withdrawn.version || platformOffer(view) === withdrawn.version) return withdrawn.said;
   }
-  if (platformSaysNoOffer(view) && view.own_machine !== true) return UPDATE_COPY.offerWithdrawn(version);
+  if (platformSaysNoOffer(view) && view.own_machine !== true) return noOfferSays(view, version);
   const named = String(typeof version === "string" ? version : "");
   const attempt = platformAttempt(view);
   if (attempt !== null && attempt.retry === false && (named === "" || attempt.to === named)) return UPDATE_COPY.nextNoRetry;
@@ -4690,7 +4738,7 @@ export function updateAnswer(view: any = undefined) {
   // person's own is the exception the rule already has: its releases come from its own card,
   // and the console never offers them at all.
   if (platformSaysNoOffer(view) && view.own_machine !== true) {
-    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };
+    return { headline: noOfferSays(view, primary === null ? "" : primary.version), action: null };
   }
   if (primary !== null && !platformReplacesStaged(view, primary)) {
     // The owner's own build takes its tap here (tapHere): the approval link
