@@ -12051,6 +12051,98 @@ cases.connectReadBound = async () => {
   }
 };
 
+// cases.checkWhy: WHICH CHECK THE CARD IS DATING (user-walk run 115, NEW-115-C, pier, 2026-12-21
+// 14:19Z and 14:39Z).
+//
+// pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM (38 minutes ago)" in
+// run 115 and "(17 minutes ago)" over the SAME instant in run 114, while the card's own "This page
+// last read your piercloud's updates at 3:40:32 PM" advanced inside the run and test/tutto re-checked
+// at 3:39-3:40 PM. The view explains it and the sentence did not: the stamp was the slice's own
+// hourly run (generated_at 14:02:20Z), the console's look never answered on pier (platform.state
+// "unknown", reason "http", so checked_at ""), and pier is a machine of the person's own (own_machine
+// true) -- whose check is its own hourly run by construction (pc-release-update renders
+// OnCalendar=hourly) and which the console never offers a release to (pc-tenant #3418). A true
+// instant under a sentence that does not say WHICH check it dates reads as a check that stopped.
+//
+// The claim: one sentence under the dated line says which check that is, or nothing is added where
+// the line already dates the console's own answer.
+cases.checkWhy = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-check-why-");
+  try {
+    const pierCard = {
+      own_machine: true,
+      checked_at: "",
+      generated_at: "2026-12-21T14:02:20Z",
+      platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
+    };
+    eq("a check the piercloud makes by itself says so",
+      loaded.checkWhyLine(pierCard), loaded.UPDATE_COPY.checkOwn);
+    check("... and it says how often that check runs, because that is the thing a reader is timing",
+      /once an hour/.test(loaded.checkWhyLine(pierCard)), loaded.checkWhyLine(pierCard));
+
+    // THE SAME FAILED LOOK ON A HOSTED SLICE: the console did not answer, so the line dates the
+    // slice's own run, and the sentence names what the platform did rather than the machine's
+    // plumbing.
+    const hostedUnasked = {
+      own_machine: false,
+      checked_at: "",
+      generated_at: "2026-12-21T14:02:20Z",
+      platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
+    };
+    const hostedSaid = loaded.checkWhyLine(hostedUnasked);
+    eq("a hosted piercloud whose platform did not answer says what the platform did",
+      hostedSaid, loaded.UPDATE_COPY.checkUnasked("did not answer"));
+    for (const plumbing of ["http", "://", "429", "500", "GET ", "fetch"]) {
+      check("... and no plumbing reaches the card: " + plumbing, !hostedSaid.includes(plumbing), hostedSaid);
+    }
+    eq("... the three ways that read can miss say three different things",
+      [loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }),
+        loaded.unaskedWhy({ platform: { state: "unknown", reason: "timeout" } }),
+        loaded.unaskedWhy({ platform: { state: "unknown", reason: "unreachable" } })],
+      ["did not answer", "did not come back in time", "could not be reached"]);
+    // "http" is EVERY non-2xx that is not the console's shaped 404 (server.ts's one reason word), so
+    // it may not become a claim about what the platform meant: a 500 and a refusal look the same
+    // here, and the sentence says only the thing both of them are.
+    check("... and a 500 is not dressed as a refusal the view does not carry",
+      !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
+    eq("... a reason this build does not know says only that nothing came back",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
+    eq("... and the console saying its executor could not be asked is its own clause",
+      loaded.unaskedWhy({ platform: { state: "unavailable", reason: "" } }),
+      "could not be read: piercloud's own executor could not be asked");
+
+    // AN ANSWER: the line dates the console's own look (checked_at), so nothing is added -- over a
+    // sentence that is already the live one.
+    eq("a card whose check line dates the console's own answer adds nothing",
+      loaded.checkWhyLine({ own_machine: false, checked_at: "2026-12-21T14:39:27Z",
+        generated_at: "2026-12-21T14:02:20Z", platform: { state: "current" } }), "");
+    // ... including on a machine of the person's own that the console did answer for: the answer is
+    // the fresher fact, and the hourly sentence would be a step backwards.
+    eq("... and an answered read on a machine of the person's own is still an answer",
+      loaded.checkWhyLine({ own_machine: true, checked_at: "2026-12-21T14:39:27Z",
+        generated_at: "2026-12-21T14:02:20Z", platform: { state: "current" } }), "");
+    // NO DATED CHECK, NO LINE ABOVE IT, NOTHING TO EXPLAIN: a card that could not date a check
+    // draws one fewer sentence, never a sentence about a check it did not make.
+    eq("a card with no dated check explains nothing", loaded.checkWhyLine({ own_machine: true }), "");
+    // ... AND "A DATED CHECK" IS THE LINE'S OWN ANSWER, not a stamp this function can parse: a stamp
+    // releaseCheckLine refuses (a clock no reader can vouch for) draws no line, and a sentence under
+    // it would explain a check the card never dated.
+    const refusedStamp = { own_machine: true, checked_at: "", generated_at: "2025-06-01T10:00:00Z",
+      platform: { state: "unknown", reason: "http" } };
+    eq("a stamp the card will not draw is not one this sentence explains",
+      [loaded.releaseCheckLine(refusedStamp), loaded.checkWhyLine(refusedStamp)], ["", ""]);
+    eq("... and neither does a view that is not one", [loaded.checkWhyLine(null), loaded.checkWhyLine("x")], ["", ""]);
+
+    // THE RENDER DRAWS IT, and under the line it explains (one fact, two halves).
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the card draws which check it is dating, under the dated line",
+      appSource.includes("checkWhyLine(view) === \"\" ? null")
+      && appSource.indexOf("checkWhyLine(view) === \"\" ? null") > appSource.indexOf("releaseCheckLine(view) === \"\" ? null"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.settingsFirstPaint: the Model key page's FIRST paint (user-walk run 72, NEW-72-B).
 //
 // THE FINDING, on both hosted slices and reproducible 11 of 11 (test 8/8, tutto 3/3, 2026-12-21
