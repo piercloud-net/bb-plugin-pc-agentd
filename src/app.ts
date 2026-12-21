@@ -1953,6 +1953,29 @@ export const UPDATE_COPY: Record<string, any> = {
   // says the fact instead (pressWithheldSays).
   pressUnsaid: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)
     + " did not install, and your piercloud's account has not said that approving it again would work.",
+  // THE RUN THAT WAS GOING TO INSTALL THE UPDATE ENDED WITHOUT APPLYING IT (user-walk run 81,
+  // NEW-81-B, tenant tutto, 2026-12-21 04:32Z; pc-tenant #4003 963ab0242). These are pc-tenant's
+  // own bytes -- update_page.html's drawRunEnded, sentence for sentence -- because one ending
+  // owes one account on every surface the person reads, and the door and this card are two of
+  // them. What they say: WHAT HAPPENED, WHAT THIS PIERCLOUD RUNS, and WHAT HAPPENS NEXT, and no
+  // control anywhere on either, because the approval is recorded and a press would re-record it
+  // for a run that had already refused.
+  //
+  // "DID NOT START" AND NOT "DID NOT FINISH": the other sentence (UPDATE_COPY.failed) is a pass
+  // that RAN and did not switch anything, which is a different fact with a different next step
+  // ("approving it again retries it"). This one never started: no converge of this release was
+  // recorded, the run that was launched for it applied nothing of it, and its own reason word is
+  // why (no-intent: launched for it, applied nothing, wrote no account of itself).
+  runEndedLead: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)
+    + " did not start: the run that installs updates ended without applying it.",
+  runEndedRuns: (running: any) => "Your piercloud still runs "
+    + (String(running) === "" ? "the version it had" : "version " + running)
+    + ". Nothing changed on your piercloud.",
+  runEndedWhen: (when: any) => "The run ended " + when + ".",
+  // WHAT HAPPENS NEXT WHERE NO PRESS CAN HELP, in the door's own words (its nextRunSaid, the arm
+  // where systemd named no instant this card could read): WHO tries again, and that nothing here
+  // is a control. It promises no install and names no time it cannot measure.
+  runEndedNext: "Your piercloud's own next run tries it, and this page follows it. There is nothing here to press.",
   retryInstall: "Try again",
   // NOTHING RESTARTS ITSELF ON THIS PATH (F3, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, release 0.3.168002 updated from 0.3.167002 off an
@@ -2569,6 +2592,12 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // 0.3.175008). The record is the updater's, and while it stands this line says only
   // what runs -- which updateFellBackLine says in full.
   const fellBack = updateFellBack(view) !== null;
+  // ... AND NEITHER IS A RUN THAT ENDED WITHOUT APPLYING THE OFFER WHERE NO PRESS CAN HELP (NEW-81-B):
+  // the sentence this card draws for it carries the pledge "your piercloud still runs version X", so
+  // a release line above it would name one version twice on one card -- the duplicate this function
+  // already deleted once. An ending the card still offers a press for keeps its release line, because
+  // the offer block below names that version and the card's own line is where it says what runs.
+  const runEnded = runEndedNoPress(view) !== null;
   // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
   // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
   // current release.
@@ -2579,9 +2608,9 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // what did not take (updateFellBackLine) and stands aside, and every other state says
   // what runs.
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
-    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack
+    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack && !runEnded
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
-    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));
+    : (namedByNews || fellBack || runEnded ? "" : UPDATE_COPY.running(running));
   if (text !== "") lines.push({ text, at: "", summary: "" });
   return lines;
 }
@@ -3238,6 +3267,13 @@ function UpdatesSection() {
   const offers = Array.isArray(view.offers) ? view.offers : [];
   const last = view.last_result;
   const inFlight = updateInFlight(view);
+  // THE RUN THAT WAS GOING TO INSTALL THE OFFER, ENDED WITHOUT APPLYING IT AND WITHOUT A PRESS THAT
+  // COULD CHANGE IT (NEW-81-B, runEndedNoPress): asked once here, so the block that says it and the
+  // two offer blocks it stands in front of cannot disagree about whether it applies. An ending the
+  // card can only answer with a press (`staged-not-applied`, `attempt-failed`) is NOT this arm:
+  // those offers and their taps stand exactly as they do on main, and the person's press is the one
+  // act those endings are missing.
+  const endedRun = runEndedNoPress(view);
   // The owner's setting as the document states it: absent is off, never the
   // component's idea of a default.
   const restarts = view.release_restart === true;
@@ -3308,6 +3344,18 @@ function UpdatesSection() {
       // (run 72, NEW-72-A): one line, no instant, no retry -- the same bytes home and the door print.
       : withdrawalOverFailure(view) !== ""
         ? h("p", { className: "font-medium" }, withdrawalOverFailure(view))
+      // THE RUN THAT WAS GOING TO INSTALL THIS RELEASE ENDED WITHOUT APPLYING IT (NEW-81-B): the
+      // door's own two sentences, then the ending's own instant, then who tries again -- and it
+      // is drawn before every arm that says the update is available or starting, because those
+      // are what the person read over a run that had already exited. No control: the approval is
+      // recorded, and a press would re-record it for a run that refused.
+      : endedRun !== null
+        ? h("div", { className: "flex flex-col gap-1" },
+          h("p", { className: "font-medium" }, UPDATE_COPY.runEndedLead(endedRun.to)),
+          h("p", { className: "text-muted-foreground" }, UPDATE_COPY.runEndedRuns(running)),
+          runEndedWhen(view) === "" ? null
+            : h("p", { className: "text-xs text-muted-foreground" }, runEndedWhen(view)),
+          h("p", { className: "text-muted-foreground" }, UPDATE_COPY.runEndedNext))
       : attemptEnded(view) || platformFailed !== null
         ? h("div", { className: "flex flex-col gap-1" },
           h("p", { className: "font-medium" }, attemptEnded(view) ? updateFailure(view) : updatePlatformFailure(view)),
@@ -3325,8 +3373,8 @@ function UpdatesSection() {
     // "approve an update, or set the window in which it installs by itself", and it drew
     // "Your piercloud runs version 0.3.170. It is up to date." twice while the door, one
     // click away, held 0.3.175 behind a live approval.
-    (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view) || (view as any).restart
-      || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))
+    endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)
+      || (view as any).restart || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))
       || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {
       className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2",
     },
@@ -3359,7 +3407,7 @@ function UpdatesSection() {
       rel: "noreferrer",
       className: "rounded-md border border-border px-3 py-2 text-sm no-underline self-start",
     }, approveLabel(view))),
-    primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"
+    endedRun !== null || primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"
       || updateWaitingNow(view) || sliceInstallRunning(view) || releasedWithdrawn(view, primary.version)
       || (view as any).restart ? null : h(UpdateOffer, {
       key: primary.kind + ":" + primary.version,
@@ -4407,6 +4455,128 @@ export function pressTarget(view: any = undefined) {
   return RELEASE_RE.test(version) ? version : "";
 }
 
+// updateRunEnded is THE RUN THAT WAS GOING TO INSTALL THIS RELEASE, ENDED WITHOUT APPLYING IT
+// (user-walk run 81, NEW-81-B, tenant tutto, 2026-12-21 04:32Z). It is pc-tenant's own runEnded()
+// (update_page.html), fold for fold, over the record this card reads.
+//
+// THE MEASUREMENT. tutto's 0.3.186 update ran the STAGED 0.3.183's own updater: it staged and
+// verified 0.3.186, was never asked again, and ended "PCREL-NOT-APPLIED 0.3.186 launched
+// reason=no-intent" / "PCREL-UPDATE-END rc=3", applying nothing. The document never moved: it
+// still read 0.3.183 staged above 0.3.175 running, the console's answer still offered 0.3.186
+// with last_attempt.retry true, and this card drew "Update available: 0.3.175 -> 0.3.186 /
+// Approve the update" thirty-six minutes after the run had exited. A press would have recorded
+// the same approval for the same release and the next run would have said the same thing.
+//
+// IT ANSWERS FOR ONE MOVE AND NO OTHER, and every arm of that is the door's: the release the
+// record applied nothing of (candidate) must be the release this card is showing, an attempt
+// this document recorded for that release is a pass that RAN (its ending is the failure arms'),
+// nothing may be applying, and a release that has since come up is a success no record undoes.
+//
+// THE ONE FOLD THIS CARD CANNOT MAKE: the door also drops an ending older than the approval it
+// follows (its approved_at, out of /var/lib/pc-update/approvals, a directory this artifact does
+// not read). The facts it does read are the ones above, and the record's own instant is drawn
+// so a reader sees when it ended -- the card says nothing it could not stand behind, and the
+// door's page is the surface with the approvals read.
+export function updateRunEnded(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const run = view.run !== null && view.run !== undefined && typeof view.run === "object"
+    && !Array.isArray(view.run) ? view.run : null;
+  if (run === null || typeof run.result !== "string" || run.result === "" || run.result === "applied") return null;
+  // THE RELEASE THIS CARD IS SHOWING. The door's "the approval, else the staged document" is, on
+  // this card, pressTarget: the release the platform offers (its own answer names the release the
+  // approval is about) and, where the platform made no offer, the release the slice staged.
+  const to = pressTarget(view);
+  if (to === "" || !RELEASE_RE.test(to)) return null;
+  // ONE ENDING, ONE RELEASE: a record about another release is the run before this one, and it is
+  // drawn nowhere.
+  const candidate = typeof run.candidate === "string" && RELEASE_RE.test(run.candidate) ? run.candidate : "";
+  if (candidate !== "" && !sameRelease(candidate, to)) return null;
+  // AN ATTEMPT THAT STARTED IS NOT A RUN THAT NEVER APPLIED: the document's last_result for THIS
+  // release is a pass that ran, and its ending is the failure arms' (their sentences say what
+  // happened and what a press would do). Nothing may be applying either.
+  //
+  // THE RECORD THIS READS IS THE DOOR'S ONE FIELD OVER: the door asks doc.attempt{version,
+  // started_at}, and this card's view does not carry that record -- its attempt arrives as
+  // last_result{version, at, outcome}, which the SAME run writes in the same breath (pc-release-
+  // update settles attempt{} and last_result{} together). A last_result naming this release with
+  // its own instant is therefore a pass that started, whatever its outcome -- the door's rule, with
+  // the record this surface has. A document that says it is APPLYING is covered by the same guard
+  // (sliceInstallRunning asks updateInFlight, which is exactly that word), so there is no second
+  // check here to drift from it.
+  if (sliceInstallRunning(view)) return null;
+  const last = view.last_result !== null && typeof view.last_result === "object" ? view.last_result : null;
+  if (last !== null && typeof last.version === "string" && sameRelease(last.version, to)
+    && typeof last.at === "string" && last.at !== "") return null;
+  // A RELEASE THAT HAS SINCE COME UP IS A SUCCESS (the door's runsNow/atLeast rule).
+  const running = typeof view.running === "string" ? view.running : "";
+  if (running !== "" && releaseNotBelow(running, to)) return null;
+  return { to, run };
+}
+
+// releaseNotBelow is the card's own atLeast(a, b) -- pc-tenant's update_page.html, which is the
+// door's comparison and therefore this card's: the four numbers releaseKey folds, compared left
+// to right. A name either side cannot read answers false, so it earns no claim.
+function releaseNotBelow(value: any = undefined, other: any = undefined) {
+  const left = releaseKey(value);
+  const right = releaseKey(other);
+  if (left === null || right === null) return false;
+  for (let index = 0; index < 4; index += 1) {
+    if (left[index] !== right[index]) return left[index] > right[index];
+  }
+  return true;
+}
+
+// retryReplaysARefusal is THE RUN'S OWN WORD that a press cannot change this outcome, and it is
+// the door's function of the same name, word for word: the third thing the 04:32Z run owed.
+//
+// ONE REASON, DELIBERATELY. no-intent is the updater's word for "launched for this release,
+// applied nothing of its own, wrote no account of itself" -- nothing a press supplies, so a
+// second press re-records the same approval and the next run says the same thing. The other
+// unapplied reasons are presses that DID matter (staged-not-applied is a run with no approval at
+// all, attempt-failed is an attempt a new press retries), and the tap stays for those:
+// suppressing it there would take the only act a person has.
+export function retryReplaysARefusal(view: any = undefined, version: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  const run = view.run !== null && view.run !== undefined && typeof view.run === "object"
+    && !Array.isArray(view.run) ? view.run : null;
+  if (run === null || typeof run.result !== "string" || run.result === "" || run.result === "applied") return false;
+  if (run.reason !== "no-intent") return false;
+  const named = RELEASE_RE.test(String(version)) ? String(version) : "";
+  const candidate = typeof run.candidate === "string" && RELEASE_RE.test(run.candidate) ? run.candidate : "";
+  if (named !== "" && candidate !== "" && !sameRelease(candidate, named)) return false;
+  return true;
+}
+
+// runEndedNoPress is THE ONE CONSEQUENCE OF THAT ENDING THIS CARD DRAWS, and it is narrower than
+// the ending itself: updateRunEnded says a run ended without applying the release, and
+// retryReplaysARefusal says a press cannot change what happens next. Only together do they
+// mean "there is nothing here to press", and only this pair may stand a surface down.
+//
+// WHY THE PAIR AND NOT THE ENDING: a run that ended with `staged-not-applied` is a run with NO
+// approval at all -- the press is the thing that supplies one -- and `attempt-failed` is an
+// attempt a new press retries, so standing their offers aside would take the only act those
+// endings have. The door's own panel suppresses everything over any ending, and its "what
+// happens next is the next run" is false over those two (pc-tenant #4018, filed from the review
+// of this PR): this card does not copy that half.
+export function runEndedNoPress(view: any = undefined) {
+  const ended = updateRunEnded(view);
+  if (ended === null) return null;
+  return retryReplaysARefusal(view, ended.to) ? ended : null;
+}
+
+// runEndedWhen is the ending's own instant in this card's words, and "" where the record carries
+// none this build can read: the door puts the same fact in its disclosure row ("The run ended"),
+// and this card dates what it draws (NEW-71-B: a failure is dated by the record it comes from,
+// never by the run's start).
+export function runEndedWhen(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  const run = view.run !== null && view.run !== undefined && typeof view.run === "object"
+    && !Array.isArray(view.run) ? view.run : null;
+  if (run === null || typeof run.ended_at !== "string" || run.ended_at === "") return "";
+  const when = updateWhen(run.ended_at);
+  return when === "" ? "" : UPDATE_COPY.runEndedWhen(when);
+}
+
 export function platformPressWithheld(view: any = undefined, version: any = undefined) {
   // ... AND AN ANSWER THAT NAMES NO OFFER: there is nothing there to approve, and a press drawn
   // under "No update is ready for your approval right now." is the contradiction this lane is for.
@@ -4418,6 +4588,13 @@ export function platformPressWithheld(view: any = undefined, version: any = unde
     const named = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
     if (releasedWithdrawn(view, named) || releasedWithdrawn(view, platformOffer(view))) return true;
   }
+  // ... AND THE RUN'S OWN WORD, WHICH BEATS THE PLATFORM'S PERMISSION (NEW-81-B): tutto's
+  // console answered {"last_attempt":{"to":"0.3.186","retry":true}} -- a tap it vouched for --
+  // while the run that had been LAUNCHED for 0.3.186 applied nothing of it and ended
+  // reason=no-intent. A press there re-records the same approval for the same release and the
+  // next run refuses the same way (retryReplaysARefusal, the door's own function and its one
+  // reason); the account's answer cannot overrule the run's.
+  if (retryReplaysARefusal(view, RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view))) return true;
   // AND NOBODY PRESSES INTO A RUN (NEW-69-B): the slice's own record of the converge on the
   // root is the newest fact either file carries, and a press over it starts a second attempt.
   if (sliceInstallRunning(view)) return true;
@@ -4446,6 +4623,11 @@ export function pressWithheldSays(view: any = undefined, version: any = undefine
   }
   if (platformSaysNoOffer(view) && view.own_machine !== true) return noOfferSays(view, version);
   const named = String(typeof version === "string" ? version : "");
+  // ... AND OVER A RUN THAT ENDED WITHOUT APPLYING IT, the card says who tries again: this
+  // piercloud's own next run. It is the door's sentence for the same shape, and it promises no
+  // install -- there is nothing here to press, and the run that was launched for the release
+  // already refused.
+  if (retryReplaysARefusal(view, RELEASE_RE.test(named) ? named : pressTarget(view))) return UPDATE_COPY.runEndedNext;
   const attempt = platformAttempt(view);
   if (attempt !== null && attempt.retry === false && (named === "" || attempt.to === named)) return UPDATE_COPY.nextNoRetry;
   return UPDATE_COPY.pressUnsaid(named);
@@ -4586,6 +4768,22 @@ export function updateAnswer(view: any = undefined) {
       || (primary !== null && releasedWithdrawn(view, primary.version))
       || releasedWithdrawn(view, attempted))) {
     return { headline: withdrawn.said, action: null };
+  }
+  // THE RUN THAT WAS GOING TO INSTALL IT HAS ENDED AND APPLIED NOTHING (NEW-81-B), and home
+  // says so before any arm that would offer the update again. It is the same order the door
+  // keeps (its run-ended panel is drawn before every arm that says the move is about to start),
+  // the same two sentences, and no action at all: the approval is recorded, the next run reads
+  // it, and a press here would be a second approval of the same release.
+  const endedRun = runEndedNoPress(view);
+  if (endedRun !== null) {
+    return {
+      headline: UPDATE_COPY.runEndedLead(endedRun.to),
+      // THE PLEDGE, and the ending's own instant in the section below it (the door's disclosure
+      // row): home is one sentence with one line under it, and it dates nothing the section's
+      // own line carries.
+      detail: UPDATE_COPY.runEndedRuns(running),
+      action: null,
+    };
   }
   // The restart countdown comes first: the update is installed and the
   // piercloud restarts by itself when the instant passes. Its one action is the
@@ -5384,6 +5582,12 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   // file on the slice that knew. A press spent on a run already in flight is a passkey
   // ceremony for nothing, so the card asks for nothing while it is true.
   if (sliceInstallRunning(view)) return "";
+  // ... AND A RUN THAT ENDED WITHOUT APPLYING IT ASKS FOR NOTHING WHERE NO PRESS CAN HELP (NEW-81-B,
+  // runEndedNoPress): the approval is recorded, a press would re-record it for a run that already
+  // refused, and what that run is owed is the next run -- which nothing on this page can start.
+  // For every OTHER unapplied reason the offer below stays: staged-not-applied needs the press that
+  // supplies the missing approval, and attempt-failed is an attempt a press retries.
+  if (runEndedNoPress(view) !== null) return "";
   if (primaryOffer(view) !== null) return "offer";
   if (platformOffer(view) !== "") return "offer";
   // AN UPDATE THAT WENT BACK ASKS FOR NOTHING ON THIS PAGE: no passkey for the chain that
@@ -5736,6 +5940,12 @@ export function updateDoorOffered(view: any = undefined) {
   // release, so on tutto it lit over 0.3.183 for as long as the slice kept those bytes -- while
   // this card, thirty pixels away, offered 0.3.184. An offer the person can act on is the one
   // platformReplacesStaged's rule leaves standing, asked once, for both surfaces.
+  // ... AND NOTHING IS OFFERED WHERE THE RUN THAT WOULD INSTALL IT ENDED FOR WANT OF AN INTENT
+  // (NEW-81-B): the icon stands for "there is an update you can get", and over that ending the card
+  // draws no press on any surface, so a lit icon would be the same contradiction one surface over.
+  // The mark's own sentence is already empty there (updateBadgeLabel reads the same answer). It
+  // stays lit for the endings a press CAN answer, whose offers the card still draws.
+  if (runEndedNoPress(view) !== null) return false;
   const staged = primaryOffer(view);
   return (staged !== null && !platformReplacesStaged(view, staged))
     || platformOffer(view) !== "";

@@ -178,6 +178,14 @@ const PLATFORM_OFFER_CLAIM = "the card says the release the platform offers and 
 // and this plugin's reader rebuilt the answer without it.
 const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts the console stated: the signer it named, and what an update keeps";
 
+// NEW-81-B (user-walk run 81, tenant tutto, 2026-12-21 04:32Z): the run that was going to install
+// 0.3.186 applied nothing of it and ended reason=no-intent, and this card went on drawing "Update
+// available: 0.3.175 -> 0.3.186 / Approve the update" thirty-six minutes later. The ending is now
+// the document's own record (run_end, read by update_run.go's reader fold for fold) and it owes
+// the card the door's sentence, what the piercloud still runs, and no press: a second approval of
+// the same release earns the same refusal from the same run.
+const RUN_ENDED_CLAIM = "a run that ended without applying the update is named on the card, and no press rides on it that would replay the same refusal";
+
 // NEW-67-A (user-walk run 67, tutto, 2026-12-20 23:39-23:53Z): the card offered 0.3.183 with a live
 // Approve while the console's intent said 0.3.184 was the release on offer -- 0.3.183 was the release
 // whose own attempt had failed and which the platform had already replaced. The slice's staged tree is
@@ -2796,16 +2804,16 @@ const allMutants = [
     claim: STAGED_OFFER_CLAIM,
     name: "the page draws its staged block over a release the platform replaced",
     file: "src/app.ts",
-    from: '    primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"\n      || updateWaitingNow(view) || sliceInstallRunning(view)',
-    to: '    primary === null || (view as any).state === "applying"\n      || updateWaitingNow(view) || sliceInstallRunning(view)',
+    from: '    endedRun !== null || primary === null || platformReplacesStaged(view, primary) || (view as any).state === "applying"\n      || updateWaitingNow(view) || sliceInstallRunning(view)',
+    to: '    endedRun !== null || primary === null || (view as any).state === "applying"\n      || updateWaitingNow(view) || sliceInstallRunning(view)',
     case: "updatesWithheldPress",
   },
   {
     claim: STAGED_OFFER_CLAIM,
     name: "the page's platform block is hidden while the slice still holds a staged release",
     file: "src/app.ts",
-    from: '      || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))\n      || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {',
-    to: '      || platformOffer(view) === "" || primary !== null ? null : h("div", {',
+    from: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || (view as any).restart || platformOffer(view) === "" || releasedWithdrawn(view, platformOffer(view))\n      || (primary !== null && !platformReplacesStaged(view, primary)) ? null : h("div", {',
+    to: 'endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)\n      || (view as any).restart || platformOffer(view) === "" || primary !== null ? null : h("div", {',
     case: "updatesWithheldPress",
   },
   {
@@ -3402,7 +3410,192 @@ const allMutants = [
     to: '    + ", and approving it again picks it up where it stopped.",',
     case: "updatesFailStory",
   },
+  // NEW-81-B : a run that ended without applying the update is named on the card, and no press
+  // rides on it that would replay the same refusal (pc-tenant #4003, the door's own two arms).
+  {
+    // The defect itself: the card offered the release the run had already refused while the door
+    // beside it said the update did not start.
+    claim: RUN_ENDED_CLAIM,
+    name: "an ending recorded for another release is drawn over this one",
+    file: "src/app.ts",
+    from: '  if (candidate !== "" && !sameRelease(candidate, to)) return null;',
+    to: '  if (candidate !== "" && !sameRelease(candidate, to) && false) return null;',
+    case: "updatesRunEnded",
+  },
+  {
+    // ONE ENDING, ONE RELEASE: a record that names a release is dropped outright, so the arm
+    // never draws for the ending this case is about.
+    claim: RUN_ENDED_CLAIM,
+    name: "any record that names a release is thrown away, so the arm never draws",
+    file: "src/app.ts",
+    from: '  if (candidate !== "" && !sameRelease(candidate, to)) return null;',
+    to: '  if (candidate !== "") return null;',
+    case: "updatesRunEnded",
+  },
+  {
+    // A RUN THAT APPLIED ITS RELEASE IS THE NEWS, NOT THIS ARM.
+    claim: RUN_ENDED_CLAIM,
+    name: "a run that applied its release is drawn as a run that ended without applying it",
+    file: "src/app.ts",
+    from: '  if (run === null || typeof run.result !== "string" || run.result === "" || run.result === "applied") return null;\n  // THE RELEASE THIS CARD IS SHOWING.',
+    to: '  if (run === null || typeof run.result !== "string" || run.result === "") return null;\n  // THE RELEASE THIS CARD IS SHOWING.',
+    case: "updatesRunEnded",
+  },
+  {
+    // AN ATTEMPT THAT STARTED IS NOT A RUN THAT NEVER APPLIED: the document's own record of a
+    // pass on this release is the failure arms' subject.
+    claim: RUN_ENDED_CLAIM,
+    name: "a pass the document recorded on this release is still called a run that never started",
+    file: "src/app.ts",
+    from: '  if (last !== null && typeof last.version === "string" && sameRelease(last.version, to)\n    && typeof last.at === "string" && last.at !== "") return null;',
+    to: '  if (last !== null && typeof last.version === "string" && sameRelease(last.version, to)\n    && typeof last.at === "string" && last.at !== "" && false) return null;',
+    case: "updatesRunEnded",
+  },
+  {
+    // A RELEASE THAT HAS SINCE COME UP IS A SUCCESS no record undoes.
+    claim: RUN_ENDED_CLAIM,
+    name: "a release that has since come up is still drawn as an ended run",
+    file: "src/app.ts",
+    from: '  if (running !== "" && releaseNotBelow(running, to)) return null;',
+    to: '  if (running !== "" && releaseNotBelow(running, to) && false) return null;',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE PRESS: no-intent is the one reason a press cannot change, and the door draws no tap
+    // over it either (its own retryReplaysARefusal).
+    claim: RUN_ENDED_CLAIM,
+    name: "the approval is drawn again over a run that ended for want of an intent",
+    file: "src/app.ts",
+    from: '  if (retryReplaysARefusal(view, RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view))) return true;',
+    to: "  if (false) return true;",
+    case: "updatesRunEnded",
+  },
+  {
+    // ... AND ONLY THAT REASON: staged-not-applied is a run with no approval at all, and
+    // attempt-failed is a press that did matter, so the tap stays for both.
+    claim: RUN_ENDED_CLAIM,
+    name: "every unapplied reason withdraws the press, taking the only act a person has",
+    file: "src/app.ts",
+    from: '  if (run.reason !== "no-intent") return false;',
+    to: '  if (run.reason !== "no-intent" && false) return false;',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE SENTENCE IS THE DOOR'S, BYTE FOR BYTE: one ending owes one account on every surface.
+    claim: RUN_ENDED_CLAIM,
+    name: "the card says the update did not finish, over a run that never started",
+    file: "src/app.ts",
+    from: '  runEndedLead: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)\n    + " did not start: the run that installs updates ended without applying it.",',
+    to: '  runEndedLead: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)\n    + " did not finish.",',
+    case: "updatesRunEnded",
+  },
+  {
+    // WHAT HAPPENS INSTEAD: the console's silence about a retry is not the answer over a run
+    // that refused, and it was the sentence on the card the walk measured.
+    claim: RUN_ENDED_CLAIM,
+    name: "the withheld block goes back to the account's silence about a retry",
+    file: "src/app.ts",
+    from: "  if (retryReplaysARefusal(view, RELEASE_RE.test(named) ? named : pressTarget(view))) return UPDATE_COPY.runEndedNext;",
+    to: "  if (false) return UPDATE_COPY.runEndedNext;",
+    case: "updatesRunEnded",
+  },
+  {
+    // THE ENDING IS DATED BY ITS OWN RECORD, never by the run's start (NEW-71-B's rule).
+    claim: RUN_ENDED_CLAIM,
+    name: "the ending draws no date at all",
+    file: "src/app.ts",
+    from: '  return when === "" ? "" : UPDATE_COPY.runEndedWhen(when);',
+    to: '  return "";',
+    case: "updatesRunEnded",
+  },
+  {
+    // ONE VERSION ONCE: the pledge names the release it runs, so the line above stands aside.
+    claim: RUN_ENDED_CLAIM,
+    name: "the release line is drawn beside the pledge that already names it",
+    file: "src/app.ts",
+    from: '    : (namedByNews || fellBack || runEnded ? "" : UPDATE_COPY.running(running));',
+    to: '    : (namedByNews || fellBack ? "" : UPDATE_COPY.running(running));',
+    case: "updatesRunEnded",
+  },
+  {
+    // HOME ANSWERS TOO, and with no control: this is the line the person reads first.
+    claim: RUN_ENDED_CLAIM,
+    name: "home goes on offering the update the run ended without applying",
+    file: "src/app.ts",
+    from: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null) {",
+    to: "  const endedRun = runEndedNoPress(view);\n  if (endedRun !== null && false) {",
+    case: "updatesRunEnded",
+  },
+  {
+    // NOTHING ON THE CARD ASKS FOR A PRESS over an ended run (the door's panel has no actions).
+    claim: RUN_ENDED_CLAIM,
+    name: "the card still counts the ended run's release as its next step",
+    file: "src/app.ts",
+    from: '  if (runEndedNoPress(view) !== null) return "";',
+    to: '  if (runEndedNoPress(view) !== null && false) return "";',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE PANE'S OFFER BLOCKS STAND ASIDE, as the withdrawn release's block does.
+    claim: RUN_ENDED_CLAIM,
+    name: "the pane draws its offer block over the run that ended",
+    file: "src/app.ts",
+    from: '    endedRun !== null || (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)',
+    to: '    (view as any).state === "applying" || updateWaitingNow(view) || sliceInstallRunning(view)',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE NARROWNESS IS THE RULE (a maintainer review of the first cut drew this red): the card
+    // stands its offer blocks and home down for NO-INTENT, and a version that stood them down for
+    // every unapplied reason withdrew the only act a run with no approval at all needs.
+    claim: RUN_ENDED_CLAIM,
+    name: "every unapplied ending stands the offer and home down, taking the press that matters",
+    file: "src/app.ts",
+    from: "  return retryReplaysARefusal(view, ended.to) ? ended : null;",
+    to: "  return ended;",
+    case: "updatesRunEnded",
+  },
+  {
+    // ... AND THE SECTION IS PINNED ON ITS RENDER, not on the source: an arm that never draws
+    // leaves the card offering the release the run had already refused.
+    claim: RUN_ENDED_CLAIM,
+    name: "the card's own block is gated off, so the ending is drawn nowhere on the pane",
+    file: "src/app.ts",
+    from: "      : endedRun !== null\n",
+    to: "      : endedRun !== null && false\n",
+    case: "updatesRunEnded",
+  },
+  {
+    // THE SIDEBAR ICON IS ONE OF THE SURFACES: an icon that lit over an ending no press can
+    // answer is the same contradiction one surface over.
+    claim: RUN_ENDED_CLAIM,
+    name: "the sidebar icon lights over an ending no press can answer",
+    file: "src/app.ts",
+    from: '  if (runEndedNoPress(view) !== null) return false;',
+    to: '  if (runEndedNoPress(view) !== null && false) return false;',
+    case: "updatesRunEnded",
+  },
+  {
+    // THE READER'S OWN FOLD: a writer that named no result still leaves rc, and 3 is the tool's
+    // own unapplied class (scripts/pc-release-update's UNAPPLIED_EXIT).
+    claim: RUN_ENDED_CLAIM,
+    name: "an ending with no word is read as a fault whatever its exit status",
+    file: "src/server.ts",
+    from: '  return rc === UPDATE_RUN_UNAPPLIED_EXIT ? "unapplied" : "failed";',
+    to: '  return "failed";',
+    case: "updatesRunEnded",
+  },
+  {
+    // ... AND A REASON IS THE WRITER'S WORD: a reader that tidied one would be writing it.
+    claim: RUN_ENDED_CLAIM,
+    name: "a reason in words is carried as if it were a reason word",
+    file: "src/server.ts",
+    from: '  return /^[a-z0-9-]+$/.test(reason) ? reason : "";',
+    to: "  return reason;",
+    case: "updatesRunEnded",
+  },
 ];
+
 
 // --case keeps the smoke-sized lane independent of the full mutant inventory;
 // each selected mutant still gets its own copy and the exact run.ts case.

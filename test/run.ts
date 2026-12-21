@@ -10249,6 +10249,250 @@ cases.updatesOneRecord = async () => {
   }
 };
 
+// THE RUN THAT WAS GOING TO INSTALL THE UPDATE ENDED WITHOUT APPLYING IT, AND THE CARD WENT ON
+// OFFERING IT (user-walk run 81, NEW-81-B, tenant tutto, 2026-12-21 04:32Z).
+//
+// tutto's 0.3.186 update was launched by the STAGED 0.3.183's own updater: that release's tools
+// staged and verified 0.3.186, were never asked again, and the run ended
+//
+//	PCREL-NOT-APPLIED 0.3.186 launched reason=no-intent; ...
+//	PCREL-UPDATE-END rc=3
+//
+// applied nothing and wrote nothing into the document the card reads. pc-tenant #4003 (963ab0242)
+// made the door name that ending and draw no press that would replay it; this card read the same
+// document and still said "Update available: 0.3.175 -> 0.3.186 / Approve the update" thirty-six
+// minutes later, with yesterday's failed 0.3.183 as its only failure line. The ending is now IN
+// the document -- run_end {result, reason, rc, ended_at, launched, candidate}, the record lane
+// staged-intent writes and the door's update_run.go reads -- and this case pins this card's half
+// of the same two facts: the door's own sentence, what this piercloud still runs, when the run
+// ended, and no approval where the run's own word says a press cannot change the outcome.
+cases.updatesRunEnded = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-run-ended-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    // tutto's document as the writer now keeps it: 0.3.183 staged above the release it runs,
+    // yesterday's attempt for 0.3.183 failed, and the run of 04:32Z that applied nothing.
+    const base = {
+      v: 1, state: "staged", generated_at: "2026-12-21T04:11:42Z",
+      running: { version: "0.3.175" },
+      staged: { version: "0.3.183", severity: "low", security: false, summary: "A newer version.",
+        arrived_at: "2026-12-20T22:19:15Z", signer: "platform" },
+      last_result: { action: "apply", version: "0.3.183", at: "2026-12-20T22:19:15Z", outcome: "failed",
+        detail: "The new version could not be set up on your piercloud, so it was not switched to it." },
+    };
+    const runEnd = { result: "unapplied", reason: "no-intent", rc: 3,
+      ended_at: "2026-12-21T04:32:11Z", launched: "0.3.183", candidate: "0.3.186" };
+    const write = (doc: any) => writeFileSync(statusPath, JSON.stringify(doc));
+    const status = async () => registered.handlers["updates.status"]({});
+    write({ ...base, run_end: runEnd });
+    const view = await status();
+    // WHAT THE VIEW CARRIES IS WHAT THE CARD DRAWS: the ending's word, its own reason, its instant
+    // and the release it applied nothing of. `rc` and `launched` are the door's disclosure rows,
+    // and this card has no disclosure (NEW-61's rule), so a view that carried them would carry
+    // machinery nothing draws.
+    eq("the run's own ending is read off the document, field for field", view.run,
+      { result: "unapplied", reason: "no-intent", ended_at: "2026-12-21T04:32:11Z", candidate: "0.3.186" });
+
+    const app = await loadAppInTemp("pc-run-ended-app-");
+    try {
+      // THE CONSOLE'S OWN ANSWER IN THE SAME MINUTE, verbatim: an offer for 0.3.186 whose
+      // last_attempt says retry:true. That is why platformPressWithheld alone drew a live
+      // Approve over a run that had already refused -- the platform vouched for a retry the
+      // run's own word contradicts.
+      const platform = { state: "available", from: "0.3.175", to: "0.3.186", offer: "0.3.186",
+        reason: "", said: "", signed_by: "piercloud",
+        attempt: { state: "failed", to: "0.3.186", at: "2026-12-21T04:32:39Z", retry: true } };
+      const shown = { ...view, platform };
+
+      // WHAT THE CARD OWES: the door's sentence, byte for byte (update_page.html's drawRunEnded).
+      eq("the card's lead is the sentence the door draws", app.loaded.UPDATE_COPY.runEndedLead("0.3.186"),
+        "The update to version 0.3.186 did not start: the run that installs updates ended without applying it.");
+      eq("... the pledge under it is the door's banner", app.loaded.UPDATE_COPY.runEndedRuns("0.3.175"),
+        "Your piercloud still runs version 0.3.175. Nothing changed on your piercloud.");
+      eq("... and the ending is dated by the record's own instant, in this card's words",
+        app.loaded.runEndedWhen(shown), "The run ended " + app.loaded.updateWhen("2026-12-21T04:32:11Z") + ".");
+      const ended = app.loaded.updateRunEnded(shown);
+      eq("the card knows which release's run ended", ended === null ? null : ended.to, "0.3.186");
+      // ONE VERSION ONCE: the pledge names 0.3.175, so the release line above it stands aside
+      // (the rule the fallback block already has on this card).
+      eq("the release line stands aside, so the card names 0.3.175 once",
+        app.loaded.updateVersionLines(shown, Date.parse("2026-12-21T04:40:00Z")), []);
+
+      // HOME: the lead, the pledge under it, and nothing to press -- the shape the withdrawal
+      // block already has on that surface.
+      const answer = app.loaded.updateAnswer(shown);
+      eq("home says the run ended instead of offering the update", answer?.headline,
+        app.loaded.UPDATE_COPY.runEndedLead("0.3.186"));
+      eq("... the pledge rides under it", answer?.detail, app.loaded.UPDATE_COPY.runEndedRuns("0.3.175"));
+      eq("... and offers no control at all", answer?.action, null);
+
+      // THE PRESS, WHEREVER A SURFACE WOULD OTHERWISE DRAW ONE (the door's retryReplaysARefusal:
+      // no-intent is the one reason a press cannot change, and the tap stays for every other).
+      eq("the approval over that release is withheld", app.loaded.platformPressWithheld(shown, "0.3.186"), true);
+      eq("... and the block that names it says what happens instead",
+        app.loaded.pressWithheldSays(shown, "0.3.186"), app.loaded.UPDATE_COPY.runEndedNext);
+      check("... never the platform's silence about a retry, which is what sat on the card",
+        !/has not said that approving it again/.test(String(app.loaded.pressWithheldSays(shown, "0.3.186"))));
+      eq("nothing on the card is asking for a press", app.loaded.updateNextStep(shown), "");
+      eq("... and the sidebar says there is nothing to get", app.loaded.updateDoorOffered(shown), false);
+
+      // CONTROLS, ONE LINE EACH -- what the tap stays for, and what this arm may not claim.
+      // (a) THE DOOR'S OTHER TWO REASONS KEEP THE TAP: staged-not-applied is a run with no
+      // approval at all (a press is the thing that supplies one) and attempt-failed is a press
+      // that did matter. Suppressing there would take the only act a person has.
+      const noApproval = { ...shown, run: { ...runEnd, reason: "staged-not-applied" } };
+      eq("a run that ended for want of an approval withdraws no press", app.loaded.platformPressWithheld(noApproval, "0.3.186"), false);
+      eq("... while the card still knows which ending this is", app.loaded.updateRunEnded(noApproval)?.to, "0.3.186");
+      // ... AND NO SURFACE IS STOOD DOWN FOR IT (a maintainer review of the first cut drew this
+      // red: the offer blocks and home were gated on the ending alone, so the tap a person needed
+      // was gone on the two endings where it is the only act there is, while this card's own
+      // comment claimed it stayed). The no-press arm is the ending AND the run's refusal.
+      eq("... so it draws nothing of the no-press arm", app.loaded.runEndedNoPress(noApproval), null);
+      eq("... home still offers the press", app.loaded.updateAnswer(noApproval)?.action?.kind, "approve");
+      eq("... the card still counts it as the next step", app.loaded.updateNextStep(noApproval), "offer");
+      eq("... the sidebar still says there is an update to get", app.loaded.updateDoorOffered(noApproval), true);
+      eq("... and its release line still names what runs",
+        app.loaded.updateVersionLines(noApproval, Date.parse("2026-12-21T04:40:00Z")).map((line: any) => line.text),
+        ["Your piercloud runs version 0.3.175."]);
+      const failedAttempt = { ...shown, run: { ...runEnd, reason: "attempt-failed" } };
+      eq("a run that ended on a failed attempt withdraws no press", app.loaded.platformPressWithheld(failedAttempt, "0.3.186"), false);
+      eq("... and home keeps its press too", app.loaded.updateAnswer(failedAttempt)?.action?.kind, "approve");
+      eq("... and the sidebar keeps its mark", app.loaded.updateDoorOffered(failedAttempt), true);
+      // (b) A REASON THIS BUILD CANNOT READ IS NOT A REFUSAL (runReasonWord): one word, lower case.
+      eq("a reason no reader can vouch for withdraws no press",
+        app.loaded.platformPressWithheld({ ...shown, run: { ...runEnd, reason: "no intent, again" } }, "0.3.186"), false);
+      // (c) ANOTHER RELEASE'S ENDING IS NO NEWS ABOUT THIS ONE (the door's sameRelease filter).
+      eq("a record naming another release earns nothing",
+        app.loaded.updateRunEnded({ ...shown, run: { ...runEnd, candidate: "0.3.185" } }), null);
+      // (d) A RELEASE THAT HAS SINCE COME UP is a success no record can undo.
+      eq("a release that has since come up is no ended run",
+        app.loaded.updateRunEnded({ ...shown, running: "0.3.186" }), null);
+      // (e) THE RUN THAT APPLIED its release is the news, never this arm.
+      eq("a run that applied its release is no ending",
+        app.loaded.updateRunEnded({ ...shown, run: { ...runEnd, result: "applied" } }), null);
+      // (f) AN ATTEMPT ON THIS RELEASE STARTED: the failure arms' subject, and not the run that
+      // never started one (the door's own attempt rule).
+      eq("an attempt the document recorded for this release is the failure arms'",
+        app.loaded.updateRunEnded({ ...shown, last_result: { ...base.last_result, version: "0.3.186" } }), null);
+      // (g) A CONVERGE IS RUNNING NOW: nothing has ended.
+      eq("a converge that is running is no ending",
+        app.loaded.updateRunEnded({ ...shown, converge_running: { version: "0.3.186", started: "2026-12-21T04:40:00Z" } }), null);
+      // (h) AN ENDING NO WEB PAGE MAY DATE (the record's own instant is the only one drawn).
+      eq("a record with no readable instant draws no date", app.loaded.runEndedWhen({ ...shown, run: { ...runEnd, ended_at: "" } }), "");
+      // (i) A DOCUMENT THAT SAYS IT IS APPLYING IS NOT AN ENDING, whatever the record says.
+      eq("a document that is applying is no ending", app.loaded.updateRunEnded({ ...shown, state: "applying" }), null);
+      // (j) THE NO-PRESS ARM IS THE ENDING **AND** THE REFUSAL, and neither alone.
+      eq("the no-press arm needs the run's own word", app.loaded.runEndedNoPress(failedAttempt), null);
+      eq("... and it needs the ending itself", app.loaded.runEndedNoPress({ ...shown, run: { ...runEnd, result: "applied" } }), null);
+      eq("... and where both hold it names the release", app.loaded.runEndedNoPress(shown)?.to, "0.3.186");
+
+      // AND THE SECTION DRAWS IT IN PLACE OF THE OFFER, WITH NO LIVE APPROVE ANYWHERE -- asserted
+      // on the RENDER and not on the source (a maintainer review of the first cut found the gate
+      // pinned by a regex, which stayed green when the arm was flipped to never draw).
+      const rendered = await loadAppInTemp("pc-run-ended-render-", { captureTree: true });
+      try {
+        const elements = (node: any): any[] => {
+          if (node === null || node === undefined || typeof node === "boolean") return [];
+          if (Array.isArray(node)) return node.flatMap(elements);
+          if (typeof node !== "object") return [];
+          return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+        };
+        const said = (node: any): string => {
+          if (node === null || node === undefined || typeof node === "boolean") return "";
+          if (Array.isArray(node)) return node.map(said).join("");
+          if (typeof node === "string" || typeof node === "number") return String(node);
+          return typeof node === "object" && Array.isArray(node.children) ? node.children.map(said).join("") : "";
+        };
+        const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+        const priorWindow = (globalThis as any).window;
+        (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+        try {
+          const section = rendered.loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+          check("the updates page is the section this case renders", typeof section?.component === "function");
+          const page = (view: any) => {
+            // PiercloudSection calls no hooks, so the first state UpdatesSection asks for is its read.
+            rendered.capture.hookIndex = 0;
+            rendered.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+            rendered.capture.hasFirstState = true;
+            const tree = section.component({ subPath: "updates" });
+            const bodyEl = elements(tree).find((node: any) => typeof node.type === "function"
+              && node.type.name === "UpdatesSection");
+            check("the updates page draws the updates section", bodyEl !== undefined);
+            return bodyEl.type(bodyEl.props || {});
+          };
+          const approveLinks = (tree: any) => elements(tree).filter((node: any) => node.type === "a"
+            && /\/pc-update\/$/.test(String(node.props?.href)));
+          const card = page(shown);
+          const cardText = said(card);
+          check("the card draws the door's sentence over the run that ended",
+            cardText.includes(rendered.loaded.UPDATE_COPY.runEndedLead("0.3.186")), cardText);
+          check("... the pledge under it", cardText.includes(rendered.loaded.UPDATE_COPY.runEndedRuns("0.3.175")), cardText);
+          check("... the ending's own instant", cardText.includes(rendered.loaded.runEndedWhen(shown)), cardText);
+          check("... and who tries again", cardText.includes(rendered.loaded.UPDATE_COPY.runEndedNext), cardText);
+          check("... never the offer it replaces",
+            !cardText.includes(rendered.loaded.UPDATE_COPY.available("0.3.175", "0.3.186")), cardText);
+          eq("... and no link to the door anywhere on it", approveLinks(card).length, 0);
+          // THE OTHER ENDINGS KEEP BOTH: an ending a press can answer is still an offer with the
+          // one act that ending is missing.
+          const kept = page(noApproval);
+          check("an ending a press can answer keeps the offer and its press",
+            said(kept).includes(rendered.loaded.UPDATE_COPY.available("0.3.175", "0.3.186"))
+            && approveLinks(kept).length === 1, said(kept));
+          check("... and never draws the no-press sentences over it",
+            !said(kept).includes(rendered.loaded.UPDATE_COPY.runEndedLead("0.3.186")), said(kept));
+          // AND A FAILED ATTEMPT ENDING IS THE SAME RULE, three lines up from the offer it keeps.
+          const keptFailed = page(failedAttempt);
+          eq("... as does a run that ended on a failed attempt", approveLinks(keptFailed).length, 1);
+        } finally {
+          if (hadWindow) (globalThis as any).window = priorWindow;
+          else delete (globalThis as any).window;
+        }
+      } finally {
+        rmSync(rendered.dir, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+
+    // THE READER'S OWN FOLDS (update_run.go, mirrored field for field): a writer that named no
+    // result still leaves its exit status, and a field this build cannot read is dropped rather
+    // than mapped.
+    const runOf = async (run_end: any) => { write({ ...base, run_end }); return (await status()).run; };
+    eq("a writer that named no result still leaves its exit status (3 is the unapplied class)",
+      (await runOf({ rc: 3, ended_at: "2026-12-21T04:32:11Z", candidate: "0.3.186" }))?.result, "unapplied");
+    eq("... and any other non-zero exit is a fault",
+      (await runOf({ rc: 1, ended_at: "2026-12-21T04:32:11Z" }))?.result, "failed");
+    eq("... while rc=0 is a decision, and no ending this card draws", await runOf({ rc: 0 }), null);
+    eq("... a reason and a release no reader can vouch for are dropped, never mapped",
+      await runOf({ result: "unapplied", reason: "no intent", rc: 3, ended_at: "2026-12-21T04:32:11Z", candidate: "latest" }),
+      { result: "unapplied", reason: "", ended_at: "2026-12-21T04:32:11Z", candidate: "" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+  }
+};
+
 // ONE FAILED INSTALL, ONE INSTANT, ONE WARNING (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z).
 //
 // On "test" the same failed 0.3.184 install was dated on the slice's own two surfaces 23 minutes
