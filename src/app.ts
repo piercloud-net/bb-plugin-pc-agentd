@@ -2019,7 +2019,24 @@ export const UPDATE_COPY: Record<string, any> = {
   // window makes.
   restartDesc: "A restart can leave your piercloud locked until you unlock it.",
   lastApplied: (version: any, when: any) => "Last update: version " + version + ", installed " + when + ".",
-  lastFailed: (version: any, when: any) => "The update to version " + version + " did not install (" + when + ").",
+  // THE INSTANT IS THE SLICE'S OWN RECORD OF THE STOP, AND WHERE THERE IS NONE THERE IS NO
+  // PARENTHESIS (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z). This sentence was handed
+  // last_result.at, which scripts/pc-release-update writes in its failed arm as the instant the
+  // run BEGAN -- so on test the card said "did not install (12/21/2026, 1:00:04 AM)" about the
+  // attempt the slice's own record has failing at 1:23:13 AM, twenty-three minutes after home
+  // said the same failure had happened. A moment in a parenthesis after "did not install" is
+  // read as the failure's, and a start said in those words is the one thing this card may not
+  // do: the headline lost the same parenthesis on 2026-12-20 for exactly this reason.
+  lastFailed: (version: any, when: any) => "The update to version " + version + " did not install"
+    + (when === "" ? "" : " (" + when + ")") + ".",
+  // ... AND WHAT THE PASS LEFT BEHIND IS A FACT OF THE SAME RECORD, in the words home and the
+  // console already use for it (UPDATE_COPY.partway, pc-control's bootPartwaySaid). The ring
+  // writes it as partial=yes; the slice's own record carries it as converge.failed naming a
+  // release ABOVE the one this piercloud runs. Where no record says it, the sentence says
+  // nothing about it -- "did not install" alone is then the whole truth the card has.
+  lastFailedPartial: (version: any, when: any) => "The update to version " + version + " did not install"
+    + (when === "" ? "" : " (" + when + ")")
+    + ", and what it had already set up may be left switched off.",
   // The root tool's "failed": an attempt ran and nothing was switched, and the
   // release stays staged so the next press retries it (scripts/pc-release-update
   // says both). It says what failed, when, and what happens next, because the
@@ -2574,7 +2591,17 @@ export function updateLastLine(view: any = undefined, now: any = Date.now()) {
     return updateNews(view, now) === null ? UPDATE_COPY.lastApplied(last.version, when) : "";
   }
   if (last.outcome === "failed" && typeof last.version === "string" && last.version !== "") {
-    return attemptEnded(view) ? "" : UPDATE_COPY.lastFailed(last.version, when);
+    if (attemptEnded(view)) return "";
+    // THE ONE INSTANT EVERY SURFACE READS (run 71, NEW-71-B): the slice's own record of the stop
+    // -- converge.at, converge.failed's mtime -- which is the field the block above dates with
+    // and the one /pc-update/progress already serves as stopped.at. last.at is when the RUN
+    // began, so it is never this sentence's parenthesis; an attempt the record cannot date is
+    // said without one, which is this card's direction everywhere.
+    const stoppedAt = convergeFailureAt(view);
+    const dated = stoppedAt === "" ? "" : updateWhen(stoppedAt);
+    return view.partial === last.version
+      ? UPDATE_COPY.lastFailedPartial(last.version, dated)
+      : UPDATE_COPY.lastFailed(last.version, dated);
   }
   if (last.outcome === "restarting" || last.outcome === "restarted") {
     return view.restart_owed === true ? UPDATE_COPY.lastRestarted(when) : "";
@@ -4293,9 +4320,19 @@ export function updateAnswer(view: any = undefined) {
   // appear -- and it is the whole answer while the withdrawn release is the only thing on the
   // card that would have asked for a press.
   const withdrawn = withdrawnRelease(view);
+  // ... AND THE ATTEMPT THE DOCUMENT HOLDS IS ONE OF THE SUBJECTS IT MAY BE ABOUT (user-walk run
+  // 71, NEW-71-B, 2026-12-21). The withdrawal block is present exactly when there is NOTHING to
+  // install -- pc-tenant's updater retires the stage in the same write -- so an arm that needed
+  // an offer standing to speak would never be said on the one document the block is written for:
+  // test's 01:00:02Z document has no offer, keeps the failed 0.3.184 attempt in last_result, and
+  // the withdrawal is about that attempt. The release this document last attempted is the third
+  // way the block names its subject, beside the platform's offer and the slice's own.
+  const attempted = view.last_result !== null && typeof view.last_result === "object"
+    && typeof view.last_result.version === "string" ? view.last_result.version : "";
   if (withdrawn !== null
     && (releasedWithdrawn(view, platformOffer(view))
-      || (primary !== null && releasedWithdrawn(view, primary.version)))) {
+      || (primary !== null && releasedWithdrawn(view, primary.version))
+      || releasedWithdrawn(view, attempted))) {
     return { headline: withdrawn.said, action: null };
   }
   // The restart countdown comes first: the update is installed and the

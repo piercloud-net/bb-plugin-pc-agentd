@@ -131,6 +131,14 @@ const UPDATES_PENDING_CLAIM = "an Updates page whose read is still out draws its
 // card owes instead -- the console's own words for a pass that ran and stopped, and the plain
 // reason with the failure's instant under it, with no task, role or exit status anywhere.
 const FAILED_STEP_CLAIM = "an attempt that did not switch anything says so in the console's own words, names no task, role or exit status, and never calls a pass that ran 'nothing changed'";
+// ONE INSTANT, ONE WARNING (user-walk run 71, NEW-71-B, 2026-12-21 00:58Z). One failed 0.3.184
+// install was dated on the slice's own two surfaces 23 minutes apart, in the same minute: home
+// from converge.failed's own mtime ("It failed at 1:23:13 AM"), the Updates card's foot line from
+// last_result.at, which scripts/pc-release-update writes as the instant the RUN BEGAN ("did not
+// install (1:00:04 AM)"). And the card dropped the fact home carried beside it -- "what it had
+// already set up may be left switched off" -- which the ring writes as partial=yes and
+// converge.failed carries as a release ABOVE the one this piercloud runs.
+const ONE_INSTANT_CLAIM = "a failed attempt is dated by the slice's own record of the stop on every surface, and the partial warning rides that same record";
 // The standing BYOH canary (2026-12-20, arm64 0.3.172002 on byohcanary1218, that slice's own
 // 06:04Z update): "The update stopped at one step: converge" over a pass that had stopped at
 // slice_browser's AppArmor push, dated by the moment the update STARTED. pc-tenant #3472 wrote
@@ -1102,6 +1110,22 @@ const allMutants = [
     from: "  if (convergeRecordedLater(view)) {",
     to: "  if (convergeRecordedLater(view) && false) {",
     case: "updatesStoppedTask",
+  },
+  {
+    claim: ONE_INSTANT_CLAIM,
+    name: "the card dates a failed install by the moment its run began",
+    file: "src/app.ts",
+    from: '    const stoppedAt = convergeFailureAt(view);',
+    to: '    const stoppedAt = typeof last.at === "string" ? last.at : "";',
+    case: "updatesFailedInstant",
+  },
+  {
+    claim: ONE_INSTANT_CLAIM,
+    name: "the release whose pass ran and stopped is not read, so nothing was left switched off",
+    file: "src/server.ts",
+    from: '      (view as any).partial = await convergePartial(view.running);',
+    to: '      (view as any).partial = "";',
+    case: "updatesFailedRecord",
   },
   {
     claim: FAILED_STEP_CLAIM,
