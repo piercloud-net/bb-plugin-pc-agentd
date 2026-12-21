@@ -4153,6 +4153,35 @@ export function platformAnswered(view: any = undefined) {
 // piercloud, so a release the slice's staged tree still names is a release the platform took
 // back (user walk run 59, NEW-59-A: tutto and test both drew "Update available: 0.3.175 ->
 // 0.3.183" with a live Approve nineteen minutes after the withdraw).
+// platformWithdrawal is the console's own answer for a release it took back, or null: the
+// release it named and the sentence it wrote about it (pc-control's withdrawn arm carries
+// both). It is a SECOND SOURCE for the fact withdrawalOverFailure reads off the slice's own
+// record, and it is read the same way -- strictly, one shape, and nothing invented: a body
+// that says withdrawn and names no release this build can read is not this, it is an unknown
+// (server.ts's updateIntentView refuses it before this function ever sees it).
+export function platformWithdrawal(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  if (platform === null || platform.state !== "withdrawn") return null;
+  const version = RELEASE_RE.test(String(platform.to)) ? String(platform.to) : "";
+  if (version === "") return null;
+  return { version, said: typeof platform.said === "string" ? platform.said : "" };
+}
+
+// noOfferSays is the one sentence a card draws where the console says it has nothing to offer
+// this piercloud. TWO ANSWERS, ONE RULE: "none" is the console's refusal with no release in it
+// (NEW-59-A), and "withdrawn" is the same fact about a named release (NEW-75-C) -- and where
+// the console wrote the sentence about that release, THIS CARD DRAWS THOSE BYTES rather than
+// composing a second account (the rule withdrawalOverFailure and pressWithheldSays already
+// follow). Naming the release from the slice's own staged tree here would be the one thing the
+// card must never do: the staged release is not always the one taken back, and a sentence that
+// said so would take back a release the platform never touched.
+export function noOfferSays(view: any = undefined, version: any = undefined) {
+  const withdrawn = platformWithdrawal(view);
+  if (withdrawn !== null && withdrawn.said !== "") return withdrawn.said;
+  return UPDATE_COPY.offerWithdrawn(version);
+}
+
 export function platformSaysNoOffer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
@@ -4365,7 +4394,7 @@ export function pressWithheldSays(view: any = undefined, version: any = undefine
     const named = RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view);
     if (named === withdrawn.version || platformOffer(view) === withdrawn.version) return withdrawn.said;
   }
-  if (platformSaysNoOffer(view) && view.own_machine !== true) return UPDATE_COPY.offerWithdrawn(version);
+  if (platformSaysNoOffer(view) && view.own_machine !== true) return noOfferSays(view, version);
   const named = String(typeof version === "string" ? version : "");
   const attempt = platformAttempt(view);
   if (attempt !== null && attempt.retry === false && (named === "" || attempt.to === named)) return UPDATE_COPY.nextNoRetry;
@@ -4659,7 +4688,7 @@ export function updateAnswer(view: any = undefined) {
   // person's own is the exception the rule already has: its releases come from its own card,
   // and the console never offers them at all.
   if (platformSaysNoOffer(view) && view.own_machine !== true) {
-    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };
+    return { headline: noOfferSays(view, primary === null ? "" : primary.version), action: null };
   }
   if (primary !== null && !platformReplacesStaged(view, primary)) {
     // The owner's own build takes its tap here (tapHere): the approval link

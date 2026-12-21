@@ -9532,14 +9532,37 @@ cases.updatesPlatform = async () => {
       const takenBack = await read();
       eq("the console's withdrawn state is an ANSWER, not a read that did not happen",
         [takenBack.platform.state, takenBack.platform.offer], ["withdrawn", ""]);
+      eq("... and it carries the console's own sentence verbatim", takenBack.platform.said,
+        "Version 0.3.183 was withdrawn, so there is nothing to approve.");
       const takenBackCard = app.loaded.updateAnswer(takenBack);
-      check("the card says the release was taken back", /was taken back/.test(String(takenBackCard?.headline)),
-        takenBackCard?.headline);
-      check("... and names it", /0\.3\.183/.test(String(takenBackCard?.headline)), takenBackCard?.headline);
+      // THE CONSOLE WROTE THE SENTENCE ABOUT THE RELEASE IT TOOK BACK, SO THE CARD DRAWS THOSE
+      // BYTES: composing a second account here would have had to GUESS the subject from the
+      // slice's own staged tree, and the staged release is not always the one taken back.
+      eq("the card draws the console's sentence, not one of its own", takenBackCard?.headline,
+        "Version 0.3.183 was withdrawn, so there is nothing to approve.");
       eq("... and offers no press at all", takenBackCard?.action, null);
       check("... never the offer line", !/Update available/.test(String(takenBackCard?.headline)),
         takenBackCard?.headline);
       eq("... so the page asks for no next step", app.loaded.updateNextStep(takenBack), "");
+      // THE STAGED RELEASE IS NOT ALWAYS THE ONE TAKEN BACK. A withdrawal of 0.3.183 over a
+      // slice whose own record holds 0.3.184 must not say that 0.3.184 was withdrawn: the card
+      // prints the console's sentence about 0.3.183 and names 0.3.184 nowhere.
+      const otherStaged = app.loaded.updateAnswer({ ...takenBack,
+        offers: [{ version: "0.3.184", kind: "release" }] });
+      eq("... and a withdrawal of another release never takes back the staged one",
+        otherStaged?.headline, "Version 0.3.183 was withdrawn, so there is nothing to approve.");
+      check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
+        otherStaged?.headline);
+      // WHERE THE CONSOLE NAMED NO SENTENCE THE CARD FALLS BACK TO ITS OWN, and then it names
+      // the release its OWN record holds -- the only subject it can vouch for.
+      answer = { state: "withdrawn", from: "0.3.175", to: "0.3.183" };
+      const noSentence = await read();
+      eq("a withdrawal with no sentence still withholds the offer",
+        [noSentence.platform.state, noSentence.platform.offer], ["withdrawn", ""]);
+      const noSentenceCard = app.loaded.updateAnswer(noSentence);
+      check("... and the card's own sentence names the release it holds",
+        /0\.3\.183 was taken back/.test(String(noSentenceCard?.headline)), noSentenceCard?.headline);
+      eq("... with no press", noSentenceCard?.action, null);
       // A WITHDRAWAL THAT NAMES NO RELEASE THE RELEASE THIS BUILD CAN READ IS NOT AN ANSWER:
       // the word exists to say WHICH release was taken back, and a card that guessed would be
       // about the wrong one.

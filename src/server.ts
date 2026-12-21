@@ -1884,7 +1884,7 @@ const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
  * release names, and the reason kept for a log or a test, never for the card. */
 function updateIntentUnknown(reason: any = "") {
   return { state: "unknown", from: "", to: "", offer: "", reason: typeof reason === "string" ? reason : "",
-    attempt: null, signed_by: "" };
+    said: "", attempt: null, signed_by: "" };
 }
 
 // WHO SIGNED THE RELEASE THE CONSOLE OFFERS (user walk run 74, NEW-74-B, tenant test,
@@ -1949,6 +1949,13 @@ function updateIntentView(raw: any = undefined) {
   // facts ride on one answer and neither is a reason to drop the other (the fallback a
   // malformed field earns is the word "no claim", not "unreadable").
   return { state: raw.state, from: updateVersion(raw.from), to, offer: "", reason: "",
+    // THE CONSOLE'S OWN SENTENCE ABOUT THE RELEASE IT TOOK BACK, carried verbatim (bounded like
+    // every other text this reader keeps). It is drawn instead of this card composing a second
+    // account of the same fact -- the rule withdrawalOverFailure already follows for the slice's
+    // own record -- and it is the only field of the answer that NAMES the release as taken back,
+    // so a card that composed its own sentence would have to guess which release it is about.
+    // Read on the one state that has it.
+    said: raw.state === "withdrawn" ? updateText(raw.detail) : "",
     attempt: updateAttemptView(raw.last_attempt),
     // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
     // offer has no release whose signature it could be naming.
@@ -1982,7 +1989,7 @@ async function updateIntentFetch() {
       // did not happen.
       if (response.status === 404) {
         const refused = await updateIntentRefusal(response);
-        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };
+        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, said: "", attempt: null };
       }
       return updateIntentUnknown("http");
     }
@@ -2082,7 +2089,10 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // The signer is the READER's answer too, carried as it was read: a console that named no
   // signer leaves "" here, and "" is what the pane draws nothing for.
   const signed = typeof base.signed_by === "string" ? base.signed_by : "";
-  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed };
+  // The console's sentence travels as it was read, on the one state that carries one: this
+  // function adds the comparison, never a second account of the fact.
+  const said = state === "withdrawn" && typeof base.said === "string" ? base.said : "";
+  return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed, said };
 }
 
 function windowProblem(window: any = undefined) {

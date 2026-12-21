@@ -242,7 +242,9 @@ platformAnswered      += "withdrawn"                       it IS an answer about
 platformSaysNoOffer   == "none" || == "withdrawn"          nothing to approve, said either way
 ```
 
-Everything downstream is unchanged on purpose: the card's `offerWithdrawn` headline, `pressWithheldSays`, `updateNextStep` and `retryOfOffered` already read that one predicate, so the two answers take one path and neither can be news while the other is silence.
+Everything downstream is unchanged on purpose: `pressWithheldSays`, `updateNextStep` and `retryOfOffered` already read that one predicate, so the two answers take one path and neither can be news while the other is silence.
+
+**The sentence is the console's, drawn verbatim** (`noOfferSays`): the withdrawn answer carries `detail` — "Version 0.3.183 was withdrawn, so there is nothing to approve." — and this card prints those bytes rather than composing a second account, the rule `withdrawalOverFailure` and `pressWithheldSays` already follow for the slice's own record. It is also the only field that names the release as taken back: a card that wrote the sentence itself would have had to take the name from the slice's own staged tree, and **the staged release is not always the one taken back** — a withdrawal of 0.3.183 over a slice whose record holds 0.3.184 must never say 0.3.184 was withdrawn. Where the answer carries no sentence (an older console, or an empty `detail`), the card falls back to its own `offerWithdrawn` words naming the release it holds, which is the only subject it can vouch for.
 
 Case `updatesPlatform` (the fixture console answers JSON: `status` and `answer` are its own) pins: the state and an empty offer; the card's headline carrying the "was taken back" sentence and the release's name; no action; no "Update available" line; an empty next step; and two bodies that name no readable release (`{"state":"withdrawn"}`, `{"state":"withdrawn","to":"not-a-version"}`) reading as `unknown` with no offer. Three mutants over the one claim: the word dropped from the set again; `platformSaysNoOffer` narrowed back to `none`; and the guard on the unnamed release removed.
 

@@ -2992,8 +2992,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "a withdrawn release is offered from the slice's own staged tree",
     file: "src/app.ts",
-    from: '  if (platformSaysNoOffer(view) && view.own_machine !== true) {\n    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };\n  }',
-    to: '  if (false) {\n    return { headline: UPDATE_COPY.offerWithdrawn(primary === null ? "" : primary.version), action: null };\n  }',
+    from: '  if (platformSaysNoOffer(view) && view.own_machine !== true) {\n    return { headline: noOfferSays(view, primary === null ? "" : primary.version), action: null };\n  }',
+    to: '  if (false) {\n    return { headline: noOfferSays(view, primary === null ? "" : primary.version), action: null };\n  }',
     case: "updatesPlatform",
   },
   // THE SAME FACT IN THE CONSOLE'S OWN WORDS (user walk run 75, NEW-75-C, 2026-12-21, tutto):
@@ -3018,6 +3018,14 @@ const allMutants = [
   },
   {
     claim: PLATFORM_OFFER_CLAIM,
+    name: "the withdrawal is told in the card's own words over the console's sentence",
+    file: "src/app.ts",
+    from: '  if (withdrawn !== null && withdrawn.said !== "") return withdrawn.said;',
+    to: '  if (false && withdrawn !== null && withdrawn.said !== "") return withdrawn.said;',
+    case: "updatesPlatform",
+  },
+  {
+    claim: PLATFORM_OFFER_CLAIM,
     name: "a withdrawal that names no release is read as one that does",
     file: "src/server.ts",
     from: '  if (raw.state === "withdrawn" && to === "") return updateIntentUnknown("release");',
@@ -3028,8 +3036,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the console's refusal is read as an offer it does not make",
     file: "src/server.ts",
-    from: '        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };',
-    to: '        if (refused !== "" || true) return { state: "none", from: "", to: "", offer: "", reason: refused, attempt: null };',
+    from: '        if (refused !== "") return { state: "none", from: "", to: "", offer: "", reason: refused, said: "", attempt: null };',
+    to: '        if (refused !== "" || true) return { state: "none", from: "", to: "", offer: "", reason: refused, said: "", attempt: null };',
     case: "updatesPlatform",
   },
   {
