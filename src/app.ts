@@ -3211,7 +3211,9 @@ function UpdatesSection() {
     // waits for the owner's approval, and nothing restarts by itself.
     window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
     h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
-    h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+    // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn, NEW-88-A): a disabled form still
+    // shows this component's defaults, and a first option is a guess, not a setting.
+    windowFormDrawn(view, haveDoc) ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
       h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
         h("select", {
           value: day,
@@ -3272,7 +3274,7 @@ function UpdatesSection() {
             },
           }, busy ? UPDATE_COPY.windowClearing : UPDATE_COPY.windowClear)
           : null),
-    ),
+    ) : null,
   );
 
   // THE BLOCK THAT WAITS, AND THE ONE LINE IT WAITS ON: the update facts, the security
@@ -4700,6 +4702,20 @@ export function approveLabel(view: any = undefined) {
 export function windowFormReadable(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   return view.state !== "unreadable";
+}
+
+// windowFormDrawn: whether the window's CONTROLS may be drawn at all — not merely disabled.
+//
+// THE DEFAULTS ARE NOT FACTS (NEW-88-A, user walk run 88, 2026-12-21 06:58-07:00Z, pier's own
+// laptop slice): for four minutes the card could not read the slice and drew, beside its own
+// "We cannot show your piercloud's updates right now", the window form with THIS COMPONENT's
+// defaults in it — Every day, 04:00, 1 h, Europe/Rome — while the console, about the same slice
+// in the same minutes, said the window WAS set: "Mon, Tue, Wed, Thu, Fri, Sat, Sun 04:00-05:00
+// Europe/Rome", restart by itself on. A disabled select still reads as an answer, and a first
+// option is this browser's guess. So where the page cannot read the window there is no form under
+// the sentence at all: NEW-58-1 turned these controls off, and off is still on the page.
+export function windowFormDrawn(view: any = undefined, haveDoc: any = undefined) {
+  return haveDoc === true && windowFormReadable(view);
 }
 
 // windowHeldShown is the one predicate behind "the attempt your window made did not finish":
