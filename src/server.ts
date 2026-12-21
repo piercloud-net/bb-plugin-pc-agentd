@@ -1866,7 +1866,16 @@ const UPDATE_INTENT_BYTES = 8 * 1024;
 // carried: "Update available: 0.3.175 -> 0.3.183" with a live Approve nineteen minutes after
 // the withdraw, beside a console that said it had nothing. Every other non-answer stays
 // unknown, which makes no claim at all.
-const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable", "none"];
+//
+// THE SIXTH WORD IS THE CONSOLE'S ANSWER ABOUT A RELEASE IT TOOK BACK (user walk NEW-75-C,
+// 2026-12-21, tutto; the word is pc-control's pcUpdateIntentWithdrawn since NEW-69-C, and since
+// #2833 that answer travels in a 200 with the release and its sentence). This reader's closed
+// set did not carry it, so the answer every client that ASKS about a withdrawal gets was read
+// here as "unknown" -- a read that did not happen -- and an unknown makes no claim: the card
+// went on drawing the release the slice's own record still held. The 404 arm below closed that
+// hole for the console's "there is no update to offer"; the withdrawn arm is the same fact said
+// in the console's own words, and a set that knows one and not the other reopens it.
+const UPDATE_INTENT_STATES = ["available", "current", "updating", "unavailable", "none", "withdrawn"];
 // pc-control's own alias rule (internal/web/pc_update.go aliasRE, the signup alias
 // shape), so a name this build cannot read never becomes a URL it composes.
 const TENANT_ALIAS = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -1930,6 +1939,12 @@ function updateIntentView(raw: any = undefined) {
   // either): the console's one offer state has to name the release, so a body that says
   // "available" and no readable version is a shape this build does not know.
   if (raw.state === "available" && to === "") return updateIntentUnknown("release");
+  // A WITHDRAWAL WHOSE RELEASE THIS BUILD CANNOT READ IS NOT A WITHDRAWAL (and not "no offer"
+  // either): the answer exists to say WHICH release was taken back, so a body that says
+  // "withdrawn" and no release in this build's own three-part shape is a shape it does not
+  // know. The console always names it (pc-control's withdrawn arm carries the release the
+  // platform took back), and the card's own sentence from that answer names it too.
+  if (raw.state === "withdrawn" && to === "") return updateIntentUnknown("release");
   // AN ATTEMPT THIS BUILD CANNOT READ IS NO ATTEMPT, AND IT DOES NOT SINK THE OFFER: the two
   // facts ride on one answer and neither is a reason to drop the other (the fallback a
   // malformed field earns is the word "no claim", not "unreadable").

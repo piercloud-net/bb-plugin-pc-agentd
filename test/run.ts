@@ -9517,6 +9517,40 @@ cases.updatesPlatform = async () => {
       const ownMachine = app.loaded.updateAnswer({ ...withdrawn, own_machine: true });
       check("an own machine keeps its own offer", answerCard?.headline !== ownMachine?.headline,
         String(ownMachine?.headline));
+      // THE SAME FACT IN THE CONSOLE'S OWN WORDS (user walk run 75, NEW-75-C, 2026-12-21,
+      // tutto). pc-control answers a caller that names the release it staged -- and answers
+      // about the release IT was offering -- with state=withdrawn, 200, the release and one
+      // sentence (pc_update.go's pcUpdateIntentWithdrawn, #2833). This reader's closed set did
+      // not carry the word, so the answer was read as "unknown", an unknown makes no claim, and
+      // the card went on drawing the release its own staged tree held: tutto printed "Update
+      // available: 0.3.175 -> 0.3.183" with a live Approve over a 0.3.183 the platform had
+      // taken back. The 404 arm above closed this for "there is no update to offer"; a set that
+      // knows one and not the other reopens it through the other door.
+      status = 200;
+      answer = { state: "withdrawn", from: "0.3.175", to: "0.3.183", running: "0.3.175",
+        detail: "Version 0.3.183 was withdrawn, so there is nothing to approve." };
+      const takenBack = await read();
+      eq("the console's withdrawn state is an ANSWER, not a read that did not happen",
+        [takenBack.platform.state, takenBack.platform.offer], ["withdrawn", ""]);
+      const takenBackCard = app.loaded.updateAnswer(takenBack);
+      check("the card says the release was taken back", /was taken back/.test(String(takenBackCard?.headline)),
+        takenBackCard?.headline);
+      check("... and names it", /0\.3\.183/.test(String(takenBackCard?.headline)), takenBackCard?.headline);
+      eq("... and offers no press at all", takenBackCard?.action, null);
+      check("... never the offer line", !/Update available/.test(String(takenBackCard?.headline)),
+        takenBackCard?.headline);
+      eq("... so the page asks for no next step", app.loaded.updateNextStep(takenBack), "");
+      // A WITHDRAWAL THAT NAMES NO RELEASE THE RELEASE THIS BUILD CAN READ IS NOT AN ANSWER:
+      // the word exists to say WHICH release was taken back, and a card that guessed would be
+      // about the wrong one.
+      for (const body of [{ state: "withdrawn" }, { state: "withdrawn", to: "not-a-version" }]) {
+        answer = body;
+        eq("a withdrawal that names no release is no claim",
+          [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
+      }
+      // The next arm is the undialled 404 again: this block answered 200 and the case's own
+      // fixture is a refusing console, so the status goes back with it.
+      status = 404;
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }

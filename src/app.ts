@@ -4139,7 +4139,14 @@ export function platformAnswered(view: any = undefined) {
   // "none" is the console's own "there is no update to offer this piercloud right now."
   // (NEW-59-A): an ANSWER, and the only one that says an offer the slice still holds is no
   // longer the platform's.
-  return state === "available" || state === "current" || state === "updating" || state === "none";
+  //
+  // "withdrawn" IS THE SAME FACT SAID IN THE CONSOLE'S OWN WORDS (user walk NEW-75-C,
+  // 2026-12-21, tutto): pc-control answers {"state":"withdrawn","to":"<release>","detail":
+  // "Version <release> was withdrawn, so there is nothing to approve."} about a release it had
+  // offered and the host took back. It was outside this reader's set, so the card read it as a
+  // read that did not happen and kept offering the release the slice's own record held.
+  return state === "available" || state === "current" || state === "updating" || state === "none"
+    || state === "withdrawn";
 }
 
 // platformSaysNoOffer is the console's own refusal: it has no update to offer this
@@ -4149,7 +4156,13 @@ export function platformAnswered(view: any = undefined) {
 export function platformSaysNoOffer(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
-  return platform !== null && platform.state === "none";
+  if (platform === null) return false;
+  // A RELEASE TAKEN BACK IS NOT AN OFFER, said either way the console says it: "none" is its
+  // "there is no update to offer this piercloud right now" (NEW-59-A), and "withdrawn" is the
+  // same fact about a named release (NEW-75-C). Everything downstream -- the card's headline,
+  // the press withheld, the next step -- already reads this one word, so the two answers take
+  // one path and the card cannot treat one of them as news and the other as silence.
+  return platform.state === "none" || platform.state === "withdrawn";
 }
 
 // platformReplacesStaged is whether the PLATFORM's answer REPLACES the release the slice staged:

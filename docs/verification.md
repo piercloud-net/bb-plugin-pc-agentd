@@ -226,6 +226,30 @@ Illusions of parity, named: the bytes are pinned in BOTH repositories — pc-ten
 
 Owed live, on the release that carries this: a slice with a failed update whose ring recorded `partial=yes` reads the first sentence, byte for byte, on its home card, on its Updates card and on the piercloud's own `/pc-update/` page in the same minute; a slice whose records carry no partial reads the second; and no card draws the root tool's sentence under either.
 
+### The console's withdrawn answer is an answer (NEW-75-C, 2026-12-21)
+
+user walk run 75 read tutto's card and home drawing "Update available: 0.3.175 → 0.3.183" with a live "Approve the update" over a release the platform had taken back, while tutto's own console said "Version 0.3.183 was withdrawn … The update waiting for you is version 0.3.185". Run 79 read it still there, on a card whose own check had run at 04:00:03 local.
+
+The console answers a withdrawal in two shapes, and this reader knew one. Since NEW-59-A it reads a 404 carrying "There is no update to offer this piercloud right now." as `state=none` — an ANSWER, not a read that did not happen — and that is what withholds the staged offer and the press. Since NEW-69-C (`pcUpdateIntentWithdrawn`, 200 since #2833) the console also answers `{"state":"withdrawn","to":"<release>","detail":"Version <release> was withdrawn, so there is nothing to approve."}` about a release it had offered and the host took back. That word was outside `UPDATE_INTENT_STATES`, so `updateIntentView` answered `unknown`, an unknown makes no claim, and the card went on drawing what its own staged tree held — the same defect NEW-59-A closed, through the other door.
+
+The change is the closed set's sixth word, one guard and one predicate:
+
+```
+UPDATE_INTENT_STATES  += "withdrawn"                      the reader's vocabulary
+updateIntentView        a withdrawal that names no release the card can read is unknown,
+                        never a claim about the wrong one
+platformAnswered      += "withdrawn"                       it IS an answer about an offer
+platformSaysNoOffer   == "none" || == "withdrawn"          nothing to approve, said either way
+```
+
+Everything downstream is unchanged on purpose: the card's `offerWithdrawn` headline, `pressWithheldSays`, `updateNextStep` and `retryOfOffered` already read that one predicate, so the two answers take one path and neither can be news while the other is silence.
+
+Case `updatesPlatform` (the fixture console answers JSON: `status` and `answer` are its own) pins: the state and an empty offer; the card's headline carrying the "was taken back" sentence and the release's name; no action; no "Update available" line; an empty next step; and two bodies that name no readable release (`{"state":"withdrawn"}`, `{"state":"withdrawn","to":"not-a-version"}`) reading as `unknown` with no offer. Three mutants over the one claim: the word dropped from the set again; `platformSaysNoOffer` narrowed back to `none`; and the guard on the unnamed release removed.
+
+Illusions of parity, named: `pc-control`'s `pcUpdateIntentView` is the writer of this word and no suite here can read it. The word is pinned as a literal in `test/run.ts` and in the mutant `from` strings, so a rename on the platform side reds this side only if the reader's set is changed with it; the defence is the same one every other field of that answer has — the two repositories' tests hold the same literals.
+
+Owed live, on the release that carries this: a slice whose console answers `state=withdrawn` for the release it had staged reads a card whose headline is "There is no update to offer your piercloud right now: version <release> was taken back, so there is nothing here to press." with no Approve on it, on the same card and in the same minute as its console's "Version <release> was withdrawn …". tutto at 0.3.175 runs provider-pi-durable 0.2.30 (pc-tenant's pin), which predates every one of these arms: its card is this repository's fix arriving with the next release, not a second defect.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
