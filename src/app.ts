@@ -4178,7 +4178,13 @@ export function platformWithdrawal(view: any = undefined) {
 // said so would take back a release the platform never touched.
 export function noOfferSays(view: any = undefined, version: any = undefined) {
   const withdrawn = platformWithdrawal(view);
-  if (withdrawn !== null && withdrawn.said !== "") return withdrawn.said;
+  if (withdrawn !== null) {
+    // ... AND WHERE THE CONSOLE WROTE NO SENTENCE, THE RELEASE IT NAMED IS STILL THE SUBJECT:
+    // the answer says which release it took back, so the fallback names THAT one, never the
+    // release the slice's own record happens to hold (review of #299: staged 0.3.185 under a
+    // withdrawal of 0.3.184 read "0.3.185 was taken back").
+    return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
+  }
   return UPDATE_COPY.offerWithdrawn(version);
 }
 

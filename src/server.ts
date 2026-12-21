@@ -1955,7 +1955,10 @@ function updateIntentView(raw: any = undefined) {
     // own record -- and it is the only field of the answer that NAMES the release as taken back,
     // so a card that composed its own sentence would have to guess which release it is about.
     // Read on the one state that has it.
-    said: raw.state === "withdrawn" ? updateText(raw.detail) : "",
+    // ... AND BOUNDED LIKE A LABEL, because it is drawn as one (a card's headline): over the cap,
+    // carrying a control character or a bidi override, it is no sentence this build will print,
+    // and the card then falls back to its own words about the release the console named.
+    said: raw.state === "withdrawn" ? boundedLabel(raw.detail) : "",
     attempt: updateAttemptView(raw.last_attempt),
     // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
     // offer has no release whose signature it could be naming.
@@ -3798,13 +3801,18 @@ function handlers(bb: any = undefined) {
         if ((view as any).platform.offer === withdrawn.version) {
           // The console's offer of that release is not an offer -- and its own sentence is
           // replaced by the writer's, in ONE place, so the card cannot word it twice.
-          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, attempt: null, signed_by: "" };
+          (view as any).platform = { state: "none", from: "", to: "", offer: "", reason: withdrawn.said, said: "", attempt: null, signed_by: "" };
         }
       }
       // THE CHECK LINE'S OWN INSTANT (NEW-68-A): the answer drawn above, when the console
       // answered it. A platform that did not answer leaves this "", and the card then dates
       // the document's own last run -- the check the slice itself made.
-      (view as any).checked_at = ["available", "current", "updating", "none"].includes((view as any).platform.state)
+      // ... AND EVERY ANSWER OF THE CONSOLE'S IS ONE OF THEM, which is why the list gains the
+      // withdrawal too (review of #299, 2026-12-21): a state this line does not know leaves
+      // checked_at "" and the card then dates the DOCUMENT's last write as "the check",
+      // which is the whole defect NEW-68-A closed -- reintroduced through a word the reader
+      // had just learned. One list, and the states that are an answer are the ones in it.
+      (view as any).checked_at = ["available", "current", "updating", "none", "withdrawn"].includes((view as any).platform.state)
         ? updateIntentCheckedAt() : "";
       return view;
     },

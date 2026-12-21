@@ -9553,16 +9553,29 @@ cases.updatesPlatform = async () => {
         otherStaged?.headline, "Version 0.3.183 was withdrawn, so there is nothing to approve.");
       check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
         otherStaged?.headline);
-      // WHERE THE CONSOLE NAMED NO SENTENCE THE CARD FALLS BACK TO ITS OWN, and then it names
-      // the release its OWN record holds -- the only subject it can vouch for.
+      // THE CHECK LINE'S INSTANT IS THE ANSWER'S (NEW-68-A): a state the card reads as an answer
+      // but the check line does not leaves checked_at "" and dates the DOCUMENT's last write as
+      // "the check" -- the defect that line exists to prevent (review of #299).
+      check("the withdrawn answer is an answer the check line can date", takenBack.checked_at !== "",
+        String(takenBack.checked_at));
+      // WHERE THE CONSOLE NAMED NO SENTENCE THE CARD FALLS BACK TO ITS OWN WORDS, AND STILL ABOUT
+      // THE RELEASE THE CONSOLE NAMED: the answer says which one it took back, so the staged
+      // release is never the subject of that sentence (review of #299: staged 0.3.185 under a
+      // withdrawal of 0.3.183 read "0.3.185 was taken back").
       answer = { state: "withdrawn", from: "0.3.175", to: "0.3.183" };
       const noSentence = await read();
       eq("a withdrawal with no sentence still withholds the offer",
         [noSentence.platform.state, noSentence.platform.offer], ["withdrawn", ""]);
       const noSentenceCard = app.loaded.updateAnswer(noSentence);
-      check("... and the card's own sentence names the release it holds",
+      check("... and the card's own sentence names the release the console took back",
         /0\.3\.183 was taken back/.test(String(noSentenceCard?.headline)), noSentenceCard?.headline);
       eq("... with no press", noSentenceCard?.action, null);
+      const noSentenceOtherStaged = app.loaded.updateAnswer({ ...noSentence,
+        offers: [{ version: "0.3.185", kind: "release" }] });
+      check("... and never the staged release", !/0\.3\.185/.test(String(noSentenceOtherStaged?.headline)),
+        noSentenceOtherStaged?.headline);
+      check("... while still naming the withdrawn one", /0\.3\.183/.test(String(noSentenceOtherStaged?.headline)),
+        noSentenceOtherStaged?.headline);
       // A WITHDRAWAL THAT NAMES NO RELEASE THE RELEASE THIS BUILD CAN READ IS NOT AN ANSWER:
       // the word exists to say WHICH release was taken back, and a card that guessed would be
       // about the wrong one.
