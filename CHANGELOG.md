@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The progress line's half of a full pass is read, and the card draws it (closes #344)
+
+
 ## [0.2.62] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
