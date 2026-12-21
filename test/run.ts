@@ -11644,6 +11644,39 @@ cases.updatesStoryDecider = async () => {
       check(surface + " draws no approval link over a restart story",
         !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
     }
+    // NEW-135-A (user-walk run 135, test 21:17Z): the decider's story for an installed
+    // release whose restart is owed on a hosted slice carries action kind "approve" --
+    // the passkey consent on the piercloud's own update page. The card never taps a
+    // restart or install of its own: both surfaces draw ONE link to that page.
+    const restartApproveStory = {
+      state: "updated",
+      version: "0.3.200",
+      headline: "Update your piercloud",
+      sentences: ["Version 0.3.200 is installed. Restart your piercloud to finish it."],
+      action: { kind: "approve", label: "Approve with your passkey", version: "0.3.200" },
+      facts: { state: "up_to_date", running: "0.3.200" },
+    };
+    writeFileSync(storyPath, JSON.stringify(restartApproveStory) + "\n");
+    const restartApproveView = await read();
+    eq("the approve story rides the view verbatim", restartApproveView.story, restartApproveStory);
+    eq("the app reads the approve action kind verbatim", loaded.updateStory({ story: restartApproveStory })?.action,
+      restartApproveStory.action);
+    eq("the approve story's one action is the piercloud approval page link",
+      loaded.updateAnswer(restartApproveView)?.action,
+      { kind: "approve", href: "https://id.pier.example/pc-update/", label: "Approve with your passkey", version: "0.3.200" });
+    for (const [surface, rendered] of [["home card", renderHome(restartApproveView)], ["Updates pane", renderPane(restartApproveView)]] as any[]) {
+      const t = text(rendered);
+      check(surface + " draws the 0.3.200 restart-owed story headline", t.includes(restartApproveStory.headline), t);
+      check(surface + " draws the 0.3.200 restart-owed story sentence", t.includes(restartApproveStory.sentences[0]), t);
+      const actionEls = elements(rendered).filter((node: any) => (node.type === "a" || node.type === "button")
+        && text(node) === "Approve with your passkey");
+      eq(surface + " has exactly one approve action control", actionEls.length, 1);
+      check(surface + " action is a link to the piercloud's update page",
+        actionEls[0].type === "a" && actionEls[0].props?.href === "https://id.pier.example/pc-update/",
+        JSON.stringify(actionEls[0]?.props));
+      check(surface + " draws no local Restart now button",
+        !elements(rendered).some((node: any) => node.type === "button" && text(node) === "Restart now"), t);
+    }
     // A STORY WITHOUT AN ACTION ASKS FOR NOTHING: no control is invented.
     const idleStory = { ...story, state: "up_to_date", headline: "Your piercloud is up to date", sentences: ["Your piercloud runs version 0.3.195002."], action: null };
     writeFileSync(storyPath, JSON.stringify(idleStory) + "\n");

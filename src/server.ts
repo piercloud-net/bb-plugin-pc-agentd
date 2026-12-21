@@ -754,7 +754,7 @@ const UPDATE_RUN_END_MAX = 4096;
 // sentences, action, facts}; facts are diagnostic only and never rendered.
 const UPDATE_STORY = process.env.PC_UPDATE_STORY_FILE || "/var/lib/pc-update/story.json";
 const UPDATE_STORY_MAX = 16384;
-const UPDATE_STORY_ACTIONS = ["chain", "install", "restart"];
+const UPDATE_STORY_ACTIONS = ["chain", "install", "restart", "approve"];
 const UPDATE_STORY_SENTENCES_MAX = 16;
 const UPDATE_STORY_HEADLINE_MAX = 400;
 const UPDATE_STORY_SENTENCE_MAX = 1000;

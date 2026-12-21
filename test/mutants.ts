@@ -4197,10 +4197,10 @@ const PROVENANCE_MUTANTS = [
   // --- NEW-119-A/C AND NEW-120: THE ONE STORY ---
   {
     claim: STORY_DECIDER_CLAIM,
-    name: "the reader refuses the install action kind, so a staged approved release falls back to the legacy story",
+    name: "the reader refuses the approve action kind, so a hosted restart-owed story falls back to the legacy card",
     file: "src/server.ts",
-    from: 'const UPDATE_STORY_ACTIONS = ["chain", "install", "restart"];',
-    to: 'const UPDATE_STORY_ACTIONS = ["chain", "restart"];',
+    from: 'const UPDATE_STORY_ACTIONS = ["chain", "install", "restart", "approve"];',
+    to: 'const UPDATE_STORY_ACTIONS = ["chain", "install", "restart"];',
     case: "updatesStoryDecider",
   },
   {
@@ -4215,7 +4215,7 @@ const PROVENANCE_MUTANTS = [
     claim: STORY_DECIDER_CLAIM,
     name: "an action kind this build cannot map is accepted",
     file: "src/app.ts",
-    from: '    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart") return null;',
+    from: '    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart" && raw.action.kind !== "approve") return null;',
     to: '    if (raw.action.kind === "") return null;',
     case: "updatesStoryDecider",
   },

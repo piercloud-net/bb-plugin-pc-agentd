@@ -5294,7 +5294,7 @@ export function updateStory(view: any = undefined) {
   let action: any = null;
   if (raw.action !== undefined && raw.action !== null) {
     if (typeof raw.action !== "object" || Array.isArray(raw.action)) return null;
-    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart") return null;
+    if (raw.action.kind !== "chain" && raw.action.kind !== "install" && raw.action.kind !== "restart" && raw.action.kind !== "approve") return null;
     if (typeof raw.action.label !== "string" || raw.action.label === "" || raw.action.label.length > 80) return null;
     if (typeof raw.action.version !== "string" || !RELEASE_RE.test(raw.action.version)) return null;
     action = { kind: raw.action.kind, label: raw.action.label, version: raw.action.version };
@@ -5309,11 +5309,13 @@ export function updateStory(view: any = undefined) {
 }
 
 // storyCardAction maps the decider's one action onto this card's transport: a chain
-// consent is the piercloud's own approval page (the card cannot mint the passkey
-// assertion), and a restart is the slice's restart tap. The label stays verbatim.
+// consent, a slice install and a hosted restart's passkey approval (kind "approve",
+// NEW-135-A) are the piercloud's own approval page (the card cannot mint the passkey
+// assertion and never installs or restarts on its own), and an own-machine restart is
+// the slice's restart tap. The label stays verbatim.
 function storyCardAction(story: any = undefined) {
   if (story === null || story === undefined || story.action === null) return null;
-  if (story.action.kind === "chain" || story.action.kind === "install") {
+  if (story.action.kind === "chain" || story.action.kind === "install" || story.action.kind === "approve") {
     return { kind: "approve", href: approvalPageURL(), label: story.action.label, version: story.action.version };
   }
   return { kind: "restart", label: story.action.label, version: story.action.version };
@@ -6310,7 +6312,7 @@ export function updateNextStep(view: any = undefined): "offer" | "approve-chain"
   const story = updateStory(view);
   if (story !== null) {
     if (story.action === null) return "";
-    if (story.action.kind === "chain") return "approve-chain";
+    if (story.action.kind === "chain" || story.action.kind === "approve") return "approve-chain";
     return story.action.kind === "install" ? "offer" : "restart";
   }
   // ... AND A WITHDRAWN RELEASE ASKS FOR NOTHING (NEW-59-A): the console says it has no update
