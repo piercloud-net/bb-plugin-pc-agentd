@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.74] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The Updates card, the home card and the Updates page now date a running step with the executor's own clock (step_started_at) and say "step N since <clock>" instead of showing the consent approval time as the step's start. The old "The update started ..." line from the consent instant is gone, and a missing or malformed step clock draws no step time.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
