@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A failed attempt keeps its retry link, never a stale no-intent run_end over it (closes #377)
+
+
 ## [0.2.69] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
