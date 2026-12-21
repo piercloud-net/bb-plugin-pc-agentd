@@ -708,6 +708,20 @@ function subscribeView(doc: any = undefined) {
 // document, so
 // the same card covers a boot-image update without a second door.
 const UPDATE_STATUS = process.env.PC_UPDATE_STATUS_FILE || "/var/lib/pc-update/update-status.json";
+// THE ENDING THIS CARD CANNOT DERIVE, WRITTEN WHERE IT CAN READ (user walk run 91, NEW-91-A,
+// tenant tutto, 2026-12-21 08:00-08:02Z). tutto's own update page said "The update to version
+// 0.3.188 did not start: the run that installs updates ended without applying it." while its
+// Updates card said only "Your piercloud runs version 0.3.187." and home drew the console's
+// "updating to 0.3.188 from 0.3.187" nineteen minutes after the run died.
+//
+// The document's own run_end (pc-release-update's record) is the first source and the writer of
+// the run is the one that knows it. A slice whose updater predates that record -- tutto ran
+// 0.3.187, cut before the writer landed -- leaves the ending to pc-install's systemd read, which
+// is a root read this card cannot make. pc-install therefore persists what the door draws, in
+// the same shape it serves, beside the document this card already opens; when the document has
+// no ending of its own, that file is the ending.
+const UPDATE_RUN_END = process.env.PC_UPDATE_RUN_END_FILE || "/var/lib/pc-update/run-end.json";
+const UPDATE_RUN_END_MAX = 4096;
 const UPDATE_SPOOL = process.env.PC_UPDATE_SPOOL || "/run/pc-slice/update-requests";
 const UPDATE_STATUS_MAX = 64 * 1024;
 const UPDATE_TEXT = 200;
@@ -1725,6 +1739,33 @@ function updateRunEnd(raw: any = undefined) {
     ended_at: updateStamp(raw.ended_at),
     candidate: updateVersion(raw.candidate),
   };
+}
+
+/** runEndSnapshot reads the ending pc-install persisted for this card, or null. The same
+ * discipline as the document read above and for the same reason: a record this card may not
+ * open, one that is not a regular file, one too big to be a record and one that is not JSON are
+ * each no ending at all, and none of them is an error the card would draw. */
+async function runEndSnapshot() {
+  let fh;
+  try {
+    fh = await open(UPDATE_RUN_END, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile() || info.size > UPDATE_RUN_END_MAX) return null;
+    const text = await fh.readFile("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  } finally {
+    await fh.close();
+  }
 }
 
 function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
@@ -3818,6 +3859,14 @@ function handlers(bb: any = undefined) {
       // the other would pay both (see the platform's-offer block above).
       const [read, platform] = await Promise.all([updatesSnapshot(), updateIntentRead()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
+      // THE ENDING THE SLICE PERSISTED FOR THIS CARD (NEW-91-A): the document's own run_end first,
+      // and pc-install's record of the ending the door is drawing where the document has none. Read
+      // through the same validator the document's block goes through (updateRunEnd), so a file this
+      // card cannot vouch for says nothing -- and read only where the document did not answer, so a
+      // document that speaks is never overruled by a fallback.
+      if ((view as any).run === null || (view as any).run === undefined) {
+        (view as any).run = updateRunEnd(await runEndSnapshot());
+      }
       if (view.state === "applying") (view as any).progress = convergeProgress();
       // AND WHEN THAT CONVERGE HAS ENDED, THE DOCUMENT'S "applying" IS THE STALE WORD:
       // the release the document says it is applying is the release release.current
