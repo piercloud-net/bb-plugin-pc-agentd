@@ -2,11 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.67] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Updates card no longer ends its held-chain sentence with "Nothing has changed until you do." When a new version also brings the software your piercloud starts with, the card tells you to approve it with your passkey to install both, and stops there — the same sentence your piercloud's own update page draws over that version. How an update is offered and installed is unchanged.
+
 <!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The held-chain sentence drops its trailing "Nothing has changed until you do." (closes #365)
 
 
 ## [0.2.66] - 2026-12-21
