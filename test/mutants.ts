@@ -278,6 +278,16 @@ const UPDATE_LOG_LINE_CLAIM = "the updater's log line is never drawn as a senten
 const CHAIN_CLAIM = "Updated to is claimed only for a chain the updater could prove, and the release it came from rides the record it names";
 const FELLBACK_CLAIM = "an update that went back is never the card's current release, restart or retry: it says the release it came back to and the instant, says what did not take, and that nothing was lost with nothing to press";
 const FELLBACK_STATE_CLAIM = "a document that says fell_back is read (its record is the sentence, its state is not), a chain a piercloud went back from asks for no passkey, and a boot that cannot be named is never invented";
+// ONE DECIDER, AND ITS INPUT IS THE BOOTED RELEASE (main's ruling 2026-12-21, user walk run 99,
+// NEW-99-A, pier, 10:38Z). The userspace applied 0.3.178009, the restart came up on 0.3.175008,
+// and the card read "Your piercloud runs version 0.3.178009, the current release" while the
+// door one click away said the release the card named had been rolled back and offered a boot
+// chain. The marker (/var/lib/pc-slice/release.current) is the userspace's copy and a rollback
+// never restores it, so the record's back_to is the release that BOOTED; pc-tenant's own
+// publication answers the same way since its #4011. Half of the claim is the decider, the other
+// half is the sentence that may not be printed over it.
+const BOOTED_RELEASE_CLAIM = "the release a document reports running is the one its fallback record says booted, never the userspace marker's";
+const CURRENT_RELEASE_CLAIM = "the current-release sentence is printed only where the document supports it: never over a release it went back from, one it staged, or a boot chain waiting for a passkey";
 // LANE plugin-0252 (pc-tenant #3914, ee8e94771; owner ruling 2026-12-21 02:13Z, "boot and
 // release are one and they ship together never weird mixes of version"): the updater writes one
 // more closed word, chain_unapproved -- the release is installed and its boot chain waits for the
@@ -399,6 +409,15 @@ const CONFIDENTIAL_WHERE_CLAIM = "the featured block says the proxy on this mach
 // The view hands the page a NAME (the release's helper), never an address.
 const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, never an address";
 const HOME_CARD_STATE_CLAIM = "the home card says when its update state has not answered yet";
+// THE CARD THAT IS STILL READING HAS NOT SETTLED (user-walk run 99, NEW-99-B, pier, 2026-12-21
+// 10:38:5xZ and 10:39:4xZ): two settled loads of one home page, forty seconds apart, the first
+// with NO line at all and the second "Everything is up to date.". The hold line is
+// homeStateLine's (the one copy table's sentence for a read that is coming, naming no release and
+// no state); what a settle detector needed and did not get is the half NEW-57-4 gave the Updates
+// page and NEW-72-B the settings page: the paint says it is busy, and the hold is announced as
+// work under way. A card that holds its line and claims to be settled is exactly what the walk
+// accepted as the card's answer.
+const HOME_CARD_HOLD_CLAIM = "the home card's hold is a paint that has not settled: it is aria-busy and its line is announced while the status document has not been read";
 const HOME_CARD_PROGRESS_CLAIM = "the home card promotes only coherent applying progress and names its position";
 const HOME_CARD_LINK_CLAIM = "an applying home card links to its approval page";
 // THE LAST RUN'S CLOCK (2026-12-20, pc-tenant #3333 and the user walk's C2): pier's
@@ -3043,6 +3062,52 @@ const allMutants = [
     to: '    fell_back: null,',
     case: "updatesFellBack",
   },
+  // THE DECIDER, AND THE SENTENCE OVER IT (main's ruling 2026-12-21, user walk run 99, NEW-99-A).
+  // Three mutants, one per half: a record that names the marker's release is dropped again, the
+  // decider answers with the marker, and the current-release sentence comes back over a chain
+  // that is waiting for a passkey.
+  {
+    claim: BOOTED_RELEASE_CLAIM,
+    name: "the record that names the marker's release is dropped, so its back_to is never what runs",
+    file: "src/server.ts",
+    from: '  if (runs !== "" && runs === version && (backTo === "" || backTo === version)) return null;',
+    to: '  if (runs !== "" && runs === version) return null;',
+    case: "updatesFellBack",
+  },
+  {
+    claim: BOOTED_RELEASE_CLAIM,
+    name: "the view reports the userspace marker's release instead of the one that booted",
+    file: "src/server.ts",
+    from: '  if (backTo !== "" && updateVersion(backTo) !== "") return updateVersion(backTo);',
+    to: '  if (false) return "";',
+    case: "updatesFellBack",
+  },
+  {
+    claim: CURRENT_RELEASE_CLAIM,
+    name: "the current-release sentence is drawn over a boot chain waiting for a passkey",
+    file: "src/app.ts",
+    from: '  const chainWaiting = view.state === "chain_unapproved" || updateChainAwaitingApproval(view) !== null;',
+    to: '  const chainWaiting = false;',
+    case: "updatesFellBack",
+  },
+  {
+    // THE HOLD IS A PAINT THAT HAS NOT SETTLED (NEW-99-B): the walk's own detector accepted the
+    // card because nothing on it reported a read outstanding.
+    claim: HOME_CARD_HOLD_CLAIM,
+    name: "the home card reports itself settled while it holds the reading line",
+    file: "src/app.ts",
+    from: '  if (readOut) shell["aria-busy"] = "true";',
+    to: '  if (readOut) shell["aria-busy"] = "false";',
+    case: "homeHold",
+  },
+  {
+    claim: HOME_CARD_HOLD_CLAIM,
+    name: "the hold is drawn as a settled line, with nothing announcing it",
+    file: "src/app.ts",
+    from: '      role: readOut ? "status" : undefined,',
+    to: '      role: undefined,',
+    case: "homeHold",
+  },
   {
     // THE RELEASE THE CONSOLE HAS TAKEN BACK (user walk run 59, NEW-59-A, 2026-12-20): 0.3.183
     // was withdrawn, the console answered 404 "There is no update to offer this piercloud right
@@ -3126,11 +3191,17 @@ const allMutants = [
     case: "updatesFellBack",
   },
   {
-    claim: FELLBACK_CLAIM,
-    name: "a record naming the release that runs is drawn, so one number is both the move and the boot",
+    // THE OTHER HALF OF THE SAME RULE (main's ruling 2026-12-21, user walk run 99, NEW-99-A):
+    // a record that names the marker's release AND names no other chain has nothing to print --
+    // the release that did not take would be the only one there is, so the sentence would say
+    // "the update to X did not take, so your piercloud runs X" (pc-control #2354). That shape
+    // stays the chain's fault and is never a move. (The mutant this replaces mutated the old
+    // rule INTO the new one; the code now does what this one forbids.)
+    claim: BOOTED_RELEASE_CLAIM,
+    name: "a record with no other chain to name is drawn as a move, so the release that did not take is also the one that runs",
     file: "src/server.ts",
-    from: '  if (runs !== "" && runs === version) return null;',
-    to: '  if (runs !== "" && runs === version) return backTo === "" || backTo === version ? null : { version, back_to: backTo, at };',
+    from: '  if (runs !== "" && runs === version && (backTo === "" || backTo === version)) return null;',
+    to: '  if (runs !== "" && runs === version && backTo === version) return null;',
     case: "updatesFellBack",
   },
   {

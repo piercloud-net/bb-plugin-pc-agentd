@@ -6363,14 +6363,26 @@ cases.updatesFellBack = async () => {
       doc({ running: { version: "0.3.179000" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
       eq("a fallback the piercloud applied past is not drawn", view.fell_back, null);
-      // A RECORD NAMING THE RELEASE THAT RUNS IS NO MOVE THIS CARD STATES (pc-control
-      // #2354, and owner ruling 2026-12-21 02:16Z: the two-version display is gone). The
-      // release's userspace applied and the chain that came up is the one before it, so
-      // that half is the boot chain's own fault word (boot_chain.outcome, the document's
-      // "chain_unapproved") and never a sentence with two releases in it.
+      // THE RECORD THAT NAMES THE MARKER'S RELEASE (user walk run 99, NEW-99-A, pier,
+      // 2026-12-21 10:38Z). The userspace APPLIED 0.3.178009 and the restart came up on
+      // 0.3.175008, so the updater's record names the release the document's running marker
+      // also names and back_to is the ONE THAT BOOTED. Main's ruling is one decider whose
+      // input is the booted release: the record stands, what the view reports running is
+      // 0.3.175008, and no surface calls 0.3.178009 "the current release".
+      //
+      // THIS REVERSES THE 02:16Z READING OF THE SAME SHAPE ("the mixed state is no move this
+      // card states"): "booted stays only as a fault detector" still holds in the sense that
+      // ONE version is printed, and the one printed is the booted one. Named here so the old
+      // expectation cannot be restored by habit.
       doc({ running: { version: "0.3.178009" }, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a record naming the release that runs, over another chain, is no move", view.fell_back, null);
+      eq("the record stands even where its version is the marker's", view.fell_back, fell);
+      eq("... and the release the view reports running is the one that booted", view.running, "0.3.175008");
+      check("... so the card says what runs and never that it is the current release",
+        app.loaded.updateVersionLines(view, now).every((line: any) => !/current release/.test(line.text)),
+        JSON.stringify(app.loaded.updateVersionLines(view, now)));
+      eq("... the fallback's own sentence is the card's answer",
+        app.loaded.updateAnswer(view)?.headline, app.loaded.updateFellBackLine(view));
       // ... AND ONE WITH NOTHING ON THE OTHER LAYER NAMES NO MOVE EITHER.
       doc({ running: { version: "0.3.178009" },
         fell_back: { version: "0.3.178009", back_to: "", at: stamp(now - 15 * 60_000) },
@@ -6406,10 +6418,10 @@ cases.updatesFellBack = async () => {
       check("the two-version sentence is gone from the card's source", !CHAIN_WORDS.test(appSource));
       check("... and so is the predicate and the pill that composed it",
         !/chainSentence|CHAIN_PILL_CLAIM|layered/.test(appSource));
-      // THE MIXED STATE THE SECOND SENTENCE WAS INVENTED FOR: the release is installed and
-      // the chain that starts it is one release behind. The card says the release it runs,
-      // once, and nothing about a second one -- what the boot came up on is a fault
-      // detector now (boot_chain.outcome), never a version this card prints.
+      // A CHAIN A RELEASE BEHIND, WITH NO RECORD AND NO MOVE (the shape the second sentence
+      // was invented for): the card says the release it runs, once, and nothing about a
+      // second one -- what the boot came up on is a fault detector (boot_chain.outcome),
+      // never a version this card prints.
       doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, fell_back: null,
         boot: null, restart_owed: false,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" } });
@@ -6423,30 +6435,52 @@ cases.updatesFellBack = async () => {
         check("the pill names that one release too, and never two",
           !CHAIN_WORDS.test(String(pill?.headline)) && !/0\.3\.175008/.test(String(pill?.headline)), pill?.headline);
       }
-      // THE SAME MACHINE WITH THE FALLBACK AN UPDATER WROTE, a record naming the release
-      // that runs and the chain it came up on. That record is no move this card can state:
-      // one number is never both the move that failed and the one that boots, and with the
-      // chain's sentence gone the mixed state is the mixed state, not two versions.
-      doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, boot: null,
-        restart_owed: false,
+      // PIER'S OWN DOCUMENT, FILLED IN (the same walk's three surfaces at 10:38-10:39Z): the
+      // record above, the release that did not take still STAGED above the one that runs, and
+      // its boot chain still waiting for a passkey the door no longer offers over it. The card
+      // names the release it runs, once, and nothing about being current; the release that did
+      // not take is never offered again (a version is never re-issued).
+      doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged, boot: { version: "0.3.178009",
+        outcome: "awaiting-consent" }, restart_owed: false,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", booted: "0.3.175008" },
-        fell_back: { version: "0.3.178009", back_to: "0.3.175008", at: stamp(now - 15 * 60_000) } });
+        fell_back: fell });
       view = await registered.handlers["updates.status"]({});
-      eq("a record naming the release that runs, over another chain, is no move this card states",
-        view.fell_back, null);
+      eq("pier's document reports the release that booted as the one that runs", view.running, "0.3.175008");
+      eq("... and the release that did not take is not offered again", view.offers.map((offer: any) => offer.version), []);
       {
         const answer = app.loaded.updateAnswer(view);
         const headline = String(answer?.headline);
-        check("... so the card never names the chain and never a second release",
-          !CHAIN_WORDS.test(headline) && !/0\.3\.175008/.test(headline), headline);
-        check("... and no line under it names a second release either",
-          !CHAIN_WORDS.test(app.loaded.updateVersionLines(view, now).map((line: any) => line.text).join(" ")));
+        const lines = app.loaded.updateVersionLines(view, now).map((line: any) => line.text);
+        check("... so no line claims the current release", lines.every((text: any) => !/current release/.test(text)),
+          JSON.stringify(lines));
+        eq("... the version line stands aside: the fallback's sentence already names what runs", lines, []);
+        check("... and that sentence names the release that runs, once, and no second release",
+          /went back to 0\.3\.175008/.test(headline) && !/0\.3\.178009/.test(headline) && !CHAIN_WORDS.test(headline),
+          headline);
+        eq("... with no press at all", answer?.action, null);
         // AND A STALE "restarting to finish the update" IS NOT THE FOOT OF THIS CARD.
-        eq("the dangling restart line is not drawn over the mixed state",
+        eq("the dangling restart line is not drawn over the fallback",
           app.loaded.updateLastLine({ ...view, restart_owed: true, last_result: { action: "restart",
             version: "0.3.178009", at: stamp(now - 900_000), outcome: "",
             detail: "restarting to finish the update" } }, now), "");
       }
+      // A BOOT CHAIN WAITING FOR A PASSKEY, WITH NOTHING THAT WENT BACK (the same ruling's
+      // third guard): the release is installed and the half of the update that starts the
+      // machine is not in force, so the card says what runs and nothing about being current.
+      doc({ running: { version: "0.3.178009" }, state: "up_to_date", staged: null, boot: null,
+        restart_owed: false, fell_back: null,
+        boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" } });
+      view = await registered.handlers["updates.status"]({});
+      eq("over a chain waiting for a passkey the card says what runs, and not that it is current",
+        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        [app.loaded.UPDATE_COPY.running("0.3.178009")]);
+      // ... AND THE ORDINARY DOCUMENT KEEPS TODAY'S SENTENCE: the claim is narrowed, not deleted.
+      doc({ running: { version: "0.3.175008" }, state: "up_to_date", staged: null, boot: null,
+        restart_owed: false, fell_back: null, boot_chain: null });
+      view = await registered.handlers["updates.status"]({});
+      eq("an ordinary up-to-date document keeps today's sentence",
+        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        [app.loaded.UPDATE_COPY.upToDate("0.3.175008")]);
       // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
       doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
@@ -6624,7 +6658,12 @@ cases.updatesFellBackState = async () => {
       // is the one that did not take; pier's own numbers are 0.3.175008, an own build, and
       // the platform's 0.3.179, and the reader's "above what runs" is the plain three-part
       // comparison -- a different claim, filed separately, not measured here.)
-      doc({ running: { version: "0.3.170" },
+      // ... and the record's back_to is what RUNS now (server.ts's updateBooted, main's ruling
+      // of 2026-12-21): this fixture names the chain it came up on as the release the console's
+      // offer is above, so the one comparison under test here is the platform's, and 0.3.179 is
+      // above 0.3.170 exactly as pier's 0.3.179 is NOT above its own 0.3.175008 (the reader's
+      // plain three-part comparison, filed separately, never measured by this case).
+      doc({ running: { version: "0.3.170" }, fell_back: { ...fell, back_to: "0.3.170" },
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "Approve the new boot chain." } });
       asSlice();
       view = await read();
@@ -8165,6 +8204,89 @@ cases.homeStateLine = async () => {
     check("a phase the progress component cannot draw is no bar at all", bar(oddPhase) === undefined);
     check("... and the card says the installing line instead of nothing",
       stateText(oddPhase).includes(String(loaded.updateAnswer(oddPhase)?.headline)), stateText(oddPhase));
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// THE CARD THAT IS STILL READING HAS NOT SETTLED (user-walk run 99, NEW-99-B, pier, 2026-12-21
+// 10:38:5xZ and 10:39:4xZ). Two loads of one home page, forty seconds apart, both settled by
+// the walk's own detector (aria-busy 0, text stable twice): the first read
+//
+//   Your piercloud / Open your piercloud
+//
+// with NO line at all, the second "Your piercloud / Everything is up to date. / Open your
+// piercloud". So the card painted a complete-looking card before its status had been read and
+// filled the sentence in later. NEW-57-4 (the Updates page) and NEW-72-B (the settings page)
+// are the same rule one surface over: a paint whose line says a read is still out must not
+// report itself settled while it does. Two halves, one property:
+//
+//   (1) until the status document has been read the card holds the ONE copy table's own line
+//       for a read that is coming (never a version, never a state of the piercloud), and
+//   (2) it reports itself busy, so nothing -- a screen reader, a person, the walk's detector --
+//       reads that paint as the card's answer. The sentence replaces the hold, never the other
+//       way round, and the settled card is not busy.
+// pc-prefix-ok: PIERCLOUD_COPY is the app's own copy-table name, read here as it is.
+cases.homeHold = async () => {
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("pc-home-hold-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    check("the registered home section is the component this case renders", typeof home?.component === "function");
+    const render = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const HOLD = loaded.UPDATE_COPY.loading;
+    const OPEN = loaded.PIERCLOUD_COPY.open;
+    const doc = { state: "up_to_date", running: "0.3.175008", offers: [], restart_owed: false };
+    const SETTLED = loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008");
+
+    // (1) THE STATUS HAS NOT BEEN READ: the card holds, and says so.
+    const waiting = render({ view: null, known: null, reading: false, failure: "", fails: 0 });
+    const waitingText = text(waiting);
+    check("a card whose status has not been read holds the reading line",
+      typeof HOLD === "string" && HOLD.trim() !== "" && waitingText.includes(HOLD), JSON.stringify(waitingText));
+    check("... and does not paint a settled card before its status arrives",
+      !waitingText.includes(SETTLED) && !/Everything is up to date/i.test(waitingText), JSON.stringify(waitingText));
+    check("... the hold claims no release and no state of the piercloud",
+      !/0\.3\.\d+/.test(waitingText) && !/current release|up to date/i.test(waitingText), JSON.stringify(waitingText));
+    eq("... its words are the copy table's own line and nothing else",
+      waitingText, HOLD + OPEN);
+    eq("... and the paint does not report itself settled while it holds",
+      waiting.props["aria-busy"], "true");
+    eq("... with the hold announced as work under way",
+      elements(waiting).find((node: any) => node.type === "p" && text(node) === HOLD)?.props?.role, "status");
+
+    // (2) THE STATUS ARRIVES: the settled sentence replaces the hold, and only then.
+    const answered = { view: doc, known: doc, reading: false, failure: "", fails: 0 };
+    const settled = render(answered);
+    const settledText = text(settled);
+    check("the status arrives and the settled sentence replaces the hold",
+      settledText.includes(SETTLED) && !settledText.includes(HOLD), JSON.stringify(settledText));
+    check("... and the settled card no longer reports itself busy",
+      settled.props["aria-busy"] !== "true", String(settled.props["aria-busy"]));
+    eq("... nor draws the hold's announcement",
+      elements(settled).find((node: any) => node.type === "p" && text(node) === SETTLED)?.props?.role, undefined);
   } finally {
     if (captureKey !== null) delete (globalThis as any)[captureKey];
     if (hadWindow) (globalThis as any).window = priorWindow;

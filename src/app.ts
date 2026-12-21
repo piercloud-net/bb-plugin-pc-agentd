@@ -2638,6 +2638,12 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // ... AND A MOVE THAT IS RUNNING IS NOBODY'S "CURRENT RELEASE" EITHER (run 56, NEW-56-1):
   // the console held 0.3.175 to 0.3.182 while this line said the piercloud runs the
   // current release.
+  // ... AND NEITHER IS A BOOT CHAIN WAITING FOR A PASSKEY (user walk run 99, NEW-99-A, pier,
+  // 2026-12-21): the release is installed and the half of the update that starts the machine is
+  // not in force -- the document's own chain_unapproved word, or a boot_chain arm waiting for
+  // the owner's passkey. Such a piercloud is not current, so the one claim this line may make is
+  // the release that runs (UPDATE_COPY.running), and nothing about being current.
+  const chainWaiting = view.state === "chain_unapproved" || updateChainAwaitingApproval(view) !== null;
   // ONE VERSION, AND IT IS THE ONE THIS PIERCLOUD RUNS (owner ruling 2026-12-21 02:16Z:
   // "The card shows ONE version. booted stays only as a fault detector"). The second
   // sentence v0.2.44 grew here -- the release the boot chain starts from -- is deleted and
@@ -2646,6 +2652,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // what runs.
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
     && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack && !runEnded
+    && !chainWaiting
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
     : (namedByNews || fellBack || runEnded ? "" : UPDATE_COPY.running(running));
   if (text !== "") lines.push({ text, at: "", summary: "" });
@@ -4819,8 +4826,14 @@ export function platformUpdating(view: any = undefined) {
 // trusts a view it did not build (updateBootChainLive and updateChainDidNotTake follow
 // the same rule), and one of them is a sentence no read can stand behind: a record that
 // names the release that RUNS would say "the update to X did not take, so your piercloud
-// runs X" (pc-control #2354, the same defect one surface over). The chain a record's
-// back_to names is not read here at all: it is a fault, and this card prints one version.
+// runs X" (pc-control #2354, the same defect one surface over).
+//
+// THE RELEASE THE VIEW REPORTS RUNNING IS ALREADY THE BOOTED ONE (main's ruling 2026-12-21,
+// user walk run 99, NEW-99-A): server.ts's updateBooted answers with the fallback record's
+// back_to while it stands, so the release this file reads as "running" is the one the machine
+// came up on and never the userspace marker. This guard is the second reading of the same rule,
+// for a view this bundle did not build: a record naming the release that runs -- and no other
+// chain to name -- is a fault, not a move.
 export function updateFellBack(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   const fell = view.fell_back;
@@ -6055,14 +6068,30 @@ function PiercloudHome() {
   // the rule that the line is drawn INSTEAD of the answer: a document naming its release said the
   // unreadable sentence twice, once from the line above and once from the answer.
   const stateLine = homeStateLine(read, view);
+  // THE CARD THAT IS STILL READING HAS NOT SETTLED (user-walk run 99, NEW-99-B, pier, 2026-12-21
+  // 10:38:5xZ and 10:39:4xZ): two loads of one home page, forty seconds apart, both "settled" by
+  // the walk's own detector (aria-busy 0, text stable twice) -- the first read "Your piercloud /
+  // Open your piercloud" with NO line at all, the second "Everything is up to date.". The hold
+  // line is homeStateLine's (one table, UPDATE_COPY.loading: a sentence about the read that is
+  // coming, naming no release and no state of the piercloud); what the paint was missing is the
+  // half NEW-57-4 gave the Updates page and NEW-72-B the settings page: a paint whose line says a
+  // read is still out must not report itself settled while it does. Until the status document has
+  // been read, the card is aria-busy, and the hold is announced as work under way (role=status) --
+  // the same register as CONNECT_COPY.checking beside it.
+  const readOut = view === null || view === undefined;
   const countdown = answer !== null && answer.action !== null && answer.action.kind === "countdown";
   // The answer's own line goes where nothing above it already says the same thing, and never
   // under a bar or a countdown, which carry their own words.
   const headline = answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""
     ? answer.headline : "";
   const detail = answer !== null && typeof answer.detail === "string" ? answer.detail : "";
-  return h("div", { className: "flex flex-col gap-2 text-sm" },
-    stateLine === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, stateLine),
+  const shell: any = { className: "flex flex-col gap-2 text-sm" };
+  if (readOut) shell["aria-busy"] = "true";
+  return h("div", shell,
+    stateLine === "" ? null : h("p", {
+      className: "text-sm text-muted-foreground",
+      role: readOut ? "status" : undefined,
+    }, stateLine),
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
