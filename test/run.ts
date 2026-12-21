@@ -11996,10 +11996,24 @@ cases.connectReadBound = async () => {
     const waiting = loaded.connectState(null, "", false);
     eq("a read under way says it is reading and reports itself busy",
       [waiting.lines.map((line: any) => line.kind), waiting.busy, waiting.alert], [["checking"], true, ""]);
+    // ... AND IT BELONGS TO ONE READ, NOT TO THE PAGE (maintainer pass on this branch): every read the
+    // section starts is a new attempt, so a give-up cannot outlive the read it timed out on -- the
+    // frame that broke this bound was a section that had given up, a person saving their key, and the
+    // give-up sentence drawn over the fresh read the save had just started, with no timer on it at all.
+    eq("a give-up is scoped to the attempt that timed out",
+      [loaded.gaveUpFor(2, 1), loaded.gaveUpFor(1, 1), loaded.gaveUpFor(0, 0), loaded.gaveUpFor(undefined, 1)],
+      [false, true, false, false]);
+    const appSource = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("... every read the page starts is a new attempt",
+      appSource.includes("setAttempt((n: number) => n + 1);"), "the read counter is not bumped by refresh");
+    check("... and the timer arms for the attempt it is armed during",
+      appSource.includes("const mine = attempt;")
+      && appSource.includes("setTimeout(() => setGaveUpAttempt(mine), CONNECT_READ_BOUND_MS)"));
+
     // (2) THE GIVE-UP: the same state, one bound later. The sentence replaces the wait in the slot the
     // connected line takes, the section stops saying it is reading, and it stops marking itself busy --
     // which is what a person's screen reader and the walk's settle detector both read.
-    const gaveUp = loaded.connectState(null, "", true);
+    const gaveUp = loaded.connectState(null, "", loaded.gaveUpFor(1, 1));
     eq("a read that did not answer says so instead of reading for ever",
       [gaveUp.lines, gaveUp.busy, gaveUp.alert], [[], false, loaded.CONNECT_COPY.noAnswer]);
     check("... in one sentence that names the subject and asks for the one thing that helps",
@@ -12013,13 +12027,13 @@ cases.connectReadBound = async () => {
       rows: [{ id: "mistral", label: "Mistral", default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017" }],
       logins: ["anthropic"],
     };
-    const late = loaded.connectState(answer, "", true);
+    const late = loaded.connectState(answer, "", loaded.gaveUpFor(1, 1));
     eq("an answer that arrives after the bound is the answer",
       [late.lines.map((line: any) => line.kind), late.busy, late.alert], [["connected"], false, ""]);
     // (4) A FAILURE THE RELAY NAMED WINS: the give-up may not overwrite a sentence that says what went
     // wrong (the socket timeout, a refusal), so the page cannot report "has not answered" over an
     // answer that did.
-    const refused = loaded.connectState(null, "the relay's admin socket timed out", true);
+    const refused = loaded.connectState(null, "the relay's admin socket timed out", loaded.gaveUpFor(1, 1));
     eq("the relay's own failure is the sentence drawn, not the give-up",
       [refused.alert, refused.busy, refused.lines], ["the relay's admin socket timed out", false, []]);
     // (5) THE TWO NUMBERS ARE ONE PROMISE: the server half bounds the same two reads short, and a page

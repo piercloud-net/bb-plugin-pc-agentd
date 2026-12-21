@@ -3552,6 +3552,17 @@ const allMutants = [
     case: "connectReadBound",
   },
   {
+    // A give-up that belongs to the page instead of to the read it timed out on: the sentence
+    // then stands over the NEXT read (a saved key, a sign-in), which is the frame the maintainer
+    // pass found -- and that read had no timer of its own.
+    claim: CONNECT_BOUND_CLAIM,
+    name: "a give-up outlives the read it timed out on",
+    file: "src/app.ts",
+    from: "  return Number.isInteger(attempt) && attempt > 0 && attempt === gaveUpAttempt;",
+    to: "  return Number.isInteger(attempt) && attempt > 0;",
+    case: "connectReadBound",
+  },
+  {
     // The give-up sentence becomes the checking line again: the page reads as working when
     // nobody is working, which is the sentence the walk photographed.
     claim: CONNECT_BOUND_CLAIM,

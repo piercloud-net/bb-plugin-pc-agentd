@@ -499,9 +499,23 @@ export function readAnswered(read: any = undefined) {
 // bounds its socket (server.ts's ADMIN_READ_TIMEOUT_MS), a relay that accepts and then says
 // nothing bounds nothing, and the two halves have to agree in the one direction that
 // matters -- a person's page settles. Eight seconds is one sentence's patience: longer than
-// any answer this section has been measured with (80-150 ms), shorter than the five seconds
-// the server's own read gets plus the round trip that follows it.
+// any answer this section has been measured with (80-150 ms), and longer than the server's own
+// five seconds plus the round trip that follows it, so the relay's OWN failure (a sentence that
+// names what went wrong) always arrives first and this bound is the last resort, not the common
+// path. The ordering is the point: the page never invents a give-up over a failure it could have
+// had.
 export const CONNECT_READ_BOUND_MS = 8000;
+
+// gaveUpFor is WHICH READ a give-up belongs to (maintainer pass on this branch, 2026-12-21).
+// The give-up is not a page state, it is one read's ending: the timer records the attempt it was
+// armed for, and the sentence stands only while that attempt is still the one under way. Without
+// this, the page's own main verb broke the bound it adds -- a section that gave up at 8 s, then
+// had its key saved, drew "the relay has not answered, reload" OVER the fresh read the save had
+// just started, and that read had no timer at all (the effect's dependencies had not moved).
+// Every read the page starts is a new number, so an old give-up cannot outlive its own read.
+export function gaveUpFor(attempt: any = undefined, gaveUpAttempt: any = undefined) {
+  return Number.isInteger(attempt) && attempt > 0 && attempt === gaveUpAttempt;
+}
 
 // connectLines is what the page prints above the choices: the answer's own line
 // once it has one (statusLines), and while it has none the line that says it is
@@ -655,13 +669,15 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   const [open, setOpen] = useState(null as any);
   const [later, setLater] = useState(false);
   const [message, setMessage] = useState("");
-  // THE WAIT HAS AN END (NEW-115-B): a read this page started that has not answered inside
-  // CONNECT_READ_BOUND_MS is no longer a page that is reading, and the section says so
-  // instead of holding "Checking which AI this piercloud offers…" and aria-busy for as long
-  // as the relay takes. Set by the timer below, cleared by every read that starts.
-  const [gaveUp, setGaveUp] = useState(false);
+  // THE WAIT HAS AN END, AND EVERY WAIT IS ITS OWN (NEW-115-B). attempt counts the reads this
+  // page has started; gaveUpAttempt records which one the timer gave up on. The section's
+  // give-up is gaveUpFor(attempt, gaveUpAttempt) -- a read that starts (a save, a sign-in, a
+  // remount) is a new number, so the sentence cannot stand over it and its own timer arms.
+  const [attempt, setAttempt] = useState(0);
+  const [gaveUpAttempt, setGaveUpAttempt] = useState(0);
 
   const refresh = useCallback(async () => {
+    setAttempt((n: number) => n + 1);
     try {
       const [nextStatus, listed]: any = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
       setRead({ status: nextStatus, rows: listed.providers ?? [], logins: listed.logins ?? [] });
@@ -669,19 +685,18 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
       setMessage(error instanceof Error ? error.message : String(error));
     }
   }, [rpc]);
-  useEffect(() => {
-    setGaveUp(false);
-    void refresh();
-  }, [refresh]);
-  // One timer per wait: armed while the read is under way and nothing has spoken yet, and
-  // disarmed the moment an answer or a failure arrives (the cleanup), so a page that read
-  // fine never draws the give-up sentence.
+  useEffect(() => { void refresh(); }, [refresh]);
+  // One timer per wait: armed while THIS attempt is under way and nothing has spoken yet, and
+  // disarmed the moment an answer, a failure or a new attempt arrives (the cleanup), so a page
+  // that read fine never draws the give-up sentence and a read that started after one never
+  // inherits it.
   useEffect(() => {
     if (read !== null && read !== undefined) return undefined;
     if (message !== "") return undefined;
-    const timer = setTimeout(() => setGaveUp(true), CONNECT_READ_BOUND_MS);
+    const mine = attempt;
+    const timer = setTimeout(() => setGaveUpAttempt(mine), CONNECT_READ_BOUND_MS);
     return () => clearTimeout(timer);
-  }, [read, message]);
+  }, [read, message, attempt]);
 
   const choose = (card: any) => {
     setOpen(card);
@@ -694,7 +709,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
   // nothing read.
   const answered = readAnswered(read);
   const rows = answered ? read.rows : [];
-  const state = connectState(read, message, gaveUp);
+  const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));
   const lines = state.lines;
 
   if (later) {
