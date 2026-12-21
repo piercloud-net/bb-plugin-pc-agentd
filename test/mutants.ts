@@ -193,6 +193,12 @@ const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts t
 // the same release earns the same refusal from the same run.
 const RUN_ENDED_CLAIM = "a run that ended without applying the update is named on the card, and no press rides on it that would replay the same refusal";
 
+// NEW-129-A (user-walk run 129/130, tenant test and tutto, 2026-12-21): a failed attempt
+// keeps the retry link the door and the console offer; the stale no-intent run_end beside
+// it (an hourly tick that applied nothing for the held release) is not the subject while
+// an attempt for the release started.
+const FAILED_RETRY_CLAIM = "a failed attempt keeps its retry link: the card never reads a stale no-intent run_end over it";
+
 // NEW-67-A (user-walk run 67, tutto, 2026-12-20 23:39-23:53Z): the card offered 0.3.183 with a live
 // Approve while the console's intent said 0.3.184 was the release on offer -- 0.3.183 was the release
 // whose own attempt had failed and which the platform had already replaced. The slice's staged tree is
@@ -3776,7 +3782,7 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "the approval is drawn again over a run that ended for want of an intent",
     file: "src/app.ts",
-    from: '  if (retryReplaysARefusal(view, RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view))) return true;',
+    from: '  if (runEndedNoPressOn(view, version)) return true;',
     to: "  if (false) return true;",
     case: "updatesRunEnded",
   },
@@ -3805,9 +3811,19 @@ const allMutants = [
     claim: RUN_ENDED_CLAIM,
     name: "the withheld block goes back to the account's silence about a retry",
     file: "src/app.ts",
-    from: "  if (retryReplaysARefusal(view, RELEASE_RE.test(named) ? named : pressTarget(view))) return UPDATE_COPY.runEndedNext;",
+    from: "  if (runEndedNoPressOn(view, named)) return UPDATE_COPY.runEndedNext;",
     to: "  if (false) return UPDATE_COPY.runEndedNext;",
     case: "updatesRunEnded",
+  },
+  {
+    // NEW-129-A: the press is withheld again by the stale no-intent run_end over a failed
+    // attempt (the state test and tutto were measured in at 19:18Z).
+    claim: FAILED_RETRY_CLAIM,
+    name: "the card reads a stale no-intent run_end over a failed attempt and withholds its retry",
+    file: "src/app.ts",
+    from: '  if (runEndedNoPressOn(view, version)) return true;',
+    to: '  if (retryReplaysARefusal(view, RELEASE_RE.test(String(version)) ? String(version) : pressTarget(view))) return true;',
+    case: "updatesFailedRetryCard",
   },
   {
     // THE ENDING IS DATED BY ITS OWN RECORD, never by the run's start (NEW-71-B's rule).
