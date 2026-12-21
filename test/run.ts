@@ -1961,6 +1961,26 @@ cases.app = async () => {
     eq("at zero it says now", loaded.restartLine(restart, 0), "Restarting your piercloud now.");
     check("an hour out it names the instant", /^Your piercloud restarts /.test(loaded.restartLine({ ...restart, set_by: "hour", due_at: new Date(Date.now() + 3600_000).toISOString() }, 3600)));
     check("an overdue restart says it has not started", /has not started yet/.test(loaded.restartLine({ ...restart, overdue: true }, 0)));
+    // THE COUNTDOWN IS THE SLICE'S INSTANT (NEW-87-A, user walk run 87, 2026-12-21: "Restart in
+    // 41 s" at 06:38:38Z and "Restart in 40 s" at 06:39:56Z — one second lost in 78 — while the
+    // console's replay left the slice's due_at byte-identical, so the number was not the slice's
+    // at all). The heading is due_at minus the reader's clock: the same record read 78 seconds
+    // apart falls by 78 seconds even though the seconds the server sent never moved.
+    const anchored = { ...restart, due_at: "2026-12-21T06:39:20Z", remaining_seconds: 41 };
+    eq("the countdown counts from the slice's own instant", loaded.countdownLeft(anchored, Date.parse("2026-12-21T06:38:38Z")), 42);
+    eq("... so 78 s later it has nothing left, whatever the server's own seconds say",
+      loaded.countdownLeft(anchored, Date.parse("2026-12-21T06:39:56Z")), 0);
+    eq("... and the heading is that number's, not the record's stale one",
+      loaded.restartLine(anchored, loaded.countdownLeft(anchored, Date.parse("2026-12-21T06:38:38Z"))), "Restart in 42 s");
+    eq("... while an instant this build cannot read falls back to the seconds it was sent",
+      loaded.countdownLeft({ ...restart, due_at: "not-a-clock", remaining_seconds: 7 }, Date.parse("2026-12-21T06:38:38Z")), 7);
+    // ... AND THE COMPONENT DRAWS THAT NUMBER: the countdown the reader watches is the one this
+    // rule answers, never the verdict's seconds plus the card's own mount time (the arm that
+    // froze at 41 s in run 87). Asserted on the source because the rule is a render path and
+    // the suite has no React to mount it with.
+    const countdownSource = /function RestartCountdown[\s\S]*?const left = ([^;]+);/.exec(
+      readFileSync(join(pluginDir, "src", "app.ts"), "utf8"));
+    eq("the countdown component draws the instant's seconds", String(countdownSource?.[1]), "countdownLeft(restart)");
     eq("the unlock sentences are the three the root tool can name", Object.keys(loaded.UPDATE_COPY.unlock).sort(), ["auto", "passkey", "unknown"]);
     eq("a passkey slice says so", loaded.UPDATE_COPY.unlock.passkey, "Your piercloud restarts and asks for your passkey.");
     const done = loaded.updateAnswer({ state: "up_to_date", running: "0.3.107", offers: [], restart_owed: false, phase: "updated",
@@ -6248,20 +6268,32 @@ cases.updatesFellBack = async () => {
     try {
       const answer = app.loaded.updateAnswer(view);
       check("the card says what did not take",
-        /The update to 0\.3\.178009 did not take/.test(String(answer?.headline)), answer?.headline);
-      // ONE SENTENCE, NO SECOND VERSION (owner ruling 2026-12-21 02:16Z, relayed by main:
-      // "all that fallback logic to show two different versions is bullshit and should be
-      // gone"): the fallback's own half says what did not take and that nothing was lost.
-      // The chain tail this sentence used to carry -- "the screens that start and unlock
-      // your piercloud are still from version X" -- is DELETED, not reworded, and so is
-      // the release it used to name as what runs: the card names one release, and this
-      // sentence names none.
-      eq("... and nothing else: no second release, no chain", String(answer?.headline),
-        "The update to 0.3.178009 did not take. Nothing was lost, and there is nothing here"
+        /the update it tried did not take/.test(String(answer?.headline)), answer?.headline);
+      // THE RELEASE THAT BOOTED, AND THE INSTANT IT WENT BACK (carried NW51-3/V1, user walk
+      // run 87, 2026-12-21 06:39Z, pier): the card named the release that did not take and
+      // nothing about the piercloud -- its version lines stand aside over a fallback -- so the
+      // one question this page is opened with had no answer on it, and a 26-hour-old rollback
+      // carried no clock at all. The record names both, so the sentence does.
+      //
+      // STILL ONE VERSION (owner ruling 2026-12-21 02:16Z, relayed by main: "all that fallback
+      // logic to show two different versions is bullshit and should be gone", "The card shows
+      // ONE version"): the release it names is the one that RUNS, in the card's one instant
+      // shape (updateWhen), and the update that failed is the subject of the sentence rather
+      // than a second number. The chain tail this sentence once carried ("the screens that
+      // start and unlock your piercloud are still from version X") stays deleted.
+      eq("... what it went back to and when", String(answer?.headline),
+        "Your piercloud went back to 0.3.175008 on " + app.loaded.updateWhen(fell.at)
+        + " when the update it tried did not take. Nothing was lost, and there is nothing here"
         + " to press: the next release is offered when it arrives.");
-      check("... never a release that runs and never the chain",
-        !/runs version/.test(String(answer?.headline)) && !/still from version/.test(String(answer?.headline)),
+      check("... naming the release that runs, never as a claim about the chain",
+        /went back to 0\.3\.175008/.test(String(answer?.headline))
+        && !/runs version/.test(String(answer?.headline)) && !/still from version/.test(String(answer?.headline)),
         answer?.headline);
+      // A RECORD THIS CARD CANNOT DATE DRAWS NO DATE, never "just now": an instant no clock
+      // can read is not evidence that the fallback happened a minute ago.
+      const undated = app.loaded.updateFellBackLine({ ...view, fell_back: { ...fell, at: "not-a-clock" } });
+      check("... and a record with no instant to read draws no date",
+        /went back to 0\.3\.175008 when the update it tried did not take/.test(String(undated)), undated);
       check("... that nothing was lost", /Nothing was lost/.test(String(answer?.headline)), answer?.headline);
       check("... and that nothing is left to press",
         /nothing here to press/.test(String(answer?.headline)), answer?.headline);
@@ -6557,7 +6589,11 @@ cases.updatesFellBackState = async () => {
     const app = await loadAppInTemp("pc-fellback-state-");
     try {
       const answer = app.loaded.updateAnswer(view);
-      check("the card says what did not take", /The update to 0\.3\.178009 did not take/.test(String(answer?.headline)), answer?.headline);
+      // THE RELEASE THAT BOOTED AND THE INSTANT, from the record (carried NW51-3/V1, run 87):
+      // the state alone adds no sentence, and the record's own two facts are the sentence.
+      check("the card says what did not take and what it went back to",
+        /went back to 0\.3\.175008 on .+ when the update it tried did not take/.test(String(answer?.headline)),
+        answer?.headline);
       eq("... with nothing to press", answer?.action, null);
       eq("... and the state alone adds no sentence: the same document under up_to_date reads the same",
         app.loaded.updateAnswer({ ...view, state: "up_to_date" })?.headline, answer?.headline);
@@ -6629,10 +6665,11 @@ cases.updatesFellBackState = async () => {
       eq("the boot's own release is read", view.boot_chain.booted, "0.3.175008");
       // THE BOOT'S RELEASE IS A FAULT DETECTOR, NOT A VERSION THE CARD PRINTS (owner ruling
       // 2026-12-21 02:16Z: "The card shows ONE version. booted stays only as a fault
-      // detector"). The fallback's sentence names no release to run at all, and it invents
-      // none from the chain either.
-      check("... and the card says what did not take, naming no release that runs",
-        /The update to 0\.3\.178009 did not take/.test(String(app.loaded.updateAnswer(view)?.headline))
+      // detector"). The fallback's sentence names the release the RECORD carries as what the
+      // machine came back to (fell_back.back_to, or the document's running release), never a
+      // second number, and never as the chain's claim.
+      check("... and the card names the release the record came back to, never the chain's",
+        /went back to 0\.3\.175008/.test(String(app.loaded.updateAnswer(view)?.headline))
         && !/runs version/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
       doc({ running: { version: "" }, boot_chain: { version: "0.3.178009", outcome: "armed", booted: "../../etc/shadow" } });
@@ -6643,8 +6680,9 @@ cases.updatesFellBackState = async () => {
           doc({ boot_chain: { version: "0.3.178009", outcome: "armed" } });
           return read();
         })()).boot_chain ?? {}), ["version", "outcome", "detail", "live"]);
-      check("... and the card invents none: the sentence stays what did not take",
-        /The update to 0\.3\.178009 did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline)),
+      check("... and the card invents none: the release it names is the record's own, not the chain's",
+        /went back to 0\.3\.175008 on .+ did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline))
+        && !/shadow/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
