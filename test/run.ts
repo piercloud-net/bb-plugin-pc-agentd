@@ -9795,6 +9795,87 @@ cases.updatesPendingPage = async () => {
   }
 };
 
+
+// ONE RECORD, ONE STORY (user-walk run 69, NEW-69-B and NEW-68-A, 2026-12-21).
+//
+// Inside ninety seconds one failed 0.3.184 attempt on "test" was drawn three ways: the home
+// card said it failed at 1:16:10 AM and offered "Try again with your passkey", the Updates
+// pane said it "did not finish ... approve it again" and dated it "It started at 1:00:04 AM"
+// -- the same instant as its own "Checked for a new piercloud version 1:00:04 AM", because
+// that line was the document's generated_at and the attempt began on that second -- and the
+// door named no release at all. Then a retry nobody pressed was already running while both
+// invitations were still live. And on tutto the pane went on offering the withdrawn 0.3.183
+// with a live Approve, because the only withdrawal it could read was the console's answer,
+// and that answer is not the slice's own record.
+//
+// What this case pins: ONE record -- /pc-update/progress, whose "withdrawn" block the slice
+// writes -- answers the offer, the press and the sentence, and the check line dates the check
+// that really happened.
+cases.updatesOneRecord = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-one-record-");
+  try {
+    const said = "Version 0.3.184 was withdrawn (it failed on a test slice); your piercloud keeps version 0.3.175. A fixed version will be offered.";
+    const withdrawn = { version: "0.3.184", running: "0.3.175", at: "2026-12-21T00:31:12Z", said };
+    const staged = {
+      state: "staged", running: "0.3.175", restart: null, restart_owed: false, window: null,
+      own_machine: false, last_result: null, converge_running: null, generated_at: "2026-12-21T00:00:04Z",
+      offers: [{ kind: "release", version: "0.3.184", severity: "low", security: false, summary: "",
+        deadline: "2027-03-17T00:00:00Z", deadline_reached: false, signer: "platform" }],
+      platform: { state: "available", from: "0.3.175", to: "0.3.184", offer: "0.3.184", reason: "", attempt: null },
+      withdrawn,
+    };
+
+    // A WITHDRAWN RELEASE ASKS FOR NOTHING, and the sentence saying so is the writer's.
+    eq("a withdrawn release is not the card's next step", loaded.updateNextStep(staged), "");
+    eq("... the press over it is withheld", loaded.platformPressWithheld(staged, "0.3.184"), true);
+    eq("... and the words are the record's own, drawn verbatim",
+      loaded.pressWithheldSays(staged, "0.3.184"), said);
+    const answer = loaded.updateAnswer(staged);
+    eq("home says the withdrawal in the document's words", answer?.headline, said);
+    eq("... and offers no control at all", answer?.action, null);
+    // ... AND THE RECORD'S OWN VERSION IS THE WHOLE TEST: a withdrawn block that names another
+    // release withdraws nothing this card may drop.
+    eq("a withdrawn release that is not the one on offer withdraws nothing",
+      loaded.updateNextStep({ ...staged, withdrawn: { ...withdrawn, version: "0.3.183" } }), "offer");
+
+    // NO PRESS WHILE A RUN IS IN PROGRESS: the slice's own converge record is the fact, and it
+    // is the one the document cannot lag (the retry that started by itself at 00:21:41Z).
+    const converging = {
+      ...staged, withdrawn: null, offers: [],
+      state: "failed",
+      last_result: { action: "apply", version: "0.3.184", at: "2026-12-21T00:00:04Z", outcome: "failed",
+        detail: "The release did not converge on your piercloud." },
+      converge_running: { version: "0.3.184", started: "2026-12-21T00:21:41Z" },
+    };
+    eq("a converge that is running is nothing the card asks a person to press",
+      loaded.updateNextStep(converging), "");
+    eq("... and the record it reads is the slice's own", loaded.sliceInstallRunning(converging), true);
+    // The pane's offer and approval blocks are gated on the same fact, and this is the line
+    // that carries it: a gate that asked only the document's "applying" drew the live Approve
+    // over the retry the document had not been rewritten for.
+    const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the pane's offer and approval blocks are gated on the slice's run record, not the document's word alone",
+      /\(view as any\)\.state === "applying" \|\| updateWaitingNow\(view\) \|\| sliceInstallRunning\(view\)/.test(source));
+
+    // THE CHECK LINE DATES THE CHECK: the platform's own answer, and only where no answer
+    // exists does the document's last run stand in for it.
+    const upToDate = { state: "up_to_date", running: "0.3.175", offers: [], last_result: null, restart: null };
+    const now = Date.parse("2026-12-21T00:23:31Z");
+    eq("the check line dates the answer the card is drawing, not the document's write",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
+      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z") + " (1 minute ago).");
+    eq("... a card with no answer of its own keeps the document's own check",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
+      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z") + " (23 minutes ago).");
+    eq("... and a card with neither still invents no check",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
+    eq("... nor does an instant no clock can vouch for become a check",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "2217-04-03T07:05:30Z" }, now), "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
