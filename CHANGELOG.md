@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The release that runs is the one that booted, and the home card holds before its status arrives (closes #336)
+
+
 ## [0.2.60] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
