@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - Main is the accumulation branch's one writer, so a release PR's check has nothing to force-push (closes #255)
 - The offer a hosted piercloud draws is the platform's, and the check line says how old it is (closes #257)
+- The sidebar's door counts what the card offers, not what the slice still holds (closes #259)
 
 
 ## [0.2.46] - 2026-12-21
