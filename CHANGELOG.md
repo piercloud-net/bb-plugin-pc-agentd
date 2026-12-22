@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.75] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+The model menu now lists every chat model of every provider whose key is set on your piercloud, and each chat keeps the model and thinking level you pick for it; your piercloud's default is only what a new chat starts with. A chat whose model's key is gone says so in plain words and tells you to pick another model or add the key back. The account chip gains a Console link to your piercloud's page on the console, and the home rail and Updates card pin the restarted story and the restart-owed control.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Pin the restarted story and the restart-owed control on the home rail and Updates card (closes #392)
+- The account chip links to the console's own page, above Switch account (closes #396)
+- List every keyed provider's chat models in bb's model menu, carry each chat's model and thinking level on create and submit (closes #398)
+
+### 🧪 Testing
+
+- Pin updatesOneClock's clock so a run past local midnight stays today (closes #394)
+
+
 ## [0.2.74] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
