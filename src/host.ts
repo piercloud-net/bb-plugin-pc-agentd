@@ -1752,8 +1752,30 @@ function resumeWatch(threadId: any = undefined) {
 // Nothing here installs before the answer. Install happens only after approval,
 // so whether bb runs plugin code at install time does not matter.
 const BB_CLI = process.env.PC_BB_CLI || "/usr/local/bin/bb";
-const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || "http://127.0.0.1:38886";
-const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || "/var/lib/pc-bb";
+// WHERE BB IS, when this host was given no word for it. On a slice the daemon's
+// environment names both (pc-bb, loopback 38886, /var/lib/pc-bb), and a test
+// harness names them with PC_BB_*. A bb that started a provider host without them
+// — the pinned bb on a laptop does exactly that — leaves bb's own runtime file as
+// the one place its URL is written down: <data-dir>/bb-app-runtime.json, whose
+// serverUrl is the port bb really bound. Without this fallback every CLI call
+// from the bridge (a helper's chat, the approval cards) dialled 38886 and failed.
+function bbRuntime(): { url: string; dataDir: string } | undefined {
+  const dirs = [process.env.PC_BB_DATA_DIR, process.env.BB_DATA_DIR, join(process.env.HOME ?? "", ".bb-data")].filter(
+    (dir): dir is string => typeof dir === "string" && dir !== "",
+  );
+  for (const dir of dirs) {
+    try {
+      const doc = JSON.parse(readFileSync(join(dir, "bb-app-runtime.json"), "utf8"));
+      if (typeof doc?.serverUrl === "string" && doc.serverUrl !== "") return { url: doc.serverUrl, dataDir: dir };
+    } catch {
+      // No runtime file there: the next place, or the default below.
+    }
+  }
+  return undefined;
+}
+const RUNTIME = process.env.PC_BB_SERVER_URL === undefined ? bbRuntime() : undefined;
+const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || RUNTIME?.url || "http://127.0.0.1:38886";
+const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || RUNTIME?.dataDir || "/var/lib/pc-bb";
 const STAGED_ROOT = process.env.PC_BB_STAGED_PLUGINS || join(BB_DATA_DIR, "staged-plugins");
 const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
 // dev-zone-home ADR 2026-12-10: bb plugin and UI work is routed to ~/.bb, so a
@@ -2123,6 +2145,13 @@ function promote(tree: any = undefined) {
   return tree.approved;
 }
 
+/** The home the bb CLI resolves its own data dir from (see bbCli). */
+function cliHome(): string {
+  const home = process.env.HOME;
+  if (typeof home === "string" && home !== "" && BB_DATA_DIR.startsWith(home + "/")) return home;
+  return BB_DATA_DIR;
+}
+
 /** One bb CLI call as pc-bb against loopback. Kept for the plugin rpc call
  * that raises the approval card; the install/enable/disable/uninstall verbs
  * moved to bbApi below, because this same CLI silently no-ops for them in
@@ -2133,7 +2162,11 @@ function bbCli(args: any = undefined, timeoutMs: any = undefined, cwd: any = und
       BB_CLI,
       args,
       {
-        env: { ...process.env, HOME: BB_DATA_DIR, BB_SERVER_URL },
+        // HOME is where bb's own data lives: the data dir itself on a slice
+        // (pc-bb's home is /var/lib/pc-bb), and the user's home when the data dir
+        // sits under it (a laptop's ~/.bb-data), because that is where the CLI
+        // looks for it and for the local access token.
+        env: { ...process.env, HOME: cliHome(), BB_SERVER_URL },
         timeout: timeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         encoding: "utf8",
