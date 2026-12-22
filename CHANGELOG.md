@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.77] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+A chat no longer sits in front of nothing. If your piercloud's agent has your message but has not begun answering within fifteen seconds, the chat says so, and how long is left before it gives up; if it never begins, the send is given up on after a minute with one sentence saying what happened and what to do next: send it again, and restart your piercloud if it keeps happening. A turn that fails now also stops showing "Working..." under its own error.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
