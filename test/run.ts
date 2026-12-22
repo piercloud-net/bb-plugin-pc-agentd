@@ -8258,6 +8258,17 @@ cases.updatesWindowHeld = async () => {
         !/your window|window made/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
       check("the window's line points at nothing that may not be on the page",
         !/above/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+      // ... AND IT NAMES NO PRESS AT ALL (NEW-204-A, user walk run 204, pier, 2026-12-22
+      // 23:23Z). pier's card read "It waits for your approval" below the slice's own story
+      // ("There is nothing to do until a newer version is offered") and the page carried no
+      // approve control: the attempt failed, the gate declined (retry.noretry), and nothing
+      // will try that release again -- so nothing waits for anything. Where the card does
+      // carry the press, the control itself is the instruction (lane page-followups-4's own
+      // ruling one line up): a sentence that promises one from a block that stood down is the
+      // contradiction, and this is the second surface it was read on.
+      check("the window's line promises no press this page may not carry",
+        !/waits for your approval/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+
       check("the offer's held line does not give the attempt to the window either",
         !/your window/i.test(UPDATE_COPY.approveWindowHeld), UPDATE_COPY.approveWindowHeld);
       check("the offer's held line says where the next attempt's approval is",

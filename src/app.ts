@@ -2506,7 +2506,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // -- a place that is not on the page whenever the offer block above it stands down. It says
   // the release will not install by itself, why, and that it waits for his approval, which is
   // the press the offer block draws beside the release it is about.
-  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",
+  // ... AND IT ASKS FOR NOTHING (NEW-204-A, user walk run 204, pier, 2026-12-22 23:23Z): the
+  // clause read "It waits for your approval" two blocks under the slice's own story ("There is
+  // nothing to do until a newer version is offered"), on a page with no approve control at
+  // all -- the attempt had failed, the retry gate had declined it, and no press anywhere
+  // could install that release. The sentence's own subject is the WINDOW (it does not try it
+  // again); where the card does carry the press, the control is the instruction and needs no
+  // sentence promising it, and where it carries none, a promise is a control that is not
+  // there. So the sentence says the fact and stops.
+  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
   // NOTHING HERE IS FOR YOU TO APPROVE (2026-12-20, pc-tenant #3418). On a machine of the

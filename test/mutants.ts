@@ -4259,8 +4259,8 @@ const allMutants = [
     claim: WINDOW_HOLD_COPY_CLAIM,
     name: "the window's line gives the attempt to the person's window again",
     file: "src/app.ts",
-    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
-    to: '  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. It waits for your approval.",',
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
+    to: '  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again.",',
     case: "updatesWindowHeld",
   },
   {
@@ -4268,8 +4268,18 @@ const allMutants = [
     claim: WINDOW_HOLD_COPY_CLAIM,
     name: "the window's line sends the reader to an approval above that may not be there",
     file: "src/app.ts",
-    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
     to: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",',
+    case: "updatesWindowHeld",
+  },
+  {
+    // ... and with a press promised from a page that may carry none (NEW-204-A, user walk run 204,
+    // pier): the shipped clause this lane deleted, put back.
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line promises an approval the page may not carry",
+    file: "src/app.ts",
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
+    to: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
     case: "updatesWindowHeld",
   },
   {
