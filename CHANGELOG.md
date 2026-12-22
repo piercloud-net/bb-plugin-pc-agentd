@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Test plugin UI in pc-tenant's bb sandbox, never on Pier's slices (closes #413)
+- A provider's accounts in the Model settings, and one chat line per switch (closes #417) ([#418](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/418))
+
+
 ## [0.2.77] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
