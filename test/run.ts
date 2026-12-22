@@ -261,6 +261,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "",
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
+  cpSync(join(pluginDir, "src", "accounts.ts"), join(dir, "accounts.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -304,7 +305,8 @@ cases.protocol = async () => {
     // model-catalog is the lane bb-model-choice's read of every keyed row's
     // chat models, which model/list and the per-chat choice fields draw from;
     // environment.* and select are the environment lane's ops in the same copy.
-    ["abort", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // accounts is a provider's account order, switch and rests (pc-tenant #4485).
+    ["abort", "accounts", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1292,7 +1294,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
@@ -1628,7 +1630,9 @@ cases.app = async () => {
     // Nine since the name chip (owner decision 2026-12-21, "A home, B thread, A
     // setup"): an app overlay, the one slot bb mounts once per window, gated by the
     // route to the home and the settings pages.
-    eq("the app registers nine slots", app.slots.length, 9);
+    // Ten since the accounts' zone reporter: an overlay that draws nothing and tells
+    // the server the person's time zone, for the chat's "until 17:00".
+    eq("the app registers ten slots", app.slots.length, 10);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -1875,11 +1879,12 @@ cases.app = async () => {
     // The only checkbox app.ts draws is the per-provider Keep cache warm
     // switch in the Model key settings (owner ruling 2026-12-21); the Updates
     // page's window form still has none.
+    // The second one is the accounts block's switch, in the same settings section.
     const checkboxes = appSource.match(/type: "checkbox"/g) ?? [];
     check("the Updates page draws no restart checkbox",
-      !appSource.includes("restartToggle") && checkboxes.length === 1
+      !appSource.includes("restartToggle") && checkboxes.length === 2
       && appSource.indexOf('type: "checkbox"') > appSource.indexOf("export function KeepWarmSettings")
-      && appSource.indexOf('type: "checkbox"') < appSource.indexOf("function ProviderRows"));
+      && appSource.lastIndexOf('type: "checkbox"') < appSource.indexOf("function ProviderRows"));
     check("the page still names the restart the window carries",
       appSource.includes('restartOn: "Your piercloud then restarts by itself to finish it."'));
     check("the page still names the lock a restart can cost",
@@ -3320,14 +3325,15 @@ cases.app = async () => {
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
-  eq("the app calls only the fifteen pinned rpc methods",
+  // Nineteen since the accounts block (pc-tenant #4485).
+  eq("the app calls only the nineteen pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
@@ -10521,13 +10527,13 @@ cases.keepWarm = async () => {
         .every((node: any) => text(node).includes("Keep cache warm") && text(node).includes(loaded.KEEP_WARM_HINT)), true);
     check("no retention control is drawn and no provider label is missed",
       !elements(tree).some((node: any) => node.type === "select") && !/retention/i.test(said)
-      && said.includes("Anthropic") && said.includes("Radius"), said);
+      && said.includes("Claude") && said.includes("Radius"), said);
 
     const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
     const names = elements(settings.component()).map((node: any) => typeof node.type === "function" ? node.type.name : "");
     eq("the settings page draws it after ConnectAI and before the tenant's own providers",
-      names.filter((name: string) => name !== ""), ["ConnectAI", "KeepWarmSettings", "ProviderRows"]);
+      names.filter((name: string) => name !== ""), ["ConnectAI", "AccountsSettings", "KeepWarmSettings", "ProviderRows"]);
 
     capture.rpcCalls.length = 0;
     capture.rpcAnswer = { ok: true, provider: "radius", warm: true };
@@ -13510,9 +13516,11 @@ cases.connectReadBound = async () => {
     // (5) THE TWO NUMBERS ARE ONE PROMISE: the server half bounds the same two reads short, and a page
     // whose read is bounded at thirty seconds is a page this bound cannot save.
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
-    check("the settings reads carry a read's bound, not a write's",
-      (serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)", undefined, \{ timeoutMs: ADMIN_READ_TIMEOUT_MS \}\)/g) ?? []).length === 2,
-      "both settings reads name ADMIN_READ_TIMEOUT_MS");
+    const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
+    // The page's two reads, and the accounts block's two of the same status.
+    eq("the settings reads carry a read's bound, not a write's",
+      [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
+      [4, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -13650,15 +13658,17 @@ cases.settingsFirstPaint = async () => {
   try {
     const section = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the Model key page is the section this case renders", typeof section?.component === "function");
-    // The section itself calls no hooks, so the first state ConnectAI asks for is its one read.
+    // The section has states of its own (what the accounts block and the cards tell each other), so it
+    // is drawn first: the first state ConnectAI asks for is then its one read.
     const paint = (read: any) => {
-      capture.hookIndex = 0;
-      capture.firstState = read;
-      capture.hasFirstState = true;
+      capture.hasFirstState = false;
       const tree = section.component({});
       const pageEl = elements(tree).find((node: any) => typeof node.type === "function"
         && node.type.name === "ConnectAI");
       check("the section draws the connect page", pageEl !== undefined);
+      capture.hookIndex = 0;
+      capture.firstState = read;
+      capture.hasFirstState = true;
       return pageEl.type(pageEl.props || {});
     };
     const statusSlot = (tree: any) => elements(tree).find((node: any) => node.props?.["data-connect-status"] !== undefined);
@@ -14618,6 +14628,316 @@ cases.updatesRestartedStorySurfaces = async () => {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
     if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+  }
+};
+
+// --- a provider's accounts (pc-tenant #4485) --------------------------------
+
+const ROME = "Europe/Rome";
+// 2026-12-22 13:00 in Rome; an account that is back at 17:00 there.
+const ACCOUNTS_NOW = Date.UTC(2026, 11, 22, 12, 0, 0);
+const BACK_AT_FIVE = Date.UTC(2026, 11, 22, 16, 0, 0);
+function heldAccount(id: string, number: number, extra: any = {}) {
+  return { provider: id, auth: "subscription", label: "Anthropic", servable: true, slot: "anthropic", number, nickname: "", state: number === 1 ? "in use" : "ready", until: 0, ...extra };
+}
+function accountsStatus(keys: any[], extra: any = {}) {
+  return {
+    provider: "anthropic", upstream: "https://api.anthropic.com", key_set: true, store_ok: true, kv_version: 3, requests: {}, last_upstream_status: 200,
+    auth: "subscription", account: "pier@example.com",
+    providers: [{ id: "anthropic", label: "Anthropic", custom: false }, { id: "mistral", label: "Mistral", custom: false }],
+    keys, accounts: [{ provider: "anthropic", order: keys.map((held) => held.provider), auto: true }], ...extra,
+  };
+}
+
+// The words: a name a person recognises, their own clock, never an account id.
+cases.accountWords = async () => {
+  const words: any = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
+  const harness = (untils: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
+    accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(untils[id] === undefined ? {} : { resting: { until: untils[id] } }) })) }] });
+  const keys = [heldAccount("anthropic", 1), heldAccount("anthropic-2-work", 2, { nickname: "work" })];
+  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
+  eq("one row per provider, its accounts in the person's order",
+    rows.map((row: any) => [row.row, row.label, row.managed, row.auto, row.accounts.map((account: any) => account.id)]),
+    [["anthropic", "Claude", true, true, ["anthropic", "anthropic-2-work"]]]);
+  eq("the account in use is the first in the order that can answer", [
+    words.accountInUse(rows[0], ACCOUNTS_NOW), words.accountInUse(rows[0], BACK_AT_FIVE), words.accountInUse({ ...rows[0], auto: false }, ACCOUNTS_NOW),
+    words.accountInUse({ ...rows[0], accounts: [{ ...rows[0].accounts[0], until: 0, usable: false }] }, ACCOUNTS_NOW),
+  ], ["anthropic-2-work", "anthropic", "anthropic", ""]);
+  const refusedOnce = words.accountRows(accountsStatus(keys), harness(), {}, [], ["anthropic"]);
+  eq("an account that was signed out is not usable", refusedOnce[0].accounts.map((account: any) => account.usable), [false, true]);
+  const unmanaged = words.accountRows(accountsStatus(keys, { accounts: [{ provider: "anthropic", order: ["anthropic-2-work", "anthropic"], auto: true }] }), null);
+  eq("without the harness the relay's own order stands", unmanaged[0].accounts.map((account: any) => account.id), ["anthropic-2-work", "anthropic"]);
+  eq("a sign-in's email names an account, and a nickname wins",
+    rows[0].accounts.map((account: any) => words.accountName(account, rows[0].accounts)), ["pier@example.com", "work"]);
+  const bare = words.accountRows(accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]), null);
+  eq("an account nobody named is its number, never its id",
+    bare[0].accounts.map((account: any) => words.accountName(account, bare[0].accounts)), ["Account 1", "Account 2"]);
+  check("with no harness answer there is no order to set", bare[0].managed === false);
+  const twins = words.accountRows(accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]), null, { anthropic: "a@b.c", "anthropic-2": "a@b.c" });
+  eq("two sign-ins with one email are told apart", twins[0].accounts.map((account: any) => words.accountName(account, twins[0].accounts)), ["a@b.c (1)", "a@b.c (2)"]);
+
+  const event = { type: "account.switched", line: "e1", from: "anthropic", to: "anthropic-2-work", why: "limit" };
+  eq("a switch says where the chat went, why, and until when on the person's clock",
+    words.switchedLine(rows, event, ACCOUNTS_NOW, ROME), "Switched to your work account: the other one is at its limit until 17:00.");
+  eq("... another zone reads its own clock",
+    words.switchedLine(rows, event, ACCOUNTS_NOW, "America/New_York"), "Switched to your work account: the other one is at its limit until 11:00.");
+  eq("... and with no zone known, how long",
+    words.switchedLine(rows, event, ACCOUNTS_NOW, ""), "Switched to your work account: the other one is at its limit for about 4 hours.");
+  eq("out of credit has no time", words.switchedLine(rows, { ...event, why: "credit" }, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one is out of credit.");
+  check("signed out says where to sign in again", /is signed out\. Sign in again in Settings/.test(words.switchedLine(rows, { ...event, why: "signed-out" }, ACCOUNTS_NOW, ROME)));
+  check("an account this side does not know is never named by its id",
+    !/anthropic-9/.test(words.switchedLine(rows, { ...event, from: "anthropic-9", to: "anthropic-9" }, ACCOUNTS_NOW, ROME)));
+
+  const resting = { type: "accounts.resting", line: "e2", base: "anthropic", next: BACK_AT_FIVE,
+    accounts: [{ account: "anthropic", until: BACK_AT_FIVE + 3600000 }, { account: "anthropic-2-work", until: BACK_AT_FIVE }] };
+  eq("when all rest: the first one back, and what to do now", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are at their limit. Your work account is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("a person with one account reads about one account", words.restingLine(rows, { ...resting, accounts: [resting.accounts[1]] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+
+  eq("today is a time, this week a weekday, later a date",
+    [BACK_AT_FIVE, BACK_AT_FIVE + 2 * 86400000, BACK_AT_FIVE + 12 * 86400000].map((at) => words.clockWords(at, ACCOUNTS_NOW, ROME)),
+    ["17:00", "Thu 17:00", "3 Jan, 17:00"]);
+  eq("a time is rounded up, never early", words.clockWords(BACK_AT_FIVE + 20000, ACCOUNTS_NOW, ROME), "17:01");
+  eq("a typed name becomes one the relay takes", ["Work", " Pier's Plan ", "Università", "!!!"].map(words.nicknameFrom), ["work", "pier-s-plan", "universita", ""]);
+  eq("one step up, one step down, and no step past an end",
+    [words.movedOrder(["a", "b", "c"], "b", -1), words.movedOrder(["a", "b", "c"], "b", 1), words.movedOrder(["a", "b", "c"], "a", -1)],
+    [["b", "a", "c"], ["a", "c", "b"], ["a", "b", "c"]]);
+  eq("an unknown zone is no zone", [words.knownZone("Mars/Olympus"), words.knownZone("x\ny"), words.knownZone(ROME)], ["", "", ROME]);
+};
+
+// The server half: which socket each change goes to, and what is remembered.
+cases.accounts = async () => {
+  const { validate } = await import("./schema.ts");
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const store = new Map<string, any>();
+  const relay = fakeAdminRelay({
+    status: accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]),
+    loginAdds: heldAccount("anthropic-3-work", 3, { nickname: "" }),
+  });
+  const until = Date.now() + 3600000;
+  const agent = fakeAgentd({ accountRows: [{ row: "anthropic", order: ["anthropic-2", "anthropic"], auto: true,
+    accounts: [{ id: "anthropic", servable: true, resting: { until } }, { id: "anthropic-2", servable: true }] }] });
+  await relay.listen();
+  await agent.listen();
+  process.env.PC_AGENT_SOCKET = agent.socketPath;
+  const load = async (kv: any) => {
+    const server = await loadServer(relay.socketPath);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {}, storage: { kv },
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered;
+  };
+  try {
+    const { contract, handlers } = await load({ get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } });
+    const refused = (verb: string, value: any) => (contract[verb].input["~standard"].validate(value).issues?.length ?? 0) > 0;
+    const listed = await handlers["accounts.list"]();
+    eq("the list is in the harness's order, with who rests", listed.rows[0].accounts.map((account: any) => [account.id, account.until]),
+      [["anthropic-2", 0], ["anthropic", until]]);
+    eq("the relay's one named sign-in is remembered by account", store.get("accounts:emails"), { anthropic: "pier@example.com" });
+
+    const before = relay.state.requests.length;
+    await handlers["accounts.set"]({ row: "anthropic", order: ["anthropic", "anthropic-2"] });
+    await handlers["accounts.set"]({ row: "anthropic", auto: false });
+    const woken = await handlers["accounts.set"]({ row: "anthropic", wake: "anthropic" });
+    eq("the order, the switch and use it anyway are in force", [woken.rows[0].accounts.map((account: any) => [account.id, account.until]), woken.rows[0].auto],
+      [[["anthropic", 0], ["anthropic-2", 0]], false]);
+    check("no change goes to the relay's admin verb", relay.state.requests.slice(before).every((ask: any) => ask.method === "GET"),
+      JSON.stringify(relay.state.requests.slice(before)));
+    for (const frame of agent.state.frames) eq("the frame matches the protocol: " + frame.op, validate(protocol.frames.request, frame), []);
+
+    check("a removal always names one account", refused("accounts.remove", { id: "" }) && refused("accounts.remove", {}));
+    const removed = await handlers["accounts.remove"]({ id: "anthropic" });
+    eq("a removal reaches the relay with that account's id", relay.state.requests.filter((ask: any) => ask.method === "DELETE").map((ask: any) => ask.path), ["/v1/model?provider=anthropic"]);
+    eq("... and the other one stays", removed.rows[0].accounts.map((account: any) => account.id), ["anthropic-2"]);
+
+    // A new account by sign-in: a new slot, and the email kept for the account it made.
+    const login = await handlers["login.start"]({ provider: "anthropic", account: "new", nickname: "work" });
+    eq("the sign-in asks for a new account", JSON.parse(relay.state.requests.findLast((ask: any) => ask.path === "/v1/login").body),
+      { provider: "anthropic", slot: "new", nickname: "work" });
+    await handlers["login.finish"]({ id: login.id, code: "good-code#state" });
+    eq("the new account's email is remembered under its own id", store.get("accounts:emails")["anthropic-3-work"], "pier@example.com");
+    await handlers["login.start"]({ provider: "anthropic" });
+    eq("a first sign-in is the body it always was", relay.state.requests.findLast((ask: any) => ask.path === "/v1/login").body, '{"provider":"anthropic"}');
+    await handlers["model.set"]({ provider: "mistral", key: "k-123456789", account: "new", nickname: "two" });
+    eq("a new key asks for a new account", JSON.parse(relay.state.requests.findLast((ask: any) => ask.method === "PUT").body),
+      { provider: "mistral", key: "k-123456789", slot: "new", nickname: "two" });
+    check("a nickname without a new account is refused", refused("login.start", { provider: "anthropic", nickname: "x" }) && refused("model.set", { provider: "mistral", key: "k-123456789", nickname: "x" }));
+
+    // A new sign-in or key for an account that has one: the same account, in place.
+    const wakes = () => agent.state.frames.filter((frame: any) => frame.wake !== undefined).map((frame: any) => frame.wake);
+    await handlers["accounts.line"]({ type: "account.switched", line: "e", from: "anthropic-2", to: "anthropic-3-work", why: "signed-out" });
+    const usable = async (id: string) => (await handlers["accounts.list"]()).rows[0].accounts.find((account: any) => account.id === id)?.usable;
+    check("an account the provider signed out says so on the page", await usable("anthropic-2") === false);
+    const again = await handlers["login.start"]({ provider: "anthropic", account: "anthropic-2" });
+    eq("signing in again names the account it is for", JSON.parse(relay.state.requests.findLast((ask: any) => ask.path === "/v1/login").body), { provider: "anthropic", slot: "anthropic-2" });
+    const waked = wakes().length;
+    await handlers["login.finish"]({ id: again.id, code: "good-code#state" });
+    check("... after which it can be used, and its rest is over", await usable("anthropic-2") === true && wakes().slice(waked).join() === "anthropic-2", JSON.stringify(wakes()));
+    eq("... under its own email", store.get("accounts:emails")["anthropic-2"], "pier@example.com");
+    await handlers["model.set"]({ provider: "mistral", key: "k-123456789", account: "mistral-2" });
+    eq("a new key replaces that account's key", JSON.parse(relay.state.requests.findLast((ask: any) => ask.method === "PUT").body), { provider: "mistral", key: "k-123456789", slot: "mistral-2" });
+    eq("... and ends its rest", wakes().at(-1), "mistral-2");
+
+    await handlers["accounts.zone"]({ zone: ROME });
+    check("a zone nobody knows is refused", refused("accounts.zone", { zone: "Mars/Olympus" }));
+    const line = await handlers["accounts.line"]({ type: "account.switched", line: "e", from: "anthropic-2", to: "anthropic-3-work", why: "credit" });
+    eq("the chat line names the accounts, two with one email by number", line.text, "Switched to pier@example.com (3): the other one is out of credit.");
+    eq("the person's zone is kept", store.get("accounts:zone"), ROME);
+  } finally {
+    await agent.close();
+  }
+  // An agent that is down, or that predates the op: the list stands, nothing to order.
+  try {
+    const { handlers } = await load(undefined);
+    const listed = await handlers["accounts.list"]();
+    eq("without the harness the accounts are still listed", [listed.rows[0].managed, listed.rows[0].accounts.length], [false, 2]);
+    let error: any = null;
+    try { await handlers["accounts.set"]({ row: "anthropic", auto: true }); } catch (next: any) { error = next; }
+    check("and a change says why it failed", /agent is not running/.test(String(error?.message)), String(error?.message));
+  } finally {
+    await relay.close();
+  }
+};
+
+// The chat: one message, one bb turn, whichever account answered it.
+cases.accountSwitch = async () => {
+  const switched = { type: "account.switched", line: "e1", from: "anthropic", to: "anthropic-2", why: "limit" };
+  const run = async (thread: string, options: any, holdMs = "1000", done = (deltas: any[]) => deltas.some((d) => d.kind === "turn.boundary")) => {
+    const asked: any[] = [];
+    const api = createHttpServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => { asked.push({ url: req.url, body: JSON.parse(body) }); setTimeout(() => res.end(JSON.stringify({ ok: true, result: { text: "LINE " + asked.length } })), 60); });
+    });
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    process.env.PC_BB_SERVER_URL = "http://127.0.0.1:" + String((api.address() as any).port);
+    process.env.PC_ACCOUNT_HOLD_MS = holdMs;
+    process.env.PC_MODEL_ADMIN_SOCKET = join(tmpdir(), "no-relay.sock");
+    const agent = fakeAgentd({ keepWatch: true, ...options });
+    await agent.listen();
+    const bridge = (await loadHost(agent.socketPath)).experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      await startThread(bridge, out, 1, thread);
+      const at = Date.now();
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: thread, clientRequestId: "ask", input: [{ type: "text", text: "hi" }], options: {} } }));
+      await waitFor("the turn's end", () => done(deltasFor(out.messages, thread)));
+      const took = Date.now() - at;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { deltas: deltasFor(out.messages, thread), asked, took };
+    } finally {
+      out.restore();
+      await agent.close();
+      api.closeAllConnections();
+      await new Promise<void>((resolve) => api.close(() => resolve()));
+      for (const name of ["PC_BB_SERVER_URL", "PC_ACCOUNT_HOLD_MS", "PC_MODEL_ADMIN_SOCKET"]) delete process.env[name];
+    }
+  };
+  const shape = (deltas: any[]) => deltas.filter((d) => ["turn.open", "provider.warning", "turn.boundary"].includes(d.kind) || (d.kind === "item.close" && d.item?.type === "agentMessage"))
+    .map((d) => [d.kind, d.providerTurnId ?? null, d.summary ?? d.item?.text ?? d.status ?? ""]);
+
+  const one = await run("thr_sw", { accounts: { event: switched } });
+  eq("one message is one turn: the line, then the next account's answer, then the end", shape(one.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "from the next account"], ["turn.boundary", "turn-0", "completed"]]);
+  eq("the line is asked of the plugin's own server with the event as it came", one.asked,
+    [{ url: "/api/v1/plugins/provider-pi-durable/rpc/accounts.line", body: switched }]);
+
+  const two = await run("thr_chain", { accounts: { event: switched, chain: [{ ...switched, from: "anthropic-2", to: "anthropic-3" }] } });
+  eq("a second account that runs out too is a second line in the same turn", shape(two.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["provider.warning", null, "LINE 2"],
+    ["item.close", "turn-0", "from the next account"], ["turn.boundary", "turn-0", "completed"]]);
+
+  const rest = await run("thr_rest", { accounts: { event: { type: "accounts.resting", line: "e2", base: "anthropic", accounts: [{ account: "anthropic", until: 5 }], next: 5 } } });
+  eq("when all rest, the turn ends with that one line and nothing about a key", shape(rest.deltas), [
+    ["turn.open", "turn-0", ""], ["item.close", "turn-0", "LINE 1"], ["turn.boundary", "turn-0", "failed"]]);
+
+  const both = await run("thr_both", { accounts: { event: switched, chain: [{ type: "accounts.resting", line: "e3", base: "anthropic", accounts: [{ account: "anthropic", until: 5 }, { account: "anthropic-2", until: 9 }], next: 5 }] } });
+  eq("a switch and then nobody left is still one turn, with one end", shape(both.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "LINE 2"], ["turn.boundary", "turn-0", "failed"]]);
+
+  const late = await run("thr_late", { accounts: { event: switched, afterMs: 200 } }, "30", (deltas) => deltas.filter((d) => d.kind === "turn.boundary").length === 2);
+  eq("a switch after the failure was told opens the next account's own turn", shape(late.deltas).filter((entry) => entry[0] !== "item.close"), [
+    ["turn.open", "turn-0", ""], ["turn.boundary", "turn-0", "failed"], ["turn.open", "submission-2", ""], ["provider.warning", null, "LINE 1"], ["turn.boundary", "submission-2", "completed"]]);
+
+  const plain = await run("thr_plain", { failTurn: "model_error" }, "200");
+  eq("with no switch the failure is told as before, after the hold", shape(plain.deltas).map((entry) => entry[0]), ["turn.open", "item.close", "turn.boundary"]);
+  check("... and not sooner or much later", plain.took >= 200 && plain.took < 2000, String(plain.took));
+  const other = await run("thr_other", { failTurn: "empty_answer" }, "4000");
+  check("a failure no account can cause is not held", other.took < 2000, String(other.took));
+};
+
+// The page: what each control sends, and that Remove asks first.
+cases.accountsPage = async () => {
+  const { dir, loaded, captureKey } = await loadAppInTemp("j4c-accounts-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (node === null || typeof node !== "object") return [];
+    return [node, ...elements(node.children ?? [])];
+  };
+  const text = (node: any): string => Array.isArray(node) ? node.map(text).join("") : typeof node === "string" ? node
+    : node !== null && typeof node === "object" ? text(node.children ?? []) : "";
+  try {
+    const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, ...extra });
+    const { providerName } = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
+    for (const card of loaded.CONNECT_CARDS) if (card.provider !== null) eq("one name per provider: " + card.title, providerName(card.provider), card.title);
+    const row = { row: "anthropic", label: "Claude", managed: true, auto: true, login: true, key: true,
+      accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE })] };
+    const sent: any[] = [];
+    const draw = (props: any = {}) => loaded.AccountsBlock({ row, now: ACCOUNTS_NOW, zone: ROME, busy: false, removing: "", adding: false,
+      onSet: (input: any) => sent.push(["set", input]), onAskRemove: (id: any) => sent.push(["ask", id]), onRemove: (id: any) => sent.push(["remove", id]),
+      onAdd: (id: any) => sent.push(["add", id]), onRenew: (id: any) => sent.push(["renew", id]), onAdded: () => {}, ...props });
+    const tree = draw();
+    const said = text(tree);
+    check("no account id is on the page", !/anthropic-2|anthropic(?!\w)/.test(said), said);
+    check("a resting account shows when it is back", said.includes("At its limit until 17:00."), said);
+    check("use it anyway says what may happen", said.includes("Use it anyway") && said.includes("It may be refused until 17:00."), said);
+    const press = (name: string, from: any = tree) => {
+      const button = elements(from).find((node) => node.type === "button" && (node.props["aria-label"] === name || text(node) === name));
+      check("there is a control: " + name, button !== undefined && button.props.disabled !== true);
+      button.props.onClick();
+    };
+    press("Move Account 1 up");
+    press("Move work down");
+    press("Use it anyway");
+    press("Remove work");
+    eq("each control sends its one change, and Remove only asks", sent.splice(0), [
+      ["set", { row: "anthropic", order: ["anthropic", "anthropic-2-work"] }], ["set", { row: "anthropic", order: ["anthropic", "anthropic-2-work"] }],
+      ["set", { row: "anthropic", wake: "anthropic" }], ["ask", "anthropic-2-work"]]);
+    const auto = elements(tree).find((node) => node.props?.["data-accounts-auto"] === "anthropic");
+    check("the switch is on", auto?.props.checked === true);
+    auto.props.onChange({ target: { checked: false } });
+    eq("the switch sends itself", sent.splice(0), [["set", { row: "anthropic", auto: false }]]);
+    const asking = draw({ removing: "anthropic-2-work" });
+    check("Remove says what goes and what stays",
+      text(asking).includes("Remove work? This removes the sign-in on this piercloud. Your Claude account itself stays as it is."), text(asking));
+    press("Remove", asking);
+    eq("only the second press removes", sent.splice(0), [["remove", "anthropic-2-work"]]);
+    const inUse = (from: any) => elements(from).filter((node) => node.type === "li" && elements(node).some((part) => part.props?.["data-account-in-use"] !== undefined)).map((node) => node.props["data-account-place"]);
+    eq("the account in use is marked", inUse(tree), ["1"]);
+    const first = { ...row, accounts: [row.accounts[1], row.accounts[0]] };
+    eq("... which is not the first one while that rests", inUse(draw({ row: first })), ["2"]);
+    const out = { ...row, accounts: [{ ...row.accounts[0], usable: false }, account("anthropic-3", 3, { kind: "key", usable: false })] };
+    press("Sign in again", draw({ row: out }));
+    press("Replace key", draw({ row: out }));
+    eq("an account that cannot answer is renewed in place", sent.splice(0), [["renew", "anthropic-2-work"], ["renew", "anthropic-3"]]);
+    const renewing = elements(draw({ row: out, renewing: "anthropic-3" })).find((node) => node.type === loaded.AddAccount);
+    eq("... as itself", renewing?.props.account.id, "anthropic-3");
+    const arrows = elements(tree).filter((node) => /^Move /.test(node.props?.["aria-label"] ?? ""));
+    check("the arrows are touch size", arrows.length === 4 && arrows.every((node) => /\bh-11 w-11\b/.test(node.props.className)));
+
+    const lone = draw({ row: { ...row, accounts: [row.accounts[0]] } });
+    check("one account has no order and no switch", !elements(lone).some((node) => /^Move /.test(node.props?.["aria-label"] ?? "") || node.props?.type === "checkbox"));
+    const old = draw({ row: { ...row, managed: false } });
+    check("a harness without the setting offers no control that cannot work",
+      !elements(old).some((node) => /^Move /.test(node.props?.["aria-label"] ?? "") || node.props?.type === "checkbox" || text(node) === "Use it anyway" && node.type === "button")
+      && text(old).includes("needs an update"), text(old));
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 

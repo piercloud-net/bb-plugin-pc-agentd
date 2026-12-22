@@ -1083,10 +1083,135 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
   turn.startTimer = timer;
 }
 
+// ONE ANSWER ACROSS TWO ACCOUNTS (pc-tenant #4485). When an account runs out, the
+// harness ends the turn as failed, says account.switched, and runs the next
+// account's answer as a turn of its own (its requestId starts "fallback-continue:").
+// The numbers already sent cannot change, so that is the only order it has. bb would
+// draw a failure and then an answer nobody asked for; the person sent ONE message.
+// So a model failure is HELD for a moment: a switch inside that moment prints its one
+// line and the next account's turn is shown as the same bb turn. When no switch comes,
+// the failure is said as it always was, that moment later.
+const DEFAULT_ACCOUNT_HOLD_MS = 1500;
+const ACCOUNT_LINE_TIMEOUT_MS = 2000;
+const CONTINUES = /^fallback-continue:/;
+
+/** The chat line for an account event. The server artifact words it (it knows the
+ * accounts' names and the person's time zone); a line it cannot give in time is
+ * said without the names, never with an account id. */
+async function accountLine(event: any = undefined) {
+  try {
+    const answer = await pluginRpc(PLUGIN_ID, "accounts.line", event, ACCOUNT_LINE_TIMEOUT_MS);
+    if (typeof answer?.text === "string" && answer.text !== "") return answer.text;
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("account line: " + String(error?.message ?? error) + "\n");
+  }
+  return event.type === "account.switched"
+    ? "Switched to another of your accounts: the one in use ran out."
+    : "All your accounts for this model are at their limit. To go on now, pick another model.";
+}
+
+function clearAccountHold(turn: any = undefined) {
+  if (turn?.held === undefined) return null;
+  const failed = turn.held.event;
+  clearTimeout(turn.held.timer);
+  turn.held = undefined;
+  return failed;
+}
+
+/** The held failure is the turn's end after all: said in words, once. */
+function failHeldTurn(threadId: any = undefined, turn: any = undefined, words: any = undefined) {
+  const failed = clearAccountHold(turn);
+  if (failed === null || turn.boundarySent) return;
+  turn.boundarySent = true;
+  clearCloseGuard(threadId);
+  void explainFailedTurn(threadId, failed, words);
+}
+
+function holdFailedTurn(threadId: any = undefined, turn: any = undefined, event: any = undefined, ms: any = undefined) {
+  clearAccountHold(turn);
+  clearCloseGuard(threadId);
+  const timer = setTimeout(() => {
+    // A thread that was forked or discarded meanwhile has no such turn to fail.
+    if (state.turns.get(threadId) === turn) failHeldTurn(threadId, turn);
+  }, ms);
+  if (typeof timer.unref === "function") timer.unref();
+  turn.held = { event, timer };
+}
+
+/** Say one account event in the chat. What the harness sends meanwhile waits behind
+ * it, so the next account's first words never stand above the line that explains
+ * them. */
+function sayAccountLine(threadId: any = undefined, turn: any = undefined, event: any = undefined, say: any = undefined) {
+  turn.waiting = [];
+  void accountLine(event).then((text) => {
+    const waiting = turn.waiting;
+    turn.waiting = undefined;
+    if (state.turns.get(threadId) !== turn) return;
+    say(text);
+    for (const next of waiting) onEvent(threadId, { event: next });
+  });
+}
+
+function sayWarning(threadId: any = undefined, summary: any = undefined) {
+  sendDeltas(threadId, [{ kind: "provider.warning", summary, category: "general" }]);
+}
+
+/** True when the event was part of a switch and is dealt with. */
+function onAccountEvent(threadId: any = undefined, turn: any = undefined, event: any = undefined) {
+  if (event.type === "account.switched") {
+    if (turn.held !== undefined) {
+      // The answer is coming: keep the failure as the fallback for a next turn that
+      // never starts, on the bound every other start is measured by.
+      holdFailedTurn(threadId, turn, turn.held.event, turnStartTimeoutMs());
+      sayAccountLine(threadId, turn, event, (text: any) => sayWarning(threadId, text));
+    } else if (turn.boundarySent) {
+      // Later than the hold: the failure is on the page already. The line opens the
+      // next account's turn instead.
+      turn.lateSwitch = event;
+    }
+    return true;
+  }
+  if (event.type === "accounts.resting") {
+    if (turn.held !== undefined) sayAccountLine(threadId, turn, event, (text: any) => failHeldTurn(threadId, turn, text));
+    return true;
+  }
+  if (event.type === "turn.started" && CONTINUES.test(String(event.requestId ?? ""))) {
+    if (turn.held !== undefined) {
+      clearAccountHold(turn);
+      // bb's turn goes on under its own id; only the harness's changed.
+      turn.alias = event.turn;
+      return true;
+    }
+    if (turn.boundarySent) {
+      // The failure was already told: this answer is a turn of its own in bb too.
+      const late = turn.lateSwitch;
+      turn.lateSwitch = undefined;
+      turn.alias = undefined;
+      turn.boundarySent = false;
+      turn.turn = event.turn;
+      sendDeltas(threadId, [{ kind: "turn.open", providerTurnId: event.turn }]);
+      if (late !== undefined) sayAccountLine(threadId, turn, late, (text: any) => sayWarning(threadId, text));
+      return true;
+    }
+    return false;
+  }
+  if (turn.held === undefined) return false;
+  // The idle between the failure and the switch is not the end of bb's turn.
+  if (event.type === "state") return true;
+  // Another turn begins: the failure stands, and is said before it.
+  if (event.type === "turn.started") failHeldTurn(threadId, turn);
+  return false;
+}
+
 function onEvent(threadId: any = undefined, frame: any = undefined) {
   const turn = state.turns.get(threadId);
-  const event = frame.event;
+  let event = frame.event;
   if (!event) return;
+  if (turn) {
+    if (turn.waiting !== undefined) { turn.waiting.push(event); return; }
+    if (onAccountEvent(threadId, turn, event)) return;
+    if (turn.alias !== undefined && event.turn === turn.alias) event = { ...event, turn: turn.turn };
+  }
   switch (event.type) {
     case "state":
       // An idle that follows a close this bridge already sent says nothing new:
@@ -1307,6 +1432,12 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     case "turn.completed": {
       if (!turn || turn.boundarySent) return;
       closeOpenItem(threadId, event.status === "completed" ? "completed" : "interrupted");
+      // Only a model failure can be an account that ran out; every other reason is
+      // told at once.
+      if (event.status === "failed" && event.error === "model_error") {
+        holdFailedTurn(threadId, turn, event, positiveMs(process.env.PC_ACCOUNT_HOLD_MS, DEFAULT_ACCOUNT_HOLD_MS));
+        break;
+      }
       if (event.status === "failed") {
         turn.boundarySent = true;
         clearCloseGuard(threadId);
@@ -1424,9 +1555,9 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // app cases read connectedLine). Nothing else imports them.
 export { failedTurnWords, turnStartNoticeMs, turnStartNoticeWords, turnStartTimeoutMs, turnStartWords };
 
-async function explainFailedTurn(threadId: any = undefined, event: any = undefined) {
-  const status = /model/.test(String(event.error || "")) ? await relayStatus() : null;
-  const words = failedTurnWords(event.error, status);
+async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
+  const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
+  const words = said ?? failedTurnWords(event.error, status);
   const key = { providerItemId: (event.turn || "turn") + ":failure" };
   sendDeltas(threadId, [
     { kind: "item.open", key, item: { type: "agentMessage", text: "" }, providerTurnId: event.turn },
@@ -4087,6 +4218,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // The record this submit replaces is not a live turn any more: its start bound
   // must not outlive it and fail the turn the person just sent.
   clearStartGuard(state.turns.get(threadId));
+  if (state.turns.has(threadId)) failHeldTurn(threadId, state.turns.get(threadId));
   state.turns.set(threadId, {
     turn: null,
     itemOpen: false,
@@ -4575,7 +4707,7 @@ function markAnswered(requestId: any = undefined) {
 }
 
 function shutdown() {
-  for (const turn of state.turns.values()) clearStartGuard(turn);
+  for (const turn of state.turns.values()) { clearStartGuard(turn); clearAccountHold(turn); }
   for (const threadId of [...state.closeGuards.keys()]) clearCloseGuard(threadId);
   for (const threadId of [...state.watches.keys()]) stopWatch(threadId);
   state.pluginRequests.clear();
