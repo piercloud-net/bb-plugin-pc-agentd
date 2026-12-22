@@ -5145,6 +5145,18 @@ async function dispatch(message: any = undefined) {
         }
         return;
       }
+      // A TURN REQUEST CANNOT BE TOLD APART FROM bb's OWN RESTART-RESUME, so this
+      // bridge submits neither differently: it cannot. What reaches a provider is
+      // {threadId, providerThreadId, input, clientRequestId, options}
+      // (packages/agent-runtime/src/runtime.ts's AdapterCommand "turn/start"): bb's
+      // retry machinery keeps its reason (RESTART_RESUME_RETRY_REASON) on the server
+      // side, and only the continuation's TEXT arrives here. A guard that dropped a
+      // turn request arriving over a live adopted run would therefore drop a person's
+      // own message too -- measured: cases.startQueued, whose message is a person's,
+      // stopped being answered at all. Owner ruling 2026-12-22 ("re-attach, never a
+      // second prompt") is served by NOT switching resumeThreadsAfterRestart on for a
+      // slice, and the honest fix for a person who switches it on by hand is bb's:
+      // name the request's origin on the frame.
       try {
         const record = await ensureConversation(threadId);
         const text = await promptTextWithAttachments(threadId, params.input);
