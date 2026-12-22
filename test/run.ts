@@ -13516,9 +13516,11 @@ cases.connectReadBound = async () => {
     // (5) THE TWO NUMBERS ARE ONE PROMISE: the server half bounds the same two reads short, and a page
     // whose read is bounded at thirty seconds is a page this bound cannot save.
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
-    check("the settings reads carry a read's bound, not a write's",
-      (serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)", undefined, \{ timeoutMs: ADMIN_READ_TIMEOUT_MS \}\)/g) ?? []).length === 2,
-      "both settings reads name ADMIN_READ_TIMEOUT_MS");
+    const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
+    // The page's two reads, and the accounts block's two of the same status.
+    eq("the settings reads carry a read's bound, not a write's",
+      [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
+      [4, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -13656,15 +13658,17 @@ cases.settingsFirstPaint = async () => {
   try {
     const section = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the Model key page is the section this case renders", typeof section?.component === "function");
-    // The section itself calls no hooks, so the first state ConnectAI asks for is its one read.
+    // The section has states of its own (what the accounts block and the cards tell each other), so it
+    // is drawn first: the first state ConnectAI asks for is then its one read.
     const paint = (read: any) => {
-      capture.hookIndex = 0;
-      capture.firstState = read;
-      capture.hasFirstState = true;
+      capture.hasFirstState = false;
       const tree = section.component({});
       const pageEl = elements(tree).find((node: any) => typeof node.type === "function"
         && node.type.name === "ConnectAI");
       check("the section draws the connect page", pageEl !== undefined);
+      capture.hookIndex = 0;
+      capture.firstState = read;
+      capture.hasFirstState = true;
       return pageEl.type(pageEl.props || {});
     };
     const statusSlot = (tree: any) => elements(tree).find((node: any) => node.props?.["data-connect-status"] !== undefined);
