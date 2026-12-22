@@ -525,6 +525,46 @@ Owed live, on the release that carries it: in the pinned bb with a fake model, a
 a helper started shows the helper's steps from the start and keeps up (with a screenshot), a message typed
 in that chat is answered there both while the helper works and after it finished, and Stop ends only it.
 
+### NEW-176-B, one card printed two step numbers while the slice's own count was unreadable (user-walk run 176, tenant test, 2026-12-22 18:43-18:47Z)
+
+The home rail, the card page and `/updates` drew **both** numbers for one install: the decider's own
+sentence, *"Version 0.3.209 is installing (part 1 of 2, step 10 of 35)."*, which moved to 11 on a re-read,
+and under it *"step 4 since today at 19:42"*, frozen across the same re-read. The rule that was supposed to
+make that impossible (NEW-158-B, v0.2.80) was written over the view's progress object, and on that slice
+the object was null while the card was plainly printing a count: the converge's line on that slice was the
+shape `pc_timer.py` writes today —
+
+```
+step=10 of=35 pass=1 passes=2 part=1 parts=2 part_step=10 part_of=35 base=0 total=70
+```
+
+— and this build's reader was a whole-line match that ended after the half, read through a 64-byte window
+that cut the line before its end. Every load of a current converge was therefore no progress at all: no
+count the card could vouch for, no bar value, no estimate, and the executor's step line back underneath the
+story that was counting.
+
+Three changes, one claim (**one card, one step number**):
+
+1. `CONVERGE_PROGRESS_RE` carries the half's own budget, pc-install's shape line for line
+   (`update_serve.go`'s `updateConvergeProgressRE`), and the read's bound is the whole line (256 bytes,
+   pc-install's own), so the line the converge writes today is a count this build reads.
+2. `cardStepLine` also stands down where the **story** the card is drawing names a step count
+   (`storyNamesAStep`): the card's one number is whatever named it, and a count the person is reading is
+   never joined by a second one and a second clock.
+3. The four budget fields are matched and not kept: pc-install's arithmetic for its page's share of the
+   whole install is not a figure this card draws (its bar is `homeCardPercent`'s count, pass and half).
+
+Case `updatesOneStepNumberSurfaces` grew three arms: the current line is a count this build reads (step,
+of, half all read); on the home rail, the card page and `/updates`, that count is the only number and no
+"since" is printed; and the story's own count stays the card's one number even when the slice's line is one
+this build cannot read. Four mutants over the claim: the count the card already draws joined by the
+executor's line and clock; the story's count joined by it; the converge's line with the half's budget read
+as no count; the line read through a window that cuts it.
+
+Owed live, on the release that carries this, on a slice mid-install whose converge line carries the budget:
+one step count and no "step N since ..." on the home rail, the card page and `/updates`, and the number
+moving across two loads twenty seconds apart.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
