@@ -518,11 +518,14 @@ const state: any = {
   // text and replaying it as turns is what the owner saw ("it unblocked now and
   // continued to send all the 'continue'", #1739).
   watches: new Map(), // threadId -> the thread's one watch (see watchRecord)
-  // The runs the daemon has opened and not ended, by thread, written down so a
-  // restart of this process can re-attach them instead of leaving the thread
-  // interred (see reattachRuns). reattached is the one-shot: initialize may come
-  // twice, the record is read once.
-  liveRuns: new Map(),
+  // THE RUNS THE DAEMON HAS OPEN, by thread: what its own list named at start and
+  // what the watch then showed begin and end, kept in memory and nowhere else. The
+  // run is pi-durable's (pc-agentd's pi.live document is the truth), so this map is
+  // a copy of the last answer, never a claim that outlives its run: a file would
+  // outlive it, which is why there is none (lane durable-shared).
+  running: new Map(),
+  // The re-attach is a one-shot (see reattachRuns): initialize may come twice, the
+  // daemon is asked once.
   reattached: false,
   // The plugin requests this process has already answered. A re-watch replays
   // the daemon's committed view, so the same plugin.request can arrive twice;
@@ -1143,7 +1146,7 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
   }, noticeMs);
   if (typeof noticeTimer.unref === "function") noticeTimer.unref();
   turn.noticeTimer = noticeTimer;
-  const expire = () => {
+  const expire = async () => {
     turn.startTimer = undefined;
     // The same record, still unopened: a turn.started, a close, or a newer submit
     // on this thread has already settled what this timer was armed for.
@@ -1152,16 +1155,27 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
     // pier's slice died in (2026-12-22): after a bb restart the harness carries
     // the previous run on, the person's message is queued at that run's boundary,
     // and a bash tool polling for a minute commits nothing in between. The bound
-    // below exists to catch a submit nothing will ever start; a run the daemon is
+    // exists to catch a submit nothing will ever start; a run the daemon is
     // running is the opposite of that, so the wait goes on, said once in plain
     // words, and only the run's own end makes the next expiry a verdict.
+    //
+    // ASK, DON'T GUESS (lane durable-shared): a record this process never adopted
+    // is not the daemon's word, so before speaking the verdict the daemon is asked
+    // once — `list` names every live run in its store, including one this process
+    // has no turn for. A verdict is only ever said about a conversation the daemon
+    // says is idle, or one waiting longer than the hard bound.
     const since = typeof turn.submittedAt === "number" ? turn.submittedAt : Date.now();
-    if (runInFlight(threadId) && Date.now() - since < RUN_IN_FLIGHT_MAX_MS) {
+    const bounded = Date.now() - since < RUN_IN_FLIGHT_MAX_MS;
+    let step = runInFlight(threadId);
+    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);
+    // The record may have opened or been replaced while that answer was on its way.
+    if (!stillWaiting()) return;
+    if (step && bounded) {
       if (turn.stepSaid !== true) {
         turn.stepSaid = true;
         sendDeltas(threadId, [{ kind: "provider.warning", summary: turnStartStepWords(), category: "general" }]);
       }
-      turn.startTimer = setTimeout(expire, timeoutMs);
+      turn.startTimer = setTimeout(() => void expire(), timeoutMs);
       if (typeof turn.startTimer.unref === "function") turn.startTimer.unref();
       return;
     }
@@ -1185,7 +1199,7 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
       if (process.env.PC_AGENT_DEBUG) process.stderr.write("no-start abort: " + String(error?.message ?? error) + "\n");
     });
   };
-  const timer = setTimeout(expire, timeoutMs);
+  const timer = setTimeout(() => void expire(), timeoutMs);
   if (typeof timer.unref === "function") timer.unref();
   turn.startTimer = timer;
 }
@@ -1336,10 +1350,8 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
   }
   switch (event.type) {
     case "state":
-      // No run is in flight past this frame: the re-attach record is done with
-      // (and a record that outlived its run would make the start bound wait for
-      // something that will never end).
-      if (event.state !== "running") forgetLiveRun(threadId);
+      // No run is in flight past this frame (the daemon's own idle).
+      if (event.state !== "running") forgetRun(threadId);
       // An idle that follows a close this bridge already sent says nothing new:
       // the boundary and the idle left together (sendTurnClose).
       if (event.state !== "running" && turn && turn.boundarySent) break;
@@ -1372,11 +1384,11 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
         turn.openThought = undefined;
       }
       turn.turn = event.turn;
-      // THE ONE FRAME THAT OPENS A RUN, and so the one that is written down: a
-      // bb restart before this run ends re-attaches the thread here, and the
-      // start bound reads the same record so a message queued behind a live step
-      // is never failed as a wedge (see rememberLiveRun).
-      rememberLiveRun(threadId, {
+      // THE ONE FRAME THAT OPENS A RUN, and so the one that is remembered: the start
+      // bound reads the same entry, so a message queued behind a live step is never
+      // failed as a wedge (see runInFlight). In memory only: a later life asks the
+      // daemon (see reattachRuns).
+      rememberRun(threadId, {
         conversation: threadRecord(threadId)?.conversation,
         turn: event.turn,
         fromSeq: Number.isInteger(frame.seq) ? frame.seq : 1,
@@ -1622,7 +1634,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       break;
     }
     case "turn.completed": {
-      forgetLiveRun(threadId);
+      forgetRun(threadId);
       if (!turn || turn.boundarySent) return;
       closeOpenItem(threadId, event.status === "completed" ? "completed" : "interrupted");
       // Only a model failure can be an account that ran out; every other reason is
@@ -1951,97 +1963,88 @@ function resumeWatch(threadId: any = undefined) {
 // retry -- and the retry then queued behind the run that was still going (pier's
 // slice, thr_tpihdcactt: a 330 s bash tool, and the click that could not work).
 //
-// The end that needs no second prompt is re-attach. This process writes down
-// every turn it has seen start and has not seen end -- in the plugin's data dir,
-// beside the answered requests, so the record outlives the process -- and at
-// start it takes each of those threads back: its identity, the watch reopened at
-// the turn's own first frame, and then the replay carries what bb never saw, the
-// tool call the restart cut and its result included, and the boundary that closes
-// the turn. bb's own status table accepts exactly that
-// (packages/domain/src/thread-lifecycle.ts: error -> run.started -> active), so a
-// thread bb interred a second ago goes back to working instead of asking for a
-// click that would queue behind the live run.
+// The end that needs no second prompt is re-attach. At start this process ASKS THE
+// DAEMON which runs are live -- pc-agentd's list, which names the thread, the
+// conversation, the turn and the seq that turn started at -- and takes each of those
+// threads back: its identity, the watch reopened at the turn's own first frame, and
+// then the replay carries what bb never saw, the tool call the restart cut and its
+// result included, and the boundary that closes the turn. bb's own status table
+// accepts exactly that (packages/domain/src/thread-lifecycle.ts: error -> run.started
+// -> active), so a thread bb interred a second ago goes back to working instead of
+// asking for a click that would queue behind the live run.
 //
-// The record is a claim about the run, never about the turn's content: it holds
-// the conversation, the daemon's turn id and the seq of the frame that opened it,
-// nothing else. Every end clears the thread's entry (turn.completed, state idle, a
-// stop this bridge asked for, or a boundary this process sent), and an entry the
-// daemon's own list does not name is dropped.
+// NOTHING ABOUT A RUN IS WRITTEN DOWN HERE (lane durable-shared, owner ask
+// 2026-12-22: "don't reinvent the wheel, pi durable gives us that for free"). The
+// run is pi-durable's own pi.live document, present exactly while the conversation
+// is busy; the daemon reads it and answers. A file of ours could outlive the run it
+// describes and name work nobody is doing -- and it would only ever cover the runs
+// THIS process happened to watch, where the daemon knows every one in its store.
 const RUN_IN_FLIGHT_MAX_MS = 30 * 60 * 1000;
-const MAX_REMEMBERED_RUNS = 32;
 
-/** Where the in-flight runs are written down: this plugin's data dir, or the
- * file PC_LIVE_RUNS_FILE names (the tests' own, so two cases never share one). */
-function liveRunsFile() {
-  const override = process.env.PC_LIVE_RUNS_FILE;
-  if (override !== undefined && override !== "") return override;
-  return state.dataDir === null ? null : join(state.dataDir, "live-runs.json");
-}
-
-function readLiveRuns() {
-  const runs = new Map();
-  const file = liveRunsFile();
-  if (file === null) return runs;
-  let document;
+/** THE DAEMON'S OWN ANSWER ABOUT WHAT IS RUNNING (lane durable-shared, 2026-12-22).
+ *
+ * A run in flight belongs to the daemon, not to this process: pi-durable keeps it
+ * in the conversation's own `pi.live` document, and pc-agentd's `list` reports it as
+ * `running` with the daemon's turn id and the seq that turn started at. So the
+ * question "is this thread's conversation busy, and where does its turn begin" is
+ * asked, never remembered: nothing about a run is written to a file of ours, because
+ * a file survives the run it describes.
+ *
+ * A daemon too old to answer this shape (no running/turnSeq) or one that cannot
+ * answer at all has told us nothing, and the answer is "no run" — which is exactly
+ * what this bridge did before it could ask.
+ */
+async function runningRuns() {
+  let answer;
   try {
-    document = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return runs;
+    answer = await state.client.request("list", {});
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("list refused: " + String(error?.message ?? error) + "\n");
+    return [];
   }
-  const rows = Array.isArray(document?.runs) ? document.runs : [];
-  for (const row of rows) {
-    if (row === null || typeof row !== "object") continue;
-    if (typeof row.threadId !== "string" || typeof row.conversation !== "string") continue;
-    if (typeof row.turn !== "string" || row.turn === "") continue;
-    if (typeof row.fromSeq !== "number" || !Number.isInteger(row.fromSeq) || row.fromSeq < 1) continue;
-    runs.set(row.threadId, { conversation: row.conversation, turn: row.turn, fromSeq: row.fromSeq, at: row.at });
+  const runs = [];
+  for (const entry of Array.isArray(answer?.conversations) ? answer.conversations : []) {
+    if (entry === null || typeof entry !== "object") continue;
+    if (entry.running !== true) continue;
+    if (typeof entry.thread !== "string" || entry.thread === "") continue;
+    if (typeof entry.conversation !== "string" || entry.conversation === "") continue;
+    const fromSeq = Number.isInteger(entry.turnSeq) && entry.turnSeq > 0 ? entry.turnSeq : undefined;
+    runs.push({ threadId: entry.thread, conversation: entry.conversation, turn: typeof entry.turn === "string" ? entry.turn : undefined, fromSeq });
   }
   return runs;
 }
 
-function writeLiveRuns() {
-  const file = liveRunsFile();
-  if (file === null) return;
-  const runs = [];
-  for (const [threadId, entry] of state.liveRuns) runs.push({ threadId, ...entry });
-  try {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const staged = file + ".staged";
-    writeFileSync(staged, JSON.stringify({ v: 1, runs }) + "\n", { mode: 0o600 });
-    renameSync(staged, file);
-  } catch (error) {
-    if (process.env.PC_AGENT_DEBUG) process.stderr.write("live-runs record not written: " + String(error?.message ?? error) + "\n");
-  }
-}
-
-/** rememberLiveRun() is called from the ONE frame that opens a run: the daemon's
- * turn.started. A record already held for the thread is the same run restated (a
- * re-watch replaying it) and keeps the seq it first had, so a restart re-attaches
- * from the turn's own first frame rather than from the middle of it. */
-function rememberLiveRun(threadId: any = undefined, entry: any = undefined) {
+/** rememberRun() takes the daemon's word about a run: from its list at start, or
+ * from the turn.started that opened it on a watch. A record already held for the
+ * thread is the same run restated (a re-watch replaying it) and keeps the seq it had
+ * first, so a re-attach lands on the turn's own first frame. */
+function rememberRun(threadId: any = undefined, entry: any = undefined) {
   if (typeof threadId !== "string" || threadId === "") return;
   if (entry === null || typeof entry !== "object" || typeof entry.turn !== "string" || entry.turn === "") return;
-  const held = state.liveRuns.get(threadId);
+  const held = state.running.get(threadId);
   if (held !== undefined && held.turn === entry.turn) return;
-  if (held === undefined && state.liveRuns.size >= MAX_REMEMBERED_RUNS) return;
-  state.liveRuns.set(threadId, {
+  state.running.set(threadId, {
     conversation: String(entry.conversation ?? ""),
     turn: entry.turn,
     fromSeq: Number.isInteger(entry.fromSeq) && entry.fromSeq > 0 ? entry.fromSeq : 1,
-    at: Date.now(),
   });
-  writeLiveRuns();
 }
 
-function forgetLiveRun(threadId: any = undefined) {
+/** forgetRun() is the run ending, whatever ended it: a turn.completed, an idle, a
+ * close this bridge sent, or a daemon that no longer names it. */
+function forgetRun(threadId: any = undefined) {
   if (typeof threadId !== "string") return;
-  if (state.liveRuns.delete(threadId)) writeLiveRuns();
+  state.running.delete(threadId);
 }
 
-/** runInFlight() is this thread's conversation having a run the daemon has opened
- * and not ended. The start bound reads it and the re-attach is its other reader. */
+/** runInFlight() is this thread having a run the daemon opened and did not end, as
+ * this process last heard it: the entry it adopted at start (see reattachRuns) or one
+ * it saw begin on a watch. The start bound reads it, so a message queued behind a live
+ * step is never failed as a wedge; and because an entry can be missing (a watch that
+ * never opened, a run another process started), the bound's own expiry ASKS the daemon
+ * once before it would speak. */
 function runInFlight(threadId: any = undefined) {
-  return state.liveRuns.has(threadId);
+  return state.running.has(threadId);
 }
 
 /** attachRun() takes one thread back on the run its journal still holds. The
@@ -2076,31 +2079,22 @@ async function attachRun(threadId: any = undefined, entry: any = undefined) {
   return true;
 }
 
-/** reattachRuns() runs once, on bb's initialize: the record this plugin's last
- * life left, minus the conversations the daemon no longer holds. A daemon old
- * enough to answer unknown-op to list keeps the record as its only word. */
+/** reattachRuns() runs once, on bb's initialize: the runs the DAEMON says are live
+ * (list -> running, turn, turnSeq), each taken back on the turn's own first frame. A
+ * daemon too old to know list, or one that refuses it, names no run: the threads then
+ * stay as they are, which is what this bridge did before it could ask. */
 async function reattachRuns() {
   if (state.reattached === true) return;
   state.reattached = true;
-  const remembered = [...state.liveRuns.entries()];
-  if (remembered.length === 0) return;
-  let daemon = null;
-  try {
-    daemon = await state.client.request("list", {});
-  } catch {
-    daemon = null;
-  }
-  const known = new Set((daemon?.conversations ?? []).map((entry: any) => String(entry?.conversation ?? "")));
-  for (const [threadId, entry] of remembered) {
-    if (daemon !== null && known.size > 0 && !known.has(String(entry.conversation))) {
-      forgetLiveRun(threadId);
-      continue;
-    }
+  for (const run of await runningRuns()) {
     try {
-      await attachRun(threadId, entry);
+      const adopted = await attachRun(run.threadId, { conversation: run.conversation, turn: run.turn, fromSeq: run.fromSeq });
+      // Only a thread that was really taken back is in flight here: a thread this
+      // bridge already holds (or a daemon that would not watch) keeps whatever the
+      // watch says, and the start bound asks the daemon itself before it speaks.
+      if (adopted) rememberRun(run.threadId, run);
     } catch (error) {
-      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + threadId + ": " + String(error?.message ?? error) + "\n");
-      forgetLiveRun(threadId);
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String(error?.message ?? error) + "\n");
     }
   }
 }
@@ -5323,9 +5317,9 @@ function start(options: any = undefined) {
   // one approval from becoming a second card and a second install (r1 RT4).
   if (options && typeof options.tempDir === "string" && options.tempDir !== "") state.tempDir = options.tempDir;
   if (options && typeof options.dataDir === "string" && options.dataDir !== "") state.dataDir = options.dataDir;
-  // The runs this plugin's last life left in flight, read once here so the record
-  // is in memory before bb's first word (initialize -> reattachRuns).
-  state.liveRuns = readLiveRuns();
+  // No run record is read here any more: bb's first word (initialize) is what asks
+  // the daemon which runs are live (reattachRuns), so nothing can be out of date by
+  // the time it is used.
 }
 
 /** The directory that records answered requests, under the plugin's data dir.
