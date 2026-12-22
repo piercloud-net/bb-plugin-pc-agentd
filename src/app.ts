@@ -7743,7 +7743,11 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
 // an empty one and never a guess.
 export const NAME_CHIP_COPY: Record<string, any> = {
   signedInAs: "Signed in as",
-  console: "Console",
+  // THE WAY OUT IS NOT A MENU ITEM AMONG THE PERSON'S OWN (owner ruling 2026-12-22
+  // 15:59Z and 16:01Z, now V18): it is named for what it does, its address is
+  // printed under it, it has its own shape, and it is the last row below a divider.
+  // "Console" said nothing about leaving.
+  manage: "Manage your piercloud",
   switchAccount: "Switch account",
   signOut: "Sign out",
 };
@@ -7805,6 +7809,20 @@ export function chipConsoleUrl(answer: any = undefined) {
   }
 }
 
+/** chipConsoleHost is the address the way-out row prints under its label: the host a
+ * person leaves for, so "you are going somewhere else" is on the page and not only in
+ * the address bar. "" when the answer carries no usable address, which is when the row
+ * is not drawn at all. */
+export function chipConsoleHost(answer: any = undefined) {
+  const raw = chipConsoleUrl(answer);
+  if (raw === "") return "";
+  try {
+    return new URL(raw).host;
+  } catch {
+    return "";
+  }
+}
+
 function whoamiEndpoint(pluginId: any) {
   return "/api/v1/plugins/" + String(pluginId) + "/http/whoami";
 }
@@ -7853,6 +7871,14 @@ const NAME_CHIP_CSS = [
   "background:none;border:0;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer;text-decoration:none}",
   "#pc-whoami .pcw-it:hover{background:var(--accent)}",
   "#pc-whoami .pcw-it:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}",
+  // The way out's own shape: two lines (what it does, then the address it leaves
+  // for), so it cannot be mistaken for one of the person's own rows at a glance.
+  "#pc-whoami .pcw-out{display:flex;align-items:flex-start;gap:8px;width:100%;padding:8px;border-radius:6px;",
+  "text-decoration:none;color:inherit}",
+  "#pc-whoami .pcw-out:hover{background:var(--accent)}",
+  "#pc-whoami .pcw-out:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}",
+  "#pc-whoami .pcw-out .pcw-outlab{display:flex;align-items:center;gap:8px;font-size:12px}",
+  "#pc-whoami .pcw-out .pcw-outurl{display:block;margin-top:2px;font-size:11px;color:var(--muted-foreground);overflow-wrap:anywhere}",
 ].join("");
 
 const NAME_CHIP_ID = "pc-whoami";
@@ -8297,21 +8323,6 @@ export function NameChip(props: any = undefined) {
         handle !== "" ? h("span", { className: "pcw-u" }, handle) : null,
       ),
       h("div", { className: "pcw-rule" }),
-      consolePage !== ""
-        ? h(
-            "a",
-            {
-              className: "pcw-it",
-              role: "menuitem",
-              href: consolePage,
-              target: "_blank",
-              rel: "noopener",
-              onClick: () => setOpen(false),
-            },
-            chipIcon(EXTERNAL_PATH, 14, "pcw-ic", 2),
-            NAME_CHIP_COPY.console,
-          )
-        : null,
       h(
         "button",
         { type: "button", className: "pcw-it", role: "menuitem", onClick: leave },
@@ -8324,6 +8335,39 @@ export function NameChip(props: any = undefined) {
         chipIcon(OUT_PATH, 14, "pcw-ic", 2),
         NAME_CHIP_COPY.signOut,
       ),
+      // THE WAY OUT, LAST, BELOW ITS OWN DIVIDER, IN ITS OWN SHAPE. The console is
+      // not one of this piercloud's things, so it is not a row among them: it is
+      // what a person does when the piercloud cannot answer for itself. It says
+      // what it does ("Manage your piercloud"), prints the address it leaves for,
+      // and opens a new tab so this window keeps the piercloud (V18).
+      consolePage !== ""
+        ? h("div", { className: "pcw-rule" })
+        : null,
+      consolePage !== ""
+        ? h(
+            "a",
+            {
+              className: "pcw-out",
+              role: "menuitem",
+              href: consolePage,
+              target: "_blank",
+              rel: "noopener",
+              onClick: () => setOpen(false),
+            },
+            h("span", { className: "pcw-ic" }, chipIcon(EXTERNAL_PATH, 14, "pcw-ic", 2)),
+            h(
+              "span",
+              {},
+              h(
+                "span",
+                { className: "pcw-outlab" },
+                NAME_CHIP_COPY.manage,
+                chipIcon(EXTERNAL_PATH, 11, "pcw-far", 2),
+              ),
+              h("span", { className: "pcw-outurl" }, chipConsoleHost(answer)),
+            ),
+          )
+        : null,
     ),
   );
 }
