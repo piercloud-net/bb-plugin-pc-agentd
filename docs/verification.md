@@ -397,6 +397,42 @@ dropped. Owed live, on the release that carries it: in the shared test space, a 
 owner asks a question and the answer addresses them by their own name, and a dedicated slice's
 frames stay byte-identical.
 
+### A turn the harness accepts and never starts says so in seconds, and Working never sits under an error (2026-12-22)
+
+On pier's test slice a chat was provisioned (1.2 s) and its message accepted, and then nothing happened:
+no text, no tool call, and the page said *"The provider accepted a turn but did not start it within 120s"*
+at two minutes, with "Working..." under it, and *"bb stopped it"* at five. The cause was the daemon's and is
+fixed there (pc-tenant #4427: a shared space's submit opened no turn, so no `turn.started` was ever
+derived); the bridge had no bound of its own, so the person's clock was bb's.
+
+The bridge now bounds the WAIT FOR A START (`DEFAULT_TURN_START_TIMEOUT_MS`, 15 s; `PC_TURN_START_TIMEOUT_MS`
+for a test) and never the turn: the timer is armed once the thread's watch is live, cleared the moment
+`turn.started` arrives, and its own condition is the truth about what it may fail (this record, no close,
+no provider turn). A turn that may run for minutes is never measured by it. On expiry the bridge CLOSES the
+turn itself, in the shape a turn bb never opened needs: `input.accepted` with no provider turn id (bb's
+pending list), `turn.open` (a turn opened for that pending input, as the ACP bridge does), the sentence as
+an `agentMessage` where the answer would be, and a `turn.boundary` failed carrying the same sentence, so
+the thread goes idle instead of shimmering under its error; then a best-effort `abort`, because the harness
+may really be holding the run. A late start finds no record and is dropped: bb has its sentence and the
+person's next message is a new turn, while the daemon's requestId dedup keeps the same text from running
+twice. A duplicate submit is never measured (its turn may be running unseen). The second defect of the same
+report, an error with "Working..." beside it, is the #1505 close at the other arm: `explainFailedTurn` now
+sends the main-run idle with its boundary, as `sendTurnClose` always has.
+
+The sentence: *"Your piercloud's agent took your message but did not start the turn within 15 seconds. Send
+your message again; if this keeps happening, restart your piercloud."*
+
+Cases: `turnStart` (a submit the fake daemon accepts and never starts: the boundary within seconds, its
+sentence on the turn and in the thread, the acceptance with no provider turn id before `turn.open`, the
+abort asked for, and no text ever answered), `turnStartLive` (a held turn that has begun is not closed by
+the bound three bounds later, and the harness is never asked to stop it) and `failedTurn` (a turn that
+starts and fails: its boundary, its words, and the idle that stops Working). Mutants: the guard silenced;
+the bound measuring a turn that has already started; the close naming no turn for bb to close; a failed
+turn's close carrying its reason and no idle.
+
+Owed live, on the release that carries it: on the test slice in its shared space, a chat answers, and a turn
+that cannot start says why within fifteen seconds with no working indicator left under it.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

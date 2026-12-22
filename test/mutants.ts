@@ -84,6 +84,16 @@ const BYTES_CLAIM = "the fingerprint is the manifest of the staged copy itself, 
 const VERB_CLAIM = "a successful disable or uninstall answers its own verb";
 const ROOT_CAP_CLAIM = "the staging root's pending copies are capped in bytes, not just one tree";
 const RESTART_CLAIM = "one answer survives a bb restart: a replayed request stages, asks and installs nothing";
+// A TURN THAT NEVER BEGINS (dev-zone-home, 2026-12-22). The test slice's chat was
+// provisioned, its submit accepted, and no turn ever started: the person read
+// bb's watchdog sentence at two minutes and "bb stopped it" at five, with the
+// page working under the first one. The daemon's half is pc-tenant #4427; these
+// are the bridge's: the bound that says so in seconds, the close shaped for a
+// turn bb never opened, and the idle that ends the working state with its reason.
+const START_CLAIM = "a turn the harness accepts and never starts is failed within seconds, with its reason, and the thread goes idle";
+const START_WAIT_CLAIM = "the start bound measures the wait for a turn, never a turn that has begun";
+const UNSTARTED_TURN_OPEN_CLAIM = "the close of a turn bb never opened opens one for the pending input before it says why";
+const FAILED_TURN_CLOSE_CLAIM = "a failed turn's close carries the idle that stops Working with its boundary";
 // r3 : the two roles of the staged tree, and the
 // caps that count what they claim to count.
 const PENDING_CLAIM = "an unanswered card never deletes the tree bb installed: only the request's own pending copy is cleanup's";
@@ -3992,7 +4002,52 @@ const allMutants = [
     to: '  pageRead: (when: any) => "This page last read your piercloud\'s updates at " + when + ".",',
     case: "updatesOneClock",
   },
+  {
+    // A TURN THAT NEVER BEGINS (dev-zone-home, 2026-12-22): the test slice's chat
+    // sat two minutes in front of nothing because the harness took the submit and
+    // never opened a turn, and the bridge had no bound of its own. This is that
+    // bound, and the mutant silences it.
+    claim: START_CLAIM,
+    name: "the accepted turn that never starts is left to bb's own clocks",
+    file: "src/host.ts",
+    from: '    if (state.turns.get(threadId) !== turn || turn.boundarySent || turn.turn !== null) return;',
+    to: '    if (true) return;',
+    case: "turnStart",
+  },
+  {
+    // ... and the bound is a bound on the WAIT: a turn that has begun answers
+    // when it answers, and the start timer may not fail it.
+    claim: START_WAIT_CLAIM,
+    name: "the start bound measures a turn that has already started",
+    file: "src/host.ts",
+    from: '    if (state.turns.get(threadId) !== turn || turn.boundarySent || turn.turn !== null) return;',
+    to: '    if (state.turns.get(threadId) !== turn || turn.boundarySent) return;',
+    case: "turnStartLive",
+  },
+  {
+    // bb has no turn for a submit that never started one: the acceptance lands in
+    // its pending list only without a provider turn id, and turn.open is what
+    // opens a turn for it. Without that open, the boundary and its sentence are
+    // dropped and the page keeps its own error with nothing under it.
+    claim: UNSTARTED_TURN_OPEN_CLAIM,
+    name: "the never-started turn's close names no turn for bb to close",
+    file: "src/host.ts",
+    from: '        : [{ kind: "input.accepted", clientRequestId: turn.requestId }]),\n      { kind: "turn.open" },',
+    to: '        : [{ kind: "input.accepted", clientRequestId: turn.requestId }]),',
+    case: "turnStart",
+  },
+  {
+    // #1505 at the other close: a failed turn that ends without the main-run idle
+    // leaves bb working under the sentence that says the turn is over.
+    claim: FAILED_TURN_CLOSE_CLAIM,
+    name: "a failed turn's close carries its reason and no idle",
+    file: "src/host.ts",
+    from: '    { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },\n    // The SECOND fact of a close, exactly as sendTurnClose sends it (#1505): bb\n    // shows "Working..." until the main run is idle, and a failed turn that ends\n    // without it leaves the thread busy under the sentence that says it is over.\n    { kind: "turn.mainRun", state: "idle" },',
+    to: '    { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },',
+    case: "failedTurn",
+  },
 ];
+
 
 
 // --case keeps the smoke-sized lane independent of the full mutant inventory;

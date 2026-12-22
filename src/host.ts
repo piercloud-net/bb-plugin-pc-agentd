@@ -902,6 +902,7 @@ function sendTurnClose(threadId: any = undefined, providerTurnId: any = undefine
   if (!turn || turn.boundarySent) return false;
   turn.boundarySent = true;
   clearCloseGuard(threadId);
+  clearStartGuard(turn);
   sendDeltas(threadId, [
     {
       kind: "turn.boundary",
@@ -938,6 +939,98 @@ function armCloseGuard(threadId: any = undefined, providerTurnId: any = undefine
   if (typeof timer.unref === "function") timer.unref();
   state.closeGuards.set(threadId, timer);
 }
+// THE TURN THAT NEVER BEGINS (#4434's other half, 2026-12-22). A submit can be
+// ACCEPTED and then never become a turn: the harness takes the input, commits
+// nothing, and no turn.started is ever derived. The bridge used to say nothing
+// about that at all, so the person's clock was bb's — a watchdog sentence at
+// 120 s ("accepted a turn but did not start it") and "did not start the turn
+// within 5 minutes, so bb stopped it" at five — with the page shimmering under
+// the first sentence the whole time. The test slice's chat of 2026-12-22 00:23
+// was exactly that, and the reason was the daemon's (pc-tenant #4427: a shared
+// space's submit opened no turn, so events.ts derived none); this bound is what
+// makes the NEXT such wedge say so in seconds instead of two minutes.
+//
+// It is a bound on the WAIT FOR A START, never on the turn: a turn that opens
+// clears it at once (turn.started, below), and a real answer — a model call, a
+// tool, a long thought — lives inside a turn that has started and so is never
+// measured by it. 15 s is many times what a healthy start takes (the harness
+// commits the input and the run begins); the environment override exists for the
+// tests, which cannot wait a quarter of a minute for anything.
+const DEFAULT_TURN_START_TIMEOUT_MS = 15000;
+function turnStartTimeoutMs() {
+  const asked = Number(process.env.PC_TURN_START_TIMEOUT_MS);
+  return Number.isInteger(asked) && asked > 0 ? asked : DEFAULT_TURN_START_TIMEOUT_MS;
+}
+
+// turnStartWords is the sentence a turn that never began shows: what happened
+// (the message was taken, the turn never started), how long was waited, and the
+// one move that helps. The number is read from the same bound the guard used, so
+// the sentence can never outlive the timeout it names.
+function turnStartWords(timeoutMs: any = undefined) {
+  const ms = Number.isInteger(timeoutMs) && timeoutMs > 0 ? timeoutMs : turnStartTimeoutMs();
+  const took = ms % 1000 === 0 ? String(ms / 1000) + " seconds" : String(ms) + " milliseconds";
+  return "Your piercloud's agent took your message but did not start the turn within " + took + ". "
+    + "Send your message again; if this keeps happening, restart your piercloud.";
+}
+
+// clearStartGuard() drops the record's start timer. Called by every path that
+// settles the record it was armed on, so it can never outlive its turn.
+function clearStartGuard(turn: any = undefined) {
+  if (!turn || turn.startTimer === undefined) return;
+  clearTimeout(turn.startTimer);
+  turn.startTimer = undefined;
+}
+
+// armStartGuard() gives one accepted submit its seconds. When the timer is the
+// last word on a record that never opened, the bridge says why and CLOSES the
+// turn itself:
+//
+//   input.accepted   without a providerTurnId, so it lands in bb's pending list
+//                    (the daemon's turn.started carries this same acceptance when
+//                    the turn really opens, and then nothing here runs)
+//   turn.open        bb has no turn for this thread, so one is opened for the
+//                    pending input — the shape the ACP bridge uses for a turn it
+//                    drives itself
+//   item.open/close  the sentence, in the thread, where the answer would be
+//   turn.boundary    failed, with the same sentence: the turn ends and the
+//                    thread goes idle instead of shimmering under its error
+//
+// Then a best-effort abort: the harness may really be holding the run (that is
+// the wedge this exists for), and the invisible turn should end rather than
+// spend the slice's model budget. A refusal is not news — the turn is already
+// closed, and the person has their sentence.
+function armStartGuard(threadId: any = undefined, turn: any = undefined) {
+  clearStartGuard(turn);
+  const timeoutMs = turnStartTimeoutMs();
+  const timer = setTimeout(() => {
+    turn.startTimer = undefined;
+    // The same record, still unopened: a turn.started, a close, or a newer submit
+    // on this thread has already settled what this timer was armed for.
+    if (state.turns.get(threadId) !== turn || turn.boundarySent || turn.turn !== null) return;
+    const words = turnStartWords(timeoutMs);
+    turn.boundarySent = true;
+    clearCloseGuard(threadId);
+    state.turns.delete(threadId);
+    const key = { providerItemId: (turn.requestId || "turn") + ":no-start" };
+    sendDeltas(threadId, [
+      ...(turn.requestId === null || turn.requestId === undefined
+        ? []
+        : [{ kind: "input.accepted", clientRequestId: turn.requestId }]),
+      { kind: "turn.open" },
+      { kind: "item.open", key, item: { type: "agentMessage", text: "" } },
+      { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: words } },
+      { kind: "turn.boundary", status: "failed", error: { message: words }, claimIfIdle: true },
+    ]);
+    const record = state.threads.get(threadId);
+    if (record === undefined || record === null) return;
+    void state.client.request("abort", { conversation: record.conversation }).catch((error: any) => {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("no-start abort: " + String(error?.message ?? error) + "\n");
+    });
+  }, timeoutMs);
+  if (typeof timer.unref === "function") timer.unref();
+  turn.startTimer = timer;
+}
+
 function onEvent(threadId: any = undefined, frame: any = undefined) {
   const turn = state.turns.get(threadId);
   const event = frame.event;
@@ -959,6 +1052,9 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     case "turn.started":
       if (!turn) return;
       clearCloseGuard(threadId);
+      // The turn began: the start bound has nothing left to measure, and the
+      // record is now a live turn with a provider id of its own.
+      clearStartGuard(turn);
       turn.turn = event.turn;
       // The acceptance rides the TURN, not the door (#1507). Sent bare (as
       // this bridge used to, before the submit) the delta is dropped: bb keeps
@@ -1272,9 +1368,9 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 }
 
 // Exported for the test harness only: the sentences are the claim (run.ts's
-// failed-turn case reads them through this name, the way the app cases read
-// connectedLine). Nothing else imports it.
-export { failedTurnWords };
+// failed-turn and never-started cases read them through these names, the way the
+// app cases read connectedLine). Nothing else imports them.
+export { failedTurnWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined) {
   const status = /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -1284,6 +1380,10 @@ async function explainFailedTurn(threadId: any = undefined, event: any = undefin
     { kind: "item.open", key, item: { type: "agentMessage", text: "" }, providerTurnId: event.turn },
     { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: words }, providerTurnId: event.turn },
     { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },
+    // The SECOND fact of a close, exactly as sendTurnClose sends it (#1505): bb
+    // shows "Working..." until the main run is idle, and a failed turn that ends
+    // without it leaves the thread busy under the sentence that says it is over.
+    { kind: "turn.mainRun", state: "idle" },
   ]);
 }
 
@@ -3932,6 +4032,9 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
   checkFields("submit", submit);
+  // The record this submit replaces is not a live turn any more: its start bound
+  // must not outlive it and fail the turn the person just sent.
+  clearStartGuard(state.turns.get(threadId));
   state.turns.set(threadId, {
     turn: null,
     itemOpen: false,
@@ -3946,6 +4049,9 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     openThought: undefined,
     boundarySent: false,
     requestId: clientRequestId,
+    // The start bound (armStartGuard): armed once the watch that would carry the
+    // turn's first frame is live, cleared the moment the turn opens.
+    startTimer: undefined,
   });
   let result;
   try {
@@ -3961,6 +4067,16 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // the stream it missed instead of a turn that never reports. A watch that
   // fails to open leaves the record: the turn is live and the caller reports.
   await openWatch(threadId, record, result.seq);
+  // The bound starts once the watch is live: a turn that began before it is the
+  // replayed stream's business, and a timer armed over a dead watch would blame
+  // the harness for the bridge's own silence. A DUPLICATE submit is never
+  // measured — the daemon already took that request, so its turn may be running
+  // unseen (a live watch does not replay), and failing a running turn is the one
+  // thing this bound must never do. Otherwise the timer is armed unconditionally
+  // and the guard's own condition is the single truth about what it may fail:
+  // whether this record still waits for a start.
+  const live = state.turns.get(threadId);
+  if (result.duplicate !== true && live !== undefined) armStartGuard(threadId, live);
   return result;
 }
 
@@ -4406,6 +4522,7 @@ function markAnswered(requestId: any = undefined) {
 }
 
 function shutdown() {
+  for (const turn of state.turns.values()) clearStartGuard(turn);
   for (const threadId of [...state.closeGuards.keys()]) clearCloseGuard(threadId);
   for (const threadId of [...state.watches.keys()]) stopWatch(threadId);
   state.pluginRequests.clear();
