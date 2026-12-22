@@ -14826,6 +14826,10 @@ cases.accountSwitch = async () => {
   eq("when all rest, the turn ends with that one line and nothing about a key", shape(rest.deltas), [
     ["turn.open", "turn-0", ""], ["item.close", "turn-0", "LINE 1"], ["turn.boundary", "turn-0", "failed"]]);
 
+  const both = await run("thr_both", { accounts: { event: switched, chain: [{ type: "accounts.resting", line: "e3", base: "anthropic", accounts: [{ account: "anthropic", until: 5 }, { account: "anthropic-2", until: 9 }], next: 5 }] } });
+  eq("a switch and then nobody left is still one turn, with one end", shape(both.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "LINE 2"], ["turn.boundary", "turn-0", "failed"]]);
+
   const late = await run("thr_late", { accounts: { event: switched, afterMs: 200 } }, "30", (deltas) => deltas.filter((d) => d.kind === "turn.boundary").length === 2);
   eq("a switch after the failure was told opens the next account's own turn", shape(late.deltas).filter((entry) => entry[0] !== "item.close"), [
     ["turn.open", "turn-0", ""], ["turn.boundary", "turn-0", "failed"], ["turn.open", "submission-2", ""], ["provider.warning", null, "LINE 1"], ["turn.boundary", "submission-2", "completed"]]);

@@ -426,6 +426,27 @@ Model key settings page shows the Prompt cache block with that provider's switch
 off and on again is reflected on a reload without a restart, and a provider that does not cache
 prompts has no row there.
 
+### A provider's accounts: the block in the Model settings, and one chat line per switch (2026-12-22)
+
+pc-tenant #4485 gives pc-agentd an `accounts` op (order, automatic switch, `wake`) and two events with
+ids and epoch milliseconds only. The settings page draws one block per provider the person has an account
+for: the list in their order with up/down, Remove (asks once, says what goes and what stays), "+ Add
+account", the switch, and for a resting account its return time and "Use it anyway". `src/accounts.ts` has
+every name and time, for the page and for the chat line: a nickname, else the sign-in's email, else
+"Account 2", never an account id. The relay names the email of one account only, so the others are
+remembered in the plugin's store as their sign-ins finish; the browser's time zone is kept there too.
+
+When an account runs out the daemon sends: turn failed, idle, `account.switched`, then the next account's
+answer as a new turn (`requestId` starts `fallback-continue:`). The bridge holds a `model_error` failure
+for 1.5 s (`DEFAULT_ACCOUNT_HOLD_MS`, `PC_ACCOUNT_HOLD_MS`). A switch inside that time prints its line and
+the new turn is shown as the same bb turn; `accounts.resting` ends the turn with its own line; nothing
+means the old failure sentence, 1.5 s later than before. A plugin without this never closes the turn that
+follows a failed one, so this ships with or before the half that switches.
+
+Cases `accountWords`, `accounts`, `accountSwitch`, `accountsPage`; 17 mutants over four claims. The page was
+looked at from fixtures at 390 px and 1200 px. Owed live: two accounts on a slice, one of them out, and
+the chat moving on in one turn.
+
 ### A turn the harness accepts and never starts says so in seconds, and Working never sits under an error (2026-12-22)
 
 On pier's test slice a chat was provisioned (1.2 s) and its message accepted, and then nothing happened:

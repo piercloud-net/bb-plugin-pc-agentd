@@ -47,6 +47,10 @@ const LIST_CLAIM = "provider.list carries only the allowlisted row fields (no au
 // Lane bb-keep-warm: the per-provider Keep cache warm switch in the Model key
 // settings (owner ruling 2026-12-21; pc-tenant #4439).
 const KEEP_WARM_CLAIM = "the keep-warm switch is shown only where the row caches prompts, on by default, and writes that provider's bool through the relay";
+const ACCOUNT_WORDS_CLAIM = "an account is called what the person calls it and a time is on their own clock";
+const ACCOUNT_SETTING_CLAIM = "the accounts block changes the harness's setting, adds beside the first account and removes only the one it names";
+const ACCOUNT_CHAT_CLAIM = "one message is one bb turn whichever account answers it, with one line per switch";
+const ACCOUNT_PAGE_CLAIM = "the accounts block sends each control's one change, asks before Remove and offers no control that cannot work";
 const KEEP_WARM_WORDS_CLAIM = "the keep-warm switch says Roam's words in the Model key settings";
 const MODELS_CLAIM = "the model catalog satisfies bb's availableModelSchema";
 const WATCHEND_CLAIM = "a watchEnd frame closes the watch";
@@ -4504,7 +4508,27 @@ const KEEP_WARM_MUTANTS = [
     case: "keepWarm",
   },
 ];
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any);
+// Lane harness-accounts: a provider's accounts (pc-tenant #4485).
+const ACCOUNTS_MUTANTS = ([
+  [ACCOUNT_WORDS_CLAIM, "a nickname no longer wins over the email", "src/accounts.ts", 'if (account.nickname !== "") return account.nickname', 'if (account.nickname !== "" && account.email === "") return account.nickname', "accountWords"],
+  [ACCOUNT_WORDS_CLAIM, "an account nobody named shows its id", "src/accounts.ts", 'if (account.email === "") return "Account " + String(account.number);', 'if (account.email === "") return account.id;', "accountWords"],
+  [ACCOUNT_WORDS_CLAIM, "the time is UTC, not the person's", "src/accounts.ts", 'new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...options })', 'new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options })', "accountWords"],
+  [ACCOUNT_SETTING_CLAIM, "a removal without its account id forgets every key", "src/server.ts", '"/v1/model?provider=" + encodeURIComponent(input.id)', '"/v1/model"', "accounts"],
+  [ACCOUNT_SETTING_CLAIM, "a change is answered but never sent to the harness", "src/server.ts", 'await agentRequest("accounts", input) === null', 'await agentRequest("accounts") === null', "accounts"],
+  [ACCOUNT_SETTING_CLAIM, "a new account replaces the first one", "src/server.ts", 'return { slot: "new", ...(input.nickname', 'return { ...(input.nickname', "accounts"],
+  [ACCOUNT_SETTING_CLAIM, "an agent that is down takes the list with it", "src/server.ts", 'agentRequest("accounts").catch(() => null)', 'agentRequest("accounts")', "accounts"],
+  [ACCOUNT_SETTING_CLAIM, "a new sign-in's email is kept under the first account", "src/server.ts", "await rememberEmail(bb, added[0], view.account)", "await rememberEmail(bb, view.provider, view.account)", "accounts"],
+  [ACCOUNT_CHAT_CLAIM, "a failure is told before the switch can arrive", "src/host.ts", 'if (event.status === "failed" && event.error === "model_error") {', "if (false) {", "accountSwitch"],
+  [ACCOUNT_CHAT_CLAIM, "every failure is held", "src/host.ts", 'if (event.status === "failed" && event.error === "model_error") {', 'if (event.status === "failed") {', "accountSwitch"],
+  [ACCOUNT_CHAT_CLAIM, "the next account's turn keeps its own id in bb", "src/host.ts", "event = { ...event, turn: turn.turn };", "event = { ...event };", "accountSwitch"],
+  [ACCOUNT_CHAT_CLAIM, "the answer does not wait behind the line", "src/host.ts", "  turn.waiting = [];\n", "", "accountSwitch"],
+  [ACCOUNT_CHAT_CLAIM, "when all rest the turn says the old failure", "src/host.ts", "failHeldTurn(threadId, turn, text));", "failHeldTurn(threadId, turn));", "accountSwitch"],
+  [ACCOUNT_CHAT_CLAIM, "a late switch opens no turn", "src/host.ts", "      turn.boundarySent = false;\n", "", "accountSwitch"],
+  [ACCOUNT_PAGE_CLAIM, "Remove does not ask", "src/app.ts", "onClick: () => onAskRemove(account.id),", "onClick: () => onRemove(account.id),", "accountsPage"],
+  [ACCOUNT_PAGE_CLAIM, "up moves down", "src/app.ts", "order: movedOrder(ids, account.id, -1)", "order: movedOrder(ids, account.id, 1)", "accountsPage"],
+  [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
