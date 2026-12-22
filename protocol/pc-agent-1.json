@@ -42,7 +42,14 @@
             "pi-package-result",
             "model-route-result",
             "skills",
-            "browser"
+            "browser",
+            "environments",
+            "environment.add",
+            "environment.approve",
+            "environment.remove",
+            "select",
+            "environment.close",
+            "model-catalog"
           ]
         }
       },
@@ -110,10 +117,36 @@
               "description": "bb's thread/start: a new provider session for the thread. When the thread's conversation has already run a turn, a NEW conversation is created and bound to the thread (the old one stays in the journal as the branch the thread left); a conversation that never ran is reused, so a retried start never forks. Absent or false: the thread's conversation, as before.",
               "type": "boolean"
             },
+            "name": {
+              "description": "Optional: the bb thread's title, when bb's own half sends one. It becomes the name the daemon holds for the conversation, which is what a durable half reads (host.conversation.name) and what the session-name-notice section prints. Absent, the thread's own id is the conversation's name, so a slice is never left unnamed.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
             "instructions": {
               "description": "Optional: bb's AGENT INSTRUCTIONS for this thread, forwarded by the provider plugin from bb's own provider options. bb composes them on thread start (the workspace folder's own text, each enabled plugin's tool instructions, bb's own guidance and the folder's .bb/AGENTS.md); pc-agentd keeps them for the CONVERSATION the create answer names, and renders them as the addendum prompt section at pi's own position for it, after the preamble and before project_context. It is text the model reads and nothing else: a string cannot carry a tool, a path to execute, or a wider tool set. Absent, or the empty string, means no section, which is the prompt a plugin that does not forward them yet produces. Over the cap is refused, never truncated.",
               "type": "string",
               "maxLength": 32768
+            },
+            "model": {
+              "description": "Optional (lane bb-model-choice): the model this conversation runs on, canonical '<row id>/<model id>' — the same spelling bb's own Pi catalog uses, so a menu entry and a frame name the same provider and model. The row id holds no '/', because a separator that can appear on both sides cannot be split; a model id may hold one or a tilde (openrouter's 'moonshotai/kimi-k2.7-code' and its '~' aliases do), so the split is at the FIRST '/', and the rest is the model. The DAEMON validates the pair against the relay's own row list before a turn runs on it: a row this slice holds no key for, or a model the row does not offer, is refused in the person's words (the model's name and the two moves: pick another model, or add the key back), never silently replaced. Absent is the OLD behaviour, which is what an older plugin sends: a new chat starts on the row the relay names, and a chat that already ran keeps the model it was created with.",
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9._:/@+~-]{1,128}$"
+            },
+            "thinking_level": {
+              "description": "Optional: the thinking level for this conversation, one of pi's own seven. The daemon CLAMPS it to what the chosen model supports (pi-ai's clampThinkingLevel), so a level the model does not offer is never a refusal. Absent keeps the conversation's stored level, or the row's for a new chat.",
+              "type": "string",
+              "enum": [
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
             }
           },
           "required": [
@@ -157,7 +190,7 @@
               "maxLength": 4096
             },
             "space": {
-              "description": "Optional, shared spaces only (lane member-frame): the space has more than one member, so every message carries the space's members and the authenticated member whose message this is. Absent on a dedicated slice and on a one-member space, where the text, the prompt and the cache stay exactly what they were. members are member aliases from the gate's authenticated identity (pc-attribution), never from message text; sender is the same and is omitted when the identity could not be stamped, in which case the frame names no sender. pc-agentd wraps the message in a <message from=\"NAME\" member-id=\"NAME\"> frame, escapes frame-looking tags inside the body, and records the members as the conversation's space document, rendered as the space prompt section.",
+              "description": "Optional, shared spaces only (lane member-frame): the space has more than one member, so every message carries the space's members and the authenticated member whose message this is. Absent on a dedicated slice and on a one-member space, where the text, the prompt and the cache stay exactly what they were. members are member aliases from the gate's authenticated identity (pc-attribution), never from message text; sender is the same and is omitted when the identity could not be stamped, in which case the message is framed with member-id=\"unknown\". pc-agentd records the members as the conversation's space facts and places the input with its authenticated sender; the pinned pi-member-frame extension frames each message as <message from=\"NAME\" member-id=\"NAME\"> while escaping frame-looking tags inside the body, and renders the space prompt section.",
               "type": "object",
               "additionalProperties": false,
               "required": [
@@ -180,6 +213,26 @@
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
                 }
               }
+            },
+            "model": {
+              "description": "Optional (lane bb-model-choice): the model this conversation runs on, canonical '<row id>/<model id>' — the same spelling bb's own Pi catalog uses, so a menu entry and a frame name the same provider and model. The row id holds no '/', because a separator that can appear on both sides cannot be split; a model id may hold one or a tilde (openrouter's 'moonshotai/kimi-k2.7-code' and its '~' aliases do), so the split is at the FIRST '/', and the rest is the model. The DAEMON validates the pair against the relay's own row list before a turn runs on it: a row this slice holds no key for, or a model the row does not offer, is refused in the person's words (the model's name and the two moves: pick another model, or add the key back), never silently replaced. Absent is the OLD behaviour, which is what an older plugin sends: a new chat starts on the row the relay names, and a chat that already ran keeps the model it was created with.",
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9._:/@+~-]{1,128}$"
+            },
+            "thinking_level": {
+              "description": "Optional: the thinking level for this conversation, one of pi's own seven. The daemon CLAMPS it to what the chosen model supports (pi-ai's clampThinkingLevel), so a level the model does not offer is never a refusal. Absent keeps the conversation's stored level, or the row's for a new chat.",
+              "type": "string",
+              "enum": [
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
             }
           },
           "required": [
@@ -219,7 +272,7 @@
               "maxLength": 262144
             },
             "space": {
-              "description": "Optional, shared spaces only (lane member-frame): the space has more than one member, so every message carries the space's members and the authenticated member whose message this is. Absent on a dedicated slice and on a one-member space, where the text, the prompt and the cache stay exactly what they were. members are member aliases from the gate's authenticated identity (pc-attribution), never from message text; sender is the same and is omitted when the identity could not be stamped, in which case the frame names no sender. pc-agentd wraps the message in a <message from=\"NAME\" member-id=\"NAME\"> frame, escapes frame-looking tags inside the body, and records the members as the conversation's space document, rendered as the space prompt section.",
+              "description": "Optional, shared spaces only (lane member-frame): the space has more than one member, so every message carries the space's members and the authenticated member whose message this is. Absent on a dedicated slice and on a one-member space, where the text, the prompt and the cache stay exactly what they were. members are member aliases from the gate's authenticated identity (pc-attribution), never from message text; sender is the same and is omitted when the identity could not be stamped, in which case the message is framed with member-id=\"unknown\". pc-agentd records the members as the conversation's space facts and places the input with its authenticated sender; the pinned pi-member-frame extension frames each message as <message from=\"NAME\" member-id=\"NAME\"> while escaping frame-looking tags inside the body, and renders the space prompt section.",
               "type": "object",
               "additionalProperties": false,
               "required": [
@@ -297,6 +350,12 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "name": {
+              "description": "Optional: the title of the thread the fork answers, when bb's own half sends one (the same field create takes). A fork answers the same thread, so it carries the same name; absent, the thread's own id.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
             }
           },
           "required": [
@@ -833,6 +892,202 @@
             "action"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "The execution-environment catalog (decision 2026-12-19, option A; A2 of its split): every environment the tenant has registered on this slice, live and tombstoned, and — when the frame names one — that conversation's choice. A read: nothing is written, so a client may poll it. 'conversation' is optional because a picker lists the catalog before any thread exists; absent or empty means no conversation is asked about.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "environments"
+            },
+            "conversation": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Register one execution environment. It is PENDING: registering is not approving, and what it may reach afterwards is a role the slice's own verbs mint, never a field here. The id is derived by the daemon from the label (lowercase letters, digits and dashes), so a person names a machine once; a slug is taken forever, including by a removed environment's tombstone. 'login' is the ONE login the bot may use on that machine and may not be root; 'kind' names the transport: 'dev-zone' (the slice's own) or 'ssh' (a machine of the tenant's, reached through the tenant's own Teleport with the bot the slice enrols). An 'ssh' environment also names the 'node' the cluster knows that machine by and the ONE login the bot uses there; the dev zone names neither. 'commandPrefix' is the lines every shell command in that environment runs first (a venv, a PATH): pc-agentd prepends it to each command and never assembles an argv from it. 'lifetime' is 'persistent' (the default: a machine the person keeps, shared by every conversation that selects it) or 'scratch' (one instance per conversation, which environment.close ends).",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "environment.add"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "kind": {
+              "enum": [
+                "dev-zone",
+                "ssh"
+              ]
+            },
+            "node": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            },
+            "login": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "commandPrefix": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "lifetime": {
+              "enum": [
+                "persistent",
+                "scratch"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "label"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Approve one registered environment: the owner's own act, after comparing the identity the catalog shows. It never CREATES the environment it approves — an id this slice does not have is refused not-found — and a removed environment is refused conflict rather than approved back into service.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "environment.approve"
+            },
+            "environment": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "op",
+            "environment"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Remove one environment. A TOMBSTONE, not a deletion: the record stays in the catalog with removed=true, the id stays taken, and every conversation that selected it fails closed with 'removed' rather than running its call somewhere else.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "environment.remove"
+            },
+            "environment": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "op",
+            "environment"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Choose the execution environment one conversation runs in. 'environment' is an id from the catalog, or the EMPTY string for the slice's own dev zone — which is a choice too, and the one every conversation had before this catalog existed. An id the slice does not have is refused not-found, and a removed one conflict; the conversation keeps the choice it had.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "select"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "environment": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "environment"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Close ONE conversation's execution environment now (A4). It writes no document and changes no selection: it drops that conversation's cached environment, which closes its connection and, for the dev zone, the pi-env daemon inside dev-tools. A 'scratch' environment is one instance per conversation, so this is what ends it, rather than leaving a machine running until eviction. An unknown conversation is refused.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "environment.close"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "op",
+            "conversation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "model-catalog"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1125,6 +1380,515 @@
           }
         },
         "additionalProperties": false
+      },
+      "environments": {
+        "type": "object",
+        "required": [
+          "environments",
+          "conversation",
+          "environment"
+        ],
+        "properties": {
+          "environments": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "kind",
+                "node",
+                "login",
+                "commandPrefix",
+                "lifetime",
+                "approval",
+                "removed"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "kind": {
+                  "enum": [
+                    "dev-zone",
+                    "ssh"
+                  ]
+                },
+                "node": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                },
+                "login": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "commandPrefix": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "lifetime": {
+                  "enum": [
+                    "persistent",
+                    "scratch"
+                  ]
+                },
+                "approval": {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "fingerprint"
+                  ],
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "rejected"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "conversation": {
+            "type": "string"
+          },
+          "environment": {
+            "description": "The conversation's choice, or the empty string for the dev zone; also empty when the frame named no conversation.",
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "environment.add": {
+        "type": "object",
+        "required": [
+          "environment"
+        ],
+        "properties": {
+          "environment": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "node",
+              "login",
+              "commandPrefix",
+              "lifetime",
+              "approval",
+              "removed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "enum": [
+                  "dev-zone",
+                  "ssh"
+                ]
+              },
+              "node": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "login": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "commandPrefix": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "lifetime": {
+                "enum": [
+                  "persistent",
+                  "scratch"
+                ]
+              },
+              "approval": {
+                "type": "object",
+                "required": [
+                  "state",
+                  "fingerprint"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "approved",
+                      "rejected"
+                    ]
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "environment.approve": {
+        "type": "object",
+        "required": [
+          "environment"
+        ],
+        "properties": {
+          "environment": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "node",
+              "login",
+              "commandPrefix",
+              "lifetime",
+              "approval",
+              "removed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "enum": [
+                  "dev-zone",
+                  "ssh"
+                ]
+              },
+              "node": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "login": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "commandPrefix": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "lifetime": {
+                "enum": [
+                  "persistent",
+                  "scratch"
+                ]
+              },
+              "approval": {
+                "type": "object",
+                "required": [
+                  "state",
+                  "fingerprint"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "approved",
+                      "rejected"
+                    ]
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "environment.remove": {
+        "type": "object",
+        "required": [
+          "environment",
+          "removed"
+        ],
+        "properties": {
+          "environment": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "kind",
+              "node",
+              "login",
+              "commandPrefix",
+              "lifetime",
+              "approval",
+              "removed"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "kind": {
+                "enum": [
+                  "dev-zone",
+                  "ssh"
+                ]
+              },
+              "node": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "login": {
+                "type": "string",
+                "maxLength": 32
+              },
+              "commandPrefix": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "lifetime": {
+                "enum": [
+                  "persistent",
+                  "scratch"
+                ]
+              },
+              "approval": {
+                "type": "object",
+                "required": [
+                  "state",
+                  "fingerprint"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "approved",
+                      "rejected"
+                    ]
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "additionalProperties": false
+              },
+              "removed": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "removed": {
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "select": {
+        "type": "object",
+        "required": [
+          "conversation",
+          "environment"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "environment.close": {
+        "type": "object",
+        "required": [
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "model-catalog": {
+        "type": "object",
+        "required": [
+          "rows",
+          "default",
+          "truncated"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "description": "One row: its id, the label a person reads, how it authenticates (key or subscription), the model a conversation starts on, whether the row is servable and keyed right now, and the chat models it offers. No key, no upstream, no auth header and no prefix is ever in it. The cap is the slice's preset rows plus room for the owner's own, with the model count bounded separately below.",
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "auth",
+                "default_model",
+                "servable",
+                "holds_key",
+                "models"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "auth": {
+                  "type": "string",
+                  "enum": [
+                    "key",
+                    "subscription"
+                  ]
+                },
+                "default_model": {
+                  "description": "The model a NEW chat on this row starts with. The default is only that: a chat that already chose a model keeps it.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "servable": {
+                  "type": "boolean"
+                },
+                "holds_key": {
+                  "type": "boolean"
+                },
+                "models": {
+                  "type": "array",
+                  "maxItems": 2000,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "levels",
+                      "default_level"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "levels": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 6,
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ]
+                        }
+                      },
+                      "default_level": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "low",
+                          "medium",
+                          "high",
+                          "xhigh",
+                          "max"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The canonical '<row>/<model>' a new chat starts on right now, empty when no row is servable.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "truncated": {
+            "description": "True when the slice holds keys for more models than the cap carries; the daemon keeps a deterministic prefix, so two reads of the same table answer the same list.",
+            "type": "boolean"
+          }
+        }
       }
     },
     "event": {
@@ -1589,7 +2353,6 @@
               ],
               "additionalProperties": false
             },
-
             {
               "properties": {
                 "type": {
@@ -1651,8 +2414,8 @@
     "hello": "version and liveness; refused when proto is not 1",
     "list": "the conversations the harness holds, for recovery and the in-slice canary",
     "create": "idempotent per thread: the same thread always returns the same conversation, created=false on the second call; the mapping lives in the harness, never in bb. workspace is required and is the directory the conversation's tools run in; the daemon validates it against its configured roots (absolute, no '..' segment, no NUL, under a root) BEFORE the harness call, and a workspace outside the roots or in the home's excluded set fails closed with no fallback; a create for a known thread with a different workspace switches the conversation's folder",
-    "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands Optional space (lane member-frame): a shared space's members and the authenticated sender; submit and steer frame the message for the model and render the space prompt section.",
-    "steer": "a message typed while the turn is running, placed INSIDE that turn at its next boundary (after the tool call in flight) instead of queued behind it: the harness admits it with whenBusy=steer and pi-durable places it at the run's own postTools boundary, so the run that was live answers it and no second turn opens. With no run to steer nothing is written and the op is refused conflict, which is the daemon half of bb's staleTurn hint: the client then starts an ordinary turn with the same text. A requestId already admitted is never admitted twice, and a text identical to a steer of the same conversation still waiting for its boundary is the same instruction (duplicate=true, nothing written) — an agent stuck on one call is exactly where a person types the same word again Optional space (lane member-frame): a shared space's members and the authenticated sender; submit and steer frame the message for the model and render the space prompt section.",
+    "submit": "a turn; requestId is the client's turn id (bb's clientRequestId), and a requestId already submitted for the conversation is never run twice (duplicate=true, no new run). An optional workspace that differs from the conversation's is a folder switch, validated like a create's and followed before the input lands Optional space (lane member-frame): a shared space's members and the authenticated sender; pc-agentd records the facts and the pinned pi-member-frame extension frames the message for the model and renders the space prompt section.",
+    "steer": "a message typed while the turn is running, placed INSIDE that turn at its next boundary (after the tool call in flight) instead of queued behind it: the harness admits it with whenBusy=steer and pi-durable places it at the run's own postTools boundary, so the run that was live answers it and no second turn opens. With no run to steer nothing is written and the op is refused conflict, which is the daemon half of bb's staleTurn hint: the client then starts an ordinary turn with the same text. A requestId already admitted is never admitted twice, and a text identical to a steer of the same conversation still waiting for its boundary is the same instruction (duplicate=true, nothing written) — an agent stuck on one call is exactly where a person types the same word again Optional space (lane member-frame): a shared space's members and the authenticated sender; pc-agentd records the facts and the pinned pi-member-frame extension frames the message for the model and renders the space prompt section.",
     "fork": "a rewind or a branch: a new conversation from the source as of entry 'at' (inclusive; absent = tip), bound to 'thread' by its own first entry, so the thread's next create finds it (newest bound conversation wins); with summary=default|custom the abandoned branch (source entries after 'at') is summarized FIRST, with pi coding-agent's branch-summary prompt and the active model through the relay, and placed as a pc.branch-summary entry (never pi.user, so it opens no turn); a failed summary refuses the fork and writes nothing; the source is never changed, so the branch the thread left stays in the journal; the answer's 'left' counts the branch's model messages, so a client may fork first and, once the person chooses a summary, fork again from the same source and 'at' with it (the newer conversation is the thread's)",
     "watch": "replays committed events with seq > fromSeq and then streams new ones until the client closes the connection or the harness ends the watch with done=true; the view is committed, so a reconnecting client sees exactly the events the journal holds",
     "abort": "asks the running turn to stop; the turn ends with turn.completed status=interrupted, and a tool call cut by a restart is reported as tool.interrupted and never re-sent",
@@ -1660,6 +2423,7 @@
     "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
-    "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found."
+    "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
+    "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries."
   }
 }
