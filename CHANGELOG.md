@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file.
 
 - The day rides with the clock, so the sentences read, and the closing line's case no longer turns on the run's own midnight (closes #455)
 
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* V0.2.84 - the release whose card stops calling an unanswered console up to date (closes #453)
+
 
 ## [0.2.83] - 2026-12-22
 
