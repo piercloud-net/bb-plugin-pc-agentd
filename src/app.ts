@@ -2484,7 +2484,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // (pc-release-update's held_line, reason=attempt-failed), so the sentence above was a
   // promise about a release nothing would ever try again. The fact comes from the document's
   // own held record (heldRelease); this is what the card says instead.
-  approveWindowHeld: "Your window tried it once and it did not finish, so the window will not install it by itself: the next attempt needs your approval.",
+  // WHO MADE THE ATTEMPT IS NOT THIS CARD'S TO SAY (lane page-followups-4, 2026-12-22): the
+  // updater's hold is reason=attempt-failed whichever door spent it -- the window's own timer,
+  // or the person's passkey a minute before it -- so "your window tried it once" told him his
+  // own press had never happened. The sentence states the one fact it has (the attempt did not
+  // finish), what the window therefore will not do, and the one act left.
+  approveWindowHeld: "The attempt did not finish, so the window will not install it by itself: the next attempt needs your approval.",
   // ... AND WHAT THE WINDOW CANNOT REACH AT ALL (pier's laptop slice, 2026-12-21; pc-tenant's
   // chain_gate). A release that brings new boot files is HELD by the slice's own updater until
   // its chain is approved: pc-release-update's chain gate runs before the approval is spent and
@@ -2496,7 +2501,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // writes no third one.
   chainGateSaid: (version: any) => "Version " + version
     + " also updates the software your piercloud starts with. Approve it with your passkey to install both.",
-  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",
+  // ... AND THE SAME TWO DEFECTS ONE SURFACE OVER (lane page-followups-4, 2026-12-22): the
+  // sentence gave the attempt to the person's own window, and it sent him to "Approve it above"
+  // -- a place that is not on the page whenever the offer block above it stands down. It says
+  // the release will not install by itself, why, and that it waits for his approval, which is
+  // the press the offer block draws beside the release it is about.
+  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
   // NOTHING HERE IS FOR YOU TO APPROVE (2026-12-20, pc-tenant #3418). On a machine of the
