@@ -1735,7 +1735,7 @@ const allMutants = [
     claim: AGENT_ABSENT_CLAIM,
     name: "the agent's sentence loses its words",
     file: "src/app.ts",
-    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.\",",
+    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.\",",
     to: '  agentNotRunning: "",',
     case: "app",
   },

@@ -2297,7 +2297,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // about the thing that was missing). The one class this build can name is
   // readFailure's, and this is what it says: the agent is not running, and what
   // the person can do about it.
-  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
+  // THE SAME RULE AS THE CHAT'S COPY (2026-12-23): this sentence is drawn as text by the
+  // card's own lines (updatesLead / updatesReadingLine -> bb's surface), so the restart is
+  // named in words and the console's address is not pasted into it.
+  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   // ... AND NEVER AN INSTRUCTION TO RELOAD (owner ruling, restated after user-walk run 50 on
   // tutto, 2026-12-20): the card reads by itself every minute, so telling a person to
