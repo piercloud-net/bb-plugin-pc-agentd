@@ -3955,8 +3955,8 @@ function UpdatesSection() {
       checkWhyLine(view) === "" ? null
         : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
       h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
-      platformStepLine(view.platform) === "" ? null
-        : h("p", { className: "text-xs text-muted-foreground" }, platformStepLine(view.platform)),
+      cardStepLine(view) === "" ? null
+        : h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)),
       h(PatchLines, { patch: view.patch, inFlight, window }),
       windowBlock,
       tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
@@ -5533,6 +5533,29 @@ const UPDATE_STEP_ORDER = [
   "bootchain.fallback",
 ];
 
+// THE CARD DRAWS ONE STEP NUMBER (user walk run 158, NEW-158-B, tutto, 2026-12-22
+// 14:41-14:43Z; lane card-one-step). The decider's sentence counts the converge's roles
+// ("Version 0.3.207 is installing (part 1 of 2, step 9 of 34).", which advanced 8, 9, 10
+// over five loads) while platformStepLine counts the executor's operations out of
+// UPDATE_STEP_ORDER ("step 4 since today at 15:39", frozen at 4 for the whole converge
+// because guest.release.converged is one operation). Both numbers are called "step" and
+// they share no counter, so one card printed two: a person refreshing it watched the work
+// advance in one line and stand still in the other, and could not tell which number was
+// the progress.
+//
+// SO THE COUNT THE CARD ALREADY DRAWS WINS, AND THE OTHER LINE GOES. Where this view
+// carries a count this card can vouch for (homeCardProgress -- the same rule the bar and
+// the installing line read), the executor's line is not drawn at all, and the "since"
+// goes with it: that clock dates a step the card is not showing, which is exactly the
+// claim the door's own story rows stopped making (pc-tenant, run 157). Where there is no
+// count, the executor's line is the only position the card has, and it stands, with its
+// own clock -- never the consent instant.
+export function cardStepLine(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  if (homeCardProgress(view) !== null) return "";
+  return platformStepLine(view.platform);
+}
+
 // platformStepLine is the ONE sentence a move in flight owes about its step clock:
 // "step N since <step_started_at>", from the executor's own started_at (pc-control #3020).
 // It is "" when the console named no step, no step clock, or a clock this bundle cannot
@@ -5820,7 +5843,7 @@ export function updateAnswer(view: any = undefined) {
   // the time since THAT attempt began (never the document's generated_at, which
   // a run that only re-wrote the document moves), and offer no action.
   if (view.state === "applying") {
-    const stepLine = platformStepLine((view as any).platform);
+    const stepLine = cardStepLine(view);
     return {
       headline: UPDATE_COPY.installing(primary === null ? "" : primary.version, view.progress,
         typeof view.attempt_started === "string" ? view.attempt_started : ""),
@@ -5850,7 +5873,7 @@ export function updateAnswer(view: any = undefined) {
   if (runningNow !== null) {
     const installingVersion = typeof runningNow.version === "string" && runningNow.version !== ""
       ? runningNow.version : primary === null ? "" : primary.version;
-    const stepLine = platformStepLine((view as any).platform);
+    const stepLine = cardStepLine(view);
     return {
       headline: UPDATE_COPY.installing(installingVersion,
         view.progress !== null && typeof view.progress === "object" ? view.progress : null,
@@ -6216,7 +6239,7 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const percent = homeProgress !== null
     ? homeCardPercent(homeProgress)
     : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
-  const stepLine = homeCard ? "" : platformStepLine(view.platform);
+  const stepLine = homeCard ? "" : cardStepLine(view);
   return h("div", { className: "flex flex-col gap-1" },
     h("p", { className: "font-medium" }, updateProgressLine(view, homeCard)),
     shownPhase === "preparing"
@@ -7099,7 +7122,7 @@ function PiercloudHome() {
     story === null ? null : h(UpdateStoryBlock, {
       story, action: answer !== null ? answer.action : null, busy, onTap: tap,
     }),
-    story !== null && platformStepLine(view.platform) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, platformStepLine(view.platform)) : null,
+    story !== null && cardStepLine(view) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)) : null,
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
