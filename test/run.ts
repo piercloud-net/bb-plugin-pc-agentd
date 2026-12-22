@@ -14854,6 +14854,172 @@ cases.updatesRestartedStorySurfaces = async () => {
   }
 };
 
+
+// ONE STEP NUMBER ON ONE CARD (user walk run 158, NEW-158-B, tutto, 2026-12-22
+// 14:41-14:43Z; lane card-one-step). The card drew the decider's sentence with the
+// converge's own count ("Version 0.3.207 is installing (part 1 of 2, step 9 of 34).",
+// which advanced 8, 9, 10 over five loads) and, three lines under it, a SECOND number
+// from the executor's op order ("step 4 since today at 15:39", frozen at 4 for the
+// whole converge because guest.release.converged is one operation). Two counters, both
+// called "step", on one card: a person refreshing it saw the work advance in one line
+// and stand still in the other, and could not tell which number was the progress.
+//
+// THE COUNT BELONGS TO THE STORY THAT NAMES IT. Where the card draws that count, the
+// executor's line is not drawn at all -- its number counts a different axis and its
+// clock dates a step the card is not showing, so the "since" goes away with it. Where
+// the story names no count, the executor's line is the only position the card has and
+// it stands, with its own clock (the platform move's arm below).
+cases.updatesOneStepNumberSurfaces = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-one-step-"));
+  const statusPath = join(dir, "update-status.json");
+  const storyPath = join(dir, "story.json");
+  const progressPath = join(dir, "converge-progress");
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    progress: process.env.PC_CONVERGE_PROGRESS_FILE, alias: process.env.PC_TENANT_USER,
+    intent: process.env.PC_UPDATE_INTENT_URL,
+  };
+  // tutto's own console answer at 14:41Z: the executor has been on
+  // guest.release.converged (the converge's whole run, one operation) since 14:39:49Z.
+  const intentAnswer = {
+    state: "updating", from: "0.3.206", to: "0.3.207", step: "guest.release.converged",
+    since: "2026-12-22T14:39:49Z", approved_at: "2026-12-22T14:39:49Z",
+    step_started_at: "2026-12-22T14:39:49Z",
+  };
+  const intent = createHttpServer((req, res) => {
+    void req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(intentAnswer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = storyPath;
+  process.env.PC_CONVERGE_PROGRESS_FILE = progressPath;
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const writeDoc = (version: string, applying: string) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "applying", generated_at: stamp(Date.now()), running: { version },
+    staged: null, restart_owed: false, own_machine: false,
+    attempt: { version: applying, started_at: "2026-12-22T14:39:49Z", outcome: "running" },
+  }));
+  const writeStory = (story: any) => writeFileSync(storyPath, JSON.stringify(story) + "\n");
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const rawElements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(rawElements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(rawElements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node === "object" && typeof node.type === "function") return text(node.type(node.props || {}));
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-one-step-app-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.tutto.example", protocol: "https:" } };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const readState = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const renderHome = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const renderPane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = rawElements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      return bodyEl.type(bodyEl.props || {});
+    };
+    const counts = (t: string) => (t.match(/step [0-9]+ of [0-9]+/g) || []);
+    // 1. touto's record at 14:41Z, part 1 of 2: five loads read 8, 9, 10 of 34.
+    for (const step of [8, 9, 10]) {
+      const story = {
+        state: "applying", version: "0.3.207", headline: "Update your piercloud",
+        sentences: ["Version 0.3.207 is installing (part 1 of 2, step " + String(step) + " of 34).",
+          "Now: your agent's settings (Read the installed pi, napkin and pnpm versions)."],
+        action: null, facts: { state: "applying", running: "0.3.206", applying: "0.3.207" },
+      };
+      writeDoc("0.3.206", "0.3.207");
+      writeFileSync(progressPath, "step=" + String(step) + " of=34 part=1 parts=2\n");
+      writeStory(story);
+      const view = await read();
+      eq("the part-1 story rides the view", view.story?.sentences?.[0], story.sentences[0]);
+      for (const [surface, rendered] of [["home rail", renderHome(view)], ["Updates card", renderPane(view)]] as any[]) {
+        const t = text(rendered);
+        check("step " + String(step) + " " + surface + " draws the story's count", t.includes("step " + String(step) + " of 34"), t);
+        eq("step " + String(step) + " " + surface + " draws ONE step count, never two", counts(t), ["step " + String(step) + " of 34"]);
+        check("step " + String(step) + " " + surface + " dates no step it is not showing", !/since/.test(t), t);
+        check("step " + String(step) + " " + surface + " draws no executor step", !t.includes("step 4"), t);
+      }
+    }
+    // 2. PART 2 OF 2, whose count starts again at 1: the number and the half travel
+    // together and stay one number (pier's own record at 14:43Z: part 2, step 6 of 34).
+    const part2 = {
+      state: "applying", version: "0.3.207001", headline: "Update your piercloud",
+      sentences: ["Version 0.3.207001 is installing (part 2 of 2, step 6 of 34).",
+        "Now: your agent's settings (Read the installed pi, napkin and pnpm versions)."],
+      action: null, facts: { state: "applying", running: "0.3.206001", applying: "0.3.207001" },
+    };
+    writeDoc("0.3.206001", "0.3.207001");
+    writeFileSync(progressPath, "step=6 of=34 part=2 parts=2\n");
+    writeStory(part2);
+    const part2View = await read();
+    eq("the part-2 story rides the view", part2View.story?.sentences?.[0], part2.sentences[0]);
+    for (const [surface, rendered] of [["home rail", renderHome(part2View)], ["Updates card", renderPane(part2View)]] as any[]) {
+      const t = text(rendered);
+      check("part 2 " + surface + " says the half it is in", t.includes("part 2 of 2, step 6 of 34"), t);
+      eq("part 2 " + surface + " draws ONE step count, never two", counts(t), ["step 6 of 34"]);
+      check("part 2 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+    }
+    // 3. THE GUARD: a story that names no count leaves the executor's line as the one
+    // position on the card, with its own clock. The rule above may not take it away.
+    writeDoc("0.3.206", "0.3.207");
+    rmSync(progressPath, { force: true });
+    writeStory({ state: "applying", version: "0.3.207", headline: "Update your piercloud",
+      sentences: ["Version 0.3.207 is installing."], action: null,
+      facts: { state: "applying", running: "0.3.206", applying: "0.3.207" } });
+    const bare = await read();
+    for (const [surface, rendered] of [["home rail", renderHome(bare)], ["Updates card", renderPane(bare)]] as any[]) {
+      const t = text(rendered);
+      eq("a story with no count leaves " + surface + " one step count", counts(t), []);
+      check("a story with no count leaves " + surface + " the executor's one step line",
+        (t.match(/step 4 since /g) || []).length === 1, t);
+    }
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(appDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    await new Promise<void>((resolve) => intent.close(() => resolve()));
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
+    if (before.progress === undefined) delete process.env.PC_CONVERGE_PROGRESS_FILE; else process.env.PC_CONVERGE_PROGRESS_FILE = before.progress;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
+  }
+};
+
 // --- a provider's accounts (pc-tenant #4485) --------------------------------
 
 const ROME = "Europe/Rome";

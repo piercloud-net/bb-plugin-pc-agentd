@@ -212,6 +212,12 @@ const PLATFORM_PROVENANCE_CLAIM = "the platform's offer is said with the facts t
 // the card the door's sentence, what the piercloud still runs, and no press: a second approval of
 // the same release earns the same refusal from the same run.
 const RUN_ENDED_CLAIM = "a run that ended without applying the update is named on the card, and no press rides on it that would replay the same refusal";
+// Lane card-one-step (user walk run 158, NEW-158-B, tutto, 2026-12-22 14:41-14:43Z): the card drew
+// the decider's count of the converge's roles ("part 1 of 2, step 9 of 34", advancing 8, 9, 10 over
+// five loads) and, under it, the executor's own step number and clock ("step 4 since today at
+// 15:39", frozen for the whole converge because guest.release.converged is one operation). One
+// card, two counters, both called "step".
+const ONE_STEP_CLAIM = "one card draws one step number: the count it already has, never a second counter's number or clock";
 
 // NEW-129-A (user-walk run 129/130, tenant test and tutto, 2026-12-21): a failed attempt
 // keeps the retry link the door and the console offer; the stale no-intent run_end beside
@@ -4130,6 +4136,16 @@ const allMutants = [
     from: '    { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },\n    // The SECOND fact of a close, exactly as sendTurnClose sends it (#1505): bb\n    // shows "Working..." until the main run is idle, and a failed turn that ends\n    // without it leaves the thread busy under the sentence that says it is over.\n    { kind: "turn.mainRun", state: "idle" },',
     to: '    { kind: "turn.boundary", status: event.status, error: { message: words }, claimIfIdle: true, providerTurnId: event.turn },',
     case: "failedTurn",
+  },
+  {
+    // The count the card draws wins, and the second line goes: with this removed, the walk's card
+    // prints the converge's "step 9 of 34" over the executor's "step 4 since today at 15:39" again.
+    claim: ONE_STEP_CLAIM,
+    name: "a card that counts the converge's roles also draws the executor's step and its clock",
+    file: "src/app.ts",
+    from: '  if (homeCardProgress(view) !== null) return "";',
+    to: '  if (false) return "";',
+    case: "updatesOneStepNumberSurfaces",
   },
 ];
 
