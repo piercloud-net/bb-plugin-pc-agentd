@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.81] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
 When your piercloud has restarted to finish an update, its Updates card now says so in the act's own words — "Restarted to finish version 0.3.207001 today at 16:01." — for a restart that really finished an update and never beside a restart it still owes. And the restart line under Security updates names the window it belongs to: "The last restart in your update window was on 12/20/2026 at 4:00:52 AM", the same words the console uses, so it reads as the window's restart and not as the last restart that finished an update.
