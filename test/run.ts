@@ -15168,6 +15168,69 @@ cases.updatesOneStepNumberSurfaces = async () => {
       check("a story with no count leaves " + surface + " the executor's one step line",
         (t.match(/step 4 since /g) || []).length === 1, t);
     }
+    // 4. THE SAME TWO NUMBERS CAME BACK ON A SLICE WITH A CURRENT CONVERGE (user walk run
+    // 176, NEW-176-B, test, 2026-12-22 18:43-18:47Z, lane page-followups-4). The home rail,
+    // the card page and /updates drew "Version 0.3.209 is installing (part 1 of 2, step 10
+    // of 35)." over "step 4 since today at 19:42", the second number frozen across a re-read
+    // that moved the first to 11. The converge's own line on that slice was the shape
+    // pc_timer.py writes TODAY -- the count, the pass, the half, and the half's own budget
+    // ("part_step=10 part_of=35 base=0 total=70") -- and this build's reader was a
+    // whole-line match without those four fields, so view.progress was null, the card had
+    // no count it could vouch for, and it fell back to the platform's step line beside a
+    // story that was already counting.
+    const run176Line = "step=10 of=35 pass=1 passes=2 part=1 parts=2 part_step=10 part_of=35 base=0 total=70\n";
+    const story176 = {
+      state: "applying", version: "0.3.209", headline: "Update your piercloud",
+      sentences: ["Version 0.3.209 is installing (part 1 of 2, step 10 of 35).",
+        "Now: your notes and pages app (Set the sites and secrets plugin trees the last converge installed aside)."],
+      action: null, facts: { state: "applying", running: "0.3.208", applying: "0.3.209" },
+    };
+    writeDoc("0.3.208", "0.3.209");
+    writeFileSync(progressPath, run176Line);
+    writeStory(story176);
+    const run176View = await read();
+    // THE LINE THE CONVERGE WRITES TODAY IS A LINE THIS BUILD READS, or the bar, the ETA
+    // and the one step number all lose the count they are drawn from.
+    eq("the converge's current line is a count this build reads",
+      [run176View.progress?.step, run176View.progress?.of, run176View.progress?.part, run176View.progress?.parts],
+      [10, 35, 1, 2]);
+    for (const [surface, rendered] of [["home rail", renderHome(run176View)], ["Updates card", renderPane(run176View)]] as any[]) {
+      const t = text(rendered);
+      eq("run 176 " + surface + " draws ONE step count, never two", counts(t), ["step 10 of 35"]);
+      check("run 176 " + surface + " draws no executor step beside it", !t.includes("step 4"), t);
+      check("run 176 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+    }
+    // ... AND THE STORY'S COUNT IS THE CARD'S NUMBER EVEN WHEN THE SLICE'S OWN LINE IS ONE
+    // THIS BUILD STILL CANNOT READ. The card draws what it shows: it never prints a second
+    // count, and never a clock, beside a count it is already printing.
+    rmSync(progressPath, { force: true });
+    const run176Blind = await read();
+    for (const [surface, rendered] of [["home rail", renderHome(run176Blind)], ["Updates card", renderPane(run176Blind)]] as any[]) {
+      const t = text(rendered);
+      eq("a story's count stays the " + surface + " one number with no readable line", counts(t), ["step 10 of 35"]);
+      check("a story's count leaves " + surface + " no second clock", !/since/.test(t), t);
+    }
+    // 5. AND THE COUNT THE VIEW ITSELF CARRIES IS THE CARD'S ONE NUMBER TOO: with no story on
+    //    the slice at all (an updater older than the decider, or a story this build cannot read)
+    //    the card draws its own installing line with the converge's count, and the executor's
+    //    line -- a different axis, and a clock dating a step the card is not showing -- is not
+    //    drawn beside it.
+    writeDoc("0.3.208", "0.3.209");
+    writeFileSync(progressPath, run176Line);
+    rmSync(storyPath, { force: true });
+    const noStory = await read();
+    eq("a view with no story still reads the converge's count", [noStory.progress?.step, noStory.progress?.of], [10, 35]);
+    // The home rail's bar is drawn FROM that count (homeCardProgress), so the count is the
+    // number the person reads there -- and no executor clock stands beside it.
+    const homeNoStory = text(renderHome(noStory));
+    eq("a view's own count is the home rail's one number", counts(homeNoStory), ["step 10 of 35"]);
+    check("a view's own count leaves the home rail no second clock", !/since/.test(homeNoStory), homeNoStory);
+    // The pane's bar is built from the phase and does not print a position (its count is the
+    // story's, and there is no story here), so what this pins is the other half of the same
+    // rule: with a count read from the slice, the executor's clock is never printed on it either.
+    const paneNoStory = text(renderPane(noStory));
+    check("a view's own count leaves the Updates card no second clock", !/since/.test(paneNoStory), paneNoStory);
+    check("a view's own count leaves the Updates card no second count", counts(paneNoStory).length <= 1, paneNoStory);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow;
     else delete (globalThis as any).window;
