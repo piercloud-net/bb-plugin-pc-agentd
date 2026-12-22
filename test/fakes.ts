@@ -216,6 +216,31 @@ export function fakeAgentd(options: any = {}) {
       setImmediate(() => finish(conversation, turnId, "failed", String(options.failTurn)));
       return;
     }
+    // An account that ran out (pc-tenant #4485), in the order the real daemon sends
+    // it: the turn ends as failed, idle, then options.accounts.event after afterMs,
+    // and for a switch the next account's answer as a turn of its own. chain lists
+    // further accounts that run out too.
+    if (options.accounts?.event !== undefined) {
+      const events = [options.accounts.event, ...(options.accounts.chain ?? [])];
+      const step = (index: number, id: string) => {
+        emit(conversation, { type: "turn.completed", turn: id, status: "failed", error: "model_error" });
+        emit(conversation, { type: "state", state: "idle" });
+        const event = events[index];
+        setTimeout(() => {
+          emit(conversation, event);
+          if (event.type !== "account.switched") return;
+          const next = "submission-" + String(index + 2);
+          emit(conversation, { type: "state", state: "running" });
+          emit(conversation, { type: "turn.started", turn: next, requestId: "fallback-continue:task-" + String(index + 1) });
+          if (index + 1 < events.length) { step(index + 1, next); return; }
+          emit(conversation, { type: "assistant.delta", turn: next, text: "from the next account" });
+          emit(conversation, { type: "assistant.completed", turn: next, text: "from the next account" });
+          finish(conversation, next, "completed");
+        }, options.accounts.afterMs ?? 10);
+      };
+      setImmediate(() => step(0, turnId));
+      return;
+    }
     // A plugin request the agent's bb_plugin call committed: the event the
     // bridge stages and asks the owner about (W3).
     if (state.pluginRequest) emit(conversation, { type: "plugin.request", turn: turnId, ...state.pluginRequest });
@@ -324,6 +349,19 @@ export function fakeAgentd(options: any = {}) {
           ? helloResult(state)
           : { proto: options.proto, harness: "fake", conversations: 0 });
       case "list": return reply(socket, id, listResult(state));
+      // The accounts op (pc-tenant #4485): absent options.accountRows is a daemon
+      // that predates it.
+      case "accounts": {
+        if (options.accountRows === undefined) return refuse(socket, id, "unknown-op", "unknown op");
+        if (frame.row !== undefined) {
+          const row = options.accountRows.find((entry: any) => entry.row === frame.row);
+          if (row === undefined) return refuse(socket, id, "not-found", "no accounts for that row");
+          if (frame.order !== undefined) row.order = frame.order;
+          if (frame.auto !== undefined) row.auto = frame.auto;
+          if (frame.wake !== undefined) for (const account of row.accounts) if (account.id === frame.wake) delete account.resting;
+        }
+        return reply(socket, id, { rows: options.accountRows });
+      }
       // model-catalog (lane bb-model-choice): an old pc-agentd does not know
       // the op and answers unknown-op, which is the default fake; options.modelCatalog
       // is the new daemon's answer, options.modelCatalogError an old relay's
@@ -683,6 +721,12 @@ export function fakeAdminRelay(options: any = {}) {
         state.kvVersion = 0;
         return send(200, { deleted: true });
       }
+      // One account forgotten, every other one kept (the relay's ?provider=).
+      if (req.method === "DELETE" && String(req.url).startsWith("/v1/model?provider=")) {
+        const id = new URL(String(req.url), "http://admin").searchParams.get("provider");
+        if (state.status !== null) state.status.keys = (state.status.keys ?? []).filter((held: any) => held.provider !== id);
+        return send(200, { deleted: true, provider: id });
+      }
       if (req.method === "GET" && req.url === "/v1/status") {
         const row = PRESET_ROWS.find((entry) => entry.id === state.provider);
         return send(200, state.status ?? {
@@ -816,6 +860,7 @@ export function fakeAdminRelay(options: any = {}) {
         if (req.method === "POST") {
           state.loginCode = JSON.parse(body).code;
           const ok = state.loginCode === "good-code#state";
+          if (ok && options.loginAdds !== undefined) state.status.keys.push(options.loginAdds);
           return send(200, { id: loginPath[1], provider: state.login.provider, flow: "paste", url: "", status: ok ? "done" : "failed",
             ...(ok ? { account: "pier@example.com" } : { message: "That code did not work. Start again and paste the new code." }), expires_at: 1900000000, refresh: "tok-leak-value" });
         }

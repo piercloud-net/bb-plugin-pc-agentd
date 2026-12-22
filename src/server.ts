@@ -19,10 +19,12 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { registerWhoamiRoute } from "./whoami.ts";
+import { accountRows, knownZone, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 // The relay's own provider-id rule: a
@@ -2741,11 +2743,28 @@ const emptyInput = objectSchema((value: any) => {
   return null;
 });
 
+/** The two fields that make a key or a sign-in a NEW account of its provider
+ * instead of a replacement of the first one: account "new", and the person's own
+ * name for it. The relay allocates the account's id and refuses a taken name. */
+function newAccountProblem(value: any = undefined) {
+  if (value.account !== undefined && value.account !== "new") return 'account must be "new" or absent';
+  if (value.nickname === undefined) return null;
+  if (value.account !== "new") return "nickname is only for a new account";
+  if (typeof value.nickname !== "string" || !/^[a-z0-9-]{0,32}$/.test(value.nickname)) return "nickname must be up to 32 lower-case letters, digits and dashes";
+  return null;
+}
+function newAccountFields(input: any = undefined) {
+  if (input.account !== "new") return {};
+  return { slot: "new", ...(input.nickname ? { nickname: input.nickname } : {}) };
+}
+
 const setInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (key !== "provider" && key !== "key" && key !== "account_id") return "unknown field " + JSON.stringify(key);
+    if (!["provider", "key", "account_id", "account", "nickname"].includes(key)) return "unknown field " + JSON.stringify(key);
   }
+  const account = newAccountProblem(value);
+  if (account !== null) return account;
   if (typeof value.provider !== "string") return "provider must be a string";
   if (!PROVIDER_PATTERN.test(value.provider)) return "provider must be a relay provider name";
   if (typeof value.key !== "string") return "key must be a string";
@@ -2771,7 +2790,7 @@ function exactKeys(value: any, keys: string[]) {
 }
 
 const loginStartInput = objectSchema((value: any) => {
-  const problem = exactKeys(value, ["provider"]);
+  const problem = exactKeys(value, ["provider", "account", "nickname"]) ?? newAccountProblem(value);
   if (problem !== null) return problem;
   if (typeof value.provider !== "string" || LOGIN_PROVIDERS[value.provider] === undefined) return "provider must be one this slice can sign in to";
   return null;
@@ -3947,6 +3966,166 @@ function modelRouteHeadline(view: any = undefined) {
   return "Your agent asks to " + action + " the model provider " + label + " (" + String(view?.id ?? "") + ").";
 }
 
+// --- a provider's accounts (accounts.ts has the words) ---------------------
+const AGENT_SOCKET = process.env.PC_AGENT_SOCKET || "/run/pc-agent/agent.sock";
+const AGENT_TIMEOUT_MS = 5000;
+const AGENT_MAX_FRAME = 1024 * 1024;
+const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ACCOUNTS_ZONE_KEY = "accounts:zone";
+const ACCOUNTS_EMAILS_KEY = "accounts:emails";
+
+const accountsOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || !Array.isArray(value.rows)) return "expected {rows}";
+  return null;
+});
+const accountsSetInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["row", "order", "auto", "wake"]);
+  if (problem !== null) return problem;
+  if (typeof value.row !== "string" || !PROVIDER_PATTERN.test(value.row)) return "row must be a relay provider name";
+  if (value.order === undefined && value.auto === undefined && value.wake === undefined) return "nothing to set";
+  if (value.order !== undefined && (!Array.isArray(value.order) || value.order.length > 64
+    || !value.order.every((id: any) => typeof id === "string" && ACCOUNT_ID.test(id)))) return "order must be up to 64 account ids";
+  if (value.auto !== undefined && typeof value.auto !== "boolean") return "auto must be a boolean";
+  if (value.wake !== undefined && (typeof value.wake !== "string" || !ACCOUNT_ID.test(value.wake))) return "wake must be an account id";
+  return null;
+});
+const accountsRemoveInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["id"]);
+  if (problem !== null) return problem;
+  // Never empty: a delete that names no account is the relay's "forget every key".
+  if (typeof value.id !== "string" || !ACCOUNT_ID.test(value.id)) return "id must be an account id";
+  return null;
+});
+const accountsZoneInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["zone"]);
+  if (problem !== null) return problem;
+  return knownZone(value.zone) === "" ? "zone must be a time zone name" : null;
+});
+const accountsLineInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  if (value.type !== "account.switched" && value.type !== "accounts.resting") return "expected an account event";
+  return null;
+});
+const accountsLineOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || typeof value.text !== "string" || value.text === "") return "expected {text}";
+  return null;
+});
+
+/** One pc-agent/1 request on its own connection: hello, the op, the answer. null
+ * when this daemon cannot do it: an older one that does not know the op, or a slice
+ * with no account list for that row. host.ts keeps the long-lived client; this side
+ * asks a question when a person opens a page, and holds no socket between two. */
+function agentRequest(op: string, params: any = {}): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(AGENT_SOCKET);
+    let buffer = Buffer.alloc(0);
+    const send = (id: number, frame: any) => {
+      const body = Buffer.from(JSON.stringify({ v: "pc-agent/1", id, ...frame }), "utf8");
+      const head = Buffer.alloc(4);
+      head.writeUInt32BE(body.length, 0);
+      socket.write(Buffer.concat([head, body]));
+    };
+    const end = (settle: () => void) => { clearTimeout(timer); socket.destroy(); settle(); };
+    const fail = (message: string) => end(() => reject(new Error(message)));
+    const timer = setTimeout(() => fail("Your piercloud's agent did not answer. Try again in a moment."), AGENT_TIMEOUT_MS);
+    socket.on("error", () => fail("Your piercloud's agent is not running. Try again when it is back."));
+    socket.on("close", () => fail("Your piercloud's agent closed the connection. Try again in a moment."));
+    socket.on("connect", () => send(1, { op: "hello" }));
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4) {
+        const size = buffer.readUInt32BE(0);
+        if (size > AGENT_MAX_FRAME) { fail("Your piercloud's agent gave an answer this page cannot read."); return; }
+        if (buffer.length < 4 + size) return;
+        let frame: any = null;
+        try { frame = JSON.parse(buffer.subarray(4, 4 + size).toString("utf8")); } catch { frame = null; }
+        buffer = buffer.subarray(4 + size);
+        if (frame?.id === 1) {
+          if (frame.ok !== true || frame.result?.proto !== 1) { fail("Your piercloud's agent speaks a version this page does not know."); return; }
+          send(2, { ...params, op });
+        } else if (frame?.id === 2) {
+          if (frame.ok === true) { end(() => resolve(frame.result)); return; }
+          if (["unknown-op", "not-found", "bad-frame"].includes(frame.error?.code)) { end(() => resolve(null)); return; }
+          fail("Your piercloud's agent refused the change (" + String(frame.error?.code ?? "unknown") + ").");
+          return;
+        }
+      }
+    });
+  });
+}
+
+function accountsStore(bb: any = undefined) {
+  const kv = bb?.storage?.kv;
+  return typeof kv?.get === "function" && typeof kv?.set === "function" ? kv : null;
+}
+async function personZone(bb: any = undefined) {
+  try { return knownZone(await accountsStore(bb)?.get(ACCOUNTS_ZONE_KEY)); } catch { return ""; }
+}
+async function knownEmails(bb: any = undefined): Promise<Record<string, string>> {
+  try {
+    const held = await accountsStore(bb)?.get(ACCOUNTS_EMAILS_KEY);
+    return held !== null && typeof held === "object" && !Array.isArray(held) ? { ...held } : {};
+  } catch { return {}; }
+}
+/** The relay's status names the email of ONE account (the one new chats start on),
+ * so the others are remembered here as their sign-ins finish. "" forgets one. */
+async function rememberEmail(bb: any = undefined, id: string, email: string) {
+  const kv = accountsStore(bb);
+  if (kv === null) return;
+  const emails = await knownEmails(bb);
+  if ((emails[id] ?? "") === email) return;
+  if (email === "") delete emails[id]; else emails[id] = email;
+  // A name that could not be kept costs "Account 2" on a page, nothing else.
+  try { await kv.set(ACCOUNTS_EMAILS_KEY, emails); } catch { /* see above */ }
+}
+
+async function accountsView(bb: any = undefined) {
+  const [status, harness]: any = await Promise.all([
+    adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
+    // An agent that is down must not take the list with it: the accounts are still
+    // the person's, they just cannot be ordered until it is back.
+    agentRequest("accounts").catch(() => null),
+  ]);
+  if (status?.auth === "subscription" && typeof status.provider === "string" && Array.isArray(status.keys)) {
+    const inUse = status.keys.find((held: any) => held?.slot === status.provider && held?.state === "in use");
+    const email = boundedLabel(status.account);
+    if (inUse !== undefined && email !== "") await rememberEmail(bb, inUse.provider, email);
+  }
+  return accountRows(status, harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS));
+}
+
+// Which accounts a provider had when a sign-in for a NEW one started, by sign-in id:
+// the relay's answer names the email but not the account it made, so the one that
+// was not there before is it.
+const accountLogins = new Map<string, Promise<string[] | null>>();
+function heldAccounts(provider: string): Promise<string[] | null> {
+  return adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }).then(
+    (status: any) => Array.isArray(status?.keys)
+      ? status.keys.filter((held: any) => held?.slot === provider && typeof held.provider === "string").map((held: any) => held.provider)
+      : null,
+    () => null,
+  );
+}
+function startedLogin(input: any, view: any) {
+  if (input.account === "new" && view.id !== "") {
+    // Bounded: a sign-in nobody finished must not be kept for ever.
+    if (accountLogins.size >= 16) accountLogins.delete([...accountLogins.keys()][0]);
+    accountLogins.set(view.id, heldAccounts(input.provider));
+  }
+  return view;
+}
+async function finishedLogin(bb: any, id: string, view: any) {
+  const before = accountLogins.get(id);
+  if (view.status === "pending") return view;
+  accountLogins.delete(id);
+  if (view.status !== "done" || view.account === "" || view.provider === "") return view;
+  if (before === undefined) { await rememberEmail(bb, view.provider, view.account); return view; }
+  const [had, has] = [await before, await heldAccounts(view.provider)];
+  const added = had === null || has === null ? [] : has.filter((held) => !had.includes(held));
+  if (added.length === 1) await rememberEmail(bb, added[0], view.account);
+  return view;
+}
+
 const contract = {
   "certificates.status": { input: emptyInput, output: certificatesOutput },
   "model.status": { input: emptyInput, output: statusOutput },
@@ -3960,6 +4139,13 @@ const contract = {
   "login.finish": { input: loginFinishInput, output: loginOutput },
   "login.poll": { input: loginIdInput, output: loginOutput },
   "login.cancel": { input: loginIdInput, output: okOutput },
+  // A provider's accounts: the list, one row's order / switch / "use it anyway",
+  // a removal, the browser's time zone, and the chat line host.ts asks for.
+  "accounts.list": { input: emptyInput, output: accountsOutput },
+  "accounts.set": { input: accountsSetInput, output: accountsOutput },
+  "accounts.remove": { input: accountsRemoveInput, output: accountsOutput },
+  "accounts.zone": { input: accountsZoneInput, output: okOutput },
+  "accounts.line": { input: accountsLineInput, output: accountsLineOutput },
   "plugin.approval": { input: approvalInput, output: approvalOutput },
   // The pi package card (t875): the raise that returns, and the read the host
   // polls. Two calls where one held RPC would be the shape that cannot survive
@@ -4147,7 +4333,7 @@ function handlers(bb: any = undefined) {
       // relay that predates the field refuses an unknown one (its decoder
       // disallows them), and keying a row with no placeholder must not start
       // failing on such a piercloud.
-      const body: any = { provider: input.provider, key: input.key };
+      const body: any = { provider: input.provider, key: input.key, ...newAccountFields(input) };
       if (typeof input.account_id === "string" && input.account_id !== "") body.account_id = input.account_id;
       const answer: any = await adminRequest("PUT", "/v1/model", JSON.stringify(body));
       if (!Number.isInteger(answer.kv_version)) throw new Error("the relay stored the key without a version");
@@ -4246,14 +4432,43 @@ function handlers(bb: any = undefined) {
       return modelRouteCardAnswer(input.requestId, known);
     },
     "login.start": async (input: any) =>
-      loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider }))),
+      startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) })))),
     // The pasted code is used once, here, and dropped with this stack frame.
     "login.finish": async (input: any) =>
-      loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() }))),
-    "login.poll": async (input: any) => loginView(await adminRequest("GET", "/v1/login/" + input.id)),
+      finishedLogin(bb, input.id, loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() })))),
+    "login.poll": async (input: any) => finishedLogin(bb, input.id, loginView(await adminRequest("GET", "/v1/login/" + input.id))),
     "login.cancel": async (input: any) => {
       await adminRequest("DELETE", "/v1/login/" + input.id);
       return { ok: true };
+    },
+    // The accounts block (accounts.ts): who the relay holds, joined with the
+    // order, the switch and the rests the harness holds.
+    "accounts.list": async () => ({ rows: await accountsView(bb) }),
+    // The setting is the HARNESS's (pc-agentd's accounts op), never the relay's
+    // admin verb: the relay is going away, and the pi CLI reads the same one.
+    "accounts.set": async (input: any) => {
+      if (await agentRequest("accounts", input) === null) {
+        throw new Error("Your piercloud needs an update before it can keep this setting.");
+      }
+      return { rows: await accountsView(bb) };
+    },
+    "accounts.remove": async (input: any) => {
+      // ?provider= names ONE account: without it the relay forgets every key.
+      await adminRequest("DELETE", "/v1/model?provider=" + encodeURIComponent(input.id));
+      await rememberEmail(bb, input.id, "");
+      return { rows: await accountsView(bb) };
+    },
+    "accounts.zone": async (input: any) => {
+      const zone = knownZone(input.zone);
+      const kv = accountsStore(bb);
+      if (zone !== "" && kv !== null && await personZone(bb) !== zone) await kv.set(ACCOUNTS_ZONE_KEY, zone);
+      return { ok: true };
+    },
+    // The chat line, composed here because this side can name an account and knows
+    // the person's zone; host.ts asks for it when the harness reports a switch.
+    "accounts.line": async (input: any) => {
+      const [rows, zone] = await Promise.all([accountsView(bb), personZone(bb)]);
+      return { text: (input.type === "account.switched" ? switchedLine : restingLine)(rows, input, Date.now(), zone) };
     },
     // seen.status reads the card's file and nothing else: a missing file is
     // never_fetched, an unreadable one is unavailable, and a file older than

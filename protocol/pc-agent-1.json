@@ -49,7 +49,8 @@
             "environment.remove",
             "select",
             "environment.close",
-            "model-catalog"
+            "model-catalog",
+            "accounts"
           ]
         }
       },
@@ -1088,6 +1089,44 @@
             "op"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "The person's accounts setting for one provider row: a READ when no field but op is sent (the rows, each row's order and automatic switch, and the accounts that rest right now), or a WRITE of ONE row's order and/or auto, answered with the whole merged list after the write. The setting is the harness's own session document (pc.accounts), never the relay's admin verb: the relay is going away, and pi-fallback-provider reads the merged list through the harness, so the pi CLI and bb mean the same thing. row and every id are account ids, never a label or a sentence.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "accounts"
+            },
+            "row": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "order": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              }
+            },
+            "auto": {
+              "type": "boolean"
+            },
+            "wake": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1889,6 +1928,74 @@
             "type": "boolean"
           }
         }
+      },
+      "accounts": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "row",
+                "order",
+                "auto",
+                "accounts"
+              ],
+              "properties": {
+                "row": {
+                  "type": "string"
+                },
+                "order": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "auto": {
+                  "type": "boolean"
+                },
+                "accounts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "servable"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "servable": {
+                        "type": "boolean"
+                      },
+                      "resting": {
+                        "type": "object",
+                        "required": [
+                          "until"
+                        ],
+                        "properties": {
+                          "until": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "event": {
@@ -1934,7 +2041,9 @@
                 "bb.cli-request",
                 "pi.package-request",
                 "model.route-request",
-                "turn.completed"
+                "turn.completed",
+                "account.switched",
+                "accounts.resting"
               ]
             }
           },
@@ -2382,6 +2491,83 @@
                 "status"
               ],
               "additionalProperties": false
+            },
+            {
+              "description": "One account switch the durable half committed, derived from its passive fallback.account-switch journal entry. line is that entry's own id, and the event is turn-independent: the line lands after the failed run settled. It carries account ids and the provider's own words only: the account names and the person's time zone stay in the client, and the half's sentence remains the pi CLI's fallback. A client that does not know this type yet ignores it.",
+              "properties": {
+                "type": {
+                  "const": "account.switched"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "why": {
+                  "enum": [
+                    "limit",
+                    "credit",
+                    "signed-out"
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "from",
+                "to",
+                "why"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "Every account of one provider is resting, so the half stopped: the fallback.accounts-resting line, with each resting account and the epoch milliseconds it is back, and next, the first of them. Ids and times only, for the same reason as account.switched.",
+              "properties": {
+                "type": {
+                  "const": "accounts.resting"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                },
+                "accounts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "account",
+                      "until"
+                    ],
+                    "properties": {
+                      "account": {
+                        "type": "string"
+                      },
+                      "until": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "next": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "base",
+                "accounts"
+              ],
+              "additionalProperties": false
             }
           ]
         }
@@ -2424,6 +2610,7 @@
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
     "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
-    "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries."
+    "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries.",
+    "accounts": "The person's accounts setting: the order of one provider's accounts and whether the harness may move a chat to the next one by itself. A READ with no fields answers every row this slice holds accounts for (the account list is /etc/pi/accounts.json, root-owned), the order and switch really in force after the stored setting is merged, and the accounts that rest right now with the epoch ms each is back. A WRITE names one row and its order, auto and/or wake (an account whose rest ends now, so the next switch may use it) and answers the whole list after the write, so a panel needs no second read. The setting is a pi-durable session document (pc.accounts) written only by pc-agentd and read through host.accounts.groups(), so the half that switches, the pi CLI and bb mean the same thing; it is never the relay's admin verb, because the relay is going away. An account id is the relay's row id plus the account suffix (-2, -2-work): the panel shows names, the wire carries ids. When the half switches, the stream says turn.completed (failed), then account.switched {from, to, why}, then the next account's answer as a turn of its own, whose turn.started carries a requestId no client sent (it starts with fallback-continue:). When every account of one provider rests it says accounts.resting {accounts, next} and no turn follows. Both events carry ids and epoch milliseconds only."
   }
 }

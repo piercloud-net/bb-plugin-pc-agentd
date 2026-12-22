@@ -36,6 +36,7 @@ import {
   useBbNavigate,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
+import { accountName, movedOrder, nicknameFrom, removeWords, untilWords } from "./accounts.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -565,7 +566,9 @@ export function cardLine(card: any = undefined, read: any = undefined) {
   return cardAvailable(card, logins) ? card.plan : CONNECT_COPY.needsUpdate;
 }
 
-function SignIn({ card, onDone, onCancel }: any = undefined) {
+// account "new" makes the sign-in one more account of its provider instead of a
+// replacement of the first; nickname is the person's own name for it.
+function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: any = undefined) {
   const rpc = useRpc();
   const [view, setView] = useState(null as any);
   const [code, setCode] = useState("");
@@ -574,13 +577,15 @@ function SignIn({ card, onDone, onCancel }: any = undefined) {
 
   useEffect(() => {
     let live = true;
-    rpc.call("login.start", { provider: card.provider }).then((next: any) => {
+    rpc.call("login.start", account === "new"
+      ? { provider: card.provider, account, nickname }
+      : { provider: card.provider }).then((next: any) => {
       if (!live) return;
       setView(next);
       if (next.status === "failed") setMessage(next.message || "The sign-in could not start. Try again.");
     }).catch((error: any) => { if (live) setMessage(error instanceof Error ? error.message : String(error)); });
     return () => { live = false; };
-  }, [rpc, card.provider]);
+  }, [rpc, card.provider, account, nickname]);
 
   // A device sign-in finishes on the provider's page: poll until it does.
   useEffect(() => {
@@ -664,7 +669,7 @@ function SignIn({ card, onDone, onCancel }: any = undefined) {
 
 const CONNECT_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground no-underline";
 
-export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) {
+export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = null }: any = {}) {
   const rpc = useRpc();
   // ONE ANSWER, OR NONE (NEW-72-B). status, the rows and the sign-ins are three
   // facts of ONE read (a single Promise.all, one batch of setState), so the page
@@ -709,7 +714,11 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null }: any = {}) 
     setMessage("");
     if (typeof onSetupStarted === "function") onSetupStarted();
   };
-  const done = useCallback(() => { setOpen(null); void refresh(); }, [refresh]);
+  const done = useCallback(() => {
+    setOpen(null);
+    void refresh();
+    if (typeof onSaved === "function") onSaved();
+  }, [refresh, onSaved]);
   // The one state the page used to draw as nothing: no key, no line (run 43) --
   // and, since NEW-72-B, the state no claim of the piercloud's may be drawn over:
   // nothing read.
@@ -1059,6 +1068,200 @@ export function KeepWarmSettings() {
   );
 }
 
+// --- a provider's accounts (main's screen of 2026-12-22) --------------------
+//
+// One block per provider the person has an account for: the accounts in THEIR order,
+// how to change it, and the one switch. The order, the switch and "Use it anyway" are
+// the harness's own setting (accounts.set reaches pc-agentd, never the relay). Every
+// name and time is accounts.ts's, so this page and the chat line say the same words.
+export const ACCOUNTS_COPY = {
+  title: "Accounts",
+  auto: "Switch accounts automatically when one runs out",
+  autoHint: "Your chat moves to the next account in this order and says so.",
+  one: "Add a second account and your chats can move to it when this one runs out.",
+  unmanaged: "Your piercloud needs an update before it can switch between these accounts.",
+  first: "Used first",
+  unusable: "Needs a new sign-in or key. Remove it, then add it again.",
+  anyway: "Use it anyway",
+  add: "+ Add account",
+  nickname: "Name (optional), like work",
+};
+const ACCOUNT_BUTTON = "min-h-11 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50";
+const ACCOUNT_ARROW = "h-11 w-11 shrink-0 rounded-md border border-border text-base disabled:opacity-30";
+
+function browserZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
+}
+
+/** What one account's second line says: how it signs in, and what stops it. */
+export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
+  if (account.usable !== true) return ACCOUNTS_COPY.unusable;
+  const kind = account.kind === "subscription" ? "Signed in" : "API key";
+  return account.until > now ? kind + ". At its limit" + untilWords(account.until, now, zone) + "." : kind;
+}
+
+/** Add one account to a row: a name if they want one, then the same sign-in or key
+ * every first account uses. */
+export function AddAccount({ row, onDone, onCancel }: any = undefined) {
+  const [name, setName] = useState("");
+  const [step, setStep] = useState("");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const rpc = useRpc();
+  const nickname = nicknameFrom(name);
+  if (step === "login") {
+    const card = CONNECT_CARDS.find((entry: any) => entry.provider === row.row && entry.kind !== "key")
+      ?? { provider: row.row, title: row.label, plan: "sign-in" };
+    return h(SignIn, { card, account: "new", nickname, onDone, onCancel });
+  }
+  const save = async (event: any) => {
+    event.preventDefault();
+    if (busy || key === "") return;
+    setBusy(true);
+    setError("");
+    try {
+      await rpc.call("model.set", { provider: row.row, key, account: "new", nickname });
+      setKey("");
+      onDone();
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const keyStep = row.login !== true || step === "key";
+  return h("form", { onSubmit: save, className: "flex flex-col gap-2 rounded-md border border-border p-3", "data-account-add": row.row },
+    h("input", {
+      type: "text", value: name, maxLength: 32, autoComplete: "off", spellCheck: false, disabled: busy,
+      placeholder: ACCOUNTS_COPY.nickname, "aria-label": "A name for this account",
+      onChange: (event: any) => setName(event.target.value),
+      className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+    }),
+    keyStep ? h("input", {
+      type: "password", value: key, autoComplete: "off", spellCheck: false, disabled: busy,
+      placeholder: row.label + " key", "aria-label": row.label + " key",
+      onChange: (event: any) => setKey(event.target.value),
+      className: "w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+    }) : null,
+    h("div", { className: "flex flex-wrap gap-2" },
+      keyStep
+        ? h("button", { type: "submit", disabled: busy || key === "", className: ACCOUNT_BUTTON }, busy ? "Saving…" : "Save")
+        : h("button", { type: "button", onClick: () => setStep("login"), className: ACCOUNT_BUTTON }, "Sign in"),
+      row.login === true && row.key === true && !keyStep
+        ? h("button", { type: "button", onClick: () => setStep("key"), className: ACCOUNT_BUTTON }, "Paste a key instead")
+        : null,
+      h("button", { type: "button", disabled: busy, onClick: onCancel, className: "min-h-11 rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Cancel")),
+    error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
+  );
+}
+
+/** One provider's block, drawn from facts alone: AccountsSettings holds the calls. */
+export function AccountsBlock({ row, now, zone, busy, removing, adding, onSet, onAskRemove, onRemove, onAdd, onAdded }: any = undefined) {
+  const ids = row.accounts.map((account: any) => account.id);
+  const several = ids.length > 1;
+  return h("section", { className: "flex flex-col gap-3", "data-accounts": row.row, "aria-label": row.label + " accounts" },
+    h("p", { className: "font-medium" }, row.label),
+    h("ol", { className: "flex flex-col gap-2" }, row.accounts.map((account: any, index: number) => {
+      const name = accountName(account, row.accounts);
+      const resting = account.usable && account.until > now;
+      return h("li", { key: account.id, className: "flex flex-col gap-2 rounded-md border border-border p-3", "data-account-place": String(index + 1) },
+        h("div", { className: "flex flex-wrap items-center gap-2" },
+          h("div", { className: "min-w-0 flex-1 basis-32" },
+            h("p", { className: "break-words font-medium" }, name,
+              several && index === 0 && account.usable && !resting ? h("span", { className: "ml-2 text-xs font-normal text-muted-foreground" }, ACCOUNTS_COPY.first) : null),
+            h("p", { className: "text-xs text-muted-foreground" }, accountState(account, now, zone))),
+          several && row.managed ? [
+            h("button", { key: "up", type: "button", disabled: busy || index === 0, "aria-label": "Move " + name + " up",
+              onClick: () => onSet({ row: row.row, order: movedOrder(ids, account.id, -1) }), className: ACCOUNT_ARROW }, "↑"),
+            h("button", { key: "down", type: "button", disabled: busy || index === ids.length - 1, "aria-label": "Move " + name + " down",
+              onClick: () => onSet({ row: row.row, order: movedOrder(ids, account.id, 1) }), className: ACCOUNT_ARROW }, "↓"),
+          ] : null,
+          removing === account.id ? null : h("button", { type: "button", disabled: busy, "aria-label": "Remove " + name, onClick: () => onAskRemove(account.id),
+            className: "min-h-11 rounded-md px-2 py-2 text-sm text-muted-foreground" }, "Remove")),
+        removing === account.id
+          ? h("div", { className: "flex flex-col gap-2", role: "alertdialog", "aria-label": "Remove " + name },
+            h("p", { className: "text-sm" }, "Remove " + name + "? " + removeWords(row, account)),
+            h("div", { className: "flex flex-wrap gap-2" },
+              h("button", { type: "button", disabled: busy, onClick: () => onRemove(account.id), className: ACCOUNT_BUTTON + " text-destructive" }, "Remove"),
+              h("button", { type: "button", disabled: busy, onClick: () => onAskRemove(""), className: ACCOUNT_BUTTON }, "Keep it")))
+          : resting && row.managed
+            ? h("div", { className: "flex items-center gap-2" },
+              h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
+              h("span", { className: "min-w-0 flex-1 text-xs text-muted-foreground" }, "It may be refused" + untilWords(account.until, now, zone) + "."))
+            : null);
+    })),
+    adding
+      ? h(AddAccount, { row, onDone: onAdded, onCancel: () => onAdd("") })
+      : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add),
+    !several ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
+      : !row.managed ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.unmanaged)
+        : h("label", { className: "flex min-h-11 items-start gap-3" },
+          h("input", { type: "checkbox", role: "switch", checked: row.auto, disabled: busy, "data-accounts-auto": row.row,
+            onChange: (event: any) => onSet({ row: row.row, auto: event.target.checked === true }), className: "mt-1 h-5 w-5 shrink-0" }),
+          h("span", { className: "min-w-0" },
+            h("span", { className: "font-medium" }, ACCOUNTS_COPY.auto),
+            h("span", { className: "block text-xs text-muted-foreground" }, ACCOUNTS_COPY.autoHint))),
+  );
+}
+
+export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
+  const [rows, setRows] = useState([] as any[]);
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState("");
+  const [adding, setAdding] = useState("");
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const rpc = useRpc();
+  const run = useCallback(async (method: any, input: any = undefined) => {
+    setBusy(true);
+    setError("");
+    try {
+      const answer: any = method === "accounts.set" ? await rpc.call("accounts.set", input)
+        : method === "accounts.remove" ? await rpc.call("accounts.remove", input)
+          : await rpc.call("accounts.list");
+      setRows(Array.isArray(answer?.rows) ? answer.rows : []);
+      setNow(Date.now());
+      setRemoving("");
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    } finally {
+      setBusy(false);
+    }
+  }, [rpc]);
+  useEffect(() => { void run("accounts.list"); }, [run, reload]);
+  // An account that is back stops saying it rests without a reload.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  if (rows.length === 0) return null;
+  const changed = () => { if (typeof onChanged === "function") onChanged(); };
+  return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
+    h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
+    rows.map((row: any) => h(AccountsBlock, {
+      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row,
+      onSet: (input: any) => { void run("accounts.set", input); },
+      onAskRemove: setRemoving,
+      onRemove: (id: any) => { void run("accounts.remove", { id }).then(changed); },
+      onAdd: setAdding,
+      onAdded: () => { setAdding(""); void run("accounts.list").then(changed); },
+    })),
+    error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
+  );
+}
+
+/** Tells the piercloud the person's time zone, once per window: the chat's switch
+ * line is written on the server, and "until 17:00" must be their 17:00. */
+export function ZoneReporter() {
+  const rpc = useRpc();
+  useEffect(() => {
+    // A piercloud that did not take it says "for about 5 hours" instead.
+    rpc.call("accounts.zone", { zone: browserZone() }).catch(() => undefined);
+  }, [rpc]);
+  return null;
+}
+
 function ProviderRows() {
   const rpc = useRpc();
   const [rows, setRows] = useState([] as any[]);
@@ -1151,12 +1354,17 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
+  // A sign-in or key saved above is a new account below, and a removed account is
+  // gone above: each side tells the other to read again.
+  const [saved, setSaved] = useState(0);
+  const [removed, setRemoved] = useState(0);
   // The Models section is the person's whole model page: what they connect, the
   // keep-warm switch for each provider that caches prompts (owner ruling
   // 2026-12-21), and the provider rows of their own (pc-tenant #2815 item 7) —
   // the same rows an agent can only ASK for, on the card above.
   return h("div", { className: "flex flex-col gap-4" },
-    h(ConnectAI, { inGuide: false }),
+    h(ConnectAI, { key: "connect-" + String(removed), inGuide: false, onSaved: () => setSaved((n: number) => n + 1) }),
+    h(AccountsSettings, { reload: saved, onChanged: () => setRemoved((n: number) => n + 1) }),
     h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
@@ -8078,5 +8286,6 @@ export default definePluginApp((app: any) => {
   // same way a bb without the setup guide draws no guide section.
   if (typeof app.slots.experimental_appOverlay === "function") {
     app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
+    app.slots.experimental_appOverlay({ id: "accounts-zone", component: ZoneReporter });
   }
 });
