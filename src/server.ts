@@ -557,6 +557,15 @@ function providersView(answer: any = undefined) {
       // confidential block from it — never by matching on a label.
       managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",
       role: row.role === "classifier" ? "classifier" : "",
+      // The row's provider keeps a prompt prefix for reuse (the relay's
+      // prompt_caching fact, true only where the release table marks it): the
+      // Models form draws the keep-warm switch only for these rows. A relay
+      // that predates the fact carries none, so no switch is drawn.
+      prompt_caching: row.prompt_caching === true,
+      // The person's keep-warm switch for this row, on by default: the relay
+      // stores an explicit bool per provider, and an absent field from an older
+      // relay means on.
+      keep_warm: row.keep_warm !== false,
       ...(custom ? { row: editorRow(row) } : {}),
     }))
     .filter((row) => PROVIDER_PATTERN.test(row.id) && row.host !== "");
@@ -3911,6 +3920,24 @@ const providerDeleteInput = objectSchema((value: any) => {
   return null;
 });
 
+/** The keep-warm switch's input: one provider row's id and the bool to store.
+ * Exact keys and the relay's own provider-id rule, so nothing else reaches the
+ * admin socket. */
+const providerWarmInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["provider", "warm"]);
+  if (problem !== null) return problem;
+  if (typeof value.provider !== "string" || !PROVIDER_PATTERN.test(value.provider)) return "provider must be a relay provider name";
+  if (typeof value.warm !== "boolean") return "warm must be a boolean";
+  return null;
+});
+
+const providerWarmOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  if (value.ok !== true) return "expected {ok:true}";
+  if (typeof value.provider !== "string" || typeof value.warm !== "boolean") return "expected {ok, provider, warm}";
+  return null;
+});
+
 /** The card's headline: what the agent asks for, named the way the Models form
  * names a row. The rest of the sentences are app.ts's providerSummaryLines, so
  * the card and the form cannot drift apart. */
@@ -3948,6 +3975,7 @@ const contract = {
   "provider.dryrun": { input: providerRowInput, output: providerDryrunOutput },
   "provider.put": { input: providerPutInput, output: providerWriteOutput },
   "provider.delete": { input: providerDeleteInput, output: providerWriteOutput },
+  "provider.warm.set": { input: providerWarmInput, output: providerWarmOutput },
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
@@ -4137,6 +4165,17 @@ function handlers(bb: any = undefined) {
     "provider.dryrun": async (input: any) => providerDryrun(input.row),
     "provider.put": async (input: any) => providerPut(input.row, input.rows_version),
     "provider.delete": async (input: any) => providerDelete(input.id),
+    // The per-provider keep-warm switch in the Models form (owner ruling
+    // 2026-12-21): on by default and stored in the relay's own document, read
+    // live by pc-agentd at each turn end and wake, so a change needs no restart.
+    // The relay drops the provider's captured request bodies when it turns off.
+    "provider.warm.set": async (input: any) => {
+      const answer: any = await adminRequest("PUT", "/v1/providers/keep-warm", JSON.stringify({ provider: input.provider, keep_warm: input.warm }));
+      if (answer?.provider !== input.provider || answer?.keep_warm !== input.warm) {
+        throw new Error("the relay did not confirm the keep-warm setting");
+      }
+      return { ok: true, provider: input.provider, warm: input.warm };
+    },
     // The model route card: the raise that returns, and the read the host polls.
     // Two calls where one held RPC would be the shape that cannot survive a
     // card's life (the pi package card's note, #54).
