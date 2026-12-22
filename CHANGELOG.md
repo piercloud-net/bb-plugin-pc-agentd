@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.84] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+Your card no longer calls a piercloud current when it has not heard from the console: where the console's answer does not come back, it says the release you run and nothing about being up to date, so a slice can no longer read "up to date" in the same minute its console offers a release. A chat that is open when the agent restarts picks the run back up from your piercloud's own daemon instead of guessing from this process's memory, and an older daemon that cannot name the running turn simply changes nothing. The line that appears while a send has not started stops promising a countdown it cannot keep, and the advice to restart finally says where: your piercloud page in the console. Every instant this plugin prints is in one style, so one sentence cannot date the same fact two ways, and the Updates page of bb can now name what your piercloud is waiting to install and how the last try ended. Account sentences read the way a person says them: "your limit resets at 17:00 on Thu".
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- accounts: the day rides with the clock, so the sentences read, and the closing line's case no longer turns on the run's own midnight (closes #455) ([#456](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/456))
+- turn: the run in flight is the daemon's, not this process's (closes #451) ([#452](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/452))
+- card: a console read that did not answer is not 'the current release' (closes #453) ([#454](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/454))
+- bridge: the restart advice says where the restart is, and the 15 s line stops promising a countdown (closes #457) ([#458](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/458))
+- card: every instant the plugin prints speaks the card's one style, and a stamp no clock can vouch for prints nothing (closes #447) ([#448](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/448))
+- update-release: the projection names the release this piercloud holds, and how its last try ended (closes #449) ([#450](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/450))
+- turn: an older daemon that cannot name the live run changes nothing ([#452](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/452))
+- the 0.3.213 union: the uncovered console read withholds the claim on every surface, and the cases that expected it say so
+
 ## [0.2.83] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
