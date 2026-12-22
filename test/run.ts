@@ -197,7 +197,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // One shape either way: the stub reads this object only when it is published
   // on globalThis, and a case that asked for the tree always gets one (a null
   // here would put a null check in every assertion a case makes).
-  const capture: any = { captureTree: captureKey !== null, firstState: undefined, hasFirstState: false, hookIndex: 0 };
+  const capture: any = { captureTree: captureKey !== null, firstState: undefined, hasFirstState: false, hookIndex: 0, rpcCalls: [] };
   if (captureKey !== null) (globalThis as any)[captureKey] = capture;
   const modules = join(dir, "node_modules");
   const stub = (name: any, body: any) => {
@@ -235,6 +235,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     ? []
     : ["    experimental_appOverlay: (spec) => { slots.push({ ...spec, kind: 'appOverlay' }); return spec; },"];
   writeFileSync(join(sdk, "app", "index.js"), [
+    captureKey === null ? "const capture = null;" : "const capture = globalThis[" + JSON.stringify(captureKey) + "];",
     "export const definePluginApp = (factory) => {",
     "  const slots = [];",
     "  factory({ slots: {",
@@ -249,7 +250,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "  } });",
     "  return { slots };",
     "};",
-    "export const useRpc = () => ({ call: async () => ({}) });",
+    "export const useRpc = () => ({ call: async (method, input) => { if (capture) capture.rpcCalls.push({ method, input }); return capture && capture.rpcAnswer !== undefined ? capture.rpcAnswer : {}; } });",
     "export const useSdk = () => ({ threads: { editMessage: async () => ({ ok: true }) } });",
     "export const useBbNavigate = () => ({ toPluginPanel: () => {} });",
     // The name chip's two SDK reads: the plugin's own id (the route's address) and
@@ -1120,7 +1121,7 @@ cases.server = async () => {
     ["certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
-      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "seen.status", "sidechat.open",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
       "updates.setWindow",
       "updates.status"]);
@@ -1148,19 +1149,21 @@ cases.server = async () => {
   eq("status key_set", status.key_set, true);
   eq("status provider", status.provider, "mistral");
   eq("status providers carries the offered ids",
-    status.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
+    status.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple", "anthropic"]);
   check("a key field in the relay status is not passed through", !JSON.stringify(status).includes("leak-value"));
   check("status has no key field", !Object.keys(status).includes("key"));
   check("status value carries no key", !JSON.stringify(status).includes(secret));
   const listed = await registered.handlers["provider.list"]({});
-  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple"]);
+  eq("provider.list carries the offered rows", listed.providers.map((row: any) => row.id), ["mistral", "opencode-go", "maple", "anthropic"]);
   // Two additions since the lane classifier-models: account_required (the key
   // form draws the account id for exactly these rows) and role (a classifier is
   // shown as one). A PRESET still carries no editable row: only the tenant's own
   // rows are theirs to edit.
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", role: "" });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", role: "", prompt_caching: false, keep_warm: true });
+  eq("a prompt-caching row carries that fact and its switch defaults on",
+    [listed.providers[3].prompt_caching, listed.providers[3].keep_warm], [true, true]);
   // The confidential block's whole input (pc-tenant #3039): the helper name the
   // release serves the row through, and nothing else about it. A row whose
   // helper field is not a name is read as a row with no helper rather than
@@ -1695,8 +1698,14 @@ cases.app = async () => {
     // ... AND NO RESTART SWITCH UNDER THE WINDOW (owner, 2026-12-18: "I don't
     // think that Apple has this checkbox to restart for updates by itself"). The
     // window is when, and what happens inside it is not a second question.
+    // The only checkbox app.ts draws is the per-provider Keep cache warm
+    // switch in the Model key settings (owner ruling 2026-12-21); the Updates
+    // page's window form still has none.
+    const checkboxes = appSource.match(/type: "checkbox"/g) ?? [];
     check("the Updates page draws no restart checkbox",
-      !appSource.includes("restartToggle") && !appSource.includes('type: "checkbox"'));
+      !appSource.includes("restartToggle") && checkboxes.length === 1
+      && appSource.indexOf('type: "checkbox"') > appSource.indexOf("export function KeepWarmSettings")
+      && appSource.indexOf('type: "checkbox"') < appSource.indexOf("function ProviderRows"));
     check("the page still names the restart the window carries",
       appSource.includes('restartOn: "Your piercloud then restarts by itself to finish it."'));
     check("the page still names the lock a restart can cost",
@@ -3137,9 +3146,9 @@ cases.app = async () => {
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
-  eq("the app calls only the fourteen pinned rpc methods",
+  eq("the app calls only the fifteen pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -10213,6 +10222,149 @@ cases.providerForm = async () => {
     check("a refused key answers the plugin's own sentence, never the relay's text",
       /the relay refused the request with status 400/.test(String(refused?.message)) && !/sk-abcdefgh/.test(String(refused?.message)));
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await relay.close();
+  }
+};
+
+// cases.keepWarm: the per-provider Keep cache warm switch (owner ruling
+// 2026-12-21; pc-tenant #4439 gave the relay the per-provider document and
+// pc-agentd reads it live). The Models form shows the switch only for a row
+// that keeps a prompt prefix, on by default, in Roam's wording, and writes it
+// through provider.warm.set without a restart. Retention is not offered:
+// pc-agentd passes no retention, so warming uses the provider's default cache
+// lifetime.
+cases.keepWarm = async () => {
+  const relayOptions: any = {};
+  const relay = fakeAdminRelay(relayOptions);
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-keep-warm-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  try {
+    const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
+    const outputProblem = (verb: string, value: any) => registered.contract[verb].output["~standard"].validate(value).issues?.length ?? 0;
+
+    // --- the contract's own checks -----------------------------------------
+    eq("the keep-warm switch's input takes one provider and a bool", validate("provider.warm.set", { provider: "anthropic", warm: false }), 0);
+    eq("... and refuses an unknown field", validate("provider.warm.set", { provider: "anthropic", warm: true, extra: 1 }), 1);
+    eq("... a non-boolean switch", validate("provider.warm.set", { provider: "anthropic", warm: "yes" }), 1);
+    eq("... a missing switch", validate("provider.warm.set", { provider: "anthropic" }), 1);
+    eq("... an ill-shaped provider", validate("provider.warm.set", { provider: "Bad!", warm: true }), 1);
+    eq("... and a missing provider", validate("provider.warm.set", { warm: true }), 1);
+    eq("the keep-warm switch's output is {ok, provider, warm}", outputProblem("provider.warm.set", { ok: true, provider: "anthropic", warm: true }), 0);
+    eq("... and nothing else", outputProblem("provider.warm.set", { provider: "anthropic", warm: true }), 1);
+
+    // --- the row table tells the form which rows are warmable ---------------
+    const listed: any = await registered.handlers["provider.list"]();
+    const anthropic = listed.providers.find((row: any) => row.id === "anthropic");
+    const mistral = listed.providers.find((row: any) => row.id === "mistral");
+    eq("a prompt-caching row carries prompt_caching true",
+      [anthropic?.prompt_caching, anthropic?.keep_warm], [true, true]);
+    eq("a row without prompt caching is not warmable", mistral?.prompt_caching, false);
+    eq("the switch defaults on where an older relay carries no keep_warm", mistral?.keep_warm, true);
+
+    // --- the write goes to the relay's own switch endpoint ------------------
+    const off: any = await registered.handlers["provider.warm.set"]({ provider: "anthropic", warm: false });
+    eq("the switch answers its committed value", off, { ok: true, provider: "anthropic", warm: false });
+    eq("the write is the relay's keep-warm verb",
+      [relay.state.warmWrites.at(-1)?.path, JSON.parse(relay.state.warmWrites.at(-1)?.body)],
+      ["/v1/providers/keep-warm", { provider: "anthropic", keep_warm: false }]);
+    const afterOff: any = await registered.handlers["provider.list"]();
+    eq("the row reads back off from the relay", afterOff.providers.find((row: any) => row.id === "anthropic")?.keep_warm, false);
+    const on: any = await registered.handlers["provider.warm.set"]({ provider: "anthropic", warm: true });
+    eq("the switch turns back on", on.warm, true);
+    eq("the row reads back on", (await registered.handlers["provider.list"]()).providers.find((row: any) => row.id === "anthropic")?.keep_warm, true);
+
+    // --- a refusal is the plugin's sentence, never the relay's text ---------
+    relayOptions.warmRefusal = "pc-model-relay: the provider is not offered here";
+    let refused: any = null;
+    try { await registered.handlers["provider.warm.set"]({ provider: "mistral", warm: false }); } catch (error: any) { refused = error; }
+    check("a relay refusal answers the plugin's own status sentence",
+      /the relay refused the request with status 400/.test(String(refused?.message))
+      && !/not offered here/.test(String(refused?.message)), String(refused?.message));
+    delete relayOptions.warmRefusal;
+    relayOptions.warmAnswer = { provider: "anthropic", keep_warm: false };
+    refused = null;
+    try { await registered.handlers["provider.warm.set"]({ provider: "anthropic", warm: true }); } catch (error: any) { refused = error; }
+    check("an answer that does not match the switch is refused",
+      /did not confirm the keep-warm setting/.test(String(refused?.message)), String(refused?.message));
+    delete relayOptions.warmAnswer;
+
+    // --- what the person sees ----------------------------------------------
+    eq("the switch's label is Roam's", loaded.KEEP_WARM_LABEL, "Keep cache warm");
+    eq("the switch's hint is Roam's", loaded.KEEP_WARM_HINT,
+      "Refreshes a conversation's cache before it expires, while that costs less than writing it again.");
+    eq("only a prompt-caching row is offered the switch",
+      loaded.warmableProviders([
+        { id: "anthropic", label: "Anthropic", prompt_caching: true },
+        { id: "mistral", label: "Mistral" },
+        { id: "github-copilot", label: "GitHub Copilot", prompt_caching: true, keep_warm: false },
+        { id: "radius", label: "Radius", prompt_caching: true },
+        { id: "custom-mine", label: "Mine", prompt_caching: "yes" },
+      ]).map((row: any) => row.id), ["anthropic", "github-copilot", "radius"]);
+    eq("no prompt-caching row offers no switch", loaded.warmableProviders([{ id: "mistral" }]), []);
+    eq("no rows at all is no switch", loaded.warmableProviders(undefined), []);
+
+    const render = (rows: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = rows;
+      capture.hasFirstState = true;
+      return loaded.KeepWarmSettings();
+    };
+    eq("a page with no warmable provider draws no prompt cache block", render([{ id: "mistral" }]), null);
+    const tree = render([
+      { id: "anthropic", label: "Anthropic", prompt_caching: true },
+      { id: "radius", label: "Radius", prompt_caching: true, keep_warm: false },
+    ]);
+    const said = text(tree);
+    check("the block is called Prompt cache", said.includes("Prompt cache"), said);
+    check("the block prints Roam's label and hint", said.includes("Keep cache warm") && said.includes(loaded.KEEP_WARM_HINT), said);
+    const switches = elements(tree).filter((node: any) => node.type === "input" && node.props?.type === "checkbox");
+    eq("one switch per warmable provider, named by its row",
+      switches.map((node: any) => node.props["data-providers-keep-warm"]), ["anthropic", "radius"]);
+    eq("the switch defaults on and follows the relay's bool",
+      switches.map((node: any) => node.props.checked), [true, false]);
+    eq("each switch has its label and Roam's hint",
+      elements(tree).filter((node: any) => node.type === "label")
+        .every((node: any) => text(node).includes("Keep cache warm") && text(node).includes(loaded.KEEP_WARM_HINT)), true);
+    check("no retention control is drawn and no provider label is missed",
+      !elements(tree).some((node: any) => node.type === "select") && !/retention/i.test(said)
+      && said.includes("Anthropic") && said.includes("Radius"), said);
+
+    const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
+    check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
+    const names = elements(settings.component()).map((node: any) => typeof node.type === "function" ? node.type.name : "");
+    eq("the settings page draws it after ConnectAI and before the tenant's own providers",
+      names.filter((name: string) => name !== ""), ["ConnectAI", "KeepWarmSettings", "ProviderRows"]);
+
+    capture.rpcCalls.length = 0;
+    capture.rpcAnswer = { ok: true, provider: "radius", warm: true };
+    const radiusSwitch = switches[1];
+    check("each switch carries its change handler", typeof radiusSwitch?.props?.onChange === "function");
+    radiusSwitch.props.onChange({ target: { checked: true } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    eq("turning a switch calls provider.warm.set with that provider and bool",
+      capture.rpcCalls[0], { method: "provider.warm.set", input: { provider: "radius", warm: true } });
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
     rmSync(dir, { recursive: true, force: true });
     await relay.close();
   }

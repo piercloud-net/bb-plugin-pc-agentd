@@ -982,6 +982,83 @@ function ProviderEditor({ row, rowsVersion, title, editing, onCancel, onSaved }:
   );
 }
 
+// --- the per-provider keep-warm switch ------------------------------------
+//
+// Matching Roam's provider settings: the switch sits in the Model key section
+// for each provider whose row keeps a prompt prefix (the relay's prompt_caching
+// fact: today Anthropic, GitHub Copilot and Radius), on by default, and is
+// written live through provider.warm.set so the running daemon's next check
+// sees it without a restart. Retention is not offered here: pc-agentd passes no
+// retention, so a warming refresh uses the provider's default cache lifetime.
+export const KEEP_WARM_LABEL = "Keep cache warm";
+export const KEEP_WARM_HINT = "Refreshes a conversation's cache before it expires, while that costs less than writing it again.";
+
+/** The rows whose provider keeps a prompt prefix: the only rows the switch is
+ * shown for. A relay that predates prompt_caching answers none, so the block
+ * draws nothing. */
+export function warmableProviders(rows: any = undefined) {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((row: any) => row !== null && typeof row === "object"
+    && row.prompt_caching === true && typeof row.id === "string" && row.id !== "");
+}
+
+export function KeepWarmSettings() {
+  const rpc = useRpc();
+  const [rows, setRows] = useState([] as any[]);
+  const [pending, setPending] = useState(null as any);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      const listed: any = await rpc.call("provider.list");
+      setRows(listed.providers ?? []);
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    }
+  }, [rpc]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const warmable = warmableProviders(rows);
+  if (warmable.length === 0) return null;
+
+  const save = async (provider: string, warm: boolean) => {
+    if (pending !== null) return;
+    setPending(provider);
+    setError("");
+    try {
+      const answer: any = await rpc.call("provider.warm.set", { provider, warm });
+      if (answer?.ok !== true || answer.provider !== provider || answer.warm !== warm) {
+        throw new Error("the relay did not confirm the keep-warm setting");
+      }
+      setRows((current: any[]) => (Array.isArray(current) ? current : []).map((row: any) =>
+        row !== null && typeof row === "object" && row.id === provider ? { ...row, keep_warm: warm } : row));
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm", "data-prompt-cache": "" },
+    h("p", { className: "font-medium" }, "Prompt cache"),
+    warmable.map((row: any) => h("div", { key: row.id, className: "flex flex-col gap-1", "data-provider-warm": row.id },
+      h("span", { className: "font-medium" }, row.label || row.id),
+      h("label", { className: "flex items-start gap-2" },
+        h("input", {
+          type: "checkbox",
+          checked: row.keep_warm !== false,
+          disabled: pending !== null,
+          "data-providers-keep-warm": row.id,
+          onChange: (event: any) => { void save(row.id, event.target.checked === true); },
+          className: "mt-1",
+        }),
+        h("span", null,
+          h("span", { className: "font-medium" }, KEEP_WARM_LABEL),
+          h("span", { className: "block text-xs text-muted-foreground" }, KEEP_WARM_HINT))))),
+    error === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, error),
+  );
+}
+
 function ProviderRows() {
   const rpc = useRpc();
   const [rows, setRows] = useState([] as any[]);
@@ -1074,11 +1151,13 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
-  // The Models section is the person's whole model page: what they connect, and
-  // the provider rows of their own (pc-tenant #2815 item 7) — the same rows an
-  // agent can only ASK for, on the card above.
+  // The Models section is the person's whole model page: what they connect, the
+  // keep-warm switch for each provider that caches prompts (owner ruling
+  // 2026-12-21), and the provider rows of their own (pc-tenant #2815 item 7) —
+  // the same rows an agent can only ASK for, on the card above.
   return h("div", { className: "flex flex-col gap-4" },
     h(ConnectAI, { inGuide: false }),
+    h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
 }

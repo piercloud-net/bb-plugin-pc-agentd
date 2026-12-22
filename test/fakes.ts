@@ -579,6 +579,22 @@ const PRESET_ROWS = [
     max_tokens: 32768,
     managed_proxy: "maple",
   },
+  // A prompt-caching row (the real table marks anthropic, github-copilot and
+  // radius): the Models form shows the keep-warm switch only for these rows.
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    upstream: "https://api.anthropic.com",
+    auth_header: "x-api-key",
+    auth_prefix: "",
+    api: "anthropic-messages",
+    default_model: "claude-opus-5-5",
+    default_model_name: "Claude Opus 5.5",
+    thinking_level: "max",
+    context_window: 1000000,
+    max_tokens: 128000,
+    prompt_caching: true,
+  },
 ];
 
 function rowHost(row: any = undefined) {
@@ -590,8 +606,9 @@ function rowHost(row: any = undefined) {
 }
 
 // fakeAdminRelay implements the relay's admin socket: PUT and DELETE on
-// /v1/model and GET on /v1/status and /v1/providers. It records every byte it
-// answers so a test can prove the key never travels back.
+// /v1/model, GET on /v1/status and /v1/providers, the provider row verbs and
+// the per-provider keep-warm switch. It records every byte it answers so a test
+// can prove the key never travels back.
 export function fakeAdminRelay(options: any = {}) {
   const dir = tempSocketDir("j4c-relay-");
   const socketPath = join(dir, "admin.sock");
@@ -612,6 +629,10 @@ export function fakeAdminRelay(options: any = {}) {
     conflictOnWrite: options.conflictOnWrite === true,
     // Every row write the plugin attempted, in order, with the exact bytes.
     rowWrites: [],
+    // The per-provider keep-warm switches written through the admin socket,
+    // absent meaning the relay's own default (on), and each attempt's bytes.
+    keepWarm: options.keepWarm ?? {},
+    warmWrites: [],
   };
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
@@ -664,12 +685,37 @@ export function fakeAdminRelay(options: any = {}) {
         });
       }
       if (req.method === "GET" && req.url === "/v1/providers") {
+        // The relay carries keep_warm on every row; until one is written the
+        // fake leaves it out, the shape an older relay answers (read as on).
+        const withWarm = (row: any) => row !== null && typeof row === "object" && !Array.isArray(row) && state.keepWarm[row.id] !== undefined
+          ? { ...row, keep_warm: state.keepWarm[row.id] === true }
+          : row;
         return send(200, {
-          presets: PRESET_ROWS,
-          custom: state.custom,
+          presets: PRESET_ROWS.map(withWarm),
+          custom: state.custom.map(withWarm),
           rows_version: state.rowsVersion,
           logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"],
         });
+      }
+      // The person's per-provider keep-warm switch (pc-tenant #4439): the relay
+      // stores one bool per offered row and answers {provider, keep_warm}.
+      // options.warmRefusal is the relay's 400 sentence; options.warmAnswer is
+      // an unconfirmed answer the plugin must refuse.
+      if (req.method === "PUT" && req.url === "/v1/providers/keep-warm") {
+        let ask: any = null;
+        try { ask = JSON.parse(body); } catch { ask = null; }
+        state.warmWrites.push({ path: req.url, body, ask });
+        if (options.warmRefusal !== undefined) {
+          state.refusals += 1;
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: String(options.warmRefusal) } });
+        }
+        const row = PRESET_ROWS.concat(state.custom).find((entry: any) => entry !== null && typeof entry === "object" && entry.id === ask?.provider);
+        if (row === undefined || typeof ask?.keep_warm !== "boolean") {
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: the body is not one JSON object {provider, keep_warm}" } });
+        }
+        if (options.warmAnswer !== undefined) return send(200, options.warmAnswer);
+        state.keepWarm[row.id] = ask.keep_warm;
+        return send(200, { provider: row.id, keep_warm: ask.keep_warm });
       }
       // The two row verbs (lane classifier-models, pc-tenant #2981): the dry run
       // runs the relay's own rules and writes nothing, the write is a
