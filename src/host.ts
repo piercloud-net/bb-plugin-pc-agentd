@@ -2008,7 +2008,7 @@ const RUN_IN_FLIGHT_MAX_MS = 30 * 60 * 1000;
  * answer at all has told us nothing, and the answer is "no run" — which is exactly
  * what this bridge did before it could ask.
  */
-async function runningRuns() {
+async function daemonRuns() {
   let answer;
   try {
     answer = await state.client.request("list", {});
@@ -2019,13 +2019,24 @@ async function runningRuns() {
   const runs = [];
   for (const entry of Array.isArray(answer?.conversations) ? answer.conversations : []) {
     if (entry === null || typeof entry !== "object") continue;
-    if (entry.running !== true) continue;
     if (typeof entry.thread !== "string" || entry.thread === "") continue;
     if (typeof entry.conversation !== "string" || entry.conversation === "") continue;
     const fromSeq = Number.isInteger(entry.turnSeq) && entry.turnSeq > 0 ? entry.turnSeq : undefined;
-    runs.push({ threadId: entry.thread, conversation: entry.conversation, turn: typeof entry.turn === "string" ? entry.turn : undefined, fromSeq });
+    runs.push({
+      threadId: entry.thread,
+      conversation: entry.conversation,
+      running: entry.running === true,
+      turn: typeof entry.turn === "string" ? entry.turn : undefined,
+      fromSeq,
+    });
   }
   return runs;
+}
+
+/** The conversations a run is live on, right now: what a re-attach and the start
+ * bound read. A daemon that names none has told us nothing to do. */
+async function runningRuns() {
+  return (await daemonRuns()).filter((run) => run.running === true);
 }
 
 /** rememberRun() takes the daemon's word about a run: from its list at start, or
@@ -4883,7 +4894,22 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
   // the stream it missed instead of a turn that never reports. A watch that
   // fails to open leaves the record: the turn is live and the caller reports.
-  await openWatch(threadId, record, result.seq);
+  //
+  // FROM WHERE, for a duplicate: the daemon already took this turn, so its answer
+  // (and, if the run went on without us, the call that ran meanwhile) is on the
+  // journal PAST the seq the submit answers with — that seq is the newest event,
+  // and watching from it would show the chat nothing at all, which is the "please
+  // retry" sentence with extra steps. So the daemon is asked where that turn
+  // begins (list -> turnSeq) and the watch opens one frame before it: the replay
+  // draws the tool call, its settlement and the answer even when the run finished
+  // while nobody was looking (lane durable-shared). No answer there — an older
+  // daemon — keeps the old behaviour, from result.seq.
+  let from = result.seq;
+  if (result.duplicate === true) {
+    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));
+    if (run !== undefined && run.fromSeq !== undefined) from = Math.max(0, run.fromSeq - 1);
+  }
+  await openWatch(threadId, record, from);
   // The bound starts once the watch is live: a turn that began before it is the
   // replayed stream's business, and a timer armed over a dead watch would blame
   // the harness for the bridge's own silence. A DUPLICATE submit is never
