@@ -400,6 +400,180 @@ cases.interrupt = async () => {
   }
 };
 
+// cases.turnStart: A TURN THAT NEVER BEGINS SAYS SO, IN SECONDS (dev-zone-home,
+// 2026-12-22). A chat on the test slice sat in front of nothing for two minutes
+// -- bb's own watchdog sentence at 120 s, "bb stopped it" at five minutes -- and
+// the page showed that error and "Working..." together the whole time. The cause
+// was the daemon's (pc-tenant #4427: a shared space's submit opened no turn, so
+// no turn.started was ever committed), and this is the bridge's half: a submit
+// the harness ACCEPTS and then never starts must not be left to bb's clocks.
+//
+// The close has to be shaped for a turn bb never opened: the acceptance without
+// a providerTurnId lands in bb's pending list, the turn.open opens a turn for it
+// (the ACP bridge's own shape), the message says why, and the boundary ends it --
+// so the person reads the reason in seconds and the thread goes idle instead of
+// shimmering under its own error.
+cases.turnStart = async () => {
+  const before = process.env.PC_TURN_START_TIMEOUT_MS;
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  delete process.env.PC_TURN_START_TIMEOUT_MS;
+  delete process.env.PC_TURN_START_NOTICE_MS;
+  const agent = fakeAgentd({ noTurnStart: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    // THE SENTENCE IS THE PRODUCT: one that names what happened (taken, nothing
+    // started), how long was waited, and the one move that helps. The bounds are
+    // the measured ones: a slow-but-fine start must not be failed (the live
+    // sample's slowest healthy start was 2.6 s), and the person is not left in
+    // silence while the failure bound waits.
+    check("a real slice's failure bound is far above the slowest healthy start",
+      host.turnStartTimeoutMs() >= 30000 && host.turnStartTimeoutMs() <= 120000, String(host.turnStartTimeoutMs()));
+    check("... and the still-starting line lands well before it",
+      host.turnStartNoticeMs() > 1000 && host.turnStartNoticeMs() < host.turnStartTimeoutMs() / 2,
+      String(host.turnStartNoticeMs()));
+    check("the failure sentence says the number it waited",
+      /did not start answering within 60 seconds/.test(host.turnStartWords(undefined)), host.turnStartWords(undefined));
+    check("... and the notice says how long is left, asking for nothing yet",
+      /has not started answering yet/.test(host.turnStartNoticeWords(undefined, undefined))
+      && /If nothing starts in 45 seconds, the send is given up on./.test(host.turnStartNoticeWords(undefined, undefined)),
+      host.turnStartNoticeWords(undefined, undefined));
+    // The bounds the case itself runs under, so a red is about the claim and never
+    // about a minute of clock.
+    process.env.PC_TURN_START_NOTICE_MS = "80";
+    process.env.PC_TURN_START_TIMEOUT_MS = "150";
+    const words = host.turnStartWords(150);
+    const notice = host.turnStartNoticeWords(80, 150);
+    check("the sentence names the wait and the next move",
+      /did not start answering within 150 milliseconds/.test(words) && /send your message again/i.test(words), words);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ns", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    const at = Date.now();
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_ns", clientRequestId: "turn-never", input: [{ type: "text", text: "prova" }], options: {} } }));
+    await waitFor("the turn that never starts is failed, not left to bb", () => deltasFor(out.messages, "thr_ns").some((d: any) => d.kind === "turn.boundary"), 4000);
+    const tookMs = Date.now() - at;
+    const deltas = deltasFor(out.messages, "thr_ns");
+    const boundaryAt = deltas.findIndex((d: any) => d.kind === "turn.boundary");
+    eq("the give-up is the turn's own failure", deltas[boundaryAt].status, "failed");
+    eq("... carrying the sentence the person reads", deltas[boundaryAt].error?.message, words);
+    check("... within seconds of the submit that was accepted", tookMs < 3000, String(tookMs));
+    // THE SILENCE IS BROKEN EARLIER, AND NOT WITH A VERDICT: the notice is a
+    // thread line before the boundary, it closes nothing, and it says how long is
+    // left rather than that anything failed.
+    const noticeAt = deltas.findIndex((d: any) => d.kind === "provider.warning");
+    check("the person is told it is still starting before it is failed",
+      noticeAt >= 0 && noticeAt < boundaryAt, "notice at " + String(noticeAt) + ", boundary at " + String(boundaryAt));
+    eq("... in a line that names what is true and how long is left", deltas[noticeAt].summary, notice);
+    check("... and that line carries no error", deltas[noticeAt].error === undefined && deltas[noticeAt].status === undefined,
+      JSON.stringify(deltas[noticeAt]));
+    // THE TURN BB NEVER OPENED IS OPENED FOR IT: the acceptance with no provider
+    // turn id (bb's pending list), then turn.open -- never a turn.open naming a
+    // provider turn, because there is none.
+    const acceptedAt = deltas.findIndex((d: any) => d.kind === "input.accepted");
+    const openAt = deltas.findIndex((d: any) => d.kind === "turn.open");
+    check("the acceptance lands in bb's pending list first", acceptedAt >= 0 && acceptedAt < openAt,
+      "accepted at " + String(acceptedAt) + ", opened at " + String(openAt));
+    eq("... for this request, with no provider turn id", deltas[acceptedAt].clientRequestId, "turn-never");
+    eq("... because there is no provider turn", deltas[acceptedAt].providerTurnId, undefined);
+    eq("the turn is opened without a provider turn id", deltas[openAt].providerTurnId, undefined);
+    check("... before the boundary that ends it", openAt < boundaryAt);
+    // THE WORDS ARE IN THE THREAD, not only on the turn's failure: a person reads
+    // them where the answer would have been.
+    eq("the thread says why, in the turn's own message",
+      deltas.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text), [words]);
+    check("... and the boundary is the last thing said about the turn",
+      boundaryAt === deltas.map((d: any) => d.kind).lastIndexOf("turn.boundary"), JSON.stringify(deltas.map((d: any) => d.kind)));
+    // The harness may genuinely be holding the run (that is the wedge): the
+    // bridge asks it to stop, best effort, so the invisible turn ends.
+    eq("the run the harness kept is asked to stop", agent.state.aborted, 1);
+  } finally {
+    out.restore();
+    await agent.close();
+    if (before === undefined) delete process.env.PC_TURN_START_TIMEOUT_MS;
+    else process.env.PC_TURN_START_TIMEOUT_MS = before;
+    if (beforeNotice === undefined) delete process.env.PC_TURN_START_NOTICE_MS;
+    else process.env.PC_TURN_START_NOTICE_MS = beforeNotice;
+  }
+};
+
+// cases.turnStartLive: THE BOUND IS ON THE WAIT, NEVER ON THE TURN. A turn that
+// has begun answers when it answers -- a model call, a tool, a long thought are
+// minutes of a live turn, and none of them may be measured by the start bound.
+// The run below is held open well past that bound: it must still be running, and
+// the only thing the bridge may ever close is a turn with no provider id.
+cases.turnStartLive = async () => {
+  const before = process.env.PC_TURN_START_TIMEOUT_MS;
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const agent = fakeAgentd({ hold: true });
+  await agent.listen();
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_live", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_live", clientRequestId: "turn-live", input: [{ type: "text", text: "prova" }], options: {} } }));
+    await waitFor("the turn's own open", () => deltasFor(out.messages, "thr_live").some((d: any) => d.kind === "turn.open"));
+    // Three times the bound, so a timer that survived the start has had its
+    // chance to fire.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const deltas = deltasFor(out.messages, "thr_live");
+    eq("a turn that began is never closed by the start bound",
+      deltas.filter((d: any) => d.kind === "turn.boundary"), []);
+    eq("... and the harness is never asked to stop it", agent.state.aborted, 0);
+    eq("... it opened with the provider turn the daemon named",
+      deltas.filter((d: any) => d.kind === "turn.open").map((d: any) => d.providerTurnId), ["turn-0"]);
+    // A turn that began says nothing either: no still-starting line over a run
+    // that is plainly running.
+    eq("... and no still-starting line is drawn over a turn that began",
+      deltas.filter((d: any) => d.kind === "provider.warning"), []);
+  } finally {
+    out.restore();
+    await agent.close();
+    if (before === undefined) delete process.env.PC_TURN_START_TIMEOUT_MS;
+    else process.env.PC_TURN_START_TIMEOUT_MS = before;
+    if (beforeNotice === undefined) delete process.env.PC_TURN_START_NOTICE_MS;
+    else process.env.PC_TURN_START_NOTICE_MS = beforeNotice;
+  }
+};
+
+// cases.failedTurn: A FAILED TURN CLOSES THE WORKING STATE WITH ITS REASON
+// (#1505, the same promise the completed close keeps). The boundary and the
+// main-run idle travel together: bb shows "Working..." until it has one, and a
+// close that reached the page as an error alone leaves the thread busy under the
+// sentence that says it is over.
+cases.failedTurn = async () => {
+  const agent = fakeAgentd({ failTurn: "empty_answer" });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ft", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_ft", clientRequestId: "turn-failed", input: [{ type: "text", text: "prova" }], options: {} } }));
+    await waitFor("failed boundary", () => deltasFor(out.messages, "thr_ft").some((d: any) => d.kind === "turn.boundary"));
+    const deltas = deltasFor(out.messages, "thr_ft");
+    const boundaryAt = deltas.findIndex((d: any) => d.kind === "turn.boundary");
+    const words = host.failedTurnWords("empty_answer", null);
+    eq("a failed turn's boundary is the failure", [deltas[boundaryAt].status, deltas[boundaryAt].error?.message], ["failed", words]);
+    eq("... the turn that failed", deltas[boundaryAt].providerTurnId, "turn-0");
+    eq("the thread says it in words too",
+      deltas.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text), [words]);
+    // THE SECOND FACT: the close carries the idle, so the thread stops working.
+    eq("the close carries the idle that stops Working...",
+      deltas.slice(boundaryAt + 1).filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+};
+
 // cases.schema ties the plugin's runtime constants and every frame it puts on
 // the wire (and every frame the daemon writes back) to
 // protocol/pc-agent-1.json — the ONE shared frame schema the daemon mirrors. The

@@ -99,6 +99,9 @@ export function fakeAgentd(options: any = {}) {
     aborted: 0,
     hold: options.hold === true,
     holdTurn: null,
+    // A submit accepted and never started, switchable per turn so one case can
+    // hold a turn that never begins and then let the next one run.
+    noTurnStart: options.noTurnStart === true,
     frames: [],
     emitted: [],
     // The respond frames the bridge wrote, in order, and the requestIds already
@@ -189,9 +192,11 @@ export function fakeAgentd(options: any = {}) {
     record.events.push(frame);
     for (const watcher of record.watchers ?? []) send(watcher, frame);
   }
-  function finish(conversation: any = undefined, turnId: any = undefined, status: any = undefined) {
+  // error is pc-agentd's own reason on a failed turn (turn.completed.error), the
+  // string the bridge turns into the sentence the thread shows.
+  function finish(conversation: any = undefined, turnId: any = undefined, status: any = undefined, error: any = undefined) {
     const record = state.conversations.get(conversation);
-    emit(conversation, { type: "turn.completed", turn: turnId, status });
+    emit(conversation, { type: "turn.completed", turn: turnId, status, ...(error === undefined ? {} : { error }) });
     emit(conversation, { type: "state", state: "idle" });
     // keepWatch is the real daemon's behaviour: a watcher lives until the client
     // closes the connection or the stream ends, not until the turn does.
@@ -205,6 +210,12 @@ export function fakeAgentd(options: any = {}) {
     state.runs += 1;
     emit(conversation, { type: "state", state: "running" });
     emit(conversation, { type: "turn.started", turn: turnId, requestId });
+    // A turn the harness took and then failed without an answer: the run's own
+    // reason rides turn.completed.error, the one fact the bridge shows in words.
+    if (options.failTurn !== undefined) {
+      setImmediate(() => finish(conversation, turnId, "failed", String(options.failTurn)));
+      return;
+    }
     // A plugin request the agent's bb_plugin call committed: the event the
     // bridge stages and asks the owner about (W3).
     if (state.pluginRequest) emit(conversation, { type: "plugin.request", turn: turnId, ...state.pluginRequest });
@@ -390,6 +401,10 @@ export function fakeAgentd(options: any = {}) {
         }
         state.requestIds.add(frame.conversation + "\u001f" + frame.requestId);
         reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq });
+        // noTurnStart is the daemon half of the wedge this file's turnStart case
+        // reproduces: the submit is accepted and the run never begins, so no
+        // turn.started is ever committed for it.
+        if (state.noTurnStart === true) return;
         setImmediate(() => turn(frame.conversation, frame.requestId));
         return;
       }
