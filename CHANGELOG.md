@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.78] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Model key settings now show each provider's accounts in your own order: move one up or down, remove it, add another, and switch accounts automatically when one runs out. The account a chat uses now reads "In use"; an account whose sign-in ended keeps its name and place with a way to sign in again; an account at its limit shows when it is back. A chat says one line each time it moves to the next account, and the next account's answer stays in the same turn; when every account is at its limit, the turn ends with one line saying when the first is back and what to do now.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
