@@ -528,6 +528,14 @@ const PANE_ROUTE_CLAIM = "an address the section has no page for says so and off
 // the format every instant is drawn in, and the sentence that carries one of them (a preposition
 // of its own in front of a stamp that already opens with its day).
 const ONE_CLOCK_CLAIM = "every instant the card draws is the one 24-hour style a person says, and no sentence adds its own preposition in front of it";
+// A DAY OLDER THAN YESTERDAY IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+// 2026-12-22; NEW-155-B): the card's third arm printed the browser's numeric date, so the same
+// sentence named 12 December in one house and 20 December in another.
+const DAY_FORM_CLAIM = "a day older than yesterday names its month, so no instant the card draws can be read two ways";
+// THE REST OF THE INSTANTS (main's ruling on the same walk item, 2026-12-22): the card's style
+// reaches every instant the plugin prints, including the platform's record rows, and an instant
+// no clock on this tree can vouch for prints nothing.
+const RECORD_ROWS_CLOCK_CLAIM = "every instant this plugin prints from a platform record is the card's one style, and an instant no clock on this tree can vouch for prints nothing";
 // Lane subagents (design B, 2026-12-22): a helper is its own chat in bb, and the
 // three things that make that a chat and not a copy of one.
 const HELPER_CHAT_CLAIM = "a helper's chat opens under its parent, in the parent's project, titled with its name, its task visible and the request id carried where the model never reads it";
@@ -1588,7 +1596,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
@@ -1727,7 +1735,7 @@ const allMutants = [
     claim: AGENT_ABSENT_CLAIM,
     name: "the agent's sentence loses its words",
     file: "src/app.ts",
-    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.\",",
+    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.\",",
     to: '  agentNotRunning: "",',
     case: "app",
   },
@@ -2912,7 +2920,7 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the page claims the current release while the platform offers another",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date" && offers.length === 0',
     case: "platformCard",
   },
@@ -2955,7 +2963,7 @@ const allMutants = [
     claim: PLATFORM_UPDATING_CLAIM,
     name: "the page claims the current release while a move is running",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && !sliceInstallRunning(view) && !fellBack',
     case: "platformUpdating",
   },
@@ -3019,8 +3027,8 @@ const allMutants = [
     claim: SLICE_INSTALL_CLAIM,
     name: "the release reads as the current one while the slice's own converge is running",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
-    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !fellBack',
     case: "updatesInstallLine",
   },
   {
@@ -4170,6 +4178,24 @@ const allMutants = [
     case: "updatesRestartNewerOffer",
   },
   {
+    // The record rows, as they shipped: the browser's locale string, numeric day and all.
+    claim: RECORD_ROWS_CLOCK_CLAIM,
+    name: "a platform record row prints the browser's locale string again",
+    file: "src/app.ts",
+    from: "  return updateWhen(value);",
+    to: "  if (typeof value !== \"string\") return \"\";\n  const parsed = Date.parse(value);\n  if (Number.isNaN(parsed)) return \"\";\n  return new Date(parsed).toLocaleString();",
+    case: "recordRowsOneClock",
+  },
+  {
+    // The day, as it shipped: the browser's numeric date, which reads as two different days.
+    claim: DAY_FORM_CLAIM,
+    name: "a day older than yesterday is a numeric date again",
+    file: "src/app.ts",
+    from: 'when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })',
+    to: "when.toLocaleDateString([], {})",
+    case: "updatesDayForm",
+  },
+  {
     // The style itself, as it shipped: the browser's locale string for every instant, which is the
     // 12-hour form the two "checked" lines disagreed in.
     claim: ONE_CLOCK_CLAIM,
@@ -4217,8 +4243,8 @@ const allMutants = [
     claim: START_NOTICE_CLAIM,
     name: "a turn that has not started says nothing until it is failed",
     file: "src/host.ts",
-    from: '    if (!stillWaiting()) return;\n    // A line, not a verdict: the turn may still start, and nothing is closed.\n    sendDeltas(threadId, [{\n      kind: "provider.warning",',
-    to: '    if (!stillWaiting()) return;\n    return;\n    sendDeltas(threadId, [{\n      kind: "provider.warning",',
+    from: '    const step = runInFlight(threadId);\n    if (step) turn.stepSaid = true;\n    sendDeltas(threadId, [{',
+    to: '    const step = runInFlight(threadId);\n    if (step) turn.stepSaid = true;\n    return;\n    sendDeltas(threadId, [{',
     case: "turnStart",
   },
   {
@@ -4782,12 +4808,43 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 // Lane turn-watch: the frozen row (NEW-175-A) and the 409 its close was filed with.
+// Lane chat-cut (2026-12-22): a bb restart is not the end of the turn. Pier's
+// slice cut a 330 s bash tool by restarting bb, bb interred the thread, and his
+// Continue died on the bridge's own start bound behind a run that had never
+// stopped. Two claims: the next life takes the thread back on the run still in
+// flight (re-attach), and a message queued behind a live step is working, never a
+// wedge, and never told to restart a healthy piercloud.
+const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life draws the run still in flight, its cut call and its answer, and closes it once";
+const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
+const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
+const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
+const WAKE_CLAIM = "a chat the daemon is still running is woken once, and a chat that failed for any other reason is never woken";
+const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
+const TURN_REATTACH_MUTANTS = ([
+  [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
+  [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
+  [REATTACH_CLAIM, "the thread is taken back without its journal, so the cut call and the answer are lost", "src/host.ts", "  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));", "  await openWatch(threadId, record, Number.MAX_SAFE_INTEGER);", "reattach"],
+  [ONE_TOOL_ROW_CLAIM, "a settled call opens a second row under the same key", "src/host.ts", '        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),', '        { kind: "item.open", key, item, providerTurnId: event.turn },', "reattach"],
+  [QUEUED_CLAIM, "a message queued behind a live step is failed as a wedge", "src/host.ts", "    if (step && bounded) {", "    if (false) {", "startQueued"],
+  [QUEUED_CLAIM, "the bound guesses instead of asking the daemon about a run it has no entry for", "src/host.ts", "    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);", "    if (false) step = runInFlight(threadId);", "queuedNoRecord"],
+  [OLD_DAEMON_CLAIM, "an answer that names no run is read as one, so an older daemon re-attaches threads it cannot vouch for", "src/host.ts", "      running: entry.running === true,", "      running: entry.running !== false,", "oldDaemon"],
+  [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
+  [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const REPLAY_FINISHED_MUTANTS = ([
+  [REPLAY_FINISHED_CLAIM, "a duplicate submit watches from the newest seq, so the answer the chat missed never arrives", "src/host.ts", "    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));", "    const run = undefined as any;", "replayFinished"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const WAKE_MUTANTS = ([
+  [WAKE_CLAIM, "every failed chat is woken, including the ones the daemon is not running", "src/server.ts", "    if (entry.running !== true) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "a thread whose provider is already loaded is retried too, so a working chat is restarted under itself", "src/server.ts", '    if (thread.status === "active") continue;', '    if (false) continue;', "wake"],
+  [WAKE_CLAIM, "the interruption is not marked, so every bb start wakes the same turn again", "src/server.ts", "    if (!(await markWoken(bb, threadId, requestId))) continue;", "    if (false) continue;", "wake"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

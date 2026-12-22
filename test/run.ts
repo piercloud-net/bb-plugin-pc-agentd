@@ -510,9 +510,13 @@ cases.turnStart = async () => {
       String(host.turnStartNoticeMs()));
     check("the failure sentence says the number it waited",
       /did not start answering within 60 seconds/.test(host.turnStartWords(undefined)), host.turnStartWords(undefined));
-    check("... and the notice says how long is left, asking for nothing yet",
+    // THE NOTICE STAYS IN THE TRANSCRIPT AFTER THE VERDICT (main's ruling, 2026-12-23, after
+    // Pier's 390 px picture showed it above the give-up line): a countdown would then be a
+    // promise that is already false, so the line names the state and BOTH endings instead.
+    check("... and the notice names the state and both endings, with no countdown to go stale",
       /has not started answering yet/.test(host.turnStartNoticeWords(undefined, undefined))
-      && /If nothing starts in 45 seconds, the send is given up on./.test(host.turnStartNoticeWords(undefined, undefined)),
+      && /It ends either in an answer, here, or in a line that says the send was given up on\./.test(host.turnStartNoticeWords(undefined, undefined))
+      && !/seconds/.test(host.turnStartNoticeWords(undefined, undefined)),
       host.turnStartNoticeWords(undefined, undefined));
     // The bounds the case itself runs under, so a red is about the claim and never
     // about a minute of clock.
@@ -1438,7 +1442,12 @@ const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
  * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
  * root a `projects` can never catch that. */
 function bbLikeBundledSdk(params: any = {}) {
-  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0 };
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0,
+    // Lane durable-shared: the server half's wake-up. services maps a bb
+    // background service's name to its start(); events lists the handlers
+    // registered on bb's lifecycle events; retries is what the wake pass asked bb
+    // to continue, in order.
+    services: {}, events: {}, retries: [] };
   const sdk: any = {
     projects: {
       list: async (args: any) => { registered.projectLists += 1; registered.projectListArgs = args; return params.projects ?? []; },
@@ -1448,6 +1457,10 @@ function bbLikeBundledSdk(params: any = {}) {
     threads: {
       list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
       spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
+      // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
+      // continue the page's button makes. params.wake.threads keys the DTOs.
+      get: async (args: any) => params.wake?.threads?.[args?.threadId] ?? null,
+      retry: async (args: any) => { registered.retries.push({ threadId: args?.threadId, turnRequestId: args?.turnRequestId }); return { ok: true }; },
     },
   };
   const bb: any = {
@@ -1456,6 +1469,12 @@ function bbLikeBundledSdk(params: any = {}) {
     rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
     // The control plane, exactly as bb 0.51.1 declares it: no list.
     hosts: { declareSharedPorts: () => {}, ensureSharedPortTunnel: async () => ({ label: "x", baseDomain: "x" }), experimental_client: () => ({}) },
+    // bb.background.service and bb.events.on, as bb 0.51.1 declares them.
+    background: { service: (name: string, body: any) => { registered.services[name] = body.start; }, schedule: () => {} },
+    events: { on: (name: string, handler: any) => { (registered.events[name] ??= []).push(handler); } },
+    // bb's plugin store: a case that needs a mark to survive "a second bb start"
+    // passes the same kv, the way one bb server restarting keeps its storage.
+    ...(params.kv === undefined ? {} : { storage: { kv: params.kv } }),
     sdk: params.noSdk === true ? undefined : sdk,
   };
   if (params.sdkOverrides) Object.assign(sdk, params.sdkOverrides);
@@ -3202,7 +3221,7 @@ cases.app = async () => {
     "Checked " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... a check with something unread is about the run, not the readings",
     loaded.certCheckedLine("2026-12-20T06:51:21Z", 1, true),
-    "The check ran at " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
+    "The check ran " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... and a document with no instant says the time is not known",
     loaded.certCheckedLine("", 1, true),
     "The check ran, but the time of that run is not known. Anyone with these names can see the records above.");
@@ -3532,7 +3551,7 @@ cases.app = async () => {
     [agentDown.reading, agentDown.failure], [true, "agent"]);
   eq("the agent's sentence is plain, and says what the person can do",
     loaded.UPDATE_COPY.agentNotRunning,
-    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.");
+    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
   eq("a gone socket keeps the tick, so the card clears by itself when it is back",
     loaded.updateMoving(agentDown), 5000);
   const unnamed = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null,
@@ -7008,9 +7027,13 @@ cases.updatesRestart = async () => {
       const chainAt = Date.now() - 3600_000;
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "unknown", from_version: "0.3.106" });
       const unproved = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): this document's console read did not answer (platform.state "unknown"), so
+      // #454's rule lands here too -- "the current release" is a claim about the whole piercloud and
+      // a read that did not happen has not earned it. What the chain arm owns is the sentence that says
+      // what runs, and that is what is left: the claim is #454's to withhold, the chain's failure is this arm's.
       eq("a chain the slice could not prove leaves the card saying what runs",
         chainApp.loaded.updateVersionLines(unproved, chainAt).map((line: any) => line.text),
-        ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
+        ["Your piercloud runs version 0.3.107."]);
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
       const proved = await registered.handlers["updates.status"]({});
       check("a proved chain says the update, with the release it came from",
@@ -7212,12 +7235,19 @@ cases.updatesRestart = async () => {
       // this case is about IS the restart that finished the update, and the card says so in the act's
       // words instead of the news' "Updated to …" — same fact, same instant, the sentence names what
       // happened. That is the line Pier's own laptop slice had no version of at all on 2026-12-22.
-      eq("the card says the update happened, first, before the version it runs", lines, [
+      // UNION (0.3.213, #454's rule over this case's shape): this document's console read did not
+      // answer, so the current-release sentence underneath is withheld and the restart's own sentence
+      // is the card: it is the one line that names the release, which is the "named once" claim this
+      // case makes. The row under this one shows the sentence returning with the console's answer.
+      eq("the card says the update happened, first, and names the release once", lines, [
         "Restarted to finish version 0.3.147001 today at "
           + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
-        "Operating system packages are a separate thing.",
       ]);
+      eq("... and with the console's own answer the version line comes back under it",
+        restartApp.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, restartedMs)
+          .map((line: any) => line.text).length, 2);
       eq("... and the updater's log line is no longer the card's last sentence",
         restartApp.loaded.updateLastLine(view), "");
     } finally {
@@ -7391,9 +7421,15 @@ cases.updatesFellBack = async () => {
       // that this case is about the arm and not about a document nobody read.
       const without = app.loaded.updateAnswer({ ...view, fell_back: null, boot_chain: null, restart_owed: false,
         state: "up_to_date", offers: [] });
-      check("... while the same document with no fallback is today's wrong answer",
-        /current release/.test(String(without?.headline))
-        || without?.headline === app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
+      // UNION (0.3.213, #454): the same document with no fallback record is still the card the walk
+      // measured, and the console read behind it did not answer -- so what it must NOT say is "the
+      // current release" or "Everything is up to date". It says the release it runs; the fallback arm
+      // above is then proven by the sentence it adds, not by the false green it replaced.
+      check("... while the same document with no fallback draws the bare release line and no fallback sentence",
+        /runs version 0\.3\.175008/.test(String(without?.headline))
+        && !/went back to/.test(String(without?.headline))
+        && !/current release/.test(String(without?.headline))
+        && without?.headline !== app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
       // A RESTART OWED FOR THE RELEASE THAT DID NOT TAKE IS NOT THIS CARD'S NEXT STEP, and
       // neither is its boot chain: both would act on a move the piercloud went back from.
       eq("an owed restart is not the next step over a fallback", app.loaded.updateNextStep(view), "");
@@ -7546,21 +7582,41 @@ cases.updatesFellBack = async () => {
         restart_owed: false, fell_back: null,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" } });
       view = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): drawn WITH the console's own answer ("current"), so the guard this row is
+      // about -- the chain waiting for a passkey -- is the only thing withholding the sentence. With
+      // the read unanswered instead, #454 withholds it anyway and this row would prove nothing about
+      // the chain (its mutant survived exactly that way).
       eq("over a chain waiting for a passkey the card says what runs, and not that it is current",
-        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        app.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, now)
+          .map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.running("0.3.178009")]);
-      // ... AND THE ORDINARY DOCUMENT KEEPS TODAY'S SENTENCE: the claim is narrowed, not deleted.
+      // ... AND AN ORDINARY DOCUMENT SAYS WHAT RUNS WHILE THE CONSOLE HAS NOT ANSWERED (#454,
+      // 0.3.213's union): "the current release" is the console's fact to give, this handler's read
+      // of it did not come back, so the claim is withheld here -- not deleted, which is the row
+      // beneath this one.
       doc({ running: { version: "0.3.175008" }, state: "up_to_date", staged: null, boot: null,
         restart_owed: false, fell_back: null, boot_chain: null });
       view = await registered.handlers["updates.status"]({});
-      eq("an ordinary up-to-date document keeps today's sentence",
+      eq("an ordinary up-to-date document says what runs while the console has not answered",
         app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        [app.loaded.UPDATE_COPY.running("0.3.175008")]);
+      // ... AND THE CLAIM COMES BACK WITH THE CONSOLE'S OWN ANSWER: the same document, with the
+      // answer the console gives when there is nothing to offer.
+      const answered = { ...view, platform: { state: "current", from: "", to: "", offer: "",
+        reason: "", attempt: null } };
+      eq("the current-release sentence is drawn again when the console answers",
+        app.loaded.updateVersionLines(answered, now).map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.upToDate("0.3.175008")]);
-      // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
+      // A SLICE WITH NO FALLBACK ANSWERS THE SAME WAY: the arm is added, not moved.
       doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a slice that never fell back is up to date, as before",
-        app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
+      eq("a slice that never fell back draws the same release line",
+        app.loaded.updateAnswer(view)?.headline, app.loaded.UPDATE_COPY.running("0.3.175008"));
+      check("... and the up-to-date pill needs that console answer too",
+        /^Everything is up to date\. Version 0\.3\.175008\.$/.test(
+          String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline)),
+        String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline));
       // ... AND NO ARM OF ANY SURFACE PRINTS TWO VERSIONS (v0.2.51's own document, kept
       // because it was the measurement: 39 operating-system packages waiting behind a
       // security feed that is up to date, state up_to_date, no offer, no restart, no
@@ -8465,7 +8521,7 @@ cases.agentGone = async () => {
     await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
     const answer = out.messages.find((m: any) => m.id === 1);
     eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.");
+      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
     // The same failure as the card reads it: the CLASS, never the words.
@@ -8915,7 +8971,10 @@ cases.platformCard = async () => {
   const quiet = loaded.updateAnswer(view({ state: "current", from: "0.3.170", to: "0.3.170", offer: "" }));
   eq("a console with nothing to offer keeps the card's line", quiet.headline, "Everything is up to date. Version 0.3.170.");
   const silent = loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" }));
-  eq("a console that did not answer keeps the card's line", silent.headline, "Everything is up to date. Version 0.3.170.");
+  // UNION (0.3.213, #454 over #452-era copy): a read that did not happen is no answer. The card keeps
+  // its own line -- the release it runs -- and claims neither "up to date" nor "the current release".
+  eq("a console that did not answer keeps the card's own line, and claims no current release",
+    silent.headline, "Your piercloud runs version 0.3.170.");
   // ON A MACHINE OF THE PERSON'S OWN the offer is still said and the console's door is not
   // drawn: the console never offers that machine a release (pc-tenant #3418).
   const own = loaded.updateAnswer({ ...offered, own_machine: true });
@@ -9096,9 +9155,11 @@ cases.platformUpdating = async () => {
     loaded.platformUpdating(view({ state: "updating", from: "0.3.175", to: "not-a-version", offer: "" })), null);
   eq("an unknown state is no move",
     loaded.platformUpdating(view({ state: "unknown", from: "0.3.175", to: "0.3.182", offer: "" })), null);
+  // UNION (0.3.213): the same rule as platformCard's -- "unknown" is a read that did not happen,
+  // so the card draws the release it runs and neither of the two claims about being current.
   eq("a console that did not answer leaves the card's own line",
     loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" })).headline,
-    "Everything is up to date. Version 0.3.175.");
+    "Your piercloud runs version 0.3.175.");
 };
 
 // cases.paneRouting: the section draws the ROW a sub path names, and a page of its
@@ -11115,6 +11176,107 @@ cases.keepWarm = async () => {
 // the tenant approves. The console's endpoint is public and answers two release names, so
 // this case stands one up on loopback: the read, the bound and every refusal are measured
 // rather than assumed.
+// cases.updatesUnanswered (lane offer-early, 2026-12-22): A READ THAT DID NOT HAPPEN IS NOT AN
+// ANSWER. Measured on tutto and test at 22:41-22:44Z (user-walk run 202, NEW-202-A) while
+// 0.3.212 was offered by the console from 22:40:51Z: the console's own card said "Version 0.3.212
+// is ready for your approval" and the slice's card, Settings -> Updates and progress all said
+// "runs 0.3.211 / up to date". This reader's console read is bounded at 2 s and answers "unknown"
+// when it fails (updateIntentUnknown), and every "up to date"/"the current release" sentence was
+// drawn from platformOffer === "" alone -- so a read that FAILED was drawn exactly like the
+// console's own "there is nothing for you". Two facts are asserted here:
+//   1. the claim: with no answer in hand, no surface says "the current release" (it says what it
+//      runs, and the check line says the platform has not come back);
+//   2. the clock: a failed read is retried within seconds, not at the thirty-second TTL of an
+//      answer, and a later failure never re-dates the last answer the card is drawing.
+cases.updatesUnanswered = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-unanswered-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  let fail = true;
+  let asks = 0;
+  const intent = createHttpServer((req, res) => {
+    asks += 1;
+    void req.resume();
+    if (fail) { res.writeHead(500, { "content-type": "application/json" }); res.end("{\"error\":\"no\"}"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ state: "available", from: "0.3.170", to: "0.3.175", generation: 6 }));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
+  }));
+  // ONE MODULE FOR EVERY READ: the point of the second half is the cache, and loadServer's own
+  // random query would give each call a fresh one.
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const read = () => registered.handlers["updates.status"]({});
+  try {
+    const unasked = await read();
+    eq("a console that did not answer is no answer, not an empty one", unasked.platform.state, "unknown");
+    eq("... and the card dates no check it did not make", unasked.checked_at, "");
+    const app = await loadAppInTemp("pc-unanswered-");
+    const lines = app.loaded.updateVersionLines(unasked).map((line: any) => line.text).join(" ");
+    check("no surface calls a piercloud current over a read that did not happen",
+      !/the current release|up to date|Everything is up to date/i.test(lines), lines);
+    check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
+    const why = app.loaded.checkWhyLine(unasked);
+    check("... and the check line says the platform did not answer",
+      /did not answer|has not come back|could not be/i.test(String(why)), why);
+    // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
+    fail = false;
+    const started = Date.now();
+    let answered = false;
+    while (Date.now() - started < 8_000) {
+      const again = await read();
+      if (again.platform.to === "0.3.175") { answered = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    check("a failed read is retried within seconds, not at the answer's TTL",
+      answered && asks >= 2, "answered=" + answered + " asks=" + asks);
+    // ... AND A FAILURE AFTER AN ANSWER NEVER RE-DATES IT: the card keeps drawing the last time
+    // it KNEW, which is the fact main asked for (2026-12-22).
+    const good = await read();
+    check("the answer carries the check's own instant", good.checked_at !== "", String(good.checked_at));
+    const answeredAt = good.checked_at;
+    fail = true;
+    const stale = await read();
+    eq("... and a later failure leaves that instant standing", stale.checked_at, answeredAt);
+    const staleLines = app.loaded.updateVersionLines(stale).map((line: any) => line.text).join(" ");
+    check("... with no current-release claim over it either",
+      !/the current release|up to date|Everything is up to date/i.test(staleLines), staleLines);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      const name = { status: "PC_UPDATE_STATUS_FILE", spool: "PC_UPDATE_SPOOL", url: "PC_UPDATE_INTENT_URL",
+        alias: "PC_TENANT_USER", failed: "PC_CONVERGE_FAILED_FILE", reason: "PC_CONVERGE_REASON_FILE",
+        stopped: "PC_CONVERGE_STOPPED_FILE" }[key] as string;
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    await new Promise<void>((done) => intent.close(() => done()));
+  }
+};
+
 cases.updatesPlatform = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-platform-"));
   const statusPath = join(dir, "update-status.json");
@@ -11678,9 +11840,23 @@ cases.updatesInstallLine = async () => {
     loaded.updateVersionLines({ ...installing, state: "applying", converge_running: null,
       applying: "0.3.183", phase: "installing" }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
-  eq("... while a document with no run in flight still says it is the current release",
+  // UNION (0.3.213, #454): this document's console read did not answer either, so with nothing
+  // installing it still says what runs and does not claim to be the current release. The old
+  // expectation here was the false green #454 was written to remove.
+  // UNION (0.3.213): drawn WITH the console's answer, so the converge guard is the only thing
+  // withholding the sentence -- otherwise #454's gate withholds it and this arm proves nothing.
+  eq("... and a converge running withholds the sentence even when the console answered",
+    loaded.updateVersionLines({ ...installing, platform: { state: "current", from: "", to: "",
+      offer: "", reason: "", attempt: null } }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
+  eq("... while with no run in flight and no console answer it says what runs, not that it is current",
     loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.175."]);
+  eq("... and the current-release sentence needs the console's own answer",
+    loaded.updateVersionLines({ ...installing, converge_running: null,
+      platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } },
+      Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text),
     [loaded.UPDATE_COPY.upToDate("0.3.175")]);
 
   // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (NEW-63-2's second half).
@@ -13323,6 +13499,95 @@ cases.updatesOneRecord = async () => {
 // this page draws is the 24-hour "today at HH:MM" a person says out loud, which is the style the
 // update news already used (updateNewsWhen), and no sentence on the card can then read as a second,
 // differently-formatted account of the same minute.
+cases.updatesDayForm = async () => {
+  const app = await loadAppInTemp("pc-updates-day-form-");
+  // THE DAY ITSELF IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+  // 2026-12-22; NEW-155-B). An instant older than yesterday was printed with the browser's
+  // own numeric date, so pier's card read "The last service restart for updates ran on
+  // 12/20/2026 at 04:00" -- a day and a month no reader can tell apart (12 December or 20
+  // December? the same sentence names different days in two houses) -- on the one card whose
+  // every other instant is said out loud ("today at 21:02", "yesterday at 21:02"). The month
+  // is named now and the clock keeps the card's ONE 24-hour style (updatesOneClock), so the
+  // claim is the FORM of that arm and the sentences that ride it: the restart line, the
+  // check the card dates, and the news. The wall is pinned because every assertion here is
+  // about a day two days back.
+  const olderDay = Date.parse("2026-12-20T03:00:52Z");
+  const olderNow = Date.parse("2026-12-22T21:00:00Z");
+  const realNow = Date.now;
+  Date.now = () => olderNow;
+  try {
+    const words = app.loaded.updateNewsWhen(olderDay, olderNow);
+    const date = new Date(olderDay);
+    const clock = String(date.getHours()).padStart(2, "0") + ":"
+      + String(date.getMinutes()).padStart(2, "0");
+    eq("a day older than yesterday is named by its month",
+      words, "on " + date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+        + " at " + clock);
+    check("... and never as a numeric date a person has to guess at",
+      !/[0-9]\s*\/\s*[0-9]/.test(words), words);
+    eq("... on the card's own restart sentence, which is where pier reads it",
+      app.loaded.UPDATE_COPY.patchRestart("services", app.loaded.updateWhen(date.toISOString(), olderNow)),
+      "The last restart in your update window was " + words + ".");
+    eq("... and on the check the card dates",
+      app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
+        generated_at: date.toISOString() }, olderNow),
+      "Checked for a new piercloud version " + words + " (2 days ago).");
+  } finally {
+    Date.now = realNow;
+  }
+};
+
+cases.recordRowsOneClock = async () => {
+  const app = await loadAppInTemp("pc-record-rows-one-clock-");
+  // THE OTHER INSTANTS THIS PLUGIN PRINTS (main's ruling on the walk's carried item, 2026-12-22):
+  // the card's one style reached the card and stopped. The platform's record rows — the seen
+  // list, the certificates block's two "checked" lines, the source's own retry, the ledger's
+  // "last recorded" and the access card's last sign-in — still printed the browser's locale
+  // string, "12/20/2026, 4:00:52 AM", which is the same numeric day in two orders and, in the
+  // retry sentence, says AM/PM on the one card whose every other instant is 24-hour. One style,
+  // one helper, and the walls as well: an instant before the tree's epoch or at 2100 and later
+  // is not a reading any clock here can vouch for, and these rows printed pier's wrapped-clock
+  // "4/3/2217, 9:05:30 AM" wherever the card itself refused it.
+  //
+  // The wall is pinned, so every call below reads one instant: `when` and `updateWhen` default
+  // to Date.now().
+  const now = Date.parse("2026-12-20T09:05:00Z");
+  const stamp = "2026-12-20T06:51:21Z";
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    eq("a record row's instant is the card's own form",
+      app.loaded.when(stamp), app.loaded.updateWhen(stamp, now));
+    check("... and never the browser's numeric day",
+      !/[0-9]\s*\/\s*[0-9]/.test(app.loaded.when(stamp)), app.loaded.when(stamp));
+    eq("... on the seen rows",
+      app.loaded.seenRowLine({ at: stamp, path: "/e", ip: "203.0.113.7" }),
+      app.loaded.when(stamp) + " · /e · 203.0.113.7");
+    eq("... on the check that read everything",
+      app.loaded.certCheckedLine(stamp, 0, true),
+      "Checked " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... and on the one that did not, whose sentence adds no 'at' of its own",
+      app.loaded.certCheckedLine(stamp, 1, true),
+      "The check ran " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... on the last sign-in of the account's own passkeys",
+      app.loaded.ACCESS_COPY.inBody(2, app.loaded.when(stamp)),
+      "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
+    eq("... and on the wait a source named",
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
+      "crtsh: rate-limited. It is read again after " + app.loaded.when(stamp) + ".");
+    eq("... and on the two clauses whose instant sits beside a label",
+      [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
+      ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
+    eq("an instant no clock on this tree can vouch for prints nothing at all",
+      app.loaded.when("2217-04-03T07:05:30Z"), "");
+    eq("... and takes its label with it, so no sentence is left with a colon and no time",
+      [app.loaded.firstSeenSentence("2217-04-03T07:05:30Z"),
+        app.loaded.ledgerRecordedClause("2217-04-03T07:05:30Z")], ["", ""]);
+  } finally {
+    Date.now = realNow;
+  }
+};
+
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
   // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
@@ -14452,6 +14717,7 @@ cases.updatesReleaseRoute = async () => {
   delete process.env.PC_UPDATE_INTENT_URL;
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const startedAt = Date.now() - 120_000;
+  let appDir = "";
   // ONE LOAD, ONE bb: the route is registered on the object bb hands the plugin,
   // and the case keeps what it was registered as.
   const load = async (withHttp: any = true) => {
@@ -14493,8 +14759,11 @@ cases.updatesReleaseRoute = async () => {
     // installing, and the converge's own position. Every one of them is a field the
     // Updates page draws already -- same handler, same view -- and none is a second
     // reading of the document.
+    // ... AND THE RELEASE IT HOLDS IS NOT "WAITING" WHILE IT INSTALLS: "applying" names it,
+    // and a page that drew both would say two things about one minute.
     eq("the facts are the release that runs, the install in flight and its step",
-      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6 });
+      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6,
+        staged: "", ended: "" });
     // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
     // are one view. A page that asked both would read two numbers only if this plugin
     // had two readers, which is exactly what the route must not be.
@@ -14509,14 +14778,106 @@ cases.updatesReleaseRoute = async () => {
     rmSync(convergeRunning, { force: true });
     live = await load(true);
     const settled = JSON.parse(await (await live.route[2]()).text());
-    eq("a settled slice publishes the release it runs and no step",
-      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0 });
+    eq("a settled slice publishes the release it runs, no held release and no step",
+      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0,
+        staged: "", ended: "" });
     // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
     // document's own, so text that is not a release never reaches a page as one.
     document({ running: { version: "banana" }, state: "partly" });
     live = await load(true);
     const unreadable = JSON.parse(await (await live.route[2]()).text());
     eq("a release word that is not a version is published as nothing", [unreadable.running, unreadable.state], ["", ""]);
+    // THE TWO FACTS A PAGE OF bb's COULD NOT NAME BEFORE (main's item, 2026-12-22): which
+    // release this piercloud HOLDS and is waiting to install, and how its last try ENDED.
+    // Both are facts the Updates card draws, both are read from the field the card reads
+    // them from, and neither is a second reading of the document.
+    //
+    // THE SHAPE THE ITEM IS ABOUT (pc-tenant #4828, pier's own 18:01Z document): a release
+    // staged and verified above the one that runs, and the attempt before it failed.
+    const appLoad = await loadAppInTemp("pc-updates-release-facts-");
+    appDir = appLoad.dir;
+    const app = appLoad.loaded;
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.195", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: { action: "apply", version: "0.3.194", at: stamp(Date.now() - 3_600_000),
+        outcome: "failed", detail: "0.3.194 was not installed" },
+    });
+    live = await load(true);
+    const held = JSON.parse(await (await live.route[2]()).text());
+    const heldCard = await live.registered.handlers["updates.status"]({});
+    eq("a slice holding a release publishes the one it is waiting to install",
+      [held.running, held.state, held.staged, held.ended],
+      ["0.3.194", "staged", "0.3.195", "did not finish"]);
+    // ... AND IT IS THE CARD'S OWN READING, NOT A SECOND ONE: primaryOffer is the one offer
+    // the card draws for the one release it is about (a boot-image before a release), and it
+    // reads view.offers -- the field this projection reads too.
+    eq("... the offer the card's own answer names",
+      held.staged, app.primaryOffer(heldCard)?.version ?? "");
+    // THE ENDING, IN THE CARD'S WORD FOR EACH OUTCOME THE DOCUMENT RECORDS. The words are
+    // asserted and so is the card's own sentence carrying each of them, so the projection
+    // cannot drift from the copy it is quoting.
+    const endings = {
+      applied: live.module.updateReleaseFacts({ last_result: { outcome: "applied", version: "0.3.195" } }).ended,
+      failed: live.module.updateReleaseFacts({ last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      interrupted: live.module.updateReleaseFacts({ last_result: { outcome: "interrupted", version: "0.3.195" } }).ended,
+    };
+    eq("the ending is the card's own word for each outcome it draws",
+      endings, { applied: "installed", failed: "did not finish", interrupted: "was interrupted" });
+    check("... each the word the card's own sentence prints for it",
+      app.UPDATE_COPY.lastApplied("0.3.195", "today at 14:47").includes(endings.applied)
+      && app.UPDATE_COPY.failed("0.3.194", "0.3.194").includes(endings.failed)
+      && app.UPDATE_COPY.interrupted("0.3.195", "", "0.3.194").includes(endings.interrupted),
+      JSON.stringify(endings));
+    // THE FOUR SILENCES: no record at all, a RESTART's record (a restart is not how an
+    // install attempt ended), a word this build's view does not carry, and a run under way --
+    // where the card itself puts that record under Details and draws "Installing" instead.
+    eq("no record, a restart, a word this build does not carry and a run under way publish no ending",
+      [
+        live.module.updateReleaseFacts({}).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "restarted", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "exploded", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ state: "applying",
+          last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      ],
+      ["", "", "", ""]);
+    // A CONVERGE THE CONVERGE'S OWN RECORD NAMES, WHICH THE STATE WORD HAS NOT CAUGHT UP
+    // WITH, IS STILL A RUN UNDER WAY (the card's own sliceInstallRunning: its offer block is
+    // stood down and its line is "Installing <what runs>"): nothing is published as waiting.
+    writeFileSync(convergeRunning, "release=0.3.194 started=" + stamp(startedAt) + "\n");
+    live = await load(true);
+    const lagging = JSON.parse(await (await live.route[2]()).text());
+    eq("a converge record the state word has not caught up with publishes no waiting release",
+      [lagging.state, lagging.staged], ["staged", ""]);
+    rmSync(convergeRunning, { force: true });
+    // THE HELD RELEASE IS READ ONCE, FROM THE CARD'S OWN LIST, AND ONLY AS A RELEASE: a
+    // boot-image offer outranks a release (primaryOffer's order, because the chain move is
+    // the one offer the card draws), and a word the build cannot stand behind is no release.
+    eq("the held release is the card's one offer, a boot-image before a release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "0.3.196" },
+        { kind: "boot-image", version: "0.3.197" }] }).staged, "0.3.197");
+    eq("a release word that is not a version is no held release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "banana" }] }).staged, "");
+    // ... AND A RELEASE THE SLICE TOOK BACK IS NOT WAITING FOR A PRESS: the one reader that
+    // drops it from the card's list is the handler's (NEW-68-A), so a page reading this
+    // projection reads the list the card reads -- nothing here re-adds it.
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.199", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: null,
+      withdrawn: { version: "0.3.199", said: "Version 0.3.199 was taken back.",
+        at: stamp(Date.now() - 600_000) },
+    });
+    live = await load(true);
+    const takenBack = JSON.parse(await (await live.route[2]()).text());
+    eq("a release the slice took back is not published as waiting to install",
+      [takenBack.running, takenBack.staged], ["0.3.194", ""]);
     // A bb WITHOUT THE SURFACE IS NOT AN ERROR (the pin this ships before): no route
     // is offered, nothing throws, and the page keeps what it drew.
     live = await load(false);
@@ -14531,6 +14892,7 @@ cases.updatesReleaseRoute = async () => {
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
     rmSync(dir, { recursive: true, force: true });
+    if (appDir !== "") rmSync(appDir, { recursive: true, force: true });
   }
 };
 
@@ -15990,8 +16352,14 @@ cases.restartSentence = async () => {
       // no "Updated to" line on the card because updateNews needs the finished-update record with
       // chain "confirmed". The restart's own record says what happened, in the reader's words.
       const restartedAt = "2026-12-22T15:01:39Z";
+      // THE PLATFORM'S ANSWER IS ON THE VIEW (lane offer-early, 2026-12-22): a view is what
+      // updates.status returns, and the handler ALWAYS carries the console's answer -- here "current",
+      // which is what a piercloud that is up to date and whose console answered gets. Without it the
+      // view is a document-only shape, and the card no longer claims "up to date" over one
+      // (app.ts's updateVersionLines, NEW-202-A).
       const pier = { state: "up_to_date", running: "0.3.207001", offers: [], restart_owed: false,
         updated: null, patch: null,
+        platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null },
         last_result: { action: "restart", version: "0.3.207001", at: restartedAt, outcome: "restarted",
           detail: "the restart finished and this piercloud runs 0.3.207001" } };
       const when = app.loaded.updateNewsWhen(Date.parse(restartedAt), Date.parse("2026-12-22T16:10:00Z"));
@@ -16044,6 +16412,461 @@ cases.restartSentence = async () => {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.reattach: A BB RESTART IS NOT THE END OF THE TURN (2026-12-22, pier's
+// own slice, thread thr_tpihdcactt). His agent's turn was inside a bash tool that
+// polls a url for minutes when the host hotpatch restarted bb. bb interred the
+// thread ("Thread interrupted because the host daemon disconnected"), the person's
+// Continue was then queued behind the run that had never stopped in pc-agentd, and
+// it died on the bridge's own start bound sixty seconds later. The run and its
+// tool were there the whole time: only the thread had been let go of.
+//
+// The claim: the NEXT life of this plugin takes the thread back on that run, with
+// no click and no second prompt. The tool call the restart cut is drawn, the
+// answer the other life never saw lands in the same turn, and the turn closes with
+// the daemon's own ending -- one side effect, one turn, nothing re-sent.
+cases.reattach = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-reattach-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that dies: bb goes away with a turn inside a tool call.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_rt", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_rt", clientRequestId: "turn-cut", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the call the restart will cut", () => deltasFor(out1.messages, "thr_rt").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      // A bb restart takes the plugin host with it, socket and all. What it
+      // leaves behind is a daemon that never stopped running, and NOTHING of this
+      // process's own: the run is pi-durable's, and the daemon is what knows it
+      // (lane durable-shared).
+      firstBridge.onClose();
+    }
+    eq("the dying life left no record of the run behind it",
+      readdirSync(dir).filter((name: string) => /live-runs|runs\.json/.test(name)), []);
+
+    // --- the new life: bb is back and its first word is initialize.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.open"), 4000);
+      const drawn = deltasFor(out.messages, "thr_rt");
+      check("the run was ASKED FOR, not remembered: the new life called list",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("the turn the daemon is still running is opened for the thread",
+        drawn.filter((d: any) => d.kind === "turn.open").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("the call the restart cut is drawn in it",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+      eq("... and the thread is not told to retry anything", drawn.filter((d: any) => d.kind === "turn.boundary"), []);
+      // The run ends where it always was going to end, in the daemon.
+      agent.resume("conv-1", "the rest of the answer");
+      await waitFor("the close", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.boundary"), 4000);
+      const ended = deltasFor(out.messages, "thr_rt");
+      eq("the answer the other life never saw is drawn in the same turn",
+        ended.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the rest of the answer"]);
+      eq("the turn closes with the daemon's own ending",
+        ended.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+      eq("... and the thread stops working",
+        ended.slice(ended.findIndex((d: any) => d.kind === "turn.boundary"))
+          .filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
+      eq("one turn, one tool, one answer: nothing was re-sent",
+        [ended.filter((d: any) => d.kind === "turn.open").length,
+          agent.state.frames.filter((f: any) => f.op === "submit").length,
+          ended.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length],
+        [1, 1, 1]);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // The daemon's own word once the run is over: a third life would read this
+      // and take nothing back, because there is nothing left to take back.
+      eq("the daemon no longer names the run that ended",
+        listResult(agent.state).conversations.filter((row: any) => row.running),
+        []);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.startQueued: A MESSAGE QUEUED BEHIND A LIVE STEP IS WORKING, NOT A WEDGE
+// (2026-12-22). The start bound exists to catch a submit the harness accepted and
+// will never start; a run the daemon is in the middle of is the opposite, and the
+// attempt that fired the sentence at pier told him to restart a healthy
+// piercloud. The claim: while that run is in flight the thread is told what is
+// true (the previous step is still going), nothing is closed and nothing is
+// failed; only when the run has ended and the message still has not begun does
+// the bound speak, and then it asks for a resend and never for a restart.
+cases.startQueued = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-queued-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, exactly as cases.reattach leaves it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_q", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_q").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "turn.open"), 4000);
+      // The person's message, taken by the daemon and queued behind that run. The
+      // fake's noTurnStart is the daemon half of it: accepted, nothing starts.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the queued line", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_q");
+      eq("the line names the step that is still going",
+        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+        [second.turnStartStepWords()]);
+      eq("... once, not once per expiry",
+        waited.filter((d: any) => d.kind === "provider.warning").length, 1);
+      eq("... and nothing is failed while the run is live",
+        waited.filter((d: any) => d.kind === "turn.boundary" && /(did not start|took your message)/.test(String(d.error?.message ?? ""))), []);
+      // The run ends. Now the message really is stranded, and the bound speaks.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_q")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+      const words = deltasFor(out.messages, "thr_q").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("the verdict is the bound's own sentence", words, [second.turnStartWords(150)]);
+      check("... and it asks for a resend, never for a restart", /send your message again\./i.test(words[0]) && !/restart/i.test(words[0]), words[0]);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.queuedNoRecord: A RUN THIS PROCESS HAS NO ENTRY FOR IS STILL THE DAEMON'S
+// RUN. The start bound must not speak about work it never saw begin, so before it
+// would fail a submit it ASKS the daemon (list -> running). The state is reachable in
+// production: the watch on the thread did not open (a daemon restarting between list
+// and watch), or another process started the run. Here the second life gets no
+// initialize at all, so it has no entry and no adopted turn — only the daemon's word
+// stands between the person's message and a sentence nobody can act on.
+cases.queuedNoRecord = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-norecord-"));
+  process.env.PC_TURN_START_NOTICE_MS = "200";
+  process.env.PC_TURN_START_TIMEOUT_MS = "300";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, and the life that dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_nr").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      // No initialize: nothing is taken back, so this process holds no entry for
+      // the run the daemon is in the middle of.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the line", () => deltasFor(out.messages, "thr_nr").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_nr");
+      eq("the line names the previous step, from the daemon's own answer",
+        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary).slice(-1),
+        [second.turnStartStepWords()]);
+      eq("... and nothing was failed over a run that is really going",
+        waited.filter((d: any) => d.kind === "turn.boundary"), []);
+      check("the bound asked the daemon instead of guessing",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      // The run ends: now the bound may speak, and it says the same sentence as
+      // every other stranded submit.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_nr")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.oldDaemon: AN OLDER DAEMON CHANGES NOTHING (lane durable-shared). A daemon
+// that does not name running/turn/turnSeq cannot say which run is live, so the
+// bridge must behave exactly as it did before it could ask: nothing is taken back,
+// no thread is closed or drawn twice, and the start bound keeps its own sentence.
+// This is the compatibility arm of the change — the one a release rides on.
+cases.oldDaemon = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-olddaemon-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"], oldList: true });
+  await agent.listen();
+  try {
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_old").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      check("the daemon was asked", agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("... and nothing was taken back on an answer that names no run",
+        deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.open"), []);
+      // Today's behaviour, kept: a message the daemon takes and never starts is
+      // still bounded, and the sentence is the honest one.
+      agent.state.noTurnStart = true;
+      // The thread's own start, as bb sends it before a turn on a thread this
+      // process does not hold: it binds the thread to the conversation again.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-stuck", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the verdict", () => deltasFor(out.messages, "thr_old")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000)
+        .catch((error: any) => {
+          throw new Error(error.message + " after " + JSON.stringify(deltasFor(out.messages, "thr_old").map((d: any) => [d.kind, d.error?.message?.slice(0, 40)])) + " frames " + JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+        });
+      const words = deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("... the same sentence an older daemon always got", words, [second.turnStartWords(150)]);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.replayFinished: A RUN THAT ENDED WHILE BB WAS DOWN PUTS ITS ANSWER IN THE
+// CHAT (lane durable-shared, the half main asked for). The daemon's list names the
+// newest turn even after it ended (pc-tenant PR #4955, commit f0351f934), so a
+// duplicate submit — what bb's Continue and its own restart-resume send — no longer
+// watches from the newest seq (which would show nothing at all) but from one frame
+// before the turn's own start: the replay draws the call that ran meanwhile, its
+// settlement and the answer, and the turn closes on the daemon's own ending.
+cases.replayFinished = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-replay-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that starts the turn and dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    let turnStartSeq = 0;
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_fin").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+      const started = agent.state.emitted.find((frame: any) => frame.event?.type === "turn.started");
+      turnStartSeq = started.seq;
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    // --- the run ends with nobody attached: the daemon commits the rest.
+    agent.resume("conv-1", "the answer nobody saw");
+
+    // --- bb is back and sends its own retry of that turn, which the daemon already
+    // took: a duplicate. The list names the turn it belongs to and where it started.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_fin", lastSeq: agent.state.conversations.get("conv-1").lastSeq, running: false, turn: "turn-0", turnSeq: turnStartSeq },
+    ];
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the answer", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage" && d.item.text === "the answer nobody saw"), 8000);
+      await waitFor("the close", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "turn.boundary"), 8000);
+      const drawn = deltasFor(out.messages, "thr_fin");
+      eq("the turn bb asked about was the daemon's own, not a new one",
+        agent.state.frames.filter((f: any) => f.op === "submit").length, 2);
+      eq("the answer the chat never saw is drawn once",
+        drawn.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the answer nobody saw"]);
+      eq("... in the turn the daemon ran it in",
+        drawn.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("... and with the call that ran meanwhile, replayed and not re-run",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.wake: A CHAT THE DAEMON IS STILL RUNNING IS WOKEN, AND NO OTHER CHAT EVER
+// IS (lane durable-shared). bb plans no resume for a SERVER restart
+// (planRestartResumes runs inside "if (replacedSession && !sameDaemonInstance)",
+// apps/server/src/internal/session-owner-side-effects.ts:117-136), so the interred
+// thread is woken here, by the server half, with the same call the page's Continue
+// makes (bb.sdk.threads.retry). The condition is the DAEMON'S answer, never bb's
+// failure record: only a thread whose conversation has a run live in pc-agentd is
+// retried, so a model error, a rate limit or a person's stop is never woken.
+const WAKE_SIGNAL: any = { aborted: false, addEventListener: () => {}, removeEventListener: () => {} };
+
+/** Runs the server half's wake service to its end, as bb does at start: the service
+ * waits for the daemon, asks once, and resolves. Returns when it has. */
+async function runWake(registered: any) {
+  const start = registered.services.wake;
+  if (typeof start !== "function") throw new Error("the plugin registered no wake service");
+  await start(WAKE_SIGNAL);
+}
+
+cases.wake = async () => {
+  const beforeTries = process.env.PC_WAKE_TRIES;
+  const beforeRetry = process.env.PC_WAKE_RETRY_MS;
+  process.env.PC_WAKE_TRIES = "3";
+  process.env.PC_WAKE_RETRY_MS = "40";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  const before = process.env.PC_AGENT_SOCKET;
+  process.env.PC_AGENT_SOCKET = agent.socketPath;
+  const server = await loadServer(undefined);
+  try {
+    // --- a thread the daemon is still running, whose turn bb interred: woken once.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
+      { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
+      { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+    ];
+    const kv = { held: new Map(), async get(key: string) { return this.held.get(key); }, async set(key: string, value: any) { this.held.set(key, value); } };
+    const cut = bbLikeBundledSdk({
+      kv,
+      wake: {
+        threads: {
+          thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", inputAccepted: true, retryQueued: true } },
+          thr_other: { id: "thr_other", status: "error", failedTurn: { turnRequestId: "creq_other" } },
+          thr_busy: { id: "thr_busy", status: "active", failedTurn: { turnRequestId: "creq_busy" } },
+        },
+      },
+    });
+    server.default(cut.bb);
+    await runWake(cut.registered);
+    eq("the daemon was asked which runs are live", agent.state.frames.filter((f: any) => f.op === "list").length >= 1, true);
+    eq("only the thread the daemon is running and bb interred is woken, on its own failed turn",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
+    // Once per interruption: the same pass again answers nothing.
+    const secondPass = bbLikeBundledSdk({
+      kv,
+      wake: { threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", retryQueued: true } } } },
+    });
+    server.default(secondPass.bb);
+    await runWake(secondPass.registered);
+    eq("a turn already woken is never woken again by a later bb start", secondPass.registered.retries, []);
+
+    // --- a daemon that cannot answer (still starting, or older than the answer
+    // shape) wakes nothing, and says so by doing nothing at all.
+    agent.state.daemonList = undefined;
+    agent.state.down = true;
+    const silent = bbLikeBundledSdk({ wake: { threads: { thr_x: { id: "thr_x", status: "error", failedTurn: { turnRequestId: "creq_x" } } } } });
+    server.default(silent.bb);
+    const started = Date.now();
+    await runWake(silent.registered);
+    eq("no answer from the daemon wakes nothing", silent.registered.retries, []);
+    check("... and the service gives up rather than hanging bb's start", Date.now() - started < 30000, String(Date.now() - started));
+    // The dials it made: every attempt is one connection the daemon refused, and the
+    // bound is PC_WAKE_TRIES (3 for this case), never an unbounded loop.
+    check("... after the bounded number of questions it was given",
+      agent.state.refused >= 3 && agent.state.refused <= 3, String(agent.state.refused));
+  } finally {
+    agent.state.down = false;
+    if (before === undefined) delete process.env.PC_AGENT_SOCKET;
+    else process.env.PC_AGENT_SOCKET = before;
+    for (const [name, value] of [["PC_WAKE_TRIES", beforeTries], ["PC_WAKE_RETRY_MS", beforeRetry]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await agent.close();
   }
 };
 
