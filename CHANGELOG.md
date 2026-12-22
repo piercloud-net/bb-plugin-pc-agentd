@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.83] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+When your piercloud's agent restarts — every update, every service change does it — a chat no longer freezes on "Working...". While the agent is away the chat says so in one line: "Your piercloud's agent is not running at the moment, so this answer is paused, not lost: it picks up where it stopped as soon as the agent is back." When it comes back the chat resumes exactly where it stopped, the answer the agent finished while it was away appears once, and the turn ends with the time it took. A step that a restart cut is closed honestly instead of spinning, and the chat no longer waits a bare "Working..." over an agent that is not there. Also in this release: the same step count is drawn on the Updates card and the home rail whatever the slice reports, and a release that a window's own attempt did not finish says so without blaming the window and without pointing above at an approval that is not there.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- bridge: a watch outlives the daemon's absence, and the acceptance opens its own turn (closes #444) ([#445](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/445))
+- card: one step number while the slice's count is a line this build can read (closes #440) ([#441](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/441))
+- card: the held release's sentences name no window as the attempt's author and point at no place (closes #442) ([#443](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/443))
+
+
 ## [0.2.82] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
