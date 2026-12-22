@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.80] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+When the piercloud moves a chat to another of your accounts because the provider returned an error, the chat now says that — it no longer claims the account is at its limit, which was not true. When every account of a provider failed in one turn, the chat names them, each with its own reason, says when the first one is back if your piercloud knows, and what to do next. And your Updates card and home rail now draw one step count while an update installs, the one that is really moving, instead of a second, frozen "step 4 since …" beside it.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- accounts: the chat says when a provider error moved it, and when every account failed (closes #426) ([#427](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/427))
+- card: one step number on the Updates card and the home rail (closes #424) ([#425](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/425))
+
 ## [0.2.79] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
