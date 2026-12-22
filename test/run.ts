@@ -1460,6 +1460,9 @@ function bbLikeBundledSdk(params: any = {}) {
       // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
       // continue the page's button makes. params.wake.threads keys the DTOs.
       get: async (args: any) => params.wake?.threads?.[args?.threadId] ?? null,
+      events: {
+        list: async (args: any) => ({ events: params.wake?.events?.[args?.threadId] ?? [], maxSeq: 0, tag: "t" }),
+      },
       retry: async (args: any) => { registered.retries.push({ threadId: args?.threadId, turnRequestId: args?.turnRequestId }); return { ok: true }; },
     },
   };
@@ -16454,11 +16457,28 @@ cases.wake = async () => {
       { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
       { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
       { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+      { conversation: "conv-4", thread: "thr_done", lastSeq: 23, running: false, turn: "turn-4", turnSeq: 11 },
+      { conversation: "conv-5", thread: "thr_err", lastSeq: 9, running: false, turn: "turn-5", turnSeq: 4 },
     ];
     const kv = { held: new Map(), async get(key: string) { return this.held.get(key); }, async set(key: string, value: any) { this.held.set(key, value); } };
     const cut = bbLikeBundledSdk({
       kv,
       wake: {
+        events: {
+          // bb's own record of the cut, which both arms require: the newest
+          // turn/completed is "interrupted" and a host-daemon-restarted follows it.
+          thr_cut: [
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 5, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+          // The busy thread's interruption, but bb is already working again.
+          thr_busy: [
+            { seq: 6, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 4, type: "turn/completed", data: { status: "interrupted" } },
+            { seq: 3, type: "turn/started", data: {} },
+          ],
+        },
         threads: {
           thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", inputAccepted: true, retryQueued: true } },
           thr_other: { id: "thr_other", status: "error", failedTurn: { turnRequestId: "creq_other" } },
@@ -16472,13 +16492,97 @@ cases.wake = async () => {
     eq("only the thread the daemon is running and bb interred is woken, on its own failed turn",
       cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
     // Once per interruption: the same pass again answers nothing.
+    // A LATER bb START IS A NEW PROCESS: the module is loaded again (so the in-memory
+    // latch is gone) and only the stored mark stands between this thread and a second
+    // wake. bb's events still say the daemon restart cut it, so the reason check alone
+    // would fire.
+    const secondLife = await loadServer(undefined);
     const secondPass = bbLikeBundledSdk({
       kv,
-      wake: { threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", retryQueued: true } } } },
+      wake: {
+        events: {
+          thr_cut: [
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted" } },
+            { seq: 5, type: "turn/started", data: {} },
+          ],
+        },
+        threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", retryQueued: true } } },
+      },
     });
-    server.default(secondPass.bb);
+    secondLife.default(secondPass.bb);
     await runWake(secondPass.registered);
     eq("a turn already woken is never woken again by a later bb start", secondPass.registered.retries, []);
+
+    // ONE WAKE PER THREAD PER bb START, on top of the mark: a second pass in the same
+    // process whose interruption key differs (the daemon now names another live turn)
+    // must not wake the thread again. The latch is the only thing that stops it.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 9, running: true, turn: "turn-1", turnSeq: 6 },
+    ];
+    await runWake(cut.registered);
+    eq("a second pass in the same life of bb wakes nothing", cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
+      { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
+      { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+      { conversation: "conv-4", thread: "thr_done", lastSeq: 23, running: false, turn: "turn-4", turnSeq: 11 },
+      { conversation: "conv-5", thread: "thr_err", lastSeq: 9, running: false, turn: "turn-5", turnSeq: 4 },
+    ];
+
+    // --- (b) THE RUN ENDED WHILE bb WAS DOWN: the daemon names the turn but is not
+    // running it, bb's own event says a daemon restart cut it, and the journal moved
+    // past that turn's start. That chat is woken too — this is durable-tutto's chat 1.
+    const finished = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_done: [
+            { seq: 22, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 19, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 11, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+        },
+        threads: { thr_done: { id: "thr_done", status: "error", failedTurn: { turnRequestId: "creq_done", inputAccepted: true, retryQueued: false } } },
+      },
+    });
+    server.default(finished.bb);
+    await runWake(finished.registered);
+    eq("a run that ENDED while bb was down is woken from bb's own interruption event",
+      finished.registered.retries, [{ threadId: "thr_done", turnRequestId: "creq_done" }]);
+    // THE LOOP THIS FIX CLOSES (measured in a sandbox: fifteen retries in ten seconds).
+    // The same thread, one wake later: the daemon still says a run is live, but bb's
+    // newest turn/completed is now a FAILED retry, not an interruption — so the wake
+    // must not fire again, whatever the daemon says.
+    const afterWake = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_cut: [
+            { seq: 30, type: "turn/completed", data: { status: "failed", error: "model_error" } },
+            { seq: 22, type: "turn/started", data: { providerThreadId: "2" } },
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted" } },
+          ],
+        },
+        threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_retry_2" } } },
+      },
+    });
+    server.default(afterWake.bb);
+    await runWake(afterWake.registered);
+    eq("a wake that ended in a failed retry is never woken again", afterWake.registered.retries, []);
+
+    // Same shape, but the turn was cut by something else (a model error fails with
+    // no host-daemon-restarted reason): never woken.
+    const modelError = bbLikeBundledSdk({
+      wake: {
+        events: { thr_err: [{ seq: 9, type: "turn/completed", data: { status: "failed", error: "model_error" } }] },
+        threads: { thr_err: { id: "thr_err", status: "error", failedTurn: { turnRequestId: "creq_err" } } },
+      },
+    });
+    server.default(modelError.bb);
+    await runWake(modelError.registered);
+    eq("a model error is never woken, however finished the thread looks", modelError.registered.retries, []);
 
     // --- a daemon that cannot answer (still starting, or older than the answer
     // shape) wakes nothing, and says so by doing nothing at all.

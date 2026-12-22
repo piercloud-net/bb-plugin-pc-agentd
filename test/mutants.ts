@@ -4809,9 +4809,11 @@ const REPLAY_FINISHED_MUTANTS = ([
   [REPLAY_FINISHED_CLAIM, "a duplicate submit watches from the newest seq, so the answer the chat missed never arrives", "src/host.ts", "    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));", "    const run = undefined as any;", "replayFinished"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const WAKE_MUTANTS = ([
-  [WAKE_CLAIM, "every failed chat is woken, including the ones the daemon is not running", "src/server.ts", "    if (entry.running !== true) continue;", "    if (false) continue;", "wake"],
   [WAKE_CLAIM, "a thread whose provider is already loaded is retried too, so a working chat is restarted under itself", "src/server.ts", '    if (thread.status === "active") continue;', '    if (false) continue;', "wake"],
-  [WAKE_CLAIM, "the interruption is not marked, so every bb start wakes the same turn again", "src/server.ts", "    if (!(await markWoken(bb, threadId, requestId))) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "the interruption is not marked, so every bb start wakes the same turn again", "src/server.ts", "    if (!(await markWoken(bb, threadId, mark))) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "a run that ended while bb was down is left interred", "src/server.ts", "    if (!live && !run.moved) continue;", "    if (!live) continue;", "wake"],
+  [WAKE_CLAIM, "any failure is woken, whatever cut it (a failed retry, a model error)", "src/server.ts", "    if (!(await cutByOurRestart(bb, threadId))) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "the same thread is woken twice in one life of bb", "src/server.ts", "    if (WOKEN_THIS_LIFE.has(threadId)) continue;", "    if (false) continue;", "wake"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],

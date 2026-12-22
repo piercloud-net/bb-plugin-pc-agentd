@@ -4917,6 +4917,11 @@ const WAKE_AT_ONCE = 2;
 /** How long the start pass waits for the daemon to enrol, and how often it asks.
  * The tests' own values, like the start bound's two clocks: a case must not spend a
  * minute proving that a daemon that never answers wakes nothing. */
+/** ONE WAKE PER THREAD PER bb START, whatever the stored mark says: the mark is
+ * durable and covers the interruptions this plugin has already acted on, and this
+ * latches the process, so no second pass in the same life of bb can wake a thread
+ * twice (the pass runs at start and again on every turn.failed). */
+const WOKEN_THIS_LIFE = new Set<string>();
 const WAKE_TRIES = positive(process.env.PC_WAKE_TRIES, 30);
 const WAKE_RETRY_MS = positive(process.env.PC_WAKE_RETRY_MS, 2000);
 function positive(raw: any, fallback: number): number {
@@ -4927,7 +4932,7 @@ function positive(raw: any, fallback: number): number {
 /** What the daemon says is running, by the thread the conversation is bound to.
  * Null when there is nothing to ask: no daemon answer (it is still starting, or
  * older than this answer shape), in which case nothing is woken. */
-async function daemonRuns(): Promise<Map<string, { turn: string | null }> | null> {
+async function daemonRuns(): Promise<Map<string, { turn: string | null; running: boolean; fromSeq: number | undefined; moved: boolean }> | null> {
   let answer: any;
   try {
     answer = await agentRequest("list");
@@ -4935,12 +4940,16 @@ async function daemonRuns(): Promise<Map<string, { turn: string | null }> | null
     return null;
   }
   if (answer === null || !Array.isArray(answer.conversations)) return null;
-  const runs = new Map<string, { turn: string | null }>();
+  const runs = new Map<string, { turn: string | null; running: boolean; fromSeq: number | undefined; moved: boolean }>();
   for (const entry of answer.conversations) {
     if (entry === null || typeof entry !== "object") continue;
-    if (entry.running !== true) continue;
     if (typeof entry.thread !== "string" || entry.thread === "") continue;
-    runs.set(entry.thread, { turn: typeof entry.turn === "string" ? entry.turn : null });
+    const fromSeq = Number.isInteger(entry.turnSeq) && entry.turnSeq > 0 ? entry.turnSeq : undefined;
+    // moved: the journal holds events PAST the turn's start, so the run really did
+    // something (a call ran, an answer was committed). A turn that only started and
+    // left nothing behind is not something to wake a chat for.
+    const moved = fromSeq !== undefined && Number.isInteger(entry.lastSeq) && entry.lastSeq > fromSeq;
+    runs.set(entry.thread, { turn: typeof entry.turn === "string" ? entry.turn : null, running: entry.running === true, fromSeq, moved });
   }
   return runs;
 }
@@ -4983,6 +4992,40 @@ async function markWoken(bb: any = undefined, threadId: string, requestId: strin
  * `error` is asked to continue the turn that failed — the same call the page's
  * Continue makes. The provider then starts, its bridge asks the daemon why this
  * thread has a run, and the chat re-attaches to that run instead of prompting. */
+/** Whether bb itself says this thread's newest turn was cut by a daemon restart.
+ * Read from bb's PERSISTED events, because that is the only place the reason
+ * survives a restart: the newest turn/completed is "interrupted" AND the newest
+ * system/thread/interrupted carries reason "host-daemon-restarted". A model error,
+ * a rate limit or a person's stop has neither, so no such chat is ever woken. */
+async function cutByOurRestart(bb: any = undefined, threadId: string): Promise<boolean> {
+  const list = bb?.sdk?.threads?.events?.list;
+  if (typeof list !== "function") return false;
+  let page: any;
+  try {
+    page = await list({ threadId, order: "desc", limit: 40, types: ["turn/completed", "turn/started", "system/thread/interrupted"] });
+  } catch { return false; }
+  const events = Array.isArray(page?.events) ? page.events : Array.isArray(page) ? page : [];
+  let cut: string | undefined;
+  for (const event of events) {
+    const type = event?.type;
+    if (type === "turn/started") {
+      // A turn that began after the interruption: someone already acted, and this
+      // half must not add a second attempt.
+      if (cut !== undefined) return false;
+      continue;
+    }
+    if (type === "system/thread/interrupted" && cut === undefined) {
+      if (event?.data?.reason !== "host-daemon-restarted") return false;
+      cut = String(event?.seq ?? "");
+      continue;
+    }
+    if (type === "turn/completed" && cut !== undefined) {
+      return event?.data?.status === "interrupted";
+    }
+  }
+  return false;
+}
+
 async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) {
   const sdk = bb?.sdk;
   if (sdk === undefined || sdk === null || typeof sdk.threads?.retry !== "function") return;
@@ -5003,7 +5046,29 @@ async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) 
     if (thread.status === "active") continue;
     const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";
     if (requestId === "") continue;
-    if (!(await markWoken(bb, threadId, requestId))) continue;
+    // TWO WAYS A CHAT IS STILL THE DAEMON'S. (1) The run is live: the harness is
+    // working right now and the wake re-attaches to it. (2) The run ENDED while bb
+    // was down (durable-tutto's chat 1 on 0.3.212): the answer is on the journal,
+    // the chat says "please retry", and nothing else will ever tell bb. That second
+    // one is woken ONLY when bb's own event says a daemon restart cut it and the
+    // journal moved past that turn's start — never on a failure of any other kind.
+    // BOTH ARMS ASK THE SAME QUESTION FIRST, and it is the one that cannot loop: did a
+    // DAEMON RESTART cut this thread's newest turn, as bb's own event says? A retry this
+    // half has already made ends as a model error (or any other failure), whose
+    // turn/completed is not "interrupted" and carries no host-daemon-restarted — so the
+    // SECOND failure is never woken. Without this, a retry that fails mints a new
+    // requestId every time and the once-per-interruption mark can never match: a loop
+    // (measured in a sandbox: fifteen retries in ten seconds).
+    if (!(await cutByOurRestart(bb, threadId))) continue;
+    const live = run.running === true;
+    if (!live && !run.moved) continue;
+    // The mark is the INTERRUPTION, not the request id: bb mints a new requestId for
+    // every retry, so a mark keyed on it would never see the same interruption twice —
+    // and the same interruption is exactly what must be woken once.
+    const mark = live ? threadId + ":live:" + String(run.turn ?? "") : threadId + ":cut:" + requestId;
+    if (WOKEN_THIS_LIFE.has(threadId)) continue;
+    if (!(await markWoken(bb, threadId, mark))) continue;
+    WOKEN_THIS_LIFE.add(threadId);
     waking += 1;
     woken.push(threadId);
     try {
