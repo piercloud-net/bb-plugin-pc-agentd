@@ -6894,11 +6894,16 @@ cases.updatesRestart = async () => {
     const restartApp = await loadAppInTemp("pc-updates-just-updated-");
     try {
       const lines = restartApp.loaded.updateVersionLines(view, restartedMs).map((line: any) => line.text);
-      // ... AND THE RELEASE IS NAMED ONCE: the news above already says which one
-      // runs (user walk 2026-12-20, run 41), so the sentence under it keeps the one
-      // fact the news does not carry.
+      // ... AND THE RELEASE IS NAMED ONCE: the line above already says which one runs
+      // (user walk 2026-12-20, run 41), so the sentence under it keeps the one fact that
+      // line does not carry.
+      // THE SENTENCE IS THE RESTART'S OWN (main's ruling, 2026-12-22, lane stale-dates): the record
+      // this case is about IS the restart that finished the update, and the card says so in the act's
+      // words instead of the news' "Updated to …" — same fact, same instant, the sentence names what
+      // happened. That is the line Pier's own laptop slice had no version of at all on 2026-12-22.
       eq("the card says the update happened, first, before the version it runs", lines, [
-        "Updated to 0.3.147001 today at " + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
+        "Restarted to finish version 0.3.147001 today at "
+          + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
         "Operating system packages are a separate thing.",
       ]);
@@ -15440,6 +15445,55 @@ cases.restartSentence = async () => {
       const none = await one(null);
       eq("a document with no restart claims none",
         none.some((line: string) => /update window/.test(line)), false);
+
+      // THE UPDATE THAT HAPPENED, WHERE THE NEWS CANNOT PROVE IT (main's ruling, 2026-12-22):
+      // pier's own shape — 0.3.207001 installed at 14:44:14Z and restarted into at 15:01:39Z, and
+      // no "Updated to" line on the card because updateNews needs the finished-update record with
+      // chain "confirmed". The restart's own record says what happened, in the reader's words.
+      const restartedAt = "2026-12-22T15:01:39Z";
+      const pier = { state: "up_to_date", running: "0.3.207001", offers: [], restart_owed: false,
+        updated: null, patch: null,
+        last_result: { action: "restart", version: "0.3.207001", at: restartedAt, outcome: "restarted",
+          detail: "the restart finished and this piercloud runs 0.3.207001" } };
+      const when = app.loaded.updateNewsWhen(Date.parse(restartedAt), Date.parse("2026-12-22T16:10:00Z"));
+      eq("a restart that finished the update this piercloud runs is on the card, in the reader's words",
+        app.loaded.updateVersionLines(pier, Date.parse("2026-12-22T16:10:00Z")).map((line: any) => line.text),
+        ["Restarted to finish version 0.3.207001 " + when + ".", "Operating system packages are a separate thing."]);
+      check("... and the release is named once, by the line that has it",
+        app.loaded.updateVersionLines(pier, Date.parse("2026-12-22T16:10:00Z"))
+          .filter((line: any) => /0\.3\.207001/.test(line.text)).length, 1);
+      // AT MOST ONE OF THE TWO LINES: where the news can prove the install took, it is the sentence
+      // and the restart's record is not drawn a second time.
+      const newsView = { ...pier, last_result: null,
+        updated: { version: "0.3.207001", at: "2026-12-22T14:44:14Z", chain: "confirmed",
+          from_version: "0.3.206001", summary: "" } };
+      eq("the news is the one line when the card can prove the install took",
+        app.loaded.updateVersionLines(newsView, Date.parse("2026-12-22T16:10:00Z")).map((line: any) => line.text),
+        ["Updated to 0.3.207001 today at 15:44, from 0.3.206001.", "Operating system packages are a separate thing."]);
+      // AND WHERE BOTH RECORDS STAND, ONE OF THEM IS DRAWN (the document a BYOH slice really has: a
+      // finished-update record AND the restart's own record). The restart's is the sentence, and the
+      // news is not drawn beside it — one update, one line.
+      const both = { ...pier, updated: newsView.updated };
+      eq("with both records on the document the card says the update once",
+        app.loaded.updateVersionLines(both, Date.parse("2026-12-22T16:10:00Z")).map((line: any) => line.text),
+        ["Restarted to finish version 0.3.207001 " + when + ".", "Operating system packages are a separate thing."]);
+      eq("... and the news has nothing to add",
+        app.loaded.updateVersionLines(both, Date.parse("2026-12-22T16:10:00Z"))
+          .filter((line: any) => /Updated to/.test(line.text)).length, 0);
+      // WHAT IS NOT A RESTART THAT FINISHED AN UPDATE, each its own arm.
+      eq("a restart still owed is not an update that happened",
+        app.loaded.restartNews({ ...pier, restart_owed: true }, Date.parse("2026-12-22T16:10:00Z")), null);
+      eq("a restart over a release this piercloud does not run is history",
+        app.loaded.restartNews({ ...pier, last_result: { ...pier.last_result, version: "0.3.206001" } },
+          Date.parse("2026-12-22T16:10:00Z")), null);
+      eq("an apply's record is not a restart's",
+        app.loaded.restartNews({ ...pier, last_result: { action: "apply", version: "0.3.207001",
+          at: restartedAt, outcome: "applied" } }, Date.parse("2026-12-22T16:10:00Z")), null);
+      eq("an instant the reader's clock cannot reconcile draws no line",
+        app.loaded.restartNews({ ...pier, last_result: { ...pier.last_result, at: "2217-04-03T09:05:30Z" } },
+          Date.parse("2026-12-22T16:10:00Z")), null);
+      eq("an update older than the news' own keep window is not news",
+        app.loaded.restartNews(pier, Date.parse("2026-12-26T16:10:00Z")), null);
     } finally {
       rmSync(app.dir, { recursive: true, force: true });
     }

@@ -2533,6 +2533,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // the person's).
   updatedNews: (to: any, when: any, from: any) => "Updated to " + to + " " + when
     + (from === "" ? "" : ", from " + from) + ".",
+  // THE RESTART THAT FINISHED THE UPDATE, WHERE THE CARD CANNOT PROVE THE INSTALL DID (lane
+  // stale-dates, main's ruling, 2026-12-22). updateNews draws "Updated to <v> …" only from the
+  // finished-update record with chain "confirmed", and on Pier's own laptop slice that line was
+  // absent over a release the slice had installed and restarted into that morning (run 160: the
+  // card said "Your piercloud is up to date / runs version 0.3.207001" and nothing about today).
+  // The document's last_result is the restart's own record — {action: "restart", outcome:
+  // "restarted", version: the release the restart finished, at: the instant it was asked} — and a
+  // restart the boot settled over the release this piercloud RUNS is an update that happened. So
+  // the card says what happened, in the reader's own words, and at most ONE of these two lines is
+  // drawn: the news when the card can prove the install took, this when it cannot.
+  restartedNews: (version: any, when: any) => "Restarted to finish version " + version + " " + when + ".",
   windowTitle: "When updates install by themselves",
   // THE FORM OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run 58, NEW-58-1, tutto):
   // "We cannot show your piercloud's updates right now" stood over a LIVE Save-window form --
@@ -3099,6 +3110,36 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
   return { text: UPDATE_COPY.updatedNews(running, updateNewsWhen(then, now), from), at, summary };
 }
 
+// restartNews is the sentence for the restart that FINISHED an update, drawn where the card's news
+// cannot prove the install took (updateNews's finished-update arm needs chain "confirmed").
+//
+// MEASURED (user walk run 160, Pier's own laptop slice, 2026-12-22 15:10Z): the slice installed
+// 0.3.207001 at 14:44:14Z and restarted into it at 15:01:39Z, and the card said "Your piercloud is up
+// to date / runs version 0.3.207001" with no line about either. Its document's last_result is
+// {action: "restart", outcome: "restarted", version: "0.3.207001", at: the instant it was asked} —
+// the record pc-release-update's do_restart writes and settle_restart settles (the boot that followed
+// came up on that release) — so the card can say what happened in the reader's own words.
+//
+// WHAT IS NOT A RECORD, and each of these is a claim the card may not make: a restart still owed
+// (restart_owed true: the update is not finished), a record about a release this piercloud does not
+// run (history), an outcome this build does not know, an instant no clock can vouch for, an instant
+// more than a day ahead of the reader's clock, and an update older than the news' own keep window.
+export function restartNews(view: any = undefined, now: any = Date.now()) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  if (view.restart_owed === true) return null;
+  const running = typeof view.running === "string" ? view.running : "";
+  const last = view.last_result !== null && view.last_result !== undefined && typeof view.last_result === "object"
+    ? view.last_result : null;
+  if (running === "" || last === null) return null;
+  if (last.action !== "restart" || last.version !== running) return null;
+  if (last.outcome !== "restarting" && last.outcome !== "restarted") return null;
+  const then = typeof last.at === "string" ? Date.parse(last.at) : NaN;
+  if (!Number.isFinite(then)) return null;
+  const age = now - then;
+  if (age < -60_000 || age > UPDATE_NEWS_KEEP_MS) return null;
+  return { text: UPDATE_COPY.restartedNews(running, updateNewsWhen(then, now)), at: "", summary: "" };
+}
+
 // updateVersionLines is every sentence the card opens with about the release it
 // runs: the news first, then exactly ONE line naming that release. It used to
 // draw both UPDATE_COPY.running and UPDATE_COPY.upToDate for an up-to-date
@@ -3107,8 +3148,16 @@ export function updateNews(view: any = undefined, now: any = Date.now()) {
 export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
   if (updateStory(view) !== null) return [];
   const lines = [];
+  // ONE LINE ABOUT THE UPDATE THAT HAPPENED, AND AT MOST ONE (main, 2026-12-22). A restart the boot
+  // settled over the release this piercloud RUNS is the record of the update that finished, and it
+  // outranks the news: the news' own arms answer "when did this piercloud last take an update?", and
+  // this one names the act and its instant — the shape Pier's own laptop slice was in on 2026-12-22
+  // (0.3.207001 installed at 14:44:14Z, restarted into at 15:01:39Z) with nothing on the card about
+  // either. Where no such record stands, the news is the sentence, exactly as before.
+  const restarted = restartNews(view, now);
   const news = updateNews(view, now);
-  if (news !== null) lines.push(news);
+  if (restarted !== null) lines.push(restarted);
+  else if (news !== null) lines.push(news);
   const running = view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
     ? view.running : "";
   if (running === "") return lines;
@@ -3127,7 +3176,8 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // is what stopped a count of waiting packages contradicting an "up to date" beside
   // it), and the number is left to the line that already has it. An offer the slice
   // has staged is the same rule: no line under the news says it again.
-  const namedByNews = news !== null;
+  // ... AND THE RESTART LINE IS THE SAME RULE: it names the release, so the line under it does not.
+  const namedByNews = news !== null || restarted !== null;
   // AN UPDATE THAT WENT BACK IS NOBODY'S "CURRENT RELEASE" (user-walk run 48, NEW-1: the
   // card said "runs version 0.3.178009, the current release" over a chain that boots
   // 0.3.175008). The record is the updater's, and while it stands this line says only
