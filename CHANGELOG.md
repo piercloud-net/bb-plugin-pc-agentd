@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- One step number while the slice's count is a line this build can read (closes #440) ([#441](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/441))
+
+
 ## [0.2.82] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
