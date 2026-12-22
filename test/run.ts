@@ -14290,19 +14290,25 @@ cases.nameChip = async () => {
       const rendered = draw(answer);
       check("the chip renders the person and the slice",
         rendered.includes("Pier Carlo Cadoppi") && rendered.includes("test"), rendered.slice(0, 200));
-      // THE CONSOLE ROW: a real link to the person's own piercloud page in the
-      // console, under the name block and above Switch account, opening a new tab
-      // without handing the console this window. No address, no row.
-      eq("the console link is the answer's own address",
+      // THE WAY OUT: a real link to the person's own piercloud page in the console,
+      // LAST, below its own divider, in its own shape, naming the address it leaves
+      // for, opening a new tab without handing the console this window. It is not a
+      // row among the person's own (V18). No address, no row.
+      eq("the way-out link is the answer's own address",
         loaded.chipConsoleUrl({ ...answer, console: "https://console.piercloud.net/your-pc" }), "https://console.piercloud.net/your-pc");
+      eq("the row prints the host it leaves for",
+        loaded.chipConsoleHost({ ...answer, console: "https://console.piercloud.net/your-pc?slice=test" }),
+        "console.piercloud.net");
+      eq("... and no address prints nothing",
+        [loaded.chipConsoleHost(answer), loaded.chipConsoleHost(null)], ["", ""]);
       eq("... and no address means no link",
         [loaded.chipConsoleUrl(answer), loaded.chipConsoleUrl({ ...answer, console: "" }),
           loaded.chipConsoleUrl({ ...answer, console: "not a url" }), loaded.chipConsoleUrl(null)],
         ["", "", "", ""]);
       const withConsole = { ...answer, console: "https://console.piercloud.net/your-pc" };
       const chipTree = tree(withConsole);
-      const link = walk(chipTree).find((node: any) => node.type === "a" && node.props.className === "pcw-it");
-      check("the console row is a link to the console page, in a new tab, without an opener",
+      const link = walk(chipTree).find((node: any) => node.type === "a" && node.props.className === "pcw-out");
+      check("the way out is a link to the console page, in a new tab, without an opener",
         link !== undefined
         && link.props.href === "https://console.piercloud.net/your-pc"
         && link.props.target === "_blank"
@@ -14310,15 +14316,28 @@ cases.nameChip = async () => {
         && link.props.role === "menuitem",
         JSON.stringify(link && link.props));
       const renderedWithConsole = text(chipTree);
-      const atConsole = renderedWithConsole.indexOf("Console");
+      const atManage = renderedWithConsole.indexOf("Manage your piercloud");
       const atSwitch = renderedWithConsole.indexOf("Switch account");
       const atSignOut = renderedWithConsole.indexOf("Sign out");
-      check("the console row sits under the name block and above Switch account",
-        atConsole > renderedWithConsole.indexOf("@test") && atConsole < atSwitch && atSwitch < atSignOut,
-        renderedWithConsole.slice(0, 240));
+      check("the way out is named for what it does, not for the product",
+        atManage > 0 && !/\bConsole\b/.test(renderedWithConsole), renderedWithConsole.slice(0, 240));
+      check("... and sits LAST, below the person's own rows",
+        atSwitch < atSignOut && atSignOut < atManage, renderedWithConsole.slice(0, 240));
+      check("... and prints the address it leaves for, under its label",
+        renderedWithConsole.slice(atManage).includes("console.piercloud.net"),
+        renderedWithConsole.slice(atManage).slice(0, 160));
+      // A DIVIDER OF ITS OWN, and it is the menu's last: the row after it is the way
+      // out and nothing else, so a later edit cannot slip a row back in beneath it.
+      const menuChildren = (walk(chipTree).find((node: any) => node.props && node.props.className === "pcw-menu") || {}).children;
+      const flat = (menuChildren || []).filter((child: any) => child && typeof child === "object");
+      check("... and is the menu's last child, behind a divider of its own",
+        flat.length > 0
+        && flat[flat.length - 1] === link
+        && flat[flat.length - 2].props.className === "pcw-rule",
+        JSON.stringify(flat.map((child: any) => (child.props && child.props.className) || child.type)));
       const renderedMember = draw({ alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net", console: "" });
-      check("a person the slice cannot name as its tenant gets no console row",
-        !renderedMember.includes("Console"), renderedMember.slice(0, 240));
+      check("a person the slice cannot name as its tenant gets no way out",
+        !renderedMember.includes("Manage your piercloud"), renderedMember.slice(0, 240));
       // THE SLICE IS DRAWN ONLY BESIDE A NAME: a slice whose tenant is the alias has
       // the same word twice in a 28 px pill, so it says it once.
       const unnamed = draw({ alias: "test", name: "", slice: "test", idp: "" });
