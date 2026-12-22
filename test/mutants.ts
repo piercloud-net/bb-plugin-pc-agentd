@@ -823,7 +823,7 @@ const allMutants = [
     claim: STEER_CLAIM,
     name: "the steer's acceptance never reaches bb",
     file: "src/host.ts",
-    from: "      sendDeltas(threadId, [{ kind: \"input.accepted\", clientRequestId: params.clientRequestId, providerTurnId: turn.turn }]);",
+    from: "      sendDeltas(threadId, acceptedAgainst(threadId, turn.turn, params.clientRequestId));",
     to: "      void turn.turn;",
     case: "steer",
   },
