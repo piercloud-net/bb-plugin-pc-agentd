@@ -720,6 +720,78 @@ cases.resume = async () => {
   eq("the cut turn closes as completed", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
 };
 
+// cases.cutToolItem: a turn cut with a tool row open must close that row.
+// The daemon went away for good (longer than the reconnect budget) while a call
+// was running. The bridge closes the turn as interrupted — and bb shows
+// "Working…" forever unless the row it opened is closed too. Seen on this laptop
+// 2026-12-22: bb's own store held item/started for the call and no item/completed,
+// with the turn already completed.
+cases.cutToolItem = async () => {
+  const agent = fakeAgentd({ script: ["one"], display: true, toolHeld: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_cut", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_cut", clientRequestId: "turn-cut", input: [{ type: "text", text: "go" }], options: {} } }));
+    // The call is on screen (the row opened) and then the daemon goes away for
+    // good: the reconnect budget runs out and the bridge closes the turn itself.
+    await waitFor("the tool row", () => deltasFor(out.messages, "thr_cut").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"), 15000);
+    agent.away();
+    await waitFor("interrupted boundary", () => deltasFor(out.messages, "thr_cut").some((d: any) => d.kind === "turn.boundary"), 25000);
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+  const deltas = deltasFor(out.messages, "thr_cut");
+  const opened = deltas.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").map((d: any) => d.key.providerItemId);
+  const closed = deltas.filter((d: any) => d.kind === "item.close" && d.key?.providerItemId === "call-1").map((d: any) => d.status);
+  eq("the turn's tool row opened", opened, ["call-1"]);
+  eq("and the turn's own close closed it", closed, ["interrupted"]);
+};
+
+// cases.reconnectBudget: the reconnect budget is per OUTAGE, not per session.
+// A daemon that goes away and comes back (an update, a converge, a crash) used to
+// charge the watch for every drop it survived — `watch.attempts` went up on each
+// resumeWatch and was never reset when the stream came back — so after 30 drops
+// spread over one long session the bridge abandoned the thread and closed its next
+// turn as "pc-agentd did not come back" while the daemon was healthy: the turn the
+// daemon kept running was never drawn, and the row stayed on "Working…" for good
+// (seen on this laptop 2026-12-22 with a real model, and on a slice in user walk
+// 175 with no subagent involved).
+cases.reconnectBudget = async () => {
+  const drops = 31;
+  const agent = fakeAgentd({ script: ["one", " two"], dropEvery: 5, maxDrops: drops });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const turns = drops + 1;
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_rb", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+    for (let turn = 0; turn < turns; turn += 1) {
+      bridge.handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: 100 + turn,
+        method: "turn/start",
+        params: { threadId: "thr_rb", clientRequestId: "turn-rb-" + String(turn), input: [{ type: "text", text: "go" }], options: {} },
+      }));
+      const want = turn + 1;
+      await waitFor("boundary " + String(want), () => deltasFor(out.messages, "thr_rb").filter((d: any) => d.kind === "turn.boundary").length >= want, 20000);
+    }
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+  const boundaries = deltasFor(out.messages, "thr_rb").filter((d: any) => d.kind === "turn.boundary");
+  check("the fake daemon dropped the connection " + String(drops) + " times", agent.state.drops === drops, String(agent.state.drops));
+  eq("every turn closed", boundaries.length, turns);
+  eq("no turn was closed as an abandoned daemon", boundaries.filter((d: any) => d.error !== undefined).map((d: any) => d.error.message), []);
+};
+
 // cases.singleFlight: one dial, one connection, however many requests arrive
 // together. bb multiplexes turns, so two client-touching lines can land in one
 // tick; a dial per request left one connection per request behind at the daemon

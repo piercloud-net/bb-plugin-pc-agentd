@@ -510,7 +510,7 @@ class AgentClient {
 const state: any = {
   client: new AgentClient(SOCKET),
   threads: new Map(), // threadId -> { conversation, providerThreadId }
-  turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought }
+  turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought, openTools }
   // There is no steer queue here and never may be again: a steer goes to the
   // running turn (turn/steer below), and the daemon admits it with whenBusy
   // "steer" so pi-durable places it after the tool call in flight. Holding the
@@ -880,15 +880,33 @@ function closeOpenThought(threadId: any = undefined) {
 function closeOpenItem(threadId: any = undefined, status: any = undefined) {
   closeOpenThought(threadId);
   const turn = state.turns.get(threadId);
-  if (!turn || !turn.itemOpen) return;
-  turn.itemOpen = false;
-  sendDeltas(threadId, [{
-    kind: "item.close",
-    key: turn.itemKey,
-    status,
-    item: { type: "agentMessage", text: turn.text ?? "" },
-    providerTurnId: turn.turn,
-  }]);
+  if (!turn) return;
+  if (turn.itemOpen) {
+    turn.itemOpen = false;
+    sendDeltas(threadId, [{
+      kind: "item.close",
+      key: turn.itemKey,
+      status,
+      item: { type: "agentMessage", text: turn.text ?? "" },
+      providerTurnId: turn.turn,
+    }]);
+  }
+  // A TOOL row the turn opened and never closed is the same debt: a call cut by a
+  // restart, or a turn that ended on a call's own boundary, leaves bb holding an
+  // open item — and bb draws a thread with an open item as busy ("Working…") no
+  // matter what the turn itself says. The daemon's own tool.interrupted closes the
+  // call it can (see the tool.interrupted case); this is the door for the ones it
+  // never got to say, and for a watch that stopped before the frame.
+  for (const [call, kept] of [...(turn.openTools ?? new Map())]) {
+    turn.openTools.delete(call);
+    sendDeltas(threadId, [{
+      kind: "item.close",
+      key: { providerItemId: call },
+      status: status === "completed" ? "interrupted" : status,
+      item: { type: "tool", tool: kept.tool, title: kept.title, error: status === "completed" ? "interrupted; its result never reached bb" : "interrupted" },
+      providerTurnId: turn.turn,
+    }]);
+  }
 }
 
 // The turn close is TWO facts and they travel together (#1505). bb settles a
@@ -1354,6 +1372,10 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // so the title the row opened with is kept here and repeated when it closes.
       turn.toolTitles = turn.toolTitles ?? new Map();
       turn.toolTitles.set(String(event.call), title);
+      // The row is open until its close arrives. Remembering it is what lets the
+      // turn's own close finish the row when the close never comes (closeOpenItem).
+      turn.openTools = turn.openTools ?? new Map();
+      turn.openTools.set(String(event.call), { tool: event.tool, title });
       sendDeltas(threadId, [{
         kind: "item.open",
         key: { providerItemId: event.call },
@@ -1383,6 +1405,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.completed": {
       if (!turn) return;
+      turn.openTools?.delete(String(event.call));
       const title = turn.toolTitles?.get(String(event.call)) ?? toolTitle(event.tool);
       sendDeltas(threadId, [{
         kind: "item.close",
@@ -1395,6 +1418,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.interrupted": {
       if (!turn) return;
+      turn.openTools?.delete(String(event.call));
       const key = { providerItemId: event.call };
       const item = { type: "tool", tool: event.tool };
       sendDeltas(threadId, [

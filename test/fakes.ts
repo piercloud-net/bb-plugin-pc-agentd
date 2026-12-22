@@ -154,6 +154,12 @@ export function fakeAgentd(options: any = {}) {
     // Stop must end that helper and nothing else.
     aborts: [],
     dropped: false,
+    // The daemon is away (stayDown): new connections are refused until revive().
+    down: false,
+    // The repeated drops dropEvery caused, and the emitted-frame count the next
+    // one is due at (see send).
+    drops: 0,
+    dropAt: undefined,
     nextId: 1,
     connections: 0,
     closed: 0,
@@ -161,6 +167,9 @@ export function fakeAgentd(options: any = {}) {
   const script = options.script ?? ["Hello", " world"];
   const sockets: any = new Set(); // insertion order is connection order
   const server = createServer((socket) => {
+    // stayDown: the daemon is away for good (an update that outlasts the
+    // bridge's reconnect budget). Every new connection is refused until revive().
+    if (state.down) { socket.destroy(); return; }
     sockets.add(socket);
     state.connections += 1;
     socket.on("close", () => { state.closed += 1; sockets.delete(socket); });
@@ -190,10 +199,26 @@ export function fakeAgentd(options: any = {}) {
     state.emitted.push(value);
     if (options.dropAfter !== undefined && !state.dropped && state.emitted.length >= options.dropAfter) {
       state.dropped = true;
+      if (options.stayDown) state.down = true;
       for (const open of sockets) open.destroy();
       sockets.clear();
       for (const record of state.conversations.values()) record.watchers = new Set();
       return;
+    }
+    // dropEvery is the same drop, repeated: a daemon that goes away once per turn
+    // (an update, a converge, a crash) over a long enough session. The frame that
+    // would have crossed the wire is lost, exactly as above, and every later
+    // connection is served normally until the next drop.
+    if (options.dropEvery !== undefined && state.drops < (options.maxDrops ?? Number.POSITIVE_INFINITY)) {
+      state.dropAt = state.dropAt === undefined ? options.dropEvery : state.dropAt;
+      if (state.emitted.length >= state.dropAt) {
+        state.drops += 1;
+        state.dropAt += options.dropEvery;
+        for (const open of sockets) open.destroy();
+        sockets.clear();
+        for (const record of state.conversations.values()) record.watchers = new Set();
+        return;
+      }
     }
     // delay holds every answer back, so a test can act while requests are still
     // in flight. Equal delays fire in creation order, so frames stay ordered.
@@ -324,7 +349,9 @@ export function fakeAgentd(options: any = {}) {
           emit(conversation, { type: "tool.progress", turn: turnId, call: "call-1", tool: "bash", output: snapshot });
         }
       }
-      if (options.display) {
+      // toolHeld: the call never completes, which is the row a turn cut mid-call
+      // leaves open if the bridge does not close it on the way out.
+      if (options.display && !options.toolHeld) {
         emit(conversation, { type: "tool.completed", turn: turnId, call: "call-1", tool: "bash", isError: false, output: "hi" });
       }
       // A tool call a pc-agentd restart cut: the harness never re-sends it, so
@@ -615,6 +642,17 @@ export function fakeAgentd(options: any = {}) {
   return {
     state,
     socketPath,
+    // revive brings a stayDown daemon back: the update finished and pc-agentd is
+    // listening again, which is exactly the moment the bridge has to re-attach.
+    revive: () => { state.down = false; },
+    // away takes the daemon down NOW: every open connection dies and new ones are
+    // refused until revive(). What a converge, an update or a crash looks like.
+    away: () => {
+      state.down = true;
+      for (const open of sockets) open.destroy();
+      sockets.clear();
+      for (const record of state.conversations.values()) record.watchers = new Set();
+    },
     // respondsAtLeast resolves when the daemon has recorded count respond
     // frames. The wait is the event, so no loaded box can turn a real answer
     // into a timeout: the deadline a poll carried was measuring the machine,
