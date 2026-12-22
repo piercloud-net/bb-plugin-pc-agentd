@@ -7557,6 +7557,51 @@ export function placeChip(chip: any, win: any = undefined) {
   if (vw <= 0) return null;
   const root = view.document;
   if (root === null || typeof root !== "object") return null;
+  // A chip the open drawer hid is measured again before it is placed: display:none
+  // leaves no box to measure.
+  if (chip.style !== undefined) chip.style.display = "";
+  // THE RIGHT SIDE PANEL. bb keeps its right panel in an <aside data-surface-tone=
+  // "sidebar"> inside main; opening it sets aria-hidden="false" (and drops inert),
+  // closing sets both back and parks it off screen. An open panel is a box at the
+  // right edge of the page, and the chip is never drawn over it: its tab bar is the
+  // first thing at the panel's top, and at 950 px the panel's left edge sat under the
+  // chip while its own tab pill was read as the corner anchor. A closed panel parked
+  // off screen is ignored.
+  let panel: any = null;
+  const panelNodes = typeof root.querySelectorAll === "function"
+    ? root.querySelectorAll("aside[data-surface-tone=\"sidebar\"]")
+    : [];
+  for (const element of panelNodes) {
+    if (element === null || typeof element !== "object") continue;
+    if (typeof element.getAttribute !== "function" || typeof element.getBoundingClientRect !== "function") continue;
+    if (element.getAttribute("aria-hidden") === "true") continue;
+    if (typeof element.hasAttribute === "function" && element.hasAttribute("inert")) continue;
+    const box = element.getBoundingClientRect();
+    if (box === null || box.width < 1 || box.height < 1) continue;
+    if (box.left >= vw || box.right <= 0) continue;
+    panel = box;
+    break;
+  }
+  const mainElement = typeof root.querySelector === "function" ? root.querySelector("main") : null;
+  const mainBox = mainElement !== null && typeof mainElement === "object"
+    && typeof mainElement.getBoundingClientRect === "function"
+    ? mainElement.getBoundingClientRect()
+    : null;
+  if (panel !== null) {
+    const chipBox = typeof chip.getBoundingClientRect === "function" ? chip.getBoundingClientRect() : null;
+    const chipWidth = chipBox !== null ? Number(chipBox.width) || 0 : 0;
+    const floor = mainBox !== null ? Math.max(16, Number(mainBox.left) + 8) : 16;
+    const room = panel.left - 6 - floor;
+    // A drawer over the whole page (its left edge at the viewport edge) leaves no
+    // corner beside it; a panel that leaves the page's own area too narrow for the
+    // chip does not get the chip pushed over the page's other side either: in both
+    // cases the chip is not drawn while the panel is open.
+    if (panel.left <= 0 || room < chipWidth) {
+      chip.style.display = "none";
+      chip.setAttribute("data-tight", "0");
+      return { right: 0, top: 0, tight: false, hidden: true, title: null, restore: "" };
+    }
+  }
   // The anchor: the page's own top-right control, the same scan the mocks used, bounded
   // to the top band so a control down the page is never an anchor.
   let anchor: any = null;
@@ -7570,10 +7615,15 @@ export function placeChip(chip: any, win: any = undefined) {
     if (main === null) continue;
     if (anchor === null || box.left < anchor.left) anchor = box;
   }
-  const right = anchor === null ? 16 : Math.max(16, Math.round(vw - anchor.left + 6));
+  let right = anchor === null ? 16 : Math.max(16, Math.round(vw - anchor.left + 6));
   const top = anchor === null ? 10 : Math.max(4, Math.round(anchor.top + (anchor.height - 28) / 2));
+  // The open panel's left edge is a bound of its own (rounded up, so rounding never
+  // spends the gap): the chip's right edge stays 6 px clear of the panel, never on its
+  // tab bar, even when the panel's own tab pill was the leftmost control in main.
+  if (panel !== null) right = Math.max(right, Math.ceil(vw - panel.left + 6));
   chip.style.right = right + "px";
   chip.style.top = top + "px";
+  chip.style.display = "";
   // The title's room. bb's own settings header is AppPageHeader's content row, whose
   // first child holds the title; nothing else on these pages is a corner title, so a
   // page without one (the home) is left alone.
@@ -7595,7 +7645,119 @@ export function placeChip(chip: any, win: any = undefined) {
     }
   }
   chip.setAttribute("data-tight", tight);
-  return { right, top, tight: tight === "1", title: title, restore: before };
+  return { right, top, tight: tight === "1", title: title, restore: before, hidden: false };
+}
+
+/** watchChipCorner keeps the chip's corner current while the page changes shape under
+ * it. A window resize is one cause. bb's right side panel is the other: bb opens,
+ * closes and resizes it inside the document — mounting the <aside>, toggling its
+ * aria-hidden and inert, moving its width — and none of that fires a window resize.
+ * So the corner also watches the document's panel attributes, the panel's comings and
+ * goings, and the boxes that decide its room (the body, main and any mounted panel),
+ * and coalesces every report into one measurement on the next frame. The caller gets
+ * back one function that stops all of it. */
+export function watchChipCorner(settle: any, win: any = undefined) {
+  const view = win !== null && typeof win === "object" ? win : (typeof window === "object" ? window : null);
+  const quiet = () => {};
+  if (view === null || typeof settle !== "function") return quiet;
+  const doc = view.document !== null && typeof view.document === "object" ? view.document : null;
+  let frame: any = null;
+  const startFrame = typeof view.requestAnimationFrame === "function"
+    ? (fn: any) => view.requestAnimationFrame(fn)
+    : (fn: any) => setTimeout(fn, 16);
+  const stopFrame = typeof view.cancelAnimationFrame === "function"
+    ? (id: any) => view.cancelAnimationFrame(id)
+    : (id: any) => clearTimeout(id);
+  const schedule = () => {
+    if (frame !== null) return;
+    frame = startFrame(() => {
+      frame = null;
+      settle();
+    });
+  };
+  if (typeof view.addEventListener === "function") view.addEventListener("resize", schedule);
+  const stops: any[] = [];
+  if (typeof view.removeEventListener === "function") {
+    stops.push(() => view.removeEventListener("resize", schedule));
+  }
+  // The panel's attributes and arrival. Text and unrelated classes are ignored: a
+  // chat streaming text into its bubble must not measure the corner on every token.
+  const Mutation = view.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
+  if (doc !== null && doc.body !== null && typeof doc.body === "object" && typeof Mutation === "function") {
+    const panelNode = (node: any) => {
+      if (node === null || typeof node !== "object" || node.nodeType !== 1) return false;
+      if (String(node.tagName || "").toUpperCase() === "ASIDE") return true;
+      return typeof node.querySelector === "function" && node.querySelector("aside") !== null;
+    };
+    const panelTarget = (target: any) => {
+      if (target === null || typeof target !== "object") return false;
+      const tag = String(target.tagName || "").toUpperCase();
+      if (tag === "ASIDE" || tag === "MAIN") return true;
+      if (target === doc.body || target === doc.documentElement) return true;
+      return typeof target.closest === "function" && target.closest("aside") !== null;
+    };
+    try {
+      const observer = new Mutation((records: any) => {
+        for (const record of records || []) {
+          if (record === null || typeof record !== "object") continue;
+          if (record.type === "attributes" && panelTarget(record.target)) return schedule();
+          if (record.type === "childList") {
+            const added = record.addedNodes ? Array.from(record.addedNodes) : [];
+            const removed = record.removedNodes ? Array.from(record.removedNodes) : [];
+            if (added.concat(removed).some(panelNode)) return schedule();
+          }
+        }
+      });
+      observer.observe(doc.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-hidden", "inert", "style", "class"],
+        childList: true,
+      });
+      stops.push(() => observer.disconnect());
+    } catch {
+      // A document this browser will not observe is a corner that only follows window
+      // resizes: the chip still draws, just not on a panel toggle.
+    }
+  }
+  // The boxes that decide the corner's room: a side panel sliding, the sidebar
+  // collapsing under main, the window changing.
+  const Resize = view.ResizeObserver || (typeof ResizeObserver === "function" ? ResizeObserver : null);
+  if (doc !== null && typeof Resize === "function") {
+    try {
+      const boxes: any[] = [];
+      const add = (element: any) => {
+        if (element !== null && typeof element === "object" && boxes.indexOf(element) === -1) boxes.push(element);
+      };
+      add(doc.body);
+      if (typeof doc.querySelector === "function") add(doc.querySelector("main"));
+      if (typeof doc.querySelectorAll === "function") {
+        for (const panel of doc.querySelectorAll("aside[data-surface-tone=\"sidebar\"]")) add(panel);
+      }
+      if (boxes.length > 0) {
+        const observer = new Resize(() => schedule());
+        for (const box of boxes) observer.observe(box);
+        stops.push(() => observer.disconnect());
+      }
+    } catch {
+      // Same as above: a browser without a usable ResizeObserver keeps the resize
+      // listener and the attribute watcher.
+    }
+  }
+  return () => {
+    while (stops.length > 0) {
+      const stop = stops.pop();
+      try {
+        stop();
+      } catch {
+        // A stop that throws is already stopped.
+      }
+    }
+    if (frame !== null) {
+      stopFrame(frame);
+      frame = null;
+    }
+  };
 }
 
 /** The chip itself. bb mounts an app overlay ONCE per window and keeps it across
@@ -7657,9 +7819,12 @@ export function NameChip(props: any = undefined) {
       placed = placeChip(chip, window);
     };
     settle();
-    window.addEventListener("resize", settle);
+    const stopWatching = watchChipCorner(settle, window);
     return () => {
-      window.removeEventListener("resize", settle);
+      if (typeof stopWatching === "function") stopWatching();
+      if (placed !== null && placed.hidden === true && chip.style !== undefined) {
+        chip.style.display = "";
+      }
       if (placed !== null && placed.title !== null && placed.title.style !== undefined) {
         placed.title.style.maxWidth = placed.restore;
       }
