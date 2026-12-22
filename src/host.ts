@@ -511,6 +511,7 @@ const state: any = {
   client: new AgentClient(SOCKET),
   threads: new Map(), // threadId -> { conversation, providerThreadId }
   turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought, openTools }
+  openedTurns: new Map(), // threadId -> the turn ids this bridge has opened in bb (sendDeltas)
   // There is no steer queue here and never may be again: a steer goes to the
   // running turn (turn/steer below), and the daemon admits it with whenBusy
   // "steer" so pi-durable places it after the tool call in flight. Holding the
@@ -739,7 +740,32 @@ function threadRecord(threadId: any = undefined) {
 
 function sendDeltas(threadId: any = undefined, deltas: any = undefined) {
   if (deltas.length === 0) return;
+  for (const delta of deltas) {
+    // Every turn.open this bridge sends is remembered: an input.accepted is only
+    // appendable against a turn bb has already stored a start for, and bb refuses
+    // the whole post with 409 when it has not ("Cannot append turn/input/accepted
+    // for turn ... before turn/started is stored" — seen on this laptop 2026-12-22
+    // after a daemon restart, where the acceptance rode a turn whose replay the
+    // watch never delivered).
+    if (delta.kind === "turn.open" && delta.providerTurnId !== undefined && delta.providerTurnId !== null) {
+      let opened = state.openedTurns.get(threadId);
+      if (opened === undefined) { opened = new Set(); state.openedTurns.set(threadId, opened); }
+      opened.add(String(delta.providerTurnId));
+    }
+  }
   notify(DELTA, { threadId, deltas });
+}
+
+/** The deltas that accept a prompt against `providerTurnId`, opening the turn first when
+ * bb has not been told it started. The acceptance is the fact bb binds to the turn; a
+ * start it never received must ride with it, in one post and in that order. */
+function acceptedAgainst(threadId: any = undefined, providerTurnId: any = undefined, clientRequestId: any = undefined) {
+  const opened = state.openedTurns.get(threadId);
+  const known = providerTurnId !== undefined && providerTurnId !== null && opened !== undefined && opened.has(String(providerTurnId));
+  const acceptance = { kind: "input.accepted", clientRequestId, ...(providerTurnId === undefined || providerTurnId === null ? {} : { providerTurnId }) };
+  return known || providerTurnId === undefined || providerTurnId === null
+    ? [acceptance]
+    : [{ kind: "turn.open", providerTurnId }, acceptance];
 }
 
 function sendThreadIdentity(threadId: any = undefined, providerThreadId: any = undefined) {
@@ -4085,7 +4111,7 @@ async function adoptHelperThread(threadId: any = undefined, requestId: any = und
   });
   await openWatch(threadId, record, 0);
   if (lastTurn !== null) {
-    sendDeltas(threadId, [{ kind: "input.accepted", clientRequestId, providerTurnId: lastTurn }]);
+    sendDeltas(threadId, acceptedAgainst(threadId, lastTurn, clientRequestId));
   }
   return record;
 }
@@ -4855,7 +4881,7 @@ async function dispatch(message: any = undefined) {
       // "Steer pending" and says "Steer" against this turn (the delta's own
       // contract, as turn.started uses it): the text was taken, and the turn it
       // was taken into is the one still running.
-      sendDeltas(threadId, [{ kind: "input.accepted", clientRequestId: params.clientRequestId, providerTurnId: turn.turn }]);
+      sendDeltas(threadId, acceptedAgainst(threadId, turn.turn, params.clientRequestId));
       sendResult(id, { threadId });
       return;
     }
