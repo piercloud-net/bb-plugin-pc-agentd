@@ -86,6 +86,20 @@ node test/real-agentd.ts  # a SKIPPED stub until a daemon binary is available
 
 `protocol/pc-agent-1.json` is the wire schema the suite validates every frame against; `PC_AGENT_SCHEMA` overrides its path.
 
+## Testing the UI: a private bb sandbox, never Pier's slices
+
+Do not drive a plugin test against `home.pier.piercloud.net` or `home.tutto.piercloud.net`. Those are Pier's real slices; test plugin UI on made-up data in a throwaway bb instead:
+
+```bash
+# from a pc-tenant dev checkout (tools/bb-sandbox)
+tools/bb-sandbox start --name agentd-ui --plugin "$PWD"
+eval "$(tools/bb-sandbox env agentd-ui)"    # BB_SERVER_URL, CDP_LANE, ...
+# drive the tab it opened on the shared headless browser (:9333, its own CDP_LANE)
+tools/bb-sandbox stop agentd-ui              # kills bb and removes its data
+```
+
+It starts the same pinned bb version the slices run on a private loopback port and data directory under `/data/tmp/bb-sandbox`, copies this worktree into the sandbox (never builds `dist/` in the worktree), installs it as a path plugin and opens its own tab. The provider loads in this bb, but **a real turn does not run**: there is no `pc-agentd` or model relay in the sandbox. Sign-in, the real turn and member sessions stay a last look on the TEST slice (`home.test.piercloud.net`). Full guide: pc-tenant `docs/bb-sandbox.md`.
+
 ## Licence
 
 MIT (see `LICENSE`). Every source file carries an SPDX identifier.
