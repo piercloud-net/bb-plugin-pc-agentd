@@ -44,6 +44,10 @@ const GRAMMAR_CLAIM = "the delta grammar carries bb's channel and the item's own
 const RESUME_CLAIM = "a dropped pc-agentd connection is resumed from the last seq";
 const PROVIDER_CLAIM = "the set input's provider is validated before it reaches the socket";
 const LIST_CLAIM = "provider.list carries only the allowlisted row fields (no auth material)";
+// Lane bb-keep-warm: the per-provider Keep cache warm switch in the Model key
+// settings (owner ruling 2026-12-21; pc-tenant #4439).
+const KEEP_WARM_CLAIM = "the keep-warm switch is shown only where the row caches prompts, on by default, and writes that provider's bool through the relay";
+const KEEP_WARM_WORDS_CLAIM = "the keep-warm switch says Roam's words in the Model key settings";
 const MODELS_CLAIM = "the model catalog satisfies bb's availableModelSchema";
 const WATCHEND_CLAIM = "a watchEnd frame closes the watch";
 const TOOL_CLAIM = "a tool.interrupted event opens and closes a tool item";
@@ -4383,7 +4387,58 @@ const MODEL_CHOICE_MUTANTS = [
     case: "server",
   },
 ];
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any);
+// Lane bb-keep-warm: the per-provider Keep cache warm switch.
+const KEEP_WARM_MUTANTS = [
+  {
+    claim: KEEP_WARM_CLAIM,
+    name: "a row without an explicit keep_warm reads as off instead of on",
+    file: "src/server.ts",
+    from: "      keep_warm: row.keep_warm !== false,",
+    to: "      keep_warm: row.keep_warm === true,",
+    case: "keepWarm",
+  },
+  {
+    claim: KEEP_WARM_CLAIM,
+    name: "a prompt-caching row loses its prompt_caching fact",
+    file: "src/server.ts",
+    from: "      prompt_caching: row.prompt_caching === true,",
+    to: "      prompt_caching: false,",
+    case: "keepWarm",
+  },
+  {
+    claim: KEEP_WARM_CLAIM,
+    name: "the switch writes the opposite bool to the relay",
+    file: "src/server.ts",
+    from: 'const answer: any = await adminRequest("PUT", "/v1/providers/keep-warm", JSON.stringify({ provider: input.provider, keep_warm: input.warm }));',
+    to: 'const answer: any = await adminRequest("PUT", "/v1/providers/keep-warm", JSON.stringify({ provider: input.provider, keep_warm: !input.warm }));',
+    case: "keepWarm",
+  },
+  {
+    claim: KEEP_WARM_CLAIM,
+    name: "a switch with no keep_warm from the relay renders unchecked instead of on",
+    file: "src/app.ts",
+    from: "          checked: row.keep_warm !== false,",
+    to: "          checked: row.keep_warm === true,",
+    case: "keepWarm",
+  },
+  {
+    claim: KEEP_WARM_CLAIM,
+    name: "the switch calls provider.warm.set with the opposite bool",
+    file: "src/app.ts",
+    from: 'const answer: any = await rpc.call("provider.warm.set", { provider, warm });',
+    to: 'const answer: any = await rpc.call("provider.warm.set", { provider, warm: !warm });',
+    case: "keepWarm",
+  },
+  {
+    claim: KEEP_WARM_WORDS_CLAIM,
+    name: "the switch's label is not Roam's",
+    file: "src/app.ts",
+    from: 'export const KEEP_WARM_LABEL = "Keep cache warm";',
+    to: 'export const KEEP_WARM_LABEL = "Keep warm";',
+    case: "keepWarm",
+  },
+];
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

@@ -397,6 +397,35 @@ dropped. Owed live, on the release that carries it: in the shared test space, a 
 owner asks a question and the answer addresses them by their own name, and a dedicated slice's
 frames stay byte-identical.
 
+### Lane bb-keep-warm: a per-provider Keep cache warm switch in the Model key settings (2026-12-22)
+
+The owner said cache warming matters and depends on the setting for each model (2026-12-21);
+pc-tenant #4439 (relay `secret/data/pc-tenant/models/warm`, `GET /.pc-model-relay/warm`, admin
+`PUT /v1/providers/keep-warm`) gives each provider row a switch, on by default. The Models settings
+page now draws a Prompt cache block with one **Keep cache warm** switch for each row whose provider
+keeps a prompt prefix (`prompt_caching`: today Anthropic, GitHub Copilot and Radius), with Roam's
+hint "Refreshes a conversation's cache before it expires, while that costs less than writing it
+again." A row whose relay carries no `prompt_caching` draws no switch; an absent `keep_warm` reads
+as on. Each change calls `provider.warm.set` (strict `{provider, warm}`), which PUTs
+`/v1/providers/keep-warm` as `{provider, keep_warm}` and requires the relay's answer to confirm the
+same row and bool; a refusal forwards only the plugin's status sentence, never the relay's body.
+The switch takes effect without a restart because pc-agentd reads `GET /.pc-model-relay/warm` at
+turn end and each wake. Retention is not offered: pc-agentd passes no retention, so a warming
+refresh uses the provider's default cache lifetime.
+
+Case `keepWarm`: contract input/output refusals, prompt-caching rows and the default-on read,
+the write's exact path and `{provider, keep_warm}` body and read-back, a relay refusal's own
+sentence, an unconfirmed answer refused, Roam's label and hint, only prompt-caching rows offered,
+no block without them, one checkbox per row with its default, the block's placement after
+ConnectAI and before the tenant's own providers, and the change handler's `provider.warm.set`
+call. Six mutants over two claims all go red: server default-off, prompt-caching fact dropped,
+opposite bool written, app default-off, opposite bool called, and the label reworded.
+
+Owed live, on the release that carries this: on a slice keyed to a prompt-caching provider, the
+Model key settings page shows the Prompt cache block with that provider's switch on; turning it
+off and on again is reflected on a reload without a restart, and a provider that does not cache
+prompts has no row there.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
