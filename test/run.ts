@@ -16154,6 +16154,239 @@ cases.restartSentence = async () => {
   }
 };
 
+// cases.reattach: A BB RESTART IS NOT THE END OF THE TURN (2026-12-22, pier's
+// own slice, thread thr_tpihdcactt). His agent's turn was inside a bash tool that
+// polls a url for minutes when the host hotpatch restarted bb. bb interred the
+// thread ("Thread interrupted because the host daemon disconnected"), the person's
+// Continue was then queued behind the run that had never stopped in pc-agentd, and
+// it died on the bridge's own start bound sixty seconds later. The run and its
+// tool were there the whole time: only the thread had been let go of.
+//
+// The claim: the NEXT life of this plugin takes the thread back on that run, with
+// no click and no second prompt. The tool call the restart cut is drawn, the
+// answer the other life never saw lands in the same turn, and the turn closes with
+// the daemon's own ending -- one side effect, one turn, nothing re-sent.
+cases.reattach = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-reattach-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that dies: bb goes away with a turn inside a tool call.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_rt", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_rt", clientRequestId: "turn-cut", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the call the restart will cut", () => deltasFor(out1.messages, "thr_rt").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      // A bb restart takes the plugin host with it, socket and all. What it
+      // leaves behind is a daemon that never stopped running, and NOTHING of this
+      // process's own: the run is pi-durable's, and the daemon is what knows it
+      // (lane durable-shared).
+      firstBridge.onClose();
+    }
+    eq("the dying life left no record of the run behind it",
+      readdirSync(dir).filter((name: string) => /live-runs|runs\.json/.test(name)), []);
+
+    // --- the new life: bb is back and its first word is initialize.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.open"), 4000);
+      const drawn = deltasFor(out.messages, "thr_rt");
+      check("the run was ASKED FOR, not remembered: the new life called list",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("the turn the daemon is still running is opened for the thread",
+        drawn.filter((d: any) => d.kind === "turn.open").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("the call the restart cut is drawn in it",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+      eq("... and the thread is not told to retry anything", drawn.filter((d: any) => d.kind === "turn.boundary"), []);
+      // The run ends where it always was going to end, in the daemon.
+      agent.resume("conv-1", "the rest of the answer");
+      await waitFor("the close", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.boundary"), 4000);
+      const ended = deltasFor(out.messages, "thr_rt");
+      eq("the answer the other life never saw is drawn in the same turn",
+        ended.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the rest of the answer"]);
+      eq("the turn closes with the daemon's own ending",
+        ended.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+      eq("... and the thread stops working",
+        ended.slice(ended.findIndex((d: any) => d.kind === "turn.boundary"))
+          .filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
+      eq("one turn, one tool, one answer: nothing was re-sent",
+        [ended.filter((d: any) => d.kind === "turn.open").length,
+          agent.state.frames.filter((f: any) => f.op === "submit").length,
+          ended.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length],
+        [1, 1, 1]);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // The daemon's own word once the run is over: a third life would read this
+      // and take nothing back, because there is nothing left to take back.
+      eq("the daemon no longer names the run that ended",
+        listResult(agent.state).conversations.filter((row: any) => row.running),
+        []);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.startQueued: A MESSAGE QUEUED BEHIND A LIVE STEP IS WORKING, NOT A WEDGE
+// (2026-12-22). The start bound exists to catch a submit the harness accepted and
+// will never start; a run the daemon is in the middle of is the opposite, and the
+// attempt that fired the sentence at pier told him to restart a healthy
+// piercloud. The claim: while that run is in flight the thread is told what is
+// true (the previous step is still going), nothing is closed and nothing is
+// failed; only when the run has ended and the message still has not begun does
+// the bound speak, and then it asks for a resend and never for a restart.
+cases.startQueued = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-queued-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, exactly as cases.reattach leaves it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_q", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_q").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "turn.open"), 4000);
+      // The person's message, taken by the daemon and queued behind that run. The
+      // fake's noTurnStart is the daemon half of it: accepted, nothing starts.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the queued line", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_q");
+      eq("the line names the step that is still going",
+        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+        [second.turnStartStepWords()]);
+      eq("... once, not once per expiry",
+        waited.filter((d: any) => d.kind === "provider.warning").length, 1);
+      eq("... and nothing is failed while the run is live",
+        waited.filter((d: any) => d.kind === "turn.boundary" && /(did not start|took your message)/.test(String(d.error?.message ?? ""))), []);
+      // The run ends. Now the message really is stranded, and the bound speaks.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_q")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+      const words = deltasFor(out.messages, "thr_q").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("the verdict is the bound's own sentence", words, [second.turnStartWords(150)]);
+      check("... and it asks for a resend, never for a restart", /send your message again\./i.test(words[0]) && !/restart/i.test(words[0]), words[0]);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.queuedNoRecord: A RUN THIS PROCESS HAS NO ENTRY FOR IS STILL THE DAEMON'S
+// RUN. The start bound must not speak about work it never saw begin, so before it
+// would fail a submit it ASKS the daemon (list -> running). The state is reachable in
+// production: the watch on the thread did not open (a daemon restarting between list
+// and watch), or another process started the run. Here the second life gets no
+// initialize at all, so it has no entry and no adopted turn — only the daemon's word
+// stands between the person's message and a sentence nobody can act on.
+cases.queuedNoRecord = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-norecord-"));
+  process.env.PC_TURN_START_NOTICE_MS = "200";
+  process.env.PC_TURN_START_TIMEOUT_MS = "300";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, and the life that dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_nr").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      // No initialize: nothing is taken back, so this process holds no entry for
+      // the run the daemon is in the middle of.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the line", () => deltasFor(out.messages, "thr_nr").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_nr");
+      eq("the line names the previous step, from the daemon's own answer",
+        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary).slice(-1),
+        [second.turnStartStepWords()]);
+      eq("... and nothing was failed over a run that is really going",
+        waited.filter((d: any) => d.kind === "turn.boundary"), []);
+      check("the bound asked the daemon instead of guessing",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      // The run ends: now the bound may speak, and it says the same sentence as
+      // every other stranded submit.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_nr")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);
