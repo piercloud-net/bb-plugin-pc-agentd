@@ -58,11 +58,11 @@ const REQUEST_TIMEOUT_MS = 5000;
 // ("agent-unreachable", beside AgentTimeout's "agent-timeout").
 const AGENT_COPY: Record<string, any> = {
   // WHERE THE RESTART IS, IN WORDS, BECAUSE THIS SENTENCE CANNOT CARRY A LINK (2026-12-23):
-  // it reaches bb's surface as a plain string, and that row draws its text in a <pre>
+  // it reaches bb's error surface as a plain string, and that row draws its text in a <pre>
   // (bb apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx, TimelineSystemDetailBlock),
-  // so a markdown link or a bare URL would arrive as characters. The console's own name for
-  // the page is "your piercloud page" (pc-control, templates/console_repair.html: "open your
-  // piercloud page and press Restart"); the card it names is /your-pc#your-pc-restart.
+  // so a markdown or bare URL would arrive as characters. The console's own name for the page
+  // is "your piercloud page" (pc-control, templates/console_repair.html: "open your piercloud
+  // page and press Restart"), and its Restart card is /your-pc#your-pc-restart.
   notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
 };
 
