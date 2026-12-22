@@ -14919,6 +14919,29 @@ cases.accountWords = async () => {
   eq("a person with one account reads about one account", words.restingLine(rows, { ...resting, accounts: [resting.accounts[1]] }, ACCOUNTS_NOW, ROME),
     "Your Claude account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
 
+  // A failure no reason names (a bad request, a context overflow, a transport
+  // error) moves the chat on too: the line says what happened and never that the
+  // account is at its limit, which would be a false statement.
+  eq("a provider error is said as one", words.switchedLine(rows, { ...event, why: "error" }, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one stopped with an error from the provider.");
+  eq("a reason this page does not know is never called a limit", words.switchedLine(rows, { ...event, why: "network" }, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one stopped.");
+
+  const exhausted = { type: "accounts.exhausted", line: "e3", base: "anthropic", next: BACK_AT_FIVE,
+    accounts: [{ account: "anthropic", why: "limit" }, { account: "anthropic-2-work", why: "error" }] };
+  eq("every account failed this turn: each own word, the first back at 17:00, and what to do now",
+    words.exhaustedLine(rows, exhausted, ACCOUNTS_NOW, ROME),
+    "Every Claude account failed this turn: pier@example.com (at its limit), your work account (an error from the provider). The first one is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("... with no time when the journal holds none", words.exhaustedLine(rows, { ...exhausted, next: undefined }, ACCOUNTS_NOW, ROME),
+    "Every Claude account failed this turn: pier@example.com (at its limit), your work account (an error from the provider). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("... and none for a time already past", words.exhaustedLine(rows, { ...exhausted, next: ACCOUNTS_NOW - 1000 }, ACCOUNTS_NOW, ROME),
+    "Every Claude account failed this turn: pier@example.com (at its limit), your work account (an error from the provider). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("one account reads about one account", words.exhaustedLine(rows, { ...exhausted, next: undefined, accounts: [{ account: "anthropic-2-work", why: "signed-out" }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account failed this turn: your work account (signed out). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("an unknown word is never invented into a reason",
+    words.exhaustedLine(rows, { ...exhausted, next: undefined, accounts: [{ account: "anthropic", why: "network" }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account failed this turn: pier@example.com (stopped). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+
   eq("today is a time, this week a weekday, later a date",
     [BACK_AT_FIVE, BACK_AT_FIVE + 2 * 86400000, BACK_AT_FIVE + 12 * 86400000].map((at) => words.clockWords(at, ACCOUNTS_NOW, ROME)),
     ["17:00", "Thu 17:00", "3 Jan, 17:00"]);
@@ -15009,6 +15032,18 @@ cases.accounts = async () => {
     check("a zone nobody knows is refused", refused("accounts.zone", { zone: "Mars/Olympus" }));
     const line = await handlers["accounts.line"]({ type: "account.switched", line: "e", from: "anthropic-2", to: "anthropic-3-work", why: "credit" });
     eq("the chat line names the accounts, two with one email by number", line.text, "Switched to pier@example.com (3): the other one is out of credit.");
+    // The harness's closing line when every account failed this turn: this side
+    // words it, so the person reads a reason and, when the harness knew one,
+    // a time on their own clock.
+    const spent = await handlers["accounts.line"]({ type: "accounts.exhausted", line: "e", base: "anthropic",
+      accounts: [{ account: "anthropic-2", why: "limit" }, { account: "anthropic-3-work", why: "error" }], next: until });
+    // The time is the person's own clock, and this handler reads the real one, so
+    // the sentence is held by its shape, not by an hour that drifts.
+    check("the closing line names every account and its own reason",
+      new RegExp("^Every Claude account failed this turn: pier@example\\.com \\(2\\) \\(at its limit\\), pier@example\\.com \\(3\\) \\(an error from the provider\\)\\. The first one is back at \\d\\d:\\d\\d\\. To go on now").test(spent.text), spent.text);
+    const empty = await handlers["accounts.line"]({ type: "accounts.exhausted", base: "anthropic" });
+    check("... and one naming no account never draws a dangling colon",
+      /^(Your|Every) Claude account failed this turn\. To go on now/.test(empty.text), empty.text);
     eq("the person's zone is kept", store.get("accounts:zone"), ROME);
   } finally {
     await agent.close();
@@ -15080,6 +15115,13 @@ cases.accountSwitch = async () => {
 
   const both = await run("thr_both", { accounts: { event: switched, chain: [{ type: "accounts.resting", line: "e3", base: "anthropic", accounts: [{ account: "anthropic", until: 5 }, { account: "anthropic-2", until: 9 }], next: 5 }] } });
   eq("a switch and then nobody left is still one turn, with one end", shape(both.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "LINE 2"], ["turn.boundary", "turn-0", "failed"]]);
+
+  const spent = await run("thr_spent", { accounts: { event: { type: "accounts.exhausted", line: "e4", base: "anthropic", accounts: [{ account: "anthropic", why: "error" }] } } });
+  eq("every account failing once is the turn's own end, with that one line", shape(spent.deltas), [
+    ["turn.open", "turn-0", ""], ["item.close", "turn-0", "LINE 1"], ["turn.boundary", "turn-0", "failed"]]);
+  const mixed = await run("thr_mixed", { accounts: { event: switched, chain: [{ type: "accounts.exhausted", line: "e5", base: "anthropic", accounts: [{ account: "anthropic", why: "limit" }, { account: "anthropic-2", why: "error" }] }] } });
+  eq("a switch, then a failure no word names, is one turn with two lines", shape(mixed.deltas), [
     ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "LINE 2"], ["turn.boundary", "turn-0", "failed"]]);
 
   const late = await run("thr_late", { accounts: { event: switched, afterMs: 200 } }, "30", (deltas) => deltas.filter((d) => d.kind === "turn.boundary").length === 2);

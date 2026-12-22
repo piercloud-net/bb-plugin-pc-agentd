@@ -126,14 +126,21 @@ function backWords(at: number, now: number, zone: string): string {
   return zone === "" ? "back in " + relativeWords(at, now) : "back at " + clockWords(at, now, zone);
 }
 
-/** The chat line for one switch: where the chat went, and why. */
+/** The chat line for one switch: where the chat went, and why. The harness moves
+ * the chat on for ANY terminal provider error, so why is one of four words: the
+ * three a failure can be classified into, and "error" for one none of them names.
+ * A why this page has never heard of says only what it knows — that the account
+ * stopped — and never "at its limit", which would be a false statement about a
+ * person's account. */
 export function switchedLine(rows: AccountRow[], event: any, now: number, zone: string): string {
   const all = rows.find((row) => row.accounts.some((entry) => entry.id === event?.to || entry.id === event?.from))?.accounts ?? [];
   const from = all.find((entry) => entry.id === event?.from);
   const other = all.length === 2 || from === undefined ? "the other one" : named(from, all);
   const why = event?.why === "credit" ? " is out of credit."
     : event?.why === "signed-out" ? " is signed out. Sign in again in " + ACCOUNTS_PLACE + "."
-      : " is at its limit" + untilWords(from?.until ?? 0, now, zone) + ".";
+      : event?.why === "limit" ? " is at its limit" + untilWords(from?.until ?? 0, now, zone) + "."
+        : event?.why === "error" ? " stopped with an error from the provider."
+          : " stopped.";
   return "Switched to " + named(all.find((entry) => entry.id === event?.to), all) + ": " + other + why;
 }
 
@@ -152,6 +159,32 @@ export function restingLine(rows: AccountRow[], event: any, now: number, zone: s
   const first = all.find((entry) => entry.id === resting.find((rest) => rest?.until === next)?.account);
   return "All your " + label + "accounts are at their limit. "
     + (first === undefined ? "The first one" : capital(named(first, all))) + " is " + backWords(next, now, zone) + "." + now_;
+}
+
+/** The one closing line when every account failed this turn for a reason no word
+ * covers (a bad request, a context overflow, a transport error): each account with
+ * its own word, when the first is back if the harness's journal knew a time, and
+ * what to do now. A never-known or already-past time is left out, never drawn as
+ * "back soon". */
+export function exhaustedLine(rows: AccountRow[], event: any, now: number, zone: string): string {
+  const row = rows.find((entry) => entry.row === event?.base);
+  const all = row?.accounts ?? [];
+  const label = row === undefined || row.label === "" ? "" : row.label + " ";
+  const failed: any[] = Array.isArray(event?.accounts) ? event.accounts : [];
+  const word = (why: unknown) => why === "limit" ? "at its limit"
+    : why === "credit" ? "out of credit"
+      : why === "signed-out" ? "signed out"
+        : why === "error" ? "an error from the provider"
+          : "stopped";
+  const listed = failed.map((entry) => named(all.find((account) => account.id === entry?.account), all) + " (" + word(entry?.why) + ")").join(", ");
+  const next = Number.isFinite(event?.next) ? event.next : 0;
+  const back = next > now ? " The first one is " + backWords(next, now, zone) + "." : "";
+  const now_ = " To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
+  const subject = failed.length < 2 ? "Your " + label + "account" : "Every " + label + "account";
+  // An event that names no account (a shape the schema refuses, but a page must
+  // never draw a dangling colon) still says the one true thing it knows.
+  const reason = listed === "" ? "" : ": " + listed;
+  return subject + " failed this turn" + reason + "." + back + now_;
 }
 
 /** What Remove says before it does anything: the thing that goes, and the thing
