@@ -4782,12 +4782,30 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 // Lane turn-watch: the frozen row (NEW-175-A) and the 409 its close was filed with.
+// Lane chat-cut (2026-12-22): a bb restart is not the end of the turn. Pier's
+// slice cut a 330 s bash tool by restarting bb, bb interred the thread, and his
+// Continue died on the bridge's own start bound behind a run that had never
+// stopped. Two claims: the next life takes the thread back on the run still in
+// flight (re-attach), and a message queued behind a live step is working, never a
+// wedge, and never told to restart a healthy piercloud.
+const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life draws the run still in flight, its cut call and its answer, and closes it once";
+const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
+const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
+const TURN_REATTACH_MUTANTS = ([
+  [REATTACH_CLAIM, "the run in flight is not written down, so no life can take it back", "src/host.ts", "  rememberLiveRun(threadId, {", "  if (false) rememberLiveRun(threadId, {", "reattach"],
+  [REATTACH_CLAIM, "the new life never looks at the record it inherited", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
+  [REATTACH_CLAIM, "the thread is taken back without its journal, so the cut call and the answer are lost", "src/host.ts", "  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));", "  await openWatch(threadId, record, Number.MAX_SAFE_INTEGER);", "reattach"],
+  [ONE_TOOL_ROW_CLAIM, "a settled call opens a second row under the same key", "src/host.ts", '        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),', '        { kind: "item.open", key, item, providerTurnId: event.turn },', "reattach"],
+  [QUEUED_CLAIM, "a message queued behind a live step is failed as a wedge", "src/host.ts", "    if (runInFlight(threadId) && Date.now() - since < RUN_IN_FLIGHT_MAX_MS) {", "    if (false) {", "startQueued"],
+  [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
+  [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
