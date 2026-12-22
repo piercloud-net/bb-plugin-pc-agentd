@@ -110,6 +110,8 @@ const FIELD_CAPS: Record<string, any> = {
   create: { thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
   // fork's optional at / summary / instructions are checked by forkFrame().
   fork: { conversation: MAX_ID_CHARS, thread: MAX_ID_CHARS, workspace: MAX_PATH_CHARS },
+  // adopt (design B): bind a bb thread to a helper's existing conversation; submits nothing.
+  adopt: { thread: MAX_ID_CHARS, requestId: MAX_ID_CHARS },
   submit: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, text: MAX_TEXT_CHARS },
   // A steer carries no workspace: the run it joins already resolved its
   // environment, and the schema gives it no field for one.
@@ -1232,6 +1234,19 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // The turn began: the start bound has nothing left to measure, and the
       // record is now a live turn with a provider id of its own.
       clearStartGuard(turn);
+      // A watch that replays a helper's history from seq 0 carries turns that
+      // closed before this bridge saw them, one after another under the same
+      // thread record: each turn.started is a fresh turn for the item keys, the
+      // message counter and the boundary flag, so the last one can still close.
+      if (turn.turn !== null && turn.turn !== undefined && turn.turn !== event.turn) {
+        turn.boundarySent = false;
+        turn.itemOpen = false;
+        turn.itemKey = null;
+        turn.text = "";
+        turn.messageCount = 0;
+        turn.thoughts = 0;
+        turn.openThought = undefined;
+      }
       turn.turn = event.turn;
       // The acceptance rides the TURN, not the door (#1507). Sent bare (as
       // this bridge used to, before the submit) the delta is dropped: bb keeps
@@ -1245,7 +1260,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // daemon is running, and the row tells the truth when the turn fails.
       // Guarded by the requestId so a replay of an older turn.started can never
       // accept the prompt of the turn that is actually running.
-      const acceptance = turn.requestId !== null && turn.requestId !== undefined && event.requestId === turn.requestId
+      const acceptance = turn.requestId !== null && turn.requestId !== undefined && (event.requestId === turn.requestId || turn.adopted === true)
         ? [{ kind: "input.accepted", clientRequestId: turn.requestId, providerTurnId: event.turn }]
         : [];
       if (acceptance.length > 0) turn.requestId = null;
@@ -1330,10 +1345,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       if (!turn) return;
       let args;
       try { args = JSON.parse(event.args); } catch { args = event.args; }
+      const title = toolTitle(event.tool, args);
+      // The close carries no args of its own (the daemon's tool.completed names the call, the tool and its output),
+      // so the title the row opened with is kept here and repeated when it closes.
+      turn.toolTitles = turn.toolTitles ?? new Map();
+      turn.toolTitles.set(String(event.call), title);
       sendDeltas(threadId, [{
         kind: "item.open",
         key: { providerItemId: event.call },
-        item: { type: "tool", tool: event.tool, args },
+        item: { type: "tool", tool: event.tool, args, title },
         providerTurnId: event.turn,
       }]);
       break;
@@ -1359,11 +1379,12 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.completed": {
       if (!turn) return;
+      const title = turn.toolTitles?.get(String(event.call)) ?? toolTitle(event.tool);
       sendDeltas(threadId, [{
         kind: "item.close",
         key: { providerItemId: event.call },
         status: event.isError ? "failed" : "completed",
-        item: { type: "tool", tool: event.tool, result: event.output, ...(event.isError ? { error: event.output } : {}) },
+        item: { type: "tool", tool: event.tool, result: event.output, title, ...(event.isError ? { error: event.output } : {}) },
         providerTurnId: event.turn,
       }]);
       break;
@@ -1426,6 +1447,28 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // stack, like a plugin request: the delta stream never waits on bb's API.
       void handleSideChatRequest(threadId, event).catch((error) => {
         if (process.env.PC_AGENT_DEBUG) process.stderr.write("side chat: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "subagent.report": {
+      // A helper's report to the chat that started it (lane subagents, design B): it opened this turn (Pi Roam placed
+      // it as an input in this conversation), and bb has no message of its own for it — the person typed nothing. Drawn
+      // as that helper's words, named, so the answer below it is clearly an answer to the helper and never to the
+      // person. The text already says how the helper ended (its report's own shape).
+      if (!turn) break;
+      const said = String(event.name ?? "") + ": " + String(event.text ?? "");
+      const key = { providerItemId: "subagent-report-" + String(event.conversation ?? "") + "-" + String(event.turn ?? "") };
+      sendDeltas(threadId, [
+        { kind: "item.open", key, item: { type: "agentMessage" }, providerTurnId: event.turn },
+        { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: said }, providerTurnId: event.turn },
+      ]);
+      break;
+    }
+    case "helper.open": {
+      // A helper got its first message (design B): open its own chat under this one. Off this event's stack, like
+      // side chat: the spawn waits on bb's API and the delta stream never waits on bb.
+      void handleHelperOpen(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("helper open: " + String(error?.message ?? error) + "\n");
       });
       break;
     }
@@ -1715,8 +1758,30 @@ function resumeWatch(threadId: any = undefined) {
 // Nothing here installs before the answer. Install happens only after approval,
 // so whether bb runs plugin code at install time does not matter.
 const BB_CLI = process.env.PC_BB_CLI || "/usr/local/bin/bb";
-const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || "http://127.0.0.1:38886";
-const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || "/var/lib/pc-bb";
+// WHERE BB IS, when this host was given no word for it. On a slice the daemon's
+// environment names both (pc-bb, loopback 38886, /var/lib/pc-bb), and a test
+// harness names them with PC_BB_*. A bb that started a provider host without them
+// — the pinned bb on a laptop does exactly that — leaves bb's own runtime file as
+// the one place its URL is written down: <data-dir>/bb-app-runtime.json, whose
+// serverUrl is the port bb really bound. Without this fallback every CLI call
+// from the bridge (a helper's chat, the approval cards) dialled 38886 and failed.
+function bbRuntime(): { url: string; dataDir: string } | undefined {
+  const dirs = [process.env.PC_BB_DATA_DIR, process.env.BB_DATA_DIR, join(process.env.HOME ?? "", ".bb-data")].filter(
+    (dir): dir is string => typeof dir === "string" && dir !== "",
+  );
+  for (const dir of dirs) {
+    try {
+      const doc = JSON.parse(readFileSync(join(dir, "bb-app-runtime.json"), "utf8"));
+      if (typeof doc?.serverUrl === "string" && doc.serverUrl !== "") return { url: doc.serverUrl, dataDir: dir };
+    } catch {
+      // No runtime file there: the next place, or the default below.
+    }
+  }
+  return undefined;
+}
+const RUNTIME = process.env.PC_BB_SERVER_URL === undefined ? bbRuntime() : undefined;
+const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || RUNTIME?.url || "http://127.0.0.1:38886";
+const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || RUNTIME?.dataDir || "/var/lib/pc-bb";
 const STAGED_ROOT = process.env.PC_BB_STAGED_PLUGINS || join(BB_DATA_DIR, "staged-plugins");
 const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
 // dev-zone-home ADR 2026-12-10: bb plugin and UI work is routed to ~/.bb, so a
@@ -2086,6 +2151,13 @@ function promote(tree: any = undefined) {
   return tree.approved;
 }
 
+/** The home the bb CLI resolves its own data dir from (see bbCli). */
+function cliHome(): string {
+  const home = process.env.HOME;
+  if (typeof home === "string" && home !== "" && BB_DATA_DIR.startsWith(home + "/")) return home;
+  return BB_DATA_DIR;
+}
+
 /** One bb CLI call as pc-bb against loopback. Kept for the plugin rpc call
  * that raises the approval card; the install/enable/disable/uninstall verbs
  * moved to bbApi below, because this same CLI silently no-ops for them in
@@ -2096,7 +2168,11 @@ function bbCli(args: any = undefined, timeoutMs: any = undefined, cwd: any = und
       BB_CLI,
       args,
       {
-        env: { ...process.env, HOME: BB_DATA_DIR, BB_SERVER_URL },
+        // HOME is where bb's own data lives: the data dir itself on a slice
+        // (pc-bb's home is /var/lib/pc-bb), and the user's home when the data dir
+        // sits under it (a laptop's ~/.bb-data), because that is where the CLI
+        // looks for it and for the local access token.
+        env: { ...process.env, HOME: cliHome(), BB_SERVER_URL },
         timeout: timeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         encoding: "utf8",
@@ -3810,6 +3886,182 @@ async function handleSideChatRequest(threadId: any = undefined, event: any = und
   }
 }
 
+// WHAT A TOOL ROW SAYS (2026-12-22). The agent runs everything through its code
+// tool, so every row read "codemode { code: return await tools.bash({...}" and no
+// two rows could be told apart. The item now carries a title: the tool the script
+// calls and its first word of business ("bash: sleep 6"). Cut short, and a value
+// that looks like a key is never printed — the row says the tool's name instead.
+const SECRET_SHAPES = /(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xoxb-|akia|bearer |token |password|secret)/i;
+
+function toolTitle(tool: any = undefined, args: any = undefined) {
+  const name = String(tool ?? "");
+  const cut = (text: any) => {
+    const said = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (said === "") return "";
+    return said.length > 60 ? said.slice(0, 57) + "…" : said;
+  };
+  // The code tool's own script: the call inside it names the real tool and its
+  // first argument, which is what a reader wants.
+  if (name === "codemode" && typeof args?.code === "string") {
+    const called = /tools\.([A-Za-z0-9_]+)\(/.exec(args.code);
+    if (called !== null) {
+      const literal = /\(\s*\{[^}]*?"(?:command|path|pattern|query|url|text|name)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(args.code);
+      const first = literal === null ? "" : literal[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      if (first !== "" && SECRET_SHAPES.test(first)) return called[1];
+      const rest = cut(first);
+      return rest === "" ? called[1] : called[1] + ": " + rest;
+    }
+    return "codemode";
+  }
+  if (typeof args === "string") return name + ": " + cut(args);
+  if (typeof args === "object" && args !== null) {
+    for (const key of ["command", "path", "pattern", "query", "url", "text", "name"]) {
+      if (typeof args[key] === "string" && args[key] !== "") {
+        if (SECRET_SHAPES.test(args[key])) return name;
+        return name + ": " + cut(args[key]);
+      }
+    }
+  }
+  return name;
+}
+
+// --- helpers' chats (design B, 2026-12-22) ---------------------------------
+//
+// A helper's first message is announced by pc-agentd as helper.open on the
+// PARENT thread's watch. This bridge asks its own server artifact to create
+// the child thread (sdk.threads.spawn), whose opening message carries the
+// request id as an agent-only part. The thread's first turn/start arrives with
+// that part: adopt binds the thread to the helper's existing conversation and
+// submits NOTHING; a watch from seq 0 replays the helper's steps into the turn.
+const HELPER_MARKER = "pc-helper:";
+
+/** The request id of a helper's opening message, from its agent-only part, or undefined. */
+function helperMarkerIn(input: any = undefined) {
+  for (const part of Array.isArray(input) ? input : []) {
+    if (part === null || typeof part !== "object" || part.type !== "text" || typeof part.text !== "string") continue;
+    if (part.visibility !== "agent-only") continue;
+    if (!part.text.startsWith(HELPER_MARKER)) continue;
+    const requestId = part.text.slice(HELPER_MARKER.length).trim();
+    if (requestId !== "" && requestId.length <= MAX_ID_CHARS) return requestId;
+  }
+  return undefined;
+}
+
+/** Written before the child thread is created and removed once it is recorded: a replay of helper.open that finds it
+ * (the bridge died between the spawn and the answer) opens no second chat. */
+function helperMarker(requestId: any = undefined) {
+  const root = answeredRoot();
+  return root === null ? null : join(root, "helper-" + requestId + ".opening");
+}
+
+async function openHelperChat(threadId: any = undefined, request: any = undefined) {
+  const input = {
+    sourceThreadId: threadId,
+    requestId: request.requestId,
+    conversation: request.conversation,
+    name: request.name,
+    task: request.task,
+  };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-helper-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "helper.open", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object" || typeof answer.thread !== "string" || answer.thread === "") {
+      throw new Error("bb created no thread");
+    }
+    return answer.thread;
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleHelperOpen(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    conversation: String(event.conversation ?? ""),
+    name: String(event.name ?? ""),
+    task: String(event.task ?? ""),
+  };
+  if (request.requestId === "" || request.conversation === "" || request.name === "") return;
+  if (answered(request.requestId)) return;
+  const marker = helperMarker(request.requestId);
+  if (marker !== null && existsSync(marker)) {
+    // The thread may already be in the list: the opening turn's marker adopts it. Never a second chat.
+    markAnswered(request.requestId);
+    return;
+  }
+  state.pluginRequests.add(request.requestId);
+  try {
+    if (marker !== null) {
+      mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+      writeFileSync(marker, "", { mode: 0o600 });
+    }
+    await openHelperChat(threadId, request);
+    markAnswered(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+  } catch (error: any) {
+    state.pluginRequests.delete(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("helper open: " + String(error?.message ?? error) + "\n");
+    // A chat that could not be opened is said IN THE CHAT THAT ASKED FOR IT: the
+    // subagent is running in its own conversation either way and its report will
+    // arrive here, so a person who expected a chat and got none is told which
+    // half failed. Never the bridge's own error text: it can carry a path or a
+    // URL, and a sentence a person reads names what happened, not the wiring.
+    const key = { providerItemId: "helper-open-failed-" + request.requestId };
+    const said =
+      'A chat could not be opened for the subagent "' + request.name + '". The subagent itself is running, ' +
+      "and its answer will arrive here.";
+    sendDeltas(threadId, [
+      { kind: "item.open", key, item: { type: "agentMessage", text: "" } },
+      { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: said } },
+    ]);
+  }
+}
+
+/** adopt: bind this thread to the helper's running conversation and let the watch replay fill its first turn. */
+async function adoptHelperThread(threadId: any = undefined, requestId: any = undefined, clientRequestId: any = undefined) {
+  const answer = await state.client.request("adopt", { thread: threadId, requestId });
+  const conversation = String(answer?.conversation ?? "");
+  if (conversation === "") throw new Error("pc-agentd adopted the helper without naming its conversation");
+  const held = threadRecord(threadId);
+  const workspace = held === null ? undefined : held.workspace;
+  stopWatch(threadId);
+  state.turns.delete(threadId);
+  const record = { conversation, providerThreadId: conversation, workspace };
+  state.threads.set(threadId, record);
+  sendThreadIdentity(threadId, conversation);
+  const lastTurn = typeof answer.turn === "string" && answer.turn !== "" ? answer.turn : null;
+  state.turns.set(threadId, {
+    turn: null,
+    itemOpen: false,
+    itemKey: null,
+    text: "",
+    messageCount: 0,
+    openThought: undefined,
+    boundarySent: false,
+    // A helper that already opened a turn: accepted against that turn below (claimIfIdle's input.accepted with a
+    // providerTurnId). One with no turn yet: the first replayed turn.started accepts this opening message.
+    requestId: lastTurn === null ? clientRequestId : null,
+    adopted: true,
+    noticeTimer: undefined,
+    startTimer: undefined,
+  });
+  await openWatch(threadId, record, 0);
+  if (lastTurn !== null) {
+    sendDeltas(threadId, [{ kind: "input.accepted", clientRequestId, providerTurnId: lastTurn }]);
+  }
+  return record;
+}
+
 // --- JSON-RPC dispatch -----------------------------------------------------
 
 function promptText(input: any = undefined) {
@@ -4481,6 +4733,19 @@ async function dispatch(message: any = undefined) {
     }
     case "turn/start": {
       const threadId = params.threadId;
+      // A helper's chat opens LATE (design B): the helper is already running in its conversation and the thread's
+      // opening message carries the request id as an agent-only part ("pc-helper:<requestId>"). Adopt binds the
+      // thread to that conversation, submits NOTHING, and lets the watch replay fill this turn from the start.
+      const helper = helperMarkerIn(params.input);
+      if (helper !== undefined) {
+        try {
+          await adoptHelperThread(threadId, helper, params.clientRequestId);
+          sendResult(id, { threadId });
+        } catch (error: any) {
+          sendError(id, -32000, String(error?.message ?? error));
+        }
+        return;
+      }
       const choice = state.choices.get(threadId);
       if (choice !== undefined) {
         // pi's choice is open on this thread (#17): the turn is taken now and

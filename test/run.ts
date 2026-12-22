@@ -306,7 +306,8 @@ cases.protocol = async () => {
     // chat models, which model/list and the per-chat choice fields draw from;
     // environment.* and select are the environment lane's ops in the same copy.
     // accounts is a provider's account order, switch and rests (pc-tenant #4485).
-    ["abort", "accounts", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
+    ["abort", "accounts", "adopt", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1253,6 +1254,224 @@ cases.sidechat = async () => {
   }
 };
 
+// A helper's chat (lane subagents, design B 2026-12-22): the op bb's plugin SDK
+// is what opens a child thread under the one that started the helper.
+cases.helperOpen = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+
+  // 1. The chat lands in the PARENT's own project and nests under it. It is titled
+  // with the helper's name, its visible message is the task, and the request id
+  // rides an agent-only part the opening turn hands back to adopt.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      threads: [{ id: "thr_parent", projectId: "proj_dino", title: "the main chat" }],
+      spawnedId: "thr_helper",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["helper.open"]({
+      sourceThreadId: "thr_parent", requestId: "h9", conversation: "9", name: "reviewer", task: "check the diff",
+    });
+    eq("the answer is the helper's new thread", answer, { thread: "thr_helper" });
+    eq("the parent thread was read for its project", registered.threadLists, [{ threadIds: ["thr_parent"], limit: 1 }]);
+    eq("one spawn", registered.spawns.length, 1);
+    const spawn = registered.spawns[0];
+    eq("the chat lands in the parent's project", spawn.projectId, "proj_dino");
+    eq("it runs on this plugin's provider", spawn.providerId, "pi-durable");
+    eq("it nests under the parent chat", spawn.parentThreadId, "thr_parent");
+    eq("the parent owns its life: archiving the parent archives the helper", spawn.lifecycleOwnerThreadId, "thr_parent");
+    // bb's own notice when a child thread finishes cuts the answer at 4000
+    // characters and does not wait for a helper's own helpers: the engine's report
+    // is the only answer, and it is the better one.
+    eq("bb's own finish notice is off", spawn.parentNotifications, "off");
+    eq("it is titled with the helper's name", spawn.title, "reviewer");
+    eq("the visible message is the task", spawn.input[0], { type: "text", text: "check the diff" });
+    eq("the request id rides an agent-only part, never shown as the person's words",
+      spawn.input[1], { type: "text", text: "pc-helper:h9", visibility: "agent-only" });
+    eq("the new thread claims no startedOnBehalfOf", spawn.startedOnBehalfOf === undefined, true);
+    eq("the folder came from the parent's project, so none is created", registered.creates.length, 0);
+  }
+
+  // 2. A thread bb does not list still gets a chat: the first project bb has is
+  // the parent's place (a slice has one).
+  {
+    const { bb, registered } = bbLikeBundledSdk({ threads: [], projects: [{ id: "proj_only" }] });
+    server.default(bb);
+    await registered.handlers["helper.open"]({ sourceThreadId: "thr_unknown", requestId: "h10", conversation: "10", name: "digger", task: "dig" });
+    eq("the first project bb lists is the fallback", registered.spawns[0].projectId, "proj_only");
+  }
+
+  // 3. A helper with no task yet still announces itself: the marker part is the
+  // whole message, and the chat's title is capped the way bb's own titles are.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ threads: [{ id: "thr_parent", projectId: "proj_dino" }], spawnedId: "thr_helper" });
+    server.default(bb);
+    const long = "a".repeat(200);
+    await registered.handlers["helper.open"]({ sourceThreadId: "thr_parent", requestId: "h11", conversation: "11", name: long, task: "   " });
+    eq("an empty task leaves only the marker", registered.spawns[0].input, [{ type: "text", text: "pc-helper:h11", visibility: "agent-only" }]);
+    eq("the title is capped at 80 characters", registered.spawns[0].title.length, 80);
+  }
+
+  // 4. A bb with no plugin SDK is a sentence a person can read, never a TypeError
+  // wearing a 500 (the side chat's own lesson).
+  {
+    const { bb, registered } = bbLikeBundledSdk({ noSdk: true });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["helper.open"]({ sourceThreadId: "thr_parent", requestId: "h12", conversation: "12", name: "reviewer", task: "t" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no plugin SDK is refused", refused !== null);
+    check("and says which fact is missing", /does not bind its plugin SDK/.test(String(refused && refused.message)));
+  }
+};
+
+// THE LATE OPEN, and the chat that follows it (lane subagents, design B): a chat
+// opened a moment after the helper started shows the helper's steps from the
+// start, a message typed in it reaches that helper, and Stop ends only that one.
+cases.helperChat = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "j4c-helper-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  // A SLICE'S OWN SHAPE: bb gives this host its URL (PC_BB_SERVER_URL), so the
+  // runtime file beside it must never be read instead. Written to name a port
+  // nothing listens on: if the fallback ran anyway, the CLI call would go there.
+  const runtimeHome = join(dir, "runtime-home");
+  mkdirSync(join(runtimeHome, ".bb-data"), { recursive: true });
+  writeFileSync(join(runtimeHome, ".bb-data", "bb-app-runtime.json"), JSON.stringify({ serverUrl: "http://127.0.0.1:65000" }));
+  process.env.HOME = runtimeHome;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  // The CLI's answer to the op: server.ts spawns the child thread and answers its id.
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_helper" } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    helperOpen: { conversation: "conv-9", requestId: "h9", name: "reviewer", task: "check the diff", answer: "Found 3 issues." },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const ofThread = (threadId: any) => out.messages
+    .filter((m: any) => m.method === "thread/delta" && m.params.threadId === threadId)
+    .flatMap((m: any) => m.params.deltas);
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+
+    // The parent chat asks for a helper; pc-agentd announces it on that chat's watch.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent", input: [{ type: "text", text: "review it" }], options: {} } }));
+    await waitFor("the helper's chat was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is helper.open", call.args.includes("helper.open"), JSON.stringify(call.args));
+    // The URL bb gave this host is the one the CLI got, even though a runtime file
+    // beside it names another: on a slice the fallback is never reached.
+    eq("the CLI dialled the URL bb gave, not the runtime file's", call.url, "http://127.0.0.1:55555");
+    eq("the op names the parent chat, the request and the helper",
+      { ...call.input },
+      { sourceThreadId: "thr_parent", requestId: "h9", conversation: "conv-9", name: "reviewer", task: "check the diff" });
+
+    // bb opens the child chat and sends its first turn: the task is visible, the
+    // request id is agent-only, and nothing of it reaches the model.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/start", params: { threadId: "thr_helper", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("child thread", () => out.messages.some((m: any) => m.id === 4));
+    bridge.handleLine(JSON.stringify({
+      jsonrpc: "2.0", id: 5, method: "turn/start",
+      params: {
+        threadId: "thr_helper",
+        clientRequestId: "turn-helper-open",
+        input: [{ type: "text", text: "check the diff" }, { type: "text", text: "pc-helper:h9", visibility: "agent-only" }],
+        options: {},
+      },
+    }));
+    await waitFor("the thread was adopted", () => agent.state.adopts.length === 1);
+    eq("adopt names the helper's request and the child thread",
+      { op: agent.state.adopts[0].op, thread: agent.state.adopts[0].thread, requestId: agent.state.adopts[0].requestId },
+      { op: "adopt", thread: "thr_helper", requestId: "h9" });
+    // THE ONE THING THAT MUST NOT HAPPEN: the helper running that task twice.
+    eq("nothing was submitted for the helper's opening message",
+      agent.state.frames.filter((frame: any) => frame.op === "submit" && frame.text === "check the diff").length, 0);
+    // bb identified the child thread with the fresh conversation its thread/start made; adopt rebinds it, and the
+    // identity that stands is the helper's own conversation.
+    eq("the child thread is the helper's own conversation",
+      out.messages.filter((m: any) => m.method === "thread/identity" && m.params.threadId === "thr_helper").at(-1)?.params.providerThreadId,
+      "conv-9");
+    // THE LATE OPEN: the watch from seq 0 replays the helper's steps from the start.
+    await waitFor("the helper's steps replayed into the child chat", () => ofThread("thr_helper").some((d: any) => d.kind === "item.close" && d.item?.text === "Found 3 issues."));
+    const replay = ofThread("thr_helper");
+    const kinds = replay.map((d: any) => d.kind);
+    check("the replayed turn opens", kinds.includes("turn.open"), kinds.join(","));
+    eq("the opening message is accepted against the helper's running turn",
+      replay.filter((d: any) => d.kind === "input.accepted").map((d: any) => d.clientRequestId), ["turn-helper-open"]);
+    eq("the answer arrives once", replay.filter((d: any) => d.kind === "item.close" && d.item?.text === "Found 3 issues.").length, 1);
+    eq("and the turn closes as completed",
+      replay.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+
+    // WRITING TO IT AFTER IT FINISHED: an ordinary message in the child chat is an
+    // ordinary submit to the helper's own conversation, never a second chat.
+    const closes = () => ofThread("thr_helper").filter((d: any) => d.kind === "item.close" && d.status === "completed").length;
+    const before = closes();
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "turn/start", params: { threadId: "thr_helper", clientRequestId: "turn-after", input: [{ type: "text", text: "and the tests?" }], options: {} } }));
+    await waitFor("the message reached the helper", () => agent.state.frames.some((f: any) => f.op === "submit" && f.text === "and the tests?"));
+    const written = agent.state.frames.filter((f: any) => f.op === "submit" && f.text === "and the tests?")[0];
+    eq("the message goes to the helper's conversation", written.conversation, "conv-9");
+    eq("with bb's own turn id", written.requestId, "turn-after");
+    await waitFor("its answer", () => closes() > before);
+
+    // THE REPORT ARRIVES ONCE, AS THE HELPER'S WORDS (design B): Pi Roam places the
+    // report in the parent's chat as an input, so a turn opens there that nobody
+    // typed in; the bridge draws it named, and the chat's answer follows it.
+    const parentCloses = () => ofThread("thr_parent").filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").length;
+    const parentBefore = parentCloses();
+    agent.report("conv-1", {
+      conversation: "conv-9",
+      name: "reviewer",
+      outcome: "answered",
+      text: "reviewer: answered: done: found 3 issues, all fixed",
+    }, "Thanks, noted: three issues, all fixed.");
+    await waitFor("the report drew in the parent chat, once", () => parentCloses() === parentBefore + 2);
+    const parentItems = ofThread("thr_parent").filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage");
+    const reported = parentItems.filter((d: any) => String(d.item.text).startsWith("reviewer: "));
+    eq("the report is drawn once, as the helper's words", reported.map((d: any) => d.item.text),
+      ["reviewer: reviewer: answered: done: found 3 issues, all fixed"]);
+    eq("and the parent chat answers it once", parentItems.filter((d: any) => d.item.text === "Thanks, noted: three issues, all fixed.").length, 1);
+    eq("the report's turn carried no acceptance of anything the person sent",
+      ofThread("thr_parent").filter((d: any) => d.kind === "input.accepted").map((d: any) => d.clientRequestId), ["turn-parent"]);
+
+    // A CHAT THAT COULD NOT BE OPENED IS SAID IN THE CHAT THAT ASKED FOR IT: the
+    // CLI answers something this side cannot read, so the open fails; the person
+    // must not be left wondering where the chat went.
+    process.env.FAKE_BB_DECISION = "not an answer the bridge can read";
+    const parentTexts = () => ofThread("thr_parent").filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text);
+    const beforeFailed = parentTexts().length;
+    agent.state.helperOpen = { conversation: "conv-11", requestId: "h11", name: "digger", task: "dig the hole", answer: "dug" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-failed-open", input: [{ type: "text", text: "dig it" }], options: {} } }));
+    await waitFor("the failed open was told in the parent chat", () => parentTexts().some((text: string) => /A chat could not be opened for the subagent "digger"/.test(text)));
+    const told = parentTexts().find((text: string) => /could not be opened/.test(text));
+    check("the line says the subagent itself is running and its answer will arrive", /The subagent itself is running, and its answer will arrive here/.test(told), told);
+    check("and it never prints the bridge's own error text", !/not an answer the bridge can read/.test(told), told);
+    eq("no second chat was opened for it", agent.state.adopts.length, 1);
+    process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_helper" } });
+
+    // STOP ENDS ONLY THAT HELPER: the abort names the helper's conversation.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "thread/stop", params: { threadId: "thr_helper", providerThreadId: "conv-9", intent: "interrupt", activeTurnId: null } }));
+    await waitFor("the helper was stopped", () => agent.state.aborts.length === 1);
+    eq("Stop aborts the helper's conversation, not the parent's", agent.state.aborts, [{ conversation: "conv-9" }]);
+  } finally {
+    out.restore();
+    await agent.close();
+    delete process.env.PC_BB_SERVER_URL;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.server = async () => {
   const relay = fakeAdminRelay();
   await relay.listen();
@@ -1294,7 +1513,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "certificates.status", "fork.choice", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
@@ -3888,6 +4107,10 @@ cases.display = async () => {
     eq("the tool item is the emitted call", toolOpen?.key, { providerItemId: "call-1" });
     eq("the tool item names the tool", toolOpen?.item?.tool, "bash");
     eq("the tool item carries the call's args", toolOpen?.item?.args, { command: "echo hi" });
+    // WHAT THE ROW SAYS (2026-12-22): a title, so two rows can be told apart. The
+    // args alone left every code-tool row reading the same script prefix.
+    eq("the tool item carries a readable title", toolOpen?.item?.title, "bash: echo hi");
+    eq("and the closed row carries the same title", toolClose?.item?.title, "bash: echo hi");
     check("tool.completed closes the tool item", toolClose !== undefined);
     eq("the tool item closes on the call's own key", toolClose?.key, { providerItemId: "call-1" });
     eq("the tool item closes completed", toolClose?.status, "completed");

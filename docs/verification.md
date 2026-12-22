@@ -494,6 +494,37 @@ Owed live, on the release that carries it: on the test slice in its shared space
 that cannot start says it is still starting within fifteen seconds and why within a minute, with no working
 indicator left under it.
 
+### Lane subagents: a helper is its own chat, under the one that started it (2026-12-22)
+
+Pi Roam's subagent engine runs inside pc-agentd and starts a helper in a conversation of its own. When a
+helper receives its first message, pc-agentd writes `pc.helper-open` into the PARENT conversation's
+journal, which the bridge reads as a `helper.open` event. The bridge asks its own server artifact for a
+child thread (`helper.open` op → `sdk.threads.spawn`): in the parent's project, `parentThreadId` and
+`lifecycleOwnerThreadId` the parent so the sidebar nests it and archiving the parent ends it,
+`parentNotifications: "off"` so the engine's report is the ONLY answer, the helper's name as the title,
+the task as the visible message, and `pc-helper:<requestId>` as an `agent-only` part the model never
+reads. That thread's first `turn/start` carries the part: the bridge calls pc-agentd's `adopt`, which
+binds the thread to the helper's existing conversation (a `pc.thread` entry plus the conversation's
+thread-binding document) and submits NOTHING; the bridge then watches that conversation from seq 0, so a
+chat opened a moment after the helper started shows its steps from the start, and accepts bb's opening
+message against the turn the helper already opened. A marker file per request id means a bridge that died
+between the spawn and the answer opens no second chat.
+
+Cases: `helperOpen` (the op's spawn: parent's project, nesting, lifecycle owner, the notice off, the
+title, the task visible, the marker agent-only, the first-project fallback, an empty task and an
+80-character title, and a bb that binds no SDK refused in words) and `helperChat` (the late open: the op
+asked for with the parent, the request and the helper; `adopt` naming `pc-helper:h9`; nothing submitted
+for the opening message; the child thread identified as the helper's own conversation; the replay carrying
+`turn.open`, one `input.accepted`, the helper's answer once and a completed boundary; a message typed
+after it reaching that conversation with bb's own turn id; and Stop aborting the helper's conversation and
+no other). Mutants: the notice left on; the marker sent as visible text; no parent thread; the opening
+message accepted on every replayed turn; a replay from the tip instead of the start; the thread left
+bound to the fresh, empty conversation.
+
+Owed live, on the release that carries it: in the pinned bb with a fake model, a chat opened a moment after
+a helper started shows the helper's steps from the start and keeps up (with a screenshot), a message typed
+in that chat is answered there both while the helper works and after it finished, and Stop ends only it.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.

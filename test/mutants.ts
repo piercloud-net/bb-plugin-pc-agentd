@@ -502,7 +502,73 @@ const PANE_ROUTE_CLAIM = "an address the section has no page for says so and off
 // the format every instant is drawn in, and the sentence that carries one of them (a preposition
 // of its own in front of a stamp that already opens with its day).
 const ONE_CLOCK_CLAIM = "every instant the card draws is the one 24-hour style a person says, and no sentence adds its own preposition in front of it";
+// Lane subagents (design B, 2026-12-22): a helper is its own chat in bb, and the
+// three things that make that a chat and not a copy of one.
+const HELPER_CHAT_CLAIM = "a helper's chat opens under its parent, in the parent's project, titled with its name, its task visible and the request id carried where the model never reads it";
+const HELPER_LATE_OPEN_CLAIM = "a chat opened after a helper started replays its steps from the start and accepts its opening message once, submitting nothing";
+const HELPER_WRITE_CLAIM = "a message typed in a helper's chat reaches that helper, and Stop ends only it";
+
 const allMutants = [
+  {
+    // bb's own notice would then fight the engine's report: two answers to one
+    // chat, the shorter one cut at 4000 characters.
+    claim: HELPER_CHAT_CLAIM,
+    name: "bb's own finish notice is left on, so a helper's chat answers twice",
+    file: "src/server.ts",
+    from: '        parentNotifications: "off",',
+    to: '        parentNotifications: "on",',
+    case: "helperOpen",
+  },
+  {
+    // The request id as ordinary text is a string the model reads and may repeat:
+    // it belongs to the bridge, not to the prompt.
+    claim: HELPER_CHAT_CLAIM,
+    name: "the request id is sent as visible text",
+    file: "src/server.ts",
+    from: '      parts.push({ type: "text", text: "pc-helper:" + input.requestId, visibility: "agent-only" });',
+    to: '      parts.push({ type: "text", text: "pc-helper:" + input.requestId });',
+    case: "helperOpen",
+  },
+  {
+    // A chat with no parent is a second main chat in the sidebar, and the tree
+    // the owner asked for is gone.
+    claim: HELPER_CHAT_CLAIM,
+    name: "the helper's chat is not nested under the parent",
+    file: "src/server.ts",
+    from: "        parentThreadId: input.sourceThreadId,",
+    to: "        parentThreadId: undefined,",
+    case: "helperOpen",
+  },
+  {
+    // The opening message accepted twice: bb shows the person's own task twice in
+    // the chat, once as theirs and once against the helper's running turn.
+    claim: HELPER_LATE_OPEN_CLAIM,
+    name: "the opening message is accepted again on every replayed turn",
+    file: "src/host.ts",
+    from: "    requestId: lastTurn === null ? clientRequestId : null,",
+    to: "    requestId: clientRequestId,",
+    case: "helperChat",
+  },
+  {
+    // Replaying from the helper's tip is the pre-fix shape: a chat opened late
+    // shows nothing of what the helper already did.
+    claim: HELPER_LATE_OPEN_CLAIM,
+    name: "the late chat replays from the tip instead of from the start",
+    file: "src/host.ts",
+    from: "  await openWatch(threadId, record, 0);",
+    to: "  await openWatch(threadId, record, Number(answer.lastSeq ?? 0));",
+    case: "helperChat",
+  },
+  {
+    // Keeping the pre-adopt conversation is the whole failure in one line: the
+    // person writes into a chat nobody answers, and Stop ends nothing.
+    claim: HELPER_WRITE_CLAIM,
+    name: "the thread stays bound to the fresh, empty conversation",
+    file: "src/host.ts",
+    from: "  const record = { conversation, providerThreadId: conversation, workspace };",
+    to: "  const record = { conversation: held === null ? conversation : held.conversation, providerThreadId: conversation, workspace };",
+    case: "helperChat",
+  },
   {
     claim: REWRITE_READ_CLAIM,
     name: "a record caught mid-rewrite becomes a verdict about the piercloud",
