@@ -12180,9 +12180,16 @@ cases.updatesOneRecord = async () => {
 // differently-formatted account of the same minute.
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
+  // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
+  // 2026-12-21T14:18:44Z: updateWhen and pageReadLine default to Date.now(), so
+  // without pinning the wall a run past local midnight (2026-12-22) reads the
+  // same 2026-12-21 stamp as "yesterday" and the case goes red for a product
+  // that is right. Restored in finally so no later case sees the fixed wall.
+  const now = Date.parse("2026-12-21T14:18:44Z");
+  const stamp = "2026-12-21T14:18:32Z";
+  const realNow = Date.now;
+  Date.now = () => now;
   try {
-    const now = Date.parse("2026-12-21T14:18:44Z");
-    const stamp = "2026-12-21T14:18:32Z";
     const expected = app.loaded.updateNewsWhen(Date.parse(stamp), now);
     check("the card's instant style is the 24-hour one a person says",
       /^today at \d\d:\d\d$/.test(expected), expected);
@@ -12196,7 +12203,13 @@ cases.updatesOneClock = async () => {
       app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
     check("... and no instant on it carries the browser's am/pm",
       !/\d\d?:\d\d:\d\d\s*[ap]\.?m\.?$/i.test(app.loaded.updateWhen(stamp, now)), app.loaded.updateWhen(stamp, now));
+    // The product's own midnight rule, checked rather than assumed: one day on,
+    // the same stamp is "yesterday at HH:MM" (never "today"), which is what a
+    // run past midnight saw before this clock was pinned.
+    eq("... and one day on the same stamp says yesterday",
+      app.loaded.updateWhen(stamp, now + 86400_000), "yesterday at " + expected.slice("today at ".length));
   } finally {
+    Date.now = realNow;
     rmSync(app.dir, { recursive: true, force: true });
   }
 };
@@ -13642,6 +13655,158 @@ cases.memberFrame = async () => {
     for (const socket of sockets as any) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+
+// THE RESTARTED SLICE ON THE RAIL AND THE CARD, HOSTED AND BYOH (test, 2026-12-21
+// 23:58:07Z; lane restart-truth). The story pc-tenant's decider serves for test's
+// exact record after the restart (state up_to_date, updated 0.3.201 confirmed,
+// running 0.3.201, no restart_owed) is drawn verbatim on both surfaces with no
+// control. The restart-owed neighbour keeps #4367's mapping: hosted -> the passkey
+// approval link on the piercloud's update page, BYOH -> the slice's own Restart now.
+cases.updatesRestartedStorySurfaces = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-surfaces-"));
+  const statusPath = join(dir, "update-status.json");
+  const storyPath = join(dir, "story.json");
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    alias: process.env.PC_TENANT_USER,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = storyPath;
+  process.env.PC_TENANT_USER = "test";
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const now = Date.now();
+  const writeDoc = (own: boolean) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(now), running: { version: "0.3.201" },
+    staged: null, updated: { version: "0.3.201", at: stamp(now - 120_000), chain: "confirmed", from_version: "0.3.200" },
+    restart_owed: false, own_machine: own,
+  }));
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return registered.handlers["updates.status"]({});
+  };
+  const rawElements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(rawElements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(rawElements) : [])];
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    if (typeof node.type === "function") return elements(node.type(node.props || {}));
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (typeof node === "object" && typeof node.type === "function") return text(node.type(node.props || {}));
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const { dir: appDir, loaded, capture } = await loadAppInTemp("pc-updates-surfaces-app-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.pier.example", protocol: "https:" } };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    const section = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudSection");
+    const readState = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
+    const renderHome = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const renderPane = (view: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = readState(view);
+      capture.hasFirstState = true;
+      const tree = section.component({ subPath: "updates" });
+      const bodyEl = rawElements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "UpdatesSection");
+      check("the updates page draws the updates section", bodyEl !== undefined);
+      return bodyEl.type(bodyEl.props || {});
+    };
+    // test's exact 23:58:07Z record: the slice already restarted into 0.3.201 and
+    // owes no restart. pc-tenant's decider serves this story with no action.
+    const restartedStory = {
+      state: "up_to_date",
+      headline: "Your piercloud is up to date",
+      sentences: ["Your piercloud runs version 0.3.201."],
+      action: null,
+      facts: { state: "up_to_date", running: "0.3.201" },
+    };
+    writeFileSync(storyPath, JSON.stringify(restartedStory) + "\n");
+    for (const [slice, own] of [["hosted", false], ["BYOH", true]] as any[]) {
+      writeDoc(own);
+      const view = await read();
+      eq("the restarted story rides the " + slice + " view verbatim", view.story, restartedStory);
+      for (const [surface, rendered] of [["home rail", renderHome(view)], ["Updates card", renderPane(view)]] as any[]) {
+        const t = text(rendered);
+        check(slice + " " + surface + " says the piercloud is up to date", t.includes(restartedStory.headline), t);
+        check(slice + " " + surface + " names the release that runs", t.includes(restartedStory.sentences[0]), t);
+        for (const forbidden of ["Restart your piercloud to finish it", "Restart now", "Approve with your passkey"]) {
+          check(slice + " " + surface + " draws no " + forbidden, !t.includes(forbidden), t);
+        }
+        check(slice + " " + surface + " draws no restart button",
+          !elements(rendered).some((node: any) => node.type === "button" && text(node) === "Restart now"), t);
+        check(slice + " " + surface + " draws no approval link",
+          !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+      }
+    }
+    // The restart-owed neighbour from test's own record (23:57:37Z, countdown
+    // overdue): #4367's mapping on both surfaces, hosted -> approval link,
+    // BYOH -> the slice's local Restart now.
+    const owedBase = {
+      state: "updated",
+      version: "0.3.201",
+      headline: "Update your piercloud",
+      sentences: ["Version 0.3.201 is installed. Restart your piercloud to finish it."],
+    };
+    const owedFacts = { state: "up_to_date", running: "0.3.201" };
+    const hostedStory = { ...owedBase, action: { kind: "approve", label: "Approve with your passkey", version: "0.3.201" }, facts: owedFacts };
+    const ownStory = { ...owedBase, action: { kind: "restart", label: "Restart now", version: "0.3.201" }, facts: owedFacts };
+    for (const [slice, own, story] of [["hosted", false, hostedStory], ["BYOH", true, ownStory]] as any[]) {
+      writeDoc(own);
+      writeFileSync(storyPath, JSON.stringify(story) + "\n");
+      const view = await read();
+      eq("the restart-owed " + slice + " story rides the view verbatim", view.story, story);
+      for (const [surface, rendered] of [["home rail", renderHome(view)], ["Updates card", renderPane(view)]] as any[]) {
+        const t = text(rendered);
+        check(slice + " " + surface + " draws the restart-owed sentence", t.includes(owedBase.sentences[0]), t);
+        if (own) {
+          const buttons = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
+          eq(slice + " " + surface + " draws exactly one local Restart now", buttons.length, 1);
+          check(slice + " " + surface + " draws no approval link",
+            !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+        } else {
+          const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Approve with your passkey");
+          eq(slice + " " + surface + " draws exactly one approval link", links.length, 1);
+          eq(slice + " " + surface + " approval link points at the piercloud's update page",
+            links[0]?.props?.href, "https://id.pier.example/pc-update/");
+          check(slice + " " + surface + " draws no local Restart now button",
+            !elements(rendered).some((node: any) => node.type === "button" && text(node) === "Restart now"), t);
+        }
+      }
+    }
+  } finally {
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(appDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
   }
 };
 
