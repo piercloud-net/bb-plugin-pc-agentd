@@ -4834,6 +4834,16 @@ export const UPDATE_RELEASE_ROUTE = "/update-release";
  * string or zero rather than a guess. A version this build cannot stand behind
  * (updateVersion) is no version at all, so no surface names a release the slice
  * did not write.
+ *
+ * ... AND THE THREE FACTS A ONE-LINE SUMMARY OWES (main's item, 2026-12-22):
+ * what runs (running), what is waiting (staged), and how the last try ended
+ * (ended). "staged" is the release this piercloud HOLDS and has not run -- the
+ * one offer its own card draws -- and it is "" while a run is under way, because
+ * then the card's line is "Installing X" (applying) and a page that draws one
+ * sentence says that one and never both. "ended" is ONE
+ * WORD, the card's own, and never a version, a reason or an instant: the card
+ * carries those in its own sentence and this projection is for a page that has
+ * one line to spend.
  */
 export function updateReleaseFacts(view: any = undefined) {
   const source = view !== null && typeof view === "object" ? view : {};
@@ -4853,7 +4863,91 @@ export function updateReleaseFacts(view: any = undefined) {
     applying: updateVersion(source.applying),
     step,
     of,
+    staged: updateReleaseStaged(source),
+    ended: updateReleaseEnded(source),
   };
+}
+
+/**
+ * updateReleaseStaged is the release this piercloud HOLDS AND IS WAITING TO
+ * INSTALL, or "" where it holds none: the ONE offer the card draws for it.
+ *
+ * THE FIELD IS THE CARD'S OWN: primaryOffer picks that offer out of view.offers
+ * (a boot-image move before a release, because a chain switch is the one card
+ * the slice draws), and view.offers is what the SLICE staged -- a release a
+ * converge already has on disk. It is NOT the platform's answer (view.platform),
+ * which is a release the console offers and nothing on the slice carries yet;
+ * a page drawing "ready to install" over that would name a release this
+ * piercloud does not hold. So this reads the same list the card reads and makes
+ * no second reading of the document.
+ *
+ * NOTHING IS WAITING WHILE A RUN IS UNDER WAY: the card draws the install
+ * ("Installing 0.3.195") in place of the offer, so a release being installed is
+ * not published as one waiting to be -- and a page with one sentence says the
+ * installing one, never both. The gate is the card's own, sliceInstallRunning:
+ * the root tool's "applying" and the converge's own run record, because on a
+ * slice the executor is moving the document can still read "staged" for
+ * minutes while a run is in flight.
+ *
+ * TWO THINGS ARE NOT A RELEASE WAITING: a word updateVersion refuses (the
+ * document's own grammar, so no surface names a release the slice did not
+ * write), and an offer of another kind. What is NOT re-judged here is a release
+ * the slice took back: the handler has already dropped it out of view.offers
+ * before this projection runs (NEW-68-A, one place), so the card and this
+ * answer read one list rather than two withdrawal rules that could disagree.
+ */
+function updateReleaseStaged(source: any) {
+  if (source.state === "applying") return "";
+  const converge = source.converge_running;
+  if (converge !== null && typeof converge === "object" && !Array.isArray(converge)) return "";
+  const offers = Array.isArray(source.offers) ? source.offers : [];
+  const readable = (offer: any) => offer !== null && typeof offer === "object" && !Array.isArray(offer);
+  const one = offers.find((offer: any) => readable(offer) && offer.kind === "boot-image")
+    || offers.find((offer: any) => readable(offer) && offer.kind === "release")
+    || null;
+  return one === null ? "" : updateVersion(one.version);
+}
+
+/**
+ * updateReleaseEnded is HOW THE LAST TRY ENDED, in the card's own word for it,
+ * or "" where the card draws no ending.
+ *
+ * THE WORDS ARE THE CARD'S COPY, ONE PER OUTCOME ITS DOCUMENT CAN RECORD
+ * (src/app.ts: UPDATE_COPY.lastApplied's "installed", UPDATE_COPY.failed's
+ * "did not finish", UPDATE_COPY.interrupted's "was interrupted"). The card says a
+ * failed attempt TWO ways -- the foot line about the last attempt says "did not
+ * install" (updateLastLine) while the block that owns the card in "failed" says
+ * "did not finish" (updateFailure) -- and this publishes the block's, because it
+ * is also the DOOR's word for the same record (pc-tenant's /pc-update/ page and
+ * its story) and because it is true of both shapes: an attempt that did not
+ * install is an attempt that did not finish. What is NOT published is everything
+ * else either sentence carries about the ending: the release it names, the
+ * converge's reason class, the instant, and the next step. A page with one
+ * sentence says how the try ended; whose release and why are the card's and the
+ * door's.
+ *
+ * TWO SILENCES, EACH THE CARD'S OWN RULE: a RESTART record is not an install's
+ * ending (the card draws "Last restart requested" over it -- a pending act), and
+ * while a run is under way the previous attempt's record is history the card
+ * puts under Details (supersededFailure): its line is "Installing", not an
+ * ending. An outcome this build's view does not carry answers "" too, because
+ * no word of the card's says it.
+ */
+const UPDATE_ENDING_WORDS: Record<string, string> = {
+  applied: "installed",
+  failed: "did not finish",
+  interrupted: "was interrupted",
+};
+
+function updateReleaseEnded(source: any) {
+  // THE RUN THAT REPLACED THE RECORD (the card's own supersededFailure): what
+  // ended before it is not the last try while one is applying.
+  if (source.state === "applying") return "";
+  const last = source.last_result !== null && typeof source.last_result === "object"
+    && !Array.isArray(source.last_result) ? source.last_result : null;
+  if (last === null) return "";
+  return Object.prototype.hasOwnProperty.call(UPDATE_ENDING_WORDS, last.outcome)
+    ? UPDATE_ENDING_WORDS[last.outcome] : "";
 }
 
 /**
