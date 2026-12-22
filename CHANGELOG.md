@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- Pin the restarted story and the restart-owed control on the home rail and Updates card (closes #392)
+
 ### 🧪 Testing
 
 - Pin updatesOneClock's clock so a run past local midnight stays today (closes #394)
