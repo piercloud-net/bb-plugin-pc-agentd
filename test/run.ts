@@ -510,9 +510,13 @@ cases.turnStart = async () => {
       String(host.turnStartNoticeMs()));
     check("the failure sentence says the number it waited",
       /did not start answering within 60 seconds/.test(host.turnStartWords(undefined)), host.turnStartWords(undefined));
-    check("... and the notice says how long is left, asking for nothing yet",
+    // THE NOTICE STAYS IN THE TRANSCRIPT AFTER THE VERDICT (main's ruling, 2026-12-23, after
+    // Pier's 390 px picture showed it above the give-up line): a countdown would then be a
+    // promise that is already false, so the line names the state and BOTH endings instead.
+    check("... and the notice names the state and both endings, with no countdown to go stale",
       /has not started answering yet/.test(host.turnStartNoticeWords(undefined, undefined))
-      && /If nothing starts in 45 seconds, the send is given up on./.test(host.turnStartNoticeWords(undefined, undefined)),
+      && /It ends either in an answer, here, or in a line that says the send was given up on\./.test(host.turnStartNoticeWords(undefined, undefined))
+      && !/seconds/.test(host.turnStartNoticeWords(undefined, undefined)),
       host.turnStartNoticeWords(undefined, undefined));
     // The bounds the case itself runs under, so a red is about the claim and never
     // about a minute of clock.
@@ -3532,7 +3536,7 @@ cases.app = async () => {
     [agentDown.reading, agentDown.failure], [true, "agent"]);
   eq("the agent's sentence is plain, and says what the person can do",
     loaded.UPDATE_COPY.agentNotRunning,
-    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.");
+    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
   eq("a gone socket keeps the tick, so the card clears by itself when it is back",
     loaded.updateMoving(agentDown), 5000);
   const unnamed = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null,
@@ -8465,7 +8469,7 @@ cases.agentGone = async () => {
     await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
     const answer = out.messages.find((m: any) => m.id === 1);
     eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.");
+      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
     // The same failure as the card reads it: the CLASS, never the words.
@@ -16251,6 +16255,74 @@ cases.queuedNoRecord = async () => {
       agent.resume("conv-1", "the answer");
       await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_nr")
         .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.oldDaemon: AN OLDER DAEMON CHANGES NOTHING (lane durable-shared). A daemon
+// that does not name running/turn/turnSeq cannot say which run is live, so the
+// bridge must behave exactly as it did before it could ask: nothing is taken back,
+// no thread is closed or drawn twice, and the start bound keeps its own sentence.
+// This is the compatibility arm of the change — the one a release rides on.
+cases.oldDaemon = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-olddaemon-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"], oldList: true });
+  await agent.listen();
+  try {
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_old").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      check("the daemon was asked", agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("... and nothing was taken back on an answer that names no run",
+        deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.open"), []);
+      // Today's behaviour, kept: a message the daemon takes and never starts is
+      // still bounded, and the sentence is the honest one.
+      agent.state.noTurnStart = true;
+      // The thread's own start, as bb sends it before a turn on a thread this
+      // process does not hold: it binds the thread to the conversation again.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-stuck", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the verdict", () => deltasFor(out.messages, "thr_old")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000)
+        .catch((error: any) => {
+          throw new Error(error.message + " after " + JSON.stringify(deltasFor(out.messages, "thr_old").map((d: any) => [d.kind, d.error?.message?.slice(0, 40)])) + " frames " + JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+        });
+      const words = deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("... the same sentence an older daemon always got", words, [second.turnStartWords(150)]);
     } finally {
       out.restore();
       bridge.onClose();

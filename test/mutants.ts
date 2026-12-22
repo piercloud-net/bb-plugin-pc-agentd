@@ -1727,7 +1727,7 @@ const allMutants = [
     claim: AGENT_ABSENT_CLAIM,
     name: "the agent's sentence loses its words",
     file: "src/app.ts",
-    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.\",",
+    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.\",",
     to: '  agentNotRunning: "",',
     case: "app",
   },
@@ -4791,6 +4791,7 @@ const ACCOUNTS_MUTANTS = ([
 const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life draws the run still in flight, its cut call and its answer, and closes it once";
 const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
 const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
+const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
 const TURN_REATTACH_MUTANTS = ([
   [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
   [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
@@ -4798,6 +4799,7 @@ const TURN_REATTACH_MUTANTS = ([
   [ONE_TOOL_ROW_CLAIM, "a settled call opens a second row under the same key", "src/host.ts", '        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),', '        { kind: "item.open", key, item, providerTurnId: event.turn },', "reattach"],
   [QUEUED_CLAIM, "a message queued behind a live step is failed as a wedge", "src/host.ts", "    if (step && bounded) {", "    if (false) {", "startQueued"],
   [QUEUED_CLAIM, "the bound guesses instead of asking the daemon about a run it has no entry for", "src/host.ts", "    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);", "    if (false) step = runInFlight(threadId);", "queuedNoRecord"],
+  [OLD_DAEMON_CLAIM, "an answer that names no run is read as one, so an older daemon re-attaches threads it cannot vouch for", "src/host.ts", "    if (entry.running !== true) continue;", "    if (entry.running === false) continue;", "oldDaemon"],
   [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
   [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));

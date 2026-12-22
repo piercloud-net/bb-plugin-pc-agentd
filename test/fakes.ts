@@ -83,6 +83,11 @@ export function helloResult(state: any = undefined) {
 export function listResult(state: any = undefined) {
   return {
     conversations: [...state.conversations.entries()].map(([conversation, record]) => {
+      // oldList: a daemon older than lane durable-shared, whose list carries the
+      // three fields this bridge can re-attach from and nothing more.
+      if (state?.oldList === true) {
+        return { conversation, thread: record.thread, lastSeq: record.lastSeq };
+      }
       // running: the conversation's own state frame, which is what pc-agentd's
       // pi.live document says (a run present while busy, gone when idle).
       const states = (record.events ?? []).filter((frame: any) => frame.event?.type === "state");
@@ -251,6 +256,9 @@ export function fakeAgentd(options: any = {}) {
     // A submit accepted and never started, switchable per turn so one case can
     // hold a turn that never begins and then let the next one run.
     noTurnStart: options.noTurnStart === true,
+    // A daemon older than lane durable-shared: list answers conversation/thread/
+    // lastSeq alone, so "which run is live" has no answer on the wire.
+    oldList: options.oldList === true,
     frames: [],
     emitted: [],
     // The respond frames the bridge wrote, in order, and the requestIds already
