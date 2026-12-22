@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.75] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The model menu now lists every chat model of every provider whose key is set on your piercloud, and each chat keeps the model and thinking level you pick for it; your piercloud's default is only what a new chat starts with. A chat whose model's key is gone says so in plain words and tells you to pick another model or add the key back. The account chip gains a Console link to your piercloud's page on the console, and the home rail and Updates card pin the restarted story and the restart-owed control.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
