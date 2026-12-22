@@ -2119,7 +2119,7 @@ async function reattachRuns() {
       // watch says, and the start bound asks the daemon itself before it speaks.
       if (adopted) rememberRun(run.threadId, run);
     } catch (error) {
-      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String(error?.message ?? error) + "\n");
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String((error as any)?.message ?? error) + "\n");
     }
   }
 }
