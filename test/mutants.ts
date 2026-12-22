@@ -528,6 +528,10 @@ const PANE_ROUTE_CLAIM = "an address the section has no page for says so and off
 // the format every instant is drawn in, and the sentence that carries one of them (a preposition
 // of its own in front of a stamp that already opens with its day).
 const ONE_CLOCK_CLAIM = "every instant the card draws is the one 24-hour style a person says, and no sentence adds its own preposition in front of it";
+// A DAY OLDER THAN YESTERDAY IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+// 2026-12-22; NEW-155-B): the card's third arm printed the browser's numeric date, so the same
+// sentence named 12 December in one house and 20 December in another.
+const DAY_FORM_CLAIM = "a day older than yesterday names its month, so no instant the card draws can be read two ways";
 // Lane subagents (design B, 2026-12-22): a helper is its own chat in bb, and the
 // three things that make that a chat and not a copy of one.
 const HELPER_CHAT_CLAIM = "a helper's chat opens under its parent, in the parent's project, titled with its name, its task visible and the request id carried where the model never reads it";
@@ -4168,6 +4172,15 @@ const allMutants = [
     from: '      || (shownRestart !== null && !offerAboveCountdown(view, primary.version))',
     to: '      || (shownRestart !== null)',
     case: "updatesRestartNewerOffer",
+  },
+  {
+    // The day, as it shipped: the browser's numeric date, which reads as two different days.
+    claim: DAY_FORM_CLAIM,
+    name: "a day older than yesterday is a numeric date again",
+    file: "src/app.ts",
+    from: 'when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })',
+    to: "when.toLocaleDateString([], {})",
+    case: "updatesDayForm",
   },
   {
     // The style itself, as it shipped: the browser's locale string for every instant, which is the

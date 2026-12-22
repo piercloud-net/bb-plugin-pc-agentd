@@ -13323,6 +13323,44 @@ cases.updatesOneRecord = async () => {
 // this page draws is the 24-hour "today at HH:MM" a person says out loud, which is the style the
 // update news already used (updateNewsWhen), and no sentence on the card can then read as a second,
 // differently-formatted account of the same minute.
+cases.updatesDayForm = async () => {
+  const app = await loadAppInTemp("pc-updates-day-form-");
+  // THE DAY ITSELF IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+  // 2026-12-22; NEW-155-B). An instant older than yesterday was printed with the browser's
+  // own numeric date, so pier's card read "The last service restart for updates ran on
+  // 12/20/2026 at 04:00" -- a day and a month no reader can tell apart (12 December or 20
+  // December? the same sentence names different days in two houses) -- on the one card whose
+  // every other instant is said out loud ("today at 21:02", "yesterday at 21:02"). The month
+  // is named now and the clock keeps the card's ONE 24-hour style (updatesOneClock), so the
+  // claim is the FORM of that arm and the sentences that ride it: the restart line, the
+  // check the card dates, and the news. The wall is pinned because every assertion here is
+  // about a day two days back.
+  const olderDay = Date.parse("2026-12-20T03:00:52Z");
+  const olderNow = Date.parse("2026-12-22T21:00:00Z");
+  const realNow = Date.now;
+  Date.now = () => olderNow;
+  try {
+    const words = app.loaded.updateNewsWhen(olderDay, olderNow);
+    const date = new Date(olderDay);
+    const clock = String(date.getHours()).padStart(2, "0") + ":"
+      + String(date.getMinutes()).padStart(2, "0");
+    eq("a day older than yesterday is named by its month",
+      words, "on " + date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+        + " at " + clock);
+    check("... and never as a numeric date a person has to guess at",
+      !/[0-9]\s*\/\s*[0-9]/.test(words), words);
+    eq("... on the card's own restart sentence, which is where pier reads it",
+      app.loaded.UPDATE_COPY.patchRestart("services", app.loaded.updateWhen(date.toISOString(), olderNow)),
+      "The last restart in your update window was " + words + ".");
+    eq("... and on the check the card dates",
+      app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
+        generated_at: date.toISOString() }, olderNow),
+      "Checked for a new piercloud version " + words + " (2 days ago).");
+  } finally {
+    Date.now = realNow;
+  }
+};
+
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
   // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
