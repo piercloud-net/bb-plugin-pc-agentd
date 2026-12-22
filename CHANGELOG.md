@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The account chip keeps clear of bb's right side panel at every width, following it as it opens, closes and resizes (closes #402)
+- The chip follows the right panel's 220 ms open/close transition and observes the panel's animating wrapper (closes #404)
 
 
 ## [0.2.75] - 2026-12-22
