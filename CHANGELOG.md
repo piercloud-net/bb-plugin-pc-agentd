@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The chat says when a provider error moved it, and when every account failed (closes #426)
+- One step number on the Updates card and the home rail (closes #424) ([#425](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/425))
 
 
 ## [0.2.79] - 2026-12-22
