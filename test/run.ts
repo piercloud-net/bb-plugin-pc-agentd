@@ -11115,6 +11115,107 @@ cases.keepWarm = async () => {
 // the tenant approves. The console's endpoint is public and answers two release names, so
 // this case stands one up on loopback: the read, the bound and every refusal are measured
 // rather than assumed.
+// cases.updatesUnanswered (lane offer-early, 2026-12-22): A READ THAT DID NOT HAPPEN IS NOT AN
+// ANSWER. Measured on tutto and test at 22:41-22:44Z (user-walk run 202, NEW-202-A) while
+// 0.3.212 was offered by the console from 22:40:51Z: the console's own card said "Version 0.3.212
+// is ready for your approval" and the slice's card, Settings -> Updates and progress all said
+// "runs 0.3.211 / up to date". This reader's console read is bounded at 2 s and answers "unknown"
+// when it fails (updateIntentUnknown), and every "up to date"/"the current release" sentence was
+// drawn from platformOffer === "" alone -- so a read that FAILED was drawn exactly like the
+// console's own "there is nothing for you". Two facts are asserted here:
+//   1. the claim: with no answer in hand, no surface says "the current release" (it says what it
+//      runs, and the check line says the platform has not come back);
+//   2. the clock: a failed read is retried within seconds, not at the thirty-second TTL of an
+//      answer, and a later failure never re-dates the last answer the card is drawing.
+cases.updatesUnanswered = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-unanswered-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  let fail = true;
+  let asks = 0;
+  const intent = createHttpServer((req, res) => {
+    asks += 1;
+    void req.resume();
+    if (fail) { res.writeHead(500, { "content-type": "application/json" }); res.end("{\"error\":\"no\"}"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ state: "available", from: "0.3.170", to: "0.3.175", generation: 6 }));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
+  }));
+  // ONE MODULE FOR EVERY READ: the point of the second half is the cache, and loadServer's own
+  // random query would give each call a fresh one.
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const read = () => registered.handlers["updates.status"]({});
+  try {
+    const unasked = await read();
+    eq("a console that did not answer is no answer, not an empty one", unasked.platform.state, "unknown");
+    eq("... and the card dates no check it did not make", unasked.checked_at, "");
+    const app = await loadAppInTemp("pc-unanswered-");
+    const lines = app.loaded.updateVersionLines(unasked).map((line: any) => line.text).join(" ");
+    check("no surface calls a piercloud current over a read that did not happen",
+      !/the current release|up to date|Everything is up to date/i.test(lines), lines);
+    check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
+    const why = app.loaded.checkWhyLine(unasked);
+    check("... and the check line says the platform did not answer",
+      /did not answer|has not come back|could not be/i.test(String(why)), why);
+    // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
+    fail = false;
+    const started = Date.now();
+    let answered = false;
+    while (Date.now() - started < 8_000) {
+      const again = await read();
+      if (again.platform.to === "0.3.175") { answered = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    check("a failed read is retried within seconds, not at the answer's TTL",
+      answered && asks >= 2, "answered=" + answered + " asks=" + asks);
+    // ... AND A FAILURE AFTER AN ANSWER NEVER RE-DATES IT: the card keeps drawing the last time
+    // it KNEW, which is the fact main asked for (2026-12-22).
+    const good = await read();
+    check("the answer carries the check's own instant", good.checked_at !== "", String(good.checked_at));
+    const answeredAt = good.checked_at;
+    fail = true;
+    const stale = await read();
+    eq("... and a later failure leaves that instant standing", stale.checked_at, answeredAt);
+    const staleLines = app.loaded.updateVersionLines(stale).map((line: any) => line.text).join(" ");
+    check("... with no current-release claim over it either",
+      !/the current release|up to date|Everything is up to date/i.test(staleLines), staleLines);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      const name = { status: "PC_UPDATE_STATUS_FILE", spool: "PC_UPDATE_SPOOL", url: "PC_UPDATE_INTENT_URL",
+        alias: "PC_TENANT_USER", failed: "PC_CONVERGE_FAILED_FILE", reason: "PC_CONVERGE_REASON_FILE",
+        stopped: "PC_CONVERGE_STOPPED_FILE" }[key] as string;
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    await new Promise<void>((done) => intent.close(() => done()));
+  }
+};
+
 cases.updatesPlatform = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-platform-"));
   const statusPath = join(dir, "update-status.json");
@@ -15975,8 +16076,14 @@ cases.restartSentence = async () => {
       // no "Updated to" line on the card because updateNews needs the finished-update record with
       // chain "confirmed". The restart's own record says what happened, in the reader's words.
       const restartedAt = "2026-12-22T15:01:39Z";
+      // THE PLATFORM'S ANSWER IS ON THE VIEW (lane offer-early, 2026-12-22): a view is what
+      // updates.status returns, and the handler ALWAYS carries the console's answer -- here "current",
+      // which is what a piercloud that is up to date and whose console answered gets. Without it the
+      // view is a document-only shape, and the card no longer claims "up to date" over one
+      // (app.ts's updateVersionLines, NEW-202-A).
       const pier = { state: "up_to_date", running: "0.3.207001", offers: [], restart_owed: false,
         updated: null, patch: null,
+        platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null },
         last_result: { action: "restart", version: "0.3.207001", at: restartedAt, outcome: "restarted",
           detail: "the restart finished and this piercloud runs 0.3.207001" } };
       const when = app.loaded.updateNewsWhen(Date.parse(restartedAt), Date.parse("2026-12-22T16:10:00Z"));
