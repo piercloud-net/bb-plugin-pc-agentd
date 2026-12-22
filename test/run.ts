@@ -16352,6 +16352,74 @@ cases.oldDaemon = async () => {
   }
 };
 
+// cases.replayFinished: A RUN THAT ENDED WHILE BB WAS DOWN PUTS ITS ANSWER IN THE
+// CHAT (lane durable-shared, the half main asked for). The daemon's list names the
+// newest turn even after it ended (pc-tenant PR #4955, commit f0351f934), so a
+// duplicate submit — what bb's Continue and its own restart-resume send — no longer
+// watches from the newest seq (which would show nothing at all) but from one frame
+// before the turn's own start: the replay draws the call that ran meanwhile, its
+// settlement and the answer, and the turn closes on the daemon's own ending.
+cases.replayFinished = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-replay-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that starts the turn and dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    let turnStartSeq = 0;
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_fin").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+      const started = agent.state.emitted.find((frame: any) => frame.event?.type === "turn.started");
+      turnStartSeq = started.seq;
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    // --- the run ends with nobody attached: the daemon commits the rest.
+    agent.resume("conv-1", "the answer nobody saw");
+
+    // --- bb is back and sends its own retry of that turn, which the daemon already
+    // took: a duplicate. The list names the turn it belongs to and where it started.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_fin", lastSeq: agent.state.conversations.get("conv-1").lastSeq, running: false, turn: "turn-0", turnSeq: turnStartSeq },
+    ];
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the answer", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage" && d.item.text === "the answer nobody saw"), 8000);
+      await waitFor("the close", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "turn.boundary"), 8000);
+      const drawn = deltasFor(out.messages, "thr_fin");
+      eq("the turn bb asked about was the daemon's own, not a new one",
+        agent.state.frames.filter((f: any) => f.op === "submit").length, 2);
+      eq("the answer the chat never saw is drawn once",
+        drawn.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the answer nobody saw"]);
+      eq("... in the turn the daemon ran it in",
+        drawn.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("... and with the call that ran meanwhile, replayed and not re-run",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.wake: A CHAT THE DAEMON IS STILL RUNNING IS WOKEN, AND NO OTHER CHAT EVER
 // IS (lane durable-shared). bb plans no resume for a SERVER restart
 // (planRestartResumes runs inside "if (replacedSession && !sameDaemonInstance)",

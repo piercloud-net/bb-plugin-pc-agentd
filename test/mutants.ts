@@ -4793,6 +4793,7 @@ const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedg
 const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
 const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
 const WAKE_CLAIM = "a chat the daemon is still running is woken once, and a chat that failed for any other reason is never woken";
+const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
 const TURN_REATTACH_MUTANTS = ([
   [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
   [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
@@ -4804,6 +4805,9 @@ const TURN_REATTACH_MUTANTS = ([
   [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
   [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const REPLAY_FINISHED_MUTANTS = ([
+  [REPLAY_FINISHED_CLAIM, "a duplicate submit watches from the newest seq, so the answer the chat missed never arrives", "src/host.ts", "    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));", "    const run = undefined as any;", "replayFinished"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const WAKE_MUTANTS = ([
   [WAKE_CLAIM, "every failed chat is woken, including the ones the daemon is not running", "src/server.ts", "    if (entry.running !== true) continue;", "    if (false) continue;", "wake"],
   [WAKE_CLAIM, "a thread whose provider is already loaded is retried too, so a working chat is restarted under itself", "src/server.ts", '    if (thread.status === "active") continue;', '    if (false) continue;', "wake"],
@@ -4814,7 +4818,7 @@ const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
