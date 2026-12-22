@@ -14655,7 +14655,7 @@ cases.accountWords = async () => {
   const harness = (untils: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
     accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(untils[id] === undefined ? {} : { resting: { until: untils[id] } }) })) }] });
   const keys = [heldAccount("anthropic", 1), heldAccount("anthropic-2-work", 2, { nickname: "work" })];
-  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com" }, ["anthropic"]);
+  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
   eq("one row per provider, its accounts in the person's order",
     rows.map((row: any) => [row.row, row.label, row.managed, row.auto, row.accounts.map((account: any) => account.id)]),
     [["anthropic", "Claude", true, true, ["anthropic", "anthropic-2-work"]]]);
