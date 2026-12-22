@@ -592,7 +592,9 @@ export function fakeAgentd(options: any = {}) {
         return reply(socket, id, options.proto === undefined
           ? helloResult(state)
           : { proto: options.proto, harness: "fake", conversations: 0 });
-      case "list": return reply(socket, id, listResult(state));
+      // daemonList: the exact answer a case wants, for the server half's wake pass
+      // (lane durable-shared), which asks about threads this fake never created.
+      case "list": return reply(socket, id, Array.isArray(state.daemonList) ? { conversations: state.daemonList } : listResult(state));
       // The accounts op (pc-tenant #4485): absent options.accountRows is a daemon
       // that predates it.
       case "accounts": {

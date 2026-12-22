@@ -4792,6 +4792,7 @@ const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life d
 const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
 const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
 const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
+const WAKE_CLAIM = "a chat the daemon is still running is woken once, and a chat that failed for any other reason is never woken";
 const TURN_REATTACH_MUTANTS = ([
   [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
   [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
@@ -4803,12 +4804,17 @@ const TURN_REATTACH_MUTANTS = ([
   [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
   [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const WAKE_MUTANTS = ([
+  [WAKE_CLAIM, "every failed chat is woken, including the ones the daemon is not running", "src/server.ts", "    if (entry.running !== true) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "a thread whose provider is already loaded is retried too, so a working chat is restarted under itself", "src/server.ts", '    if (thread.status === "active") continue;', '    if (false) continue;', "wake"],
+  [WAKE_CLAIM, "the interruption is not marked, so every bb start wakes the same turn again", "src/server.ts", "    if (!(await markWoken(bb, threadId, requestId))) continue;", "    if (false) continue;", "wake"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

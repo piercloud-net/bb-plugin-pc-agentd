@@ -4881,6 +4881,162 @@ export function registerUpdateReleaseRoute(bb: any = undefined, handlers: any = 
   return true;
 }
 
+// --- WAKING A CHAT THE DAEMON IS STILL RUNNING (lane durable-shared) --------
+//
+// The owner's own case (2026-12-22, 22:14:33Z): a converge restarted bb under a
+// live turn. pc-agentd is a pi-durable harness and never stopped: it kept the run,
+// it resumed it, it settled the cut tool call "interrupted" and never re-ran it.
+// What the person saw was a thread interred by bb ("Please retry the thread to
+// continue") for an agent that was working the whole time.
+//
+// bb plans no resume for a SERVER restart: planRestartResumes runs once, inside
+// "if (replacedSession && !sameDaemonInstance)" (apps/server/src/internal/
+// session-owner-side-effects.ts:117-136), and a server restart has no replaced
+// session — the hub is in memory. The disconnect path (same file:328-338) interds
+// the threads with resumingThreadIds: new Set(). So nothing asks the daemon
+// anything until a person presses Continue, and this half is where that one
+// question can be asked from: it runs in bb's own server at start, with no page
+// open, and bb's SDK has the same call the page's button makes
+// (bb.sdk.threads.retry, packages/plugin-sdk/src/backend-contract.ts:396 —
+// "a listener that wants another attempt asks for one with
+// bb.sdk.threads.retry({ threadId, turnRequestId, sendAt })").
+//
+// WHAT MAKES THIS SAFE, and why a chat that failed for any other reason is never
+// touched: the trigger is NOT bb's failure record, it is the DAEMON'S OWN ANSWER.
+// pc-agentd's list names the conversations that have a run live right now (its
+// pi.live document), and only a thread the daemon is really running is retried. A
+// model error, a provider refusal, a rate limit, a person's stop: none of those
+// leaves a live run, so none of them is ever woken here.
+//
+// ONE RETRY PER INTERRUPTION: the failed turn's own request id is the mark
+// (storage.kv, so a bb restart does not lose it), and a thread already woken for
+// that turn is never woken again. Two at a time, because a slice is small.
+const WAKE_MARK_PREFIX = "wake:";
+const WAKE_MARKS_KEPT = 128;
+const WAKE_AT_ONCE = 2;
+/** How long the start pass waits for the daemon to enrol, and how often it asks.
+ * The tests' own values, like the start bound's two clocks: a case must not spend a
+ * minute proving that a daemon that never answers wakes nothing. */
+const WAKE_TRIES = positive(process.env.PC_WAKE_TRIES, 30);
+const WAKE_RETRY_MS = positive(process.env.PC_WAKE_RETRY_MS, 2000);
+function positive(raw: any, fallback: number): number {
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/** What the daemon says is running, by the thread the conversation is bound to.
+ * Null when there is nothing to ask: no daemon answer (it is still starting, or
+ * older than this answer shape), in which case nothing is woken. */
+async function daemonRuns(): Promise<Map<string, { turn: string | null }> | null> {
+  let answer: any;
+  try {
+    answer = await agentRequest("list");
+  } catch {
+    return null;
+  }
+  if (answer === null || !Array.isArray(answer.conversations)) return null;
+  const runs = new Map<string, { turn: string | null }>();
+  for (const entry of answer.conversations) {
+    if (entry === null || typeof entry !== "object") continue;
+    if (entry.running !== true) continue;
+    if (typeof entry.thread !== "string" || entry.thread === "") continue;
+    runs.set(entry.thread, { turn: typeof entry.turn === "string" ? entry.turn : null });
+  }
+  return runs;
+}
+
+function sleepMs(ms: number, signal: any = undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted === true) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", done);
+      resolve();
+    }
+    signal?.addEventListener?.("abort", done);
+  });
+}
+
+/** The marks this half keeps for woken turns: the thread, the turn, and when. */
+async function wakeMarks(bb: any = undefined): Promise<any[]> {
+  try {
+    const held = await accountsStore(bb)?.get(WAKE_MARK_PREFIX + "marks");
+    return Array.isArray(held) ? held.filter((row: any) => typeof row?.threadId === "string" && typeof row?.requestId === "string") : [];
+  } catch { return []; }
+}
+
+/** Whether this thread's failed turn was already woken. Written BEFORE the retry,
+ * so a crash between the two cannot wake the same turn twice: a missed wake costs a
+ * person one press, a doubled one runs the agent's work twice. */
+async function markWoken(bb: any = undefined, threadId: string, requestId: string): Promise<boolean> {
+  const kv = accountsStore(bb);
+  if (kv === null) return true;
+  const marks = await wakeMarks(bb);
+  if (marks.some((row: any) => row.threadId === threadId && row.requestId === requestId)) return false;
+  marks.push({ threadId, requestId, at: Date.now() });
+  try { await kv.set(WAKE_MARK_PREFIX + "marks", marks.slice(-WAKE_MARKS_KEPT)); } catch { return false; }
+  return true;
+}
+
+/** One pass: for each thread the daemon says is running, the thread bb holds in
+ * `error` is asked to continue the turn that failed — the same call the page's
+ * Continue makes. The provider then starts, its bridge asks the daemon why this
+ * thread has a run, and the chat re-attaches to that run instead of prompting. */
+async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) {
+  const sdk = bb?.sdk;
+  if (sdk === undefined || sdk === null || typeof sdk.threads?.retry !== "function") return;
+  const runs = await daemonRuns();
+  if (runs === null || runs.size === 0) return;
+  let waking = 0;
+  const woken: string[] = [];
+  for (const [threadId, run] of runs) {
+    if (signal?.aborted === true) return;
+    if (waking >= WAKE_AT_ONCE) break;
+    let thread: any;
+    try {
+      thread = await sdk.threads.get({ threadId });
+    } catch { continue; }
+    if (thread === null || typeof thread !== "object") continue;
+    // A thread bb is already working needs nothing: its provider is loaded and its
+    // bridge re-attaches on its own.
+    if (thread.status === "active") continue;
+    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";
+    if (requestId === "") continue;
+    if (!(await markWoken(bb, threadId, requestId))) continue;
+    waking += 1;
+    woken.push(threadId);
+    try {
+      await sdk.threads.retry({ threadId, turnRequestId: requestId });
+      bb?.log?.info?.("woke " + threadId + " onto the run the daemon is still going" + (run.turn === null ? "" : " (" + run.turn + ")"));
+    } catch (error: any) {
+      bb?.log?.warn?.("wake refused for " + threadId + ": " + String(error?.message ?? error));
+    }
+  }
+  return woken;
+}
+
+/** The wake-up at bb's start, as a service: it waits for the daemon to enrol (the
+ * host daemon comes up after the server), asks once, and stops. A service rather
+ * than a schedule because a schedule fires at bb's restart only by cron luck, and
+ * this is exactly one question at start. */
+function wakeAtStart(bb: any = undefined): void {
+  if (typeof bb?.background?.service !== "function") return;
+  bb.background.service("wake", {
+    async start(signal: any) {
+      for (let attempt = 0; attempt < WAKE_TRIES; attempt += 1) {
+        if (signal?.aborted === true) return;
+        const runs = await daemonRuns();
+        if (runs !== null && runs.size > 0) {
+          await wakeRunningThreads(bb, signal);
+          return;
+        }
+        await sleepMs(WAKE_RETRY_MS, signal);
+      }
+    },
+  });
+}
+
 export default function plugin(bb: any = undefined) {
   const registered = bb.providers.register(declaration());
   bb.onDispose(() => registered.dispose());
@@ -4896,4 +5052,22 @@ export default function plugin(bb: any = undefined) {
   // page the chip links to: its origin is the one console address this slice
   // already carries, UPDATE_INTENT_URL's own origin, never a second literal.
   registerWhoamiRoute(bb, { consoleIntentUrl: UPDATE_INTENT_URL });
+  // The one wake-up a chat needs after OUR restart: bb plans no resume for a server
+  // restart, so at start this half asks the daemon which runs are live and continues
+  // those threads the way the page's Continue does (see wakeRunningThreads).
+  wakeAtStart(bb);
+  // And the same question, asked when bb announces a failure: a run the daemon kept
+  // through it is the run the person still has, and the announcement is when the
+  // thread is in `error` for it.
+  if (typeof bb?.events?.on === "function") {
+    bb.events.on("turn.failed", () => {
+      void (async () => {
+        for (let attempt = 0; attempt < 15; attempt += 1) {
+          const runs = await daemonRuns();
+          if (runs !== null && runs.size > 0) return wakeRunningThreads(bb);
+          await sleepMs(2000);
+        }
+      })().catch(() => undefined);
+    });
+  }
 }

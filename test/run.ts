@@ -1442,7 +1442,12 @@ const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
  * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
  * root a `projects` can never catch that. */
 function bbLikeBundledSdk(params: any = {}) {
-  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0 };
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0,
+    // Lane durable-shared: the server half's wake-up. services maps a bb
+    // background service's name to its start(); events lists the handlers
+    // registered on bb's lifecycle events; retries is what the wake pass asked bb
+    // to continue, in order.
+    services: {}, events: {}, retries: [] };
   const sdk: any = {
     projects: {
       list: async (args: any) => { registered.projectLists += 1; registered.projectListArgs = args; return params.projects ?? []; },
@@ -1452,6 +1457,10 @@ function bbLikeBundledSdk(params: any = {}) {
     threads: {
       list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
       spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
+      // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
+      // continue the page's button makes. params.wake.threads keys the DTOs.
+      get: async (args: any) => params.wake?.threads?.[args?.threadId] ?? null,
+      retry: async (args: any) => { registered.retries.push({ threadId: args?.threadId, turnRequestId: args?.turnRequestId }); return { ok: true }; },
     },
   };
   const bb: any = {
@@ -1460,6 +1469,12 @@ function bbLikeBundledSdk(params: any = {}) {
     rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
     // The control plane, exactly as bb 0.51.1 declares it: no list.
     hosts: { declareSharedPorts: () => {}, ensureSharedPortTunnel: async () => ({ label: "x", baseDomain: "x" }), experimental_client: () => ({}) },
+    // bb.background.service and bb.events.on, as bb 0.51.1 declares them.
+    background: { service: (name: string, body: any) => { registered.services[name] = body.start; }, schedule: () => {} },
+    events: { on: (name: string, handler: any) => { (registered.events[name] ??= []).push(handler); } },
+    // bb's plugin store: a case that needs a mark to survive "a second bb start"
+    // passes the same kv, the way one bb server restarting keeps its storage.
+    ...(params.kv === undefined ? {} : { storage: { kv: params.kv } }),
     sdk: params.noSdk === true ? undefined : sdk,
   };
   if (params.sdkOverrides) Object.assign(sdk, params.sdkOverrides);
@@ -16334,6 +16349,92 @@ cases.oldDaemon = async () => {
       else process.env[name] = value;
     }
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.wake: A CHAT THE DAEMON IS STILL RUNNING IS WOKEN, AND NO OTHER CHAT EVER
+// IS (lane durable-shared). bb plans no resume for a SERVER restart
+// (planRestartResumes runs inside "if (replacedSession && !sameDaemonInstance)",
+// apps/server/src/internal/session-owner-side-effects.ts:117-136), so the interred
+// thread is woken here, by the server half, with the same call the page's Continue
+// makes (bb.sdk.threads.retry). The condition is the DAEMON'S answer, never bb's
+// failure record: only a thread whose conversation has a run live in pc-agentd is
+// retried, so a model error, a rate limit or a person's stop is never woken.
+const WAKE_SIGNAL: any = { aborted: false, addEventListener: () => {}, removeEventListener: () => {} };
+
+/** Runs the server half's wake service to its end, as bb does at start: the service
+ * waits for the daemon, asks once, and resolves. Returns when it has. */
+async function runWake(registered: any) {
+  const start = registered.services.wake;
+  if (typeof start !== "function") throw new Error("the plugin registered no wake service");
+  await start(WAKE_SIGNAL);
+}
+
+cases.wake = async () => {
+  const beforeTries = process.env.PC_WAKE_TRIES;
+  const beforeRetry = process.env.PC_WAKE_RETRY_MS;
+  process.env.PC_WAKE_TRIES = "3";
+  process.env.PC_WAKE_RETRY_MS = "40";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  const before = process.env.PC_AGENT_SOCKET;
+  process.env.PC_AGENT_SOCKET = agent.socketPath;
+  const server = await loadServer(undefined);
+  try {
+    // --- a thread the daemon is still running, whose turn bb interred: woken once.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
+      { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
+      { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+    ];
+    const kv = { held: new Map(), async get(key: string) { return this.held.get(key); }, async set(key: string, value: any) { this.held.set(key, value); } };
+    const cut = bbLikeBundledSdk({
+      kv,
+      wake: {
+        threads: {
+          thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", inputAccepted: true, retryQueued: true } },
+          thr_other: { id: "thr_other", status: "error", failedTurn: { turnRequestId: "creq_other" } },
+          thr_busy: { id: "thr_busy", status: "active", failedTurn: { turnRequestId: "creq_busy" } },
+        },
+      },
+    });
+    server.default(cut.bb);
+    await runWake(cut.registered);
+    eq("the daemon was asked which runs are live", agent.state.frames.filter((f: any) => f.op === "list").length >= 1, true);
+    eq("only the thread the daemon is running and bb interred is woken, on its own failed turn",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
+    // Once per interruption: the same pass again answers nothing.
+    const secondPass = bbLikeBundledSdk({
+      kv,
+      wake: { threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", retryQueued: true } } } },
+    });
+    server.default(secondPass.bb);
+    await runWake(secondPass.registered);
+    eq("a turn already woken is never woken again by a later bb start", secondPass.registered.retries, []);
+
+    // --- a daemon that cannot answer (still starting, or older than the answer
+    // shape) wakes nothing, and says so by doing nothing at all.
+    agent.state.daemonList = undefined;
+    agent.state.down = true;
+    const silent = bbLikeBundledSdk({ wake: { threads: { thr_x: { id: "thr_x", status: "error", failedTurn: { turnRequestId: "creq_x" } } } } });
+    server.default(silent.bb);
+    const started = Date.now();
+    await runWake(silent.registered);
+    eq("no answer from the daemon wakes nothing", silent.registered.retries, []);
+    check("... and the service gives up rather than hanging bb's start", Date.now() - started < 30000, String(Date.now() - started));
+    // The dials it made: every attempt is one connection the daemon refused, and the
+    // bound is PC_WAKE_TRIES (3 for this case), never an unbounded loop.
+    check("... after the bounded number of questions it was given",
+      agent.state.refused >= 3 && agent.state.refused <= 3, String(agent.state.refused));
+  } finally {
+    agent.state.down = false;
+    if (before === undefined) delete process.env.PC_AGENT_SOCKET;
+    else process.env.PC_AGENT_SOCKET = before;
+    for (const [name, value] of [["PC_WAKE_TRIES", beforeTries], ["PC_WAKE_RETRY_MS", beforeRetry]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await agent.close();
   }
 };
 
