@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.76] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your Model key settings now carry a Prompt cache block: one "Keep cache warm" switch for each provider that keeps a prompt cache (Anthropic, GitHub Copilot, Radius), on by default. While it is on, your agent refreshes a conversation's cached prompt before it expires, whenever that costs less than writing it again; turning a provider's switch off stops it for that provider and nothing else, and the change takes effect without a restart. A provider that keeps no prompt cache has no switch, and warming asks for no retention setting of its own: your provider's own cache lifetime applies. The account chip also keeps clear of bb's right side panel at every width.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
