@@ -218,6 +218,9 @@ const RUN_ENDED_CLAIM = "a run that ended without applying the update is named o
 // 15:39", frozen for the whole converge because guest.release.converged is one operation). One
 // card, two counters, both called "step".
 const ONE_STEP_CLAIM = "one card draws one step number: the count it already has, never a second counter's number or clock";
+// Lane page-followups-4 (2026-12-22): the updater's hold reaches the card as reason=attempt-failed
+// whoever spent the attempt, and "Approve it above" is a place that may not be on the page.
+const WINDOW_HOLD_COPY_CLAIM = "the held release's two sentences give the attempt to nobody and point at no place that may be absent";
 
 // NEW-129-A (user-walk run 129/130, tenant test and tutto, 2026-12-21): a failed attempt
 // keeps the retry link the door and the console offer; the stale no-intent run_end beside
@@ -4245,6 +4248,34 @@ const allMutants = [
     from: '  if (homeCardProgress(view) !== null) return "";',
     to: '  if (false) return "";',
     case: "updatesOneStepNumberSurfaces",
+  },
+  {
+    // The window's sentence, with the attempt given back to the person's window: the shipped line,
+    // and the one that told him his own passkey press never happened.
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line gives the attempt to the person's window again",
+    file: "src/app.ts",
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
+    to: '  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. It waits for your approval.",',
+    case: "updatesWindowHeld",
+  },
+  {
+    // ... and with the place it is not: an approval "above" that the offer block may not be drawing.
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line sends the reader to an approval above that may not be there",
+    file: "src/app.ts",
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
+    to: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",',
+    case: "updatesWindowHeld",
+  },
+  {
+    // The offer block's sentence, the same blame one surface over.
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the offer's held line gives the attempt to the person's window again",
+    file: "src/app.ts",
+    from: '  approveWindowHeld: "The attempt did not finish, so the window will not install it by itself: the next attempt needs your approval.",',
+    to: '  approveWindowHeld: "Your window tried it once and it did not finish, so the window will not install it by itself: the next attempt needs your approval.",',
+    case: "updatesWindowHeld",
   },
 ];
 

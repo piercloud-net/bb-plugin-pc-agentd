@@ -7945,6 +7945,19 @@ cases.updatesWindowHeld = async () => {
       check("the window's own line says the schedule stopped trying this release",
         /did not finish/.test(UPDATE_COPY.windowHeld) && /does not try it again/.test(UPDATE_COPY.windowHeld),
         UPDATE_COPY.windowHeld);
+      // WHO MADE THE ATTEMPT, AND WHERE THE PRESS IS (lane page-followups-4, 2026-12-22). The
+      // hold arrives with reason=attempt-failed whoever pressed -- the window's own timer, or
+      // the person's passkey a minute earlier -- so a sentence that says the attempt was "your
+      // window[\'s]" tells him his own press never happened. And "Approve it above" points at a
+      // place that is not on this page whenever the offer block stands down below it.
+      check("the window's line does not give the attempt to the window",
+        !/your window|window made/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+      check("the window's line points at nothing that may not be on the page",
+        !/above/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+      check("the offer's held line does not give the attempt to the window either",
+        !/your window/i.test(UPDATE_COPY.approveWindowHeld), UPDATE_COPY.approveWindowHeld);
+      check("the offer's held line says where the next attempt's approval is",
+        /needs your approval/.test(UPDATE_COPY.approveWindowHeld), UPDATE_COPY.approveWindowHeld);
       // THE CARD, in its own bytes: both sentences are drawn on the state this test drives.
       const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
       check("the offer draws the held sentence on the release the updater holds",

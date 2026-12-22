@@ -525,6 +525,33 @@ Owed live, on the release that carries it: in the pinned bb with a fake model, a
 a helper started shows the helper's steps from the start and keeps up (with a screenshot), a message typed
 in that chat is answered there both while the helper works and after it finished, and Stop ends only it.
 
+### The held release's two sentences blamed a window nobody used, and pointed above at nothing (lane page-followups-4, 2026-12-22)
+
+The updater's hold is one record — `reason=attempt-failed`, the release it names — whichever door
+spent the attempt: the window's own timer, or the person's passkey a minute before it. The card drew
+two sentences over it, and both of them told the person something false about his own press:
+
+- the window block's: *"This update is stopped: **the attempt your window made** did not finish, and the
+  window does not try it again. **Approve it above** and your piercloud tries once more."* — on a press
+  the person made himself, and pointing at an offer block above that stands down over a running apply, a
+  waiting release, a conversion or a countdown;
+- the offer block's: *"**Your window tried it once** and it did not finish, so the window will not
+  install it by itself: the next attempt needs your approval."*
+
+Both now state the one fact either of them has: *"This update will not install by itself: the attempt did
+not finish, and the window does not try it again. It waits for your approval."* and *"The attempt did not
+finish, so the window will not install it by itself: the next attempt needs your approval."* No attempt is
+given to a door, and the one place named for the press is the approval the offer block draws beside the
+release it is about.
+
+Case `updatesWindowHeld` grew four checks over the two sentences (no window owns the attempt, no "above",
+the approval named on the offer's line). Three mutants over one claim: the window's line giving the attempt
+back to the window, the window's line pointing above again, and the offer's line blaming the window.
+
+Owed live, on the release that carries this: on a machine of the person's own with a release the updater
+holds after HIS press, the Updates card says the attempt did not finish and names no window as its author,
+and the window block points at no control.
+
 ## 3. Independent review
 
 - A pull request is reviewed by someone other than its author, against this file, before merge.
