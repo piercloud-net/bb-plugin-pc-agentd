@@ -321,9 +321,11 @@ export const CONNECT_CARDS = [
     hint: "Sign in with GitHub and type the code we show." },
   { id: "mistral", section: "api", provider: "mistral", kind: "key", title: "Mistral", plan: "API key",
     hint: "Create a key in the Mistral console and paste it here." },
+  // Gemini's "Get a key" page is NOT here any more (pc-tenant #3431): it is the
+  // google row's own key_url, read from the table like every other row's, so the
+  // page on this card moves when the table moves and this file writes no URL.
   { id: "gemini", section: "api", provider: "google", kind: "key", title: "Google Gemini", plan: "API key",
-    hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it.",
-    link: "https://aistudio.google.com/apikey", linkText: "Get a key in Google AI Studio" },
+    hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it." },
   { id: "key", section: "api", provider: null, kind: "key", title: "I have an API key", plan: "Any provider",
     hint: "Pick the provider and paste its key." },
 ];
@@ -385,6 +387,54 @@ export function featuredLabel(row: any = undefined) {
   // the local proxy") and a fragment under a name reads as a typo.
   const note = label.slice(at + 2, -1);
   return { name: label.slice(0, at), note: note.charAt(0).toUpperCase() + note.slice(1) };
+}
+
+// --- where a PERSON gets a key (pc-tenant #3431) ---------------------------
+//
+// The featured confidential block offers "Choose <provider>" over a key form, and
+// for the first release that drew it, it said nothing about where a key comes
+// from: a tenant who had never held one tapped the row, faced a password field,
+// and had to know on their own that a Maple key comes from a Maple account. The
+// one "Get a key" link on that page was Google's, hardcoded HERE, which is the
+// shape #3039 forbade for a provider's own copy.
+//
+// So the page is the row's: key_url in the table, one https URL with no query, in
+// the row document the relay serves (agent/internal/modelrelay/config.go:
+// validateKeyURL). This file draws the sentence around it -- "Get a key at
+// maple.ai" -- and never the URL itself, and a row that names none draws no link
+// at all: silence is the honest answer for a provider nobody has read a page for.
+//
+// The check below is the second half of the relay's rule and not a second rule:
+// these rows arrive from a socket, so the page is narrowed again where it becomes
+// an href (the same reason HELPER_PATTERN is asked again server-side).
+const KEY_PAGE_MAX = 200;
+
+export function rowKeyPage(row: any = undefined) {
+  const value = row?.key_url;
+  if (typeof value !== "string" || value === "" || value.length > KEY_PAGE_MAX) return "";
+  let url: URL;
+  try { url = new URL(value); } catch { return ""; }
+  if (url.protocol !== "https:" || url.search !== "" || url.username !== "" || url.password !== "") return "";
+  return value;
+}
+
+// keySite names the page in words: "maple.ai", not a URL in a sentence. The
+// leading "www." is dropped because nobody writes it, and a page this file cannot
+// read names nothing.
+export function keySite(href: any = undefined) {
+  if (typeof href !== "string" || href === "") return "";
+  let url: URL;
+  try { url = new URL(href); } catch { return ""; }
+  return url.hostname.replace(/^www\./u, "");
+}
+
+// cardKeyPage is a card's page, read from the row its provider names. The cards
+// used to carry their own link; after #3431 they carry a provider and the TABLE
+// carries the page, so a card for a row with no page draws no link.
+export function cardKeyPage(card: any = undefined, rows: any = undefined) {
+  if (card === null || card === undefined || typeof card.provider !== "string" || card.provider === "") return "";
+  const row = (Array.isArray(rows) ? rows : []).find((entry: any) => entry !== null && typeof entry === "object" && entry.id === card.provider);
+  return rowKeyPage(row);
 }
 
 const LOGIN_POLL_MS = 3000;
@@ -738,7 +788,13 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
     content = h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
       h("p", { className: "font-medium" }, open.title),
       h("p", { className: "text-muted-foreground" }, open.hint),
-      open.link ? h("a", { href: open.link, target: "_blank", rel: "noreferrer noopener", className: CONNECT_PRIMARY }, open.linkText) : null,
+      // The card's own page, from the row it names (pc-tenant #3431): Gemini's used
+      // to be written here, and a card that carries a URL is a provider's copy
+      // living in this file.
+      cardKeyPage(open, rows) === "" ? null : h("a", {
+        href: cardKeyPage(open, rows), target: "_blank", rel: "noreferrer noopener",
+        "data-connect-key-url": "panel-" + open.id, className: CONNECT_PRIMARY,
+      }, "Get a key at " + keySite(cardKeyPage(open, rows))),
       h(KeyForm, { initialProvider: open.provider, onSaved: done }),
       h("button", { type: "button", onClick: () => setOpen(null), className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
     );
@@ -760,19 +816,32 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
     };
     const featured = featuredRows(rows).map((row: any) => {
       const { name, note } = featuredLabel(row);
-      return h("button", {
-        key: "featured-" + row.id, type: "button", "data-connect-featured": row.id,
-        // The panel it opens is the key form, on the row the block names: the
-        // relay only ever takes a key for it, and the person signs in nowhere.
-        onClick: () => choose({ id: "featured-" + row.id, provider: row.id, kind: "key", title: name, plan: "API key", hint: note }),
+      // The page the key comes from, when the table names one (pc-tenant #3431).
+      const page = rowKeyPage(row);
+      return h("div", {
+        key: "featured-" + row.id, "data-connect-featured": row.id,
         className: "flex flex-col items-start gap-1 rounded-lg border border-border p-3 text-left text-sm hover:bg-surface-raised",
       },
       h("span", { className: "font-medium" }, name),
       note === "" ? null : h("span", { className: "text-xs text-muted-foreground" }, note),
       // One featured row per line, and the action reads as one: the block is
       // the feature (owner's Helium shape), so what it offers is a full-width
-      // choice above the plain list, not another cell in a grid.
-      h("span", { className: "text-xs underline" }, "Choose " + name));
+      // choice above the plain list, not another cell in a grid. Beside it, on the
+      // same line, is where a key comes from -- the row's own page and nobody's
+      // sentence, and nothing at all for a row the table names none for.
+      h("span", { className: "flex flex-wrap items-center gap-3" },
+        // The panel it opens is the key form, on the row the block names: the
+        // relay only ever takes a key for it, and the person signs in nowhere.
+        h("button", {
+          type: "button", "data-connect-featured-choose": "featured-" + row.id,
+          onClick: () => choose({ id: "featured-" + row.id, provider: row.id, kind: "key", title: name, plan: "API key", hint: note }),
+          className: "text-xs underline",
+        }, "Choose " + name),
+        page === "" ? null : h("a", {
+          href: page, target: "_blank", rel: "noreferrer noopener",
+          "data-connect-key-url": "featured-" + row.id,
+          className: "text-xs text-muted-foreground underline",
+        }, "Get a key at " + keySite(page))));
     });
     content = h("div", { className: "flex flex-col gap-4" },
       CONNECT_SECTIONS.map((section: any) => h("div", {

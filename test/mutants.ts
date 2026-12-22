@@ -465,6 +465,10 @@ const CONFIDENTIAL_CLAIM = "a confidential row is featured by the helper this re
 const CONFIDENTIAL_WHERE_CLAIM = "the featured block says the proxy on this machine checks the enclave";
 // The view hands the page a NAME (the release's helper), never an address.
 const HELPER_NAME_CLAIM = "the provider view carries the release's helper name, never an address";
+// WHERE A PERSON GETS A KEY (pc-tenant #3431): the page is the ROW's fact, drawn
+// as words around it and never as a URL this file wrote, and a row that names no
+// page draws no link at all.
+const KEY_PAGE_CLAIM = "a row's key page is drawn from the row, one https URL with no query, and a row that names none draws no link";
 const HOME_CARD_STATE_CLAIM = "the home card says when its update state has not answered yet";
 // THE CARD THAT IS STILL READING HAS NOT SETTLED (user-walk run 99, NEW-99-B, pier, 2026-12-21
 // 10:38:5xZ and 10:39:4xZ): two settled loads of one home page, forty seconds apart, the first
@@ -2603,6 +2607,47 @@ const allMutants = [
     file: "src/server.ts",
     from: '      managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",',
     to: '      managed_proxy: typeof row.managed_proxy === "string" ? row.managed_proxy : "",',
+    case: "server",
+  },
+  {
+    // A HARDCODED URL IS THE SHAPE #3039 FORBADE: with one in the block, every
+    // featured row would offer Maple's page whatever the table said, and a row the
+    // table names no page for would offer one anyway.
+    claim: KEY_PAGE_CLAIM,
+    name: "the featured row's key page is written into the page",
+    file: "src/app.ts",
+    from: '      const page = rowKeyPage(row);',
+    to: '      const page = "https://maple.ai/docs/proxy/authentication";',
+    case: "featuredKeyPage",
+  },
+  {
+    // AND THE PAGE IS NARROWED WHERE IT BECOMES AN href: a relay that answers
+    // something else must not reach a browser as a link.
+    claim: KEY_PAGE_CLAIM,
+    name: "a key page is drawn without being narrowed",
+    file: "src/app.ts",
+    from: '  if (url.protocol !== "https:" || url.search !== "" || url.username !== "" || url.password !== "") return "";',
+    to: '  if (url.protocol === "") return "";',
+    case: "featuredKeyPage",
+  },
+  {
+    // ONE MECHANISM FOR BOTH: Google's card used to write its own URL here, which
+    // is exactly the card-carries-a-link shape #3431 moved onto the table.
+    claim: KEY_PAGE_CLAIM,
+    name: "a connect card carries its own key URL again",
+    file: "src/app.ts",
+    from: '    hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it." },',
+    to: '    hint: "Google has no sign-in for hosted apps yet: create a free key in Google AI Studio and paste it.", link: "https://aistudio.google.com/apikey" },',
+    case: "featuredKeyPage",
+  },
+  {
+    // THE VIEW CARRIES IT: without the field the page has nothing to draw, which
+    // is the state #3431 was filed about.
+    claim: KEY_PAGE_CLAIM,
+    name: "the provider view drops the row's key page",
+    file: "src/server.ts",
+    from: "      key_url: keyPage(row.key_url),",
+    to: '      key_url: "",',
     case: "server",
   },
   {
