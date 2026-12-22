@@ -4485,6 +4485,8 @@ export default function plugin(bb: any = undefined) {
   // The name chip's read (owner decision 2026-12-21): who the gate says is signed
   // in, on the plugin's own HTTP namespace, because the identity is a REQUEST fact
   // and only an http handler is handed the headers the gate wrote. See whoami.ts
-  // for the one name it answers with and the two rulings behind it.
-  registerWhoamiRoute(bb);
+  // for the one name it answers with, the two rulings behind it, and the console
+  // page the chip links to: its origin is the one console address this slice
+  // already carries, UPDATE_INTENT_URL's own origin, never a second literal.
+  registerWhoamiRoute(bb, { consoleIntentUrl: UPDATE_INTENT_URL });
 }

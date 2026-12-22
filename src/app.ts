@@ -7341,7 +7341,8 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
 // One small pill in the top right corner of the pages where a person arrives rather
 // than works — the home and every settings page — showing the account behind the
 // passkey that opened this browser: the initial, the name, and the slice. Behind it:
-// who is signed in, Switch account and Sign out. Threads keep their corner: a chip
+// who is signed in, Manage your piercloud (the slice's own tenant's console page,
+// opening in a new tab), Switch account and Sign out. Threads keep their corner: a chip
 // there costs the title the room it needs on a phone (the decision's own note), and a
 // person in a conversation already knows who they are.
 //
@@ -7359,6 +7360,7 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
 // an empty one and never a guess.
 export const NAME_CHIP_COPY: Record<string, any> = {
   signedInAs: "Signed in as",
+  managePiercloud: "Manage your piercloud",
   switchAccount: "Switch account",
   signOut: "Sign out",
 };
@@ -7399,6 +7401,25 @@ export function chipHandle(answer: any = undefined) {
   const slice = typeof source.slice === "string" ? source.slice : "";
   if (alias === "") return "";
   return slice === "" || slice === alias ? "@" + alias : "@" + alias + " \u00b7 " + slice;
+}
+
+/** chipConsoleUrl is the console's page for the signed-in person's piercloud, or ""
+ * when the slice did not give one. whoami.ts answers it only for the slice's own
+ * tenant and only when the slice knows the console's origin, so a member, an
+ * unreadable record and a slice with no console address all draw no row. A value
+ * that is not an http(s) address is not a link this page puts in an anchor. */
+export function chipConsoleUrl(answer: any = undefined) {
+  const source = answer !== null && typeof answer === "object" ? answer : {};
+  const raw = typeof source.console === "string" ? source.console.trim() : "";
+  if (raw === "") return "";
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (parsed.hostname === "") return "";
+    return parsed.href;
+  } catch {
+    return "";
+  }
 }
 
 function whoamiEndpoint(pluginId: any) {
@@ -7446,7 +7467,7 @@ const NAME_CHIP_CSS = [
   "#pc-whoami .pcw-who .pcw-u{font-size:11px;color:var(--muted-foreground);overflow-wrap:anywhere}",
   "#pc-whoami .pcw-rule{height:1px;background:var(--border);margin:3px 4px}",
   "#pc-whoami .pcw-it{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:6px;",
-  "background:none;border:0;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer}",
+  "background:none;border:0;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer;text-decoration:none}",
   "#pc-whoami .pcw-it:hover{background:var(--accent)}",
   "#pc-whoami .pcw-it:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}",
 ].join("");
@@ -7454,7 +7475,7 @@ const NAME_CHIP_CSS = [
 const NAME_CHIP_ID = "pc-whoami";
 const NAME_CHIP_STYLE_ID = "pc-whoami-css";
 
-/** The chevron and the two menu icons, drawn here because this plugin ships no icon
+/** The chevron and the menu icons, drawn here because this plugin ships no icon
  * set and bb's own components are not a plugin's to import. */
 function chipIcon(path: any, size: any, className: any, stroke: any = 2) {
   return h(
@@ -7478,6 +7499,7 @@ function chipIcon(path: any, size: any, className: any, stroke: any = 2) {
 const CHEVRON_PATH = "M6 9l6 6 6-6";
 const SWAP_PATH = "M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4";
 const OUT_PATH = "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9";
+const EXTERNAL_PATH = "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3";
 
 /** leaveThisBrowser ends the two sessions a person's sign-in consists of, in the only
  * order that works, and lands them where a signed-out person belongs.
@@ -7674,6 +7696,7 @@ export function NameChip(props: any = undefined) {
   const named = typeof answer.name === "string" && answer.name.trim() !== "";
   const slice = named && typeof answer.slice === "string" && answer.slice !== "" ? answer.slice : "";
   const handle = chipHandle(answer);
+  const consolePage = chipConsoleUrl(answer);
   const leave = () => {
     void leaveThisBrowser(answer);
   };
@@ -7709,6 +7732,21 @@ export function NameChip(props: any = undefined) {
         handle !== "" ? h("span", { className: "pcw-u" }, handle) : null,
       ),
       h("div", { className: "pcw-rule" }),
+      consolePage !== ""
+        ? h(
+            "a",
+            {
+              className: "pcw-it",
+              role: "menuitem",
+              href: consolePage,
+              target: "_blank",
+              rel: "noopener",
+              onClick: () => setOpen(false),
+            },
+            chipIcon(EXTERNAL_PATH, 14, "pcw-ic", 2),
+            NAME_CHIP_COPY.managePiercloud,
+          )
+        : null,
       h(
         "button",
         { type: "button", className: "pcw-it", role: "menuitem", onClick: leave },

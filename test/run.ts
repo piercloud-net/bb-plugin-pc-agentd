@@ -13315,8 +13315,9 @@ cases.nameChip = async () => {
     eq("... as a GET on the plugin's own http namespace", [live.route?.[0], live.route?.[1]], ["GET", "/whoami"]);
     eq("... behind the session, never a public read", live.route?.[3], { auth: "local" });
     const named = await ask(live, gate);
-    eq("the answer is the person, the console's name, the slice and its IdP",
-      named.body, { alias: "test", name: "Pier Carlo Cadoppi", slice: "test", idp: "https://id.test.piercloud.net" });
+    eq("the answer is the person, the console's name, the slice, its IdP and the console page",
+      named.body, { alias: "test", name: "Pier Carlo Cadoppi", slice: "test", idp: "https://id.test.piercloud.net",
+        console: "https://console.piercloud.net/your-pc" });
     eq("... answered 200 and never cached", [named.status, named.headers.get("cache-control")], [200, "no-store"]);
     // THE NAME IS THE CONSOLE'S, JOINED THE WAY THE CONSOLE JOINS IT: two fields the
     // sign-up screen captured, one space between them (pc-control owner_name.go).
@@ -13329,7 +13330,12 @@ cases.nameChip = async () => {
     // page's to print over another person's session.
     eq("a member's session carries their alias and not the owner's name",
       (await ask(live, { ...gate, "x-forwarded-preferred-username": "anya" })).body,
-      { alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net" });
+      { alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net", console: "" });
+    // A MEMBER OF SOMEONE ELSE'S SLICE IS NOT GIVEN THE OWNER'S CONSOLE PAGE: the
+    // console page at /your-pc is the signed-in person's own piercloud, so the row is
+    // offered only to the slice's own tenant, the one the slice can tell manages it
+    // (the record's alias IS the gate's alias). The answer says so, and no page has to
+    // guess who may manage what.
     // A REQUEST THE GATE WROTE NOTHING ON IS NOT A SESSION: 401, no alias, and the page
     // draws no chip rather than an empty one.
     const anon = await ask(live, { host: "home.test.piercloud.net" });
@@ -13340,11 +13346,31 @@ cases.nameChip = async () => {
     // address), so a gate that set only that one still names the person.
     eq("the alias is read from the gate's other two slots too",
       (await ask(live, { "x-forwarded-email": "test", host: "home.test.piercloud.net" })).body.alias, "test");
+    // THE CONSOLE ADDRESS IS THE SLICE'S OWN, NOT A SECOND LITERAL: the origin of the
+    // console endpoint the slice already carries (server.ts's PC_UPDATE_INTENT_URL,
+    // default https://console.piercloud.net/pc-update/intent), followed by the one
+    // page that manages the person's piercloud (pc-control /your-pc).
+    const prevIntent = process.env.PC_UPDATE_INTENT_URL;
+    try {
+      process.env.PC_UPDATE_INTENT_URL = "https://console.example.test/pc-update/intent";
+      eq("an overridden console origin is the one the link uses",
+        (await ask(await load(true), gate)).body.console, "https://console.example.test/your-pc");
+      eq("... and the page is the console's own /your-pc",
+        who.consoleManageUrl("https://console.example.test/pc-update/intent"), "https://console.example.test/your-pc");
+      process.env.PC_UPDATE_INTENT_URL = "not a url";
+      eq("a console address this build cannot read answers no console",
+        (await ask(await load(true), gate)).body.console, "");
+      eq("... and neither does a non-http scheme",
+        who.consoleManageUrl("javascript:alert(1)"), "");
+    } finally {
+      if (prevIntent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = prevIntent;
+    }
     // A SLICE ENROLLED BEFORE THE NAME PARTS (payload v3): the alias is all there is,
     // and the chip says the alias rather than a name made out of one field.
     write({ family_name: undefined, given_name: undefined });
     eq("a record with no name parts answers the alias alone",
-      (await ask(live, gate)).body, { alias: "test", name: "", slice: "test", idp: "https://id.test.piercloud.net" });
+      (await ask(live, gate)).body, { alias: "test", name: "", slice: "test", idp: "https://id.test.piercloud.net",
+        console: "https://console.piercloud.net/your-pc" });
     // A NAME IS FREE TEXT THE PERSON TYPED: a control mark or a part past the console's
     // own bound is dropped, never repaired into a string nobody wrote.
     write({ given_name: "Pier\u202eCarlo", family_name: "Cadoppi" });
@@ -13378,7 +13404,9 @@ cases.nameChip = async () => {
     // name is claimed.
     rmSync(record, { force: true });
     eq("a record this process cannot read answers the alias and no name",
-      (await ask(live, gate)).body, { alias: "test", name: "", slice: "", idp: "https://id.test.piercloud.net" });
+      (await ask(live, gate)).body, { alias: "test", name: "", slice: "", idp: "https://id.test.piercloud.net", console: "" });
+    // A SLICE THAT CANNOT NAME ITS OWN TENANT CANNOT TELL WHO MANAGES IT: no console
+    // row, rather than a guess that the person is the owner.
     writeFileSync(record, "not json");
     eq("... and neither is a record that is not this document", (await ask(live, gate)).body.slice, "");
     // A bb WITHOUT THE PLUGIN HTTP SURFACE OFFERS NO ROUTE AND THROWS NOTHING (the pin
@@ -13423,9 +13451,49 @@ cases.nameChip = async () => {
         capture.firstState = state;
         return text(loaded.NameChip({}));
       };
+      const tree = (state: any) => {
+        capture.hookIndex = 0;
+        capture.hasFirstState = true;
+        capture.firstState = state;
+        return loaded.NameChip({});
+      };
+      const walk = (node: any): any[] => {
+        if (node === null || node === undefined || typeof node !== "object") return [];
+        if (Array.isArray(node)) return node.flatMap(walk);
+        return [node, ...(node.children || []).flatMap(walk)];
+      };
       const rendered = draw(answer);
       check("the chip renders the person and the slice",
         rendered.includes("Pier Carlo Cadoppi") && rendered.includes("test"), rendered.slice(0, 200));
+      // THE CONSOLE ROW: a real link to the person's own piercloud page in the
+      // console, under the name block and above Switch account, opening a new tab
+      // without handing the console this window. No address, no row.
+      eq("the console link is the answer's own address",
+        loaded.chipConsoleUrl({ ...answer, console: "https://console.piercloud.net/your-pc" }), "https://console.piercloud.net/your-pc");
+      eq("... and no address means no link",
+        [loaded.chipConsoleUrl(answer), loaded.chipConsoleUrl({ ...answer, console: "" }),
+          loaded.chipConsoleUrl({ ...answer, console: "not a url" }), loaded.chipConsoleUrl(null)],
+        ["", "", "", ""]);
+      const withConsole = { ...answer, console: "https://console.piercloud.net/your-pc" };
+      const chipTree = tree(withConsole);
+      const link = walk(chipTree).find((node: any) => node.type === "a" && node.props.className === "pcw-it");
+      check("the console row is a link to the console page, in a new tab, without an opener",
+        link !== undefined
+        && link.props.href === "https://console.piercloud.net/your-pc"
+        && link.props.target === "_blank"
+        && link.props.rel === "noopener"
+        && link.props.role === "menuitem",
+        JSON.stringify(link && link.props));
+      const renderedWithConsole = text(chipTree);
+      const atManage = renderedWithConsole.indexOf("Manage your piercloud");
+      const atSwitch = renderedWithConsole.indexOf("Switch account");
+      const atSignOut = renderedWithConsole.indexOf("Sign out");
+      check("the console row sits under the name block and above Switch account",
+        atManage > renderedWithConsole.indexOf("@test") && atManage < atSwitch && atSwitch < atSignOut,
+        renderedWithConsole.slice(0, 240));
+      const renderedMember = draw({ alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net", console: "" });
+      check("a person the slice cannot name as its tenant gets no console row",
+        !renderedMember.includes("Manage your piercloud"), renderedMember.slice(0, 240));
       // THE SLICE IS DRAWN ONLY BESIDE A NAME: a slice whose tenant is the alias has
       // the same word twice in a 28 px pill, so it says it once.
       const unnamed = draw({ alias: "test", name: "", slice: "test", idp: "" });

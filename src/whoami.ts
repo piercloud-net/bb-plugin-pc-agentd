@@ -157,10 +157,37 @@ export function idpOrigin(host: any = undefined) {
   return "https://id." + match[1] + "." + match[2];
 }
 
+/** The console's own page for the signed-in person's piercloud: pc-control's
+ * GET /your-pc ("Come back here to manage your piercloud"), the one landing page
+ * for a finished tenant (pc-control internal/web/your_pc.go). */
+export const CONSOLE_MANAGE_PATH = "/your-pc";
+
+/** consoleManageUrl is the console page that manages the person's piercloud, read
+ * off the one console address the slice already carries: the origin of the
+ * update-intent endpoint (server.ts's PC_UPDATE_INTENT_URL, default
+ * https://console.piercloud.net/pc-update/intent). A value this build cannot read
+ * as an http(s) address is no address (""), never a guess and never a second
+ * hard-coded console origin. */
+export function consoleManageUrl(intentUrl: any = undefined) {
+  const raw = typeof intentUrl === "string" ? intentUrl.trim() : "";
+  if (raw === "") return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  if (parsed.hostname === "") return "";
+  return parsed.origin + CONSOLE_MANAGE_PATH;
+}
+
 /** whoamiAnswer is the ONE answer both surfaces of this plugin read: the person the
  * gate says is signed in, the name the console gave the slice's own tenant, the slice
- * this page belongs to, and the IdP origin its actions need ("" where the address
- * cannot name one). */
+ * this page belongs to, the IdP origin its actions need ("" where the address
+ * cannot name one), and the console page that manages this person's piercloud (""
+ * where the slice has no address, cannot read its record, or the session is not
+ * the slice's own tenant). */
 export function whoamiAnswer(input: any = undefined) {
   const source = input !== null && typeof input === "object" ? input : {};
   const alias = typeof source.headerAlias === "string" && ALIAS_PATTERN.test(source.headerAlias)
@@ -172,7 +199,14 @@ export function whoamiAnswer(input: any = undefined) {
   const name = record !== null && alias !== "" && alias === slice
     ? displayName(record.given, record.family)
     : "";
-  return { alias, name, slice, idp: idpOrigin(source.host) };
+  // THE CONSOLE ROW IS THE SLICE'S OWN TENANT'S. /your-pc is the signed-in
+  // person's own piercloud on the console; a member of somebody else's slice
+  // (the gate's alias is not the record's) is not sent to a page for a piercloud
+  // that is not theirs, and a slice whose record could not be read (slice "") cannot
+  // tell who manages it, so neither gets the row. The address itself is the console
+  // origin the slice already carries, never a second copy.
+  const consolePage = alias !== "" && alias === slice ? consoleManageUrl(source.consoleIntentUrl) : "";
+  return { alias, name, slice, idp: idpOrigin(source.host), console: consolePage };
 }
 
 /** WHOAMI_ROUTE is where a page of bb's asks, on the plugin's own HTTP namespace
@@ -203,6 +237,7 @@ export function registerWhoamiRoute(bb: any = undefined, options: any = undefine
         headerAlias: aliasFromHeaders(header),
         record: readTenantRecord(recordPath),
         host: sliceHost(header("host"), header("x-forwarded-host")),
+        consoleIntentUrl: settings.consoleIntentUrl,
       });
       // 401 for a request the gate never wrote an identity onto: there is no session to
       // describe, and the page draws no chip rather than an empty one.
