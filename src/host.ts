@@ -622,9 +622,10 @@ function composeModelList(catalog: any = undefined) {
       if (model === null || typeof model !== "object") continue;
       const canonical = rowId + "/" + String(model.id ?? "");
       if (seen.has(canonical) || !MODEL_ID.test(canonical)) continue;
-      const levels = (Array.isArray(model.levels) ? model.levels : [])
-        .filter((level: any) => typeof level === "string" && LEVEL_COPY[level] !== undefined);
-      const supported: string[] = levels.length > 0 ? [...new Set(levels)] : ["none"];
+      const levels: string[] = (Array.isArray(model.levels) ? model.levels : [])
+        .filter((level: any) => typeof level === "string" && LEVEL_COPY[level] !== undefined)
+        .map((level: any) => String(level));
+      const supported: string[] = levels.length > 0 ? [...new Set<string>(levels)] : ["none"];
       const chosen = typeof model.default_level === "string" && supported.includes(model.default_level)
         ? model.default_level
         : supported[0];
