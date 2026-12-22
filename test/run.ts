@@ -15467,9 +15467,13 @@ cases.restartSentence = async () => {
       const newsView = { ...pier, last_result: null,
         updated: { version: "0.3.207001", at: "2026-12-22T14:44:14Z", chain: "confirmed",
           from_version: "0.3.206001", summary: "" } };
+      // The instant is the reader's own clock, so the expectation is computed the way the card
+      // computes it — a literal "15:44" is one runner's zone (CI runs UTC and read 14:44).
       eq("the news is the one line when the card can prove the install took",
         app.loaded.updateVersionLines(newsView, Date.parse("2026-12-22T16:10:00Z")).map((line: any) => line.text),
-        ["Updated to 0.3.207001 today at 15:44, from 0.3.206001.", "Operating system packages are a separate thing."]);
+        ["Updated to 0.3.207001 "
+          + app.loaded.updateNewsWhen(Date.parse("2026-12-22T14:44:14Z"), Date.parse("2026-12-22T16:10:00Z"))
+          + ", from 0.3.206001.", "Operating system packages are a separate thing."]);
       // AND WHERE BOTH RECORDS STAND, ONE OF THEM IS DRAWN (the document a BYOH slice really has: a
       // finished-update record AND the restart's own record). The restart's is the sentence, and the
       // news is not drawn beside it — one update, one line.
