@@ -1345,10 +1345,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       if (!turn) return;
       let args;
       try { args = JSON.parse(event.args); } catch { args = event.args; }
+      const title = toolTitle(event.tool, args);
+      // The close carries no args of its own (the daemon's tool.completed names the call, the tool and its output),
+      // so the title the row opened with is kept here and repeated when it closes.
+      turn.toolTitles = turn.toolTitles ?? new Map();
+      turn.toolTitles.set(String(event.call), title);
       sendDeltas(threadId, [{
         kind: "item.open",
         key: { providerItemId: event.call },
-        item: { type: "tool", tool: event.tool, args },
+        item: { type: "tool", tool: event.tool, args, title },
         providerTurnId: event.turn,
       }]);
       break;
@@ -1374,11 +1379,12 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.completed": {
       if (!turn) return;
+      const title = turn.toolTitles?.get(String(event.call)) ?? toolTitle(event.tool);
       sendDeltas(threadId, [{
         kind: "item.close",
         key: { providerItemId: event.call },
         status: event.isError ? "failed" : "completed",
-        item: { type: "tool", tool: event.tool, result: event.output, ...(event.isError ? { error: event.output } : {}) },
+        item: { type: "tool", tool: event.tool, result: event.output, title, ...(event.isError ? { error: event.output } : {}) },
         providerTurnId: event.turn,
       }]);
       break;
@@ -3880,6 +3886,45 @@ async function handleSideChatRequest(threadId: any = undefined, event: any = und
   }
 }
 
+// WHAT A TOOL ROW SAYS (2026-12-22). The agent runs everything through its code
+// tool, so every row read "codemode { code: return await tools.bash({...}" and no
+// two rows could be told apart. The item now carries a title: the tool the script
+// calls and its first word of business ("bash: sleep 6"). Cut short, and a value
+// that looks like a key is never printed — the row says the tool's name instead.
+const SECRET_SHAPES = /(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xoxb-|akia|bearer |token |password|secret)/i;
+
+function toolTitle(tool: any = undefined, args: any = undefined) {
+  const name = String(tool ?? "");
+  const cut = (text: any) => {
+    const said = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (said === "") return "";
+    return said.length > 60 ? said.slice(0, 57) + "…" : said;
+  };
+  // The code tool's own script: the call inside it names the real tool and its
+  // first argument, which is what a reader wants.
+  if (name === "codemode" && typeof args?.code === "string") {
+    const called = /tools\.([A-Za-z0-9_]+)\(/.exec(args.code);
+    if (called !== null) {
+      const literal = /\(\s*\{[^}]*?"(?:command|path|pattern|query|url|text|name)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(args.code);
+      const first = literal === null ? "" : literal[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+      if (first !== "" && SECRET_SHAPES.test(first)) return called[1];
+      const rest = cut(first);
+      return rest === "" ? called[1] : called[1] + ": " + rest;
+    }
+    return "codemode";
+  }
+  if (typeof args === "string") return name + ": " + cut(args);
+  if (typeof args === "object" && args !== null) {
+    for (const key of ["command", "path", "pattern", "query", "url", "text", "name"]) {
+      if (typeof args[key] === "string" && args[key] !== "") {
+        if (SECRET_SHAPES.test(args[key])) return name;
+        return name + ": " + cut(args[key]);
+      }
+    }
+  }
+  return name;
+}
+
 // --- helpers' chats (design B, 2026-12-22) ---------------------------------
 //
 // A helper's first message is announced by pc-agentd as helper.open on the
@@ -3966,6 +4011,19 @@ async function handleHelperOpen(threadId: any = undefined, event: any = undefine
     state.pluginRequests.delete(request.requestId);
     if (marker !== null) rmSync(marker, { force: true });
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("helper open: " + String(error?.message ?? error) + "\n");
+    // A chat that could not be opened is said IN THE CHAT THAT ASKED FOR IT: the
+    // subagent is running in its own conversation either way and its report will
+    // arrive here, so a person who expected a chat and got none is told which
+    // half failed. Never the bridge's own error text: it can carry a path or a
+    // URL, and a sentence a person reads names what happened, not the wiring.
+    const key = { providerItemId: "helper-open-failed-" + request.requestId };
+    const said =
+      'A chat could not be opened for the subagent "' + request.name + '". The subagent itself is running, ' +
+      "and its answer will arrive here.";
+    sendDeltas(threadId, [
+      { kind: "item.open", key, item: { type: "agentMessage", text: "" } },
+      { kind: "item.close", key, status: "completed", item: { type: "agentMessage", text: said } },
+    ]);
   }
 }
 

@@ -1445,6 +1445,21 @@ cases.helperChat = async () => {
     eq("the report's turn carried no acceptance of anything the person sent",
       ofThread("thr_parent").filter((d: any) => d.kind === "input.accepted").map((d: any) => d.clientRequestId), ["turn-parent"]);
 
+    // A CHAT THAT COULD NOT BE OPENED IS SAID IN THE CHAT THAT ASKED FOR IT: the
+    // CLI answers something this side cannot read, so the open fails; the person
+    // must not be left wondering where the chat went.
+    process.env.FAKE_BB_DECISION = "not an answer the bridge can read";
+    const parentTexts = () => ofThread("thr_parent").filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text);
+    const beforeFailed = parentTexts().length;
+    agent.state.helperOpen = { conversation: "conv-11", requestId: "h11", name: "digger", task: "dig the hole", answer: "dug" };
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-failed-open", input: [{ type: "text", text: "dig it" }], options: {} } }));
+    await waitFor("the failed open was told in the parent chat", () => parentTexts().some((text: string) => /A chat could not be opened for the subagent "digger"/.test(text)));
+    const told = parentTexts().find((text: string) => /could not be opened/.test(text));
+    check("the line says the subagent itself is running and its answer will arrive", /The subagent itself is running, and its answer will arrive here/.test(told), told);
+    check("and it never prints the bridge's own error text", !/not an answer the bridge can read/.test(told), told);
+    eq("no second chat was opened for it", agent.state.adopts.length, 1);
+    process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_helper" } });
+
     // STOP ENDS ONLY THAT HELPER: the abort names the helper's conversation.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "thread/stop", params: { threadId: "thr_helper", providerThreadId: "conv-9", intent: "interrupt", activeTurnId: null } }));
     await waitFor("the helper was stopped", () => agent.state.aborts.length === 1);
@@ -4092,6 +4107,10 @@ cases.display = async () => {
     eq("the tool item is the emitted call", toolOpen?.key, { providerItemId: "call-1" });
     eq("the tool item names the tool", toolOpen?.item?.tool, "bash");
     eq("the tool item carries the call's args", toolOpen?.item?.args, { command: "echo hi" });
+    // WHAT THE ROW SAYS (2026-12-22): a title, so two rows can be told apart. The
+    // args alone left every code-tool row reading the same script prefix.
+    eq("the tool item carries a readable title", toolOpen?.item?.title, "bash: echo hi");
+    eq("and the closed row carries the same title", toolClose?.item?.title, "bash: echo hi");
     check("tool.completed closes the tool item", toolClose !== undefined);
     eq("the tool item closes on the call's own key", toolClose?.key, { providerItemId: "call-1" });
     eq("the tool item closes completed", toolClose?.status, "completed");
