@@ -16,8 +16,10 @@ const MAX_FRAME = 1024 * 1024;
 // that breaks one is answered bad-frame and the connection ends, which is why
 // the plugin has to refuse such a frame on its own side.
 const FIELD_CAPS: Record<string, any> = {
-  create: { thread: 256, workspace: 4096 },
-  submit: { conversation: 256, requestId: 256, text: 262144 },
+  // model and thinking_level are optional (lane bb-model-choice): an older
+  // plugin sends neither, a new one sends them only to a daemon that listed them.
+  create: { thread: 256, workspace: 4096, model: 200, thinking_level: 16 },
+  submit: { conversation: 256, requestId: 256, text: 262144, model: 200, thinking_level: 16 },
   // A steer carries no workspace: the run it joins already resolved its
   // environment (protocol/pc-agent-1.json, #1739).
   steer: { conversation: 256, requestId: 256, text: 262144 },
@@ -39,7 +41,7 @@ const FIELD_CAPS: Record<string, any> = {
 // and whose reason is optional: a host that predates the field sends none
 // (protocol/pc-agent-1.json, an earlier fix).
 const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
-const OPTIONAL_FIELDS: Record<string, any> = { respond: ["reason"] };
+const OPTIONAL_FIELDS: Record<string, any> = { respond: ["reason"], create: ["model", "thinking_level"], submit: ["model", "thinking_level"] };
 
 function brokenCap(frame: any = undefined) {
   for (const [field, limit] of Object.entries(FIELD_CAPS[frame.op] ?? {}) as [string, any][]) {
@@ -103,6 +105,9 @@ export function fakeAgentd(options: any = {}) {
     // answered: the daemon's own dedup, so a second answer is duplicate=true.
     responses: [],
     responded: new Set(),
+    // The model-catalog requests the bridge wrote (lane bb-model-choice), in
+    // order: a case reads them to prove the probe ran and that the menu cached.
+    modelCatalogs: [],
     // The pi-package-result frames the bridge wrote (t875), in order, and the
     // requestIds already answered: the daemon's own dedup on that op.
     packages: [],
@@ -308,6 +313,18 @@ export function fakeAgentd(options: any = {}) {
           ? helloResult(state)
           : { proto: options.proto, harness: "fake", conversations: 0 });
       case "list": return reply(socket, id, listResult(state));
+      // model-catalog (lane bb-model-choice): an old pc-agentd does not know
+      // the op and answers unknown-op, which is the default fake; options.modelCatalog
+      // is the new daemon's answer, options.modelCatalogError an old relay's
+      // not-found through a new daemon.
+      case "model-catalog": {
+        state.modelCatalogs.push(frame);
+        if (options.modelCatalogError) {
+          return refuse(socket, id, options.modelCatalogError.code ?? "not-found", options.modelCatalogError.message ?? "no rows");
+        }
+        if (options.modelCatalog === undefined) return refuse(socket, id, "unknown-op", "unknown op");
+        return reply(socket, id, options.modelCatalog);
+      }
       case "create": {
         if (options.escapedKey) {
           // A duplicate JSON.parse would accept: the second key is the same
@@ -367,6 +384,7 @@ export function fakeAgentd(options: any = {}) {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
         if (options.refuseSubmit) return refuse(socket, id, "internal", "the harness is not accepting turns");
+        if (options.refuseSubmitMessage) return refuse(socket, id, options.refuseSubmitCode ?? "conflict", options.refuseSubmitMessage);
         if (state.requestIds.has(frame.conversation + "\u001f" + frame.requestId)) {
           return reply(socket, id, { accepted: true, duplicate: true, seq: record.lastSeq });
         }

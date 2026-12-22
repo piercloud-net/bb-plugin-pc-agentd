@@ -300,7 +300,10 @@ cases.protocol = async () => {
     // model-route-result is the lane classifier-models' answer to the model_route
     // tool, and the copy vendored from pc-tenant c8c476fe carries it (with the
     // model.route-request event beside it).
-    ["abort", "bb-cli-result", "browser", "create", "fork", "hello", "list", "model-route-result", "pi-package-result", "respond", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // model-catalog is the lane bb-model-choice's read of every keyed row's
+    // chat models, which model/list and the per-chat choice fields draw from;
+    // environment.* and select are the environment lane's ops in the same copy.
+    ["abort", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -444,7 +447,8 @@ cases.schema = async () => {
     check("request frame " + JSON.stringify(frame) + " matches the schema", problems.length === 0, problems.join("; "));
   }
   eq("the plugin's protocol version is the file's", [...new Set(agent.state.frames.map((f: any) => f.v))], [protocol.protocol]);
-  // hello is the handshake (one per connection), the other four are the turn.
+  // hello is the handshake, the other four are the turn; no choice was passed,
+  // so no model-catalog probe is needed.
   eq("the plugin sends every op it needs and nothing else",
     [...new Set(agent.state.frames.map((f: any) => f.op))].sort(), ["abort", "create", "hello", "submit", "watch"]);
 
@@ -1090,12 +1094,21 @@ cases.server = async () => {
   // against, and bb's fallback is its own default level, so the set must contain
   // it -- a declaration of ["none"] answered every fresh slice's first create
   // with 400 "Provider pi-durable does not support medium reasoning level".
-  eq("the declaration's reasoning levels are exactly bb's default",
-    registered.provider.capabilities.reasoningLevels, [BB_DEFAULT_REASONING_LEVEL]);
+  // Lane bb-model-choice declares every standard chat level; each model's own
+  // supportedReasoningEfforts narrows the picker to what it runs.
+  const declaredLevels = ["none", "low", "medium", "high", "xhigh", "max"];
+  eq("the declaration offers every standard chat thinking level",
+    registered.provider.capabilities.reasoningLevels, declaredLevels);
+  check("the declaration contains bb's default reasoning level",
+    registered.provider.capabilities.reasoningLevels.includes(BB_DEFAULT_REASONING_LEVEL));
   eq("bb accepts the declared reasoning levels",
     validateReasoningLevels(registered.provider.capabilities.reasoningLevels), []);
-  eq("the composer offers exactly that level",
-    registered.provider.reasoningLevels.map((level: any) => level.id), [BB_DEFAULT_REASONING_LEVEL]);
+  eq("the composer offers each declared level",
+    registered.provider.reasoningLevels.map((level: any) => level.id), declaredLevels);
+  // The model catalog is the slice's, not a workspace's: the provider rows and
+  // their keys are global to the piercloud.
+  eq("the model catalog scope is the host", registered.provider.models?.scope, "host");
+  eq("the declaration carries no static fallback models", registered.provider.models?.fallback, []);
   // The pinned surface: the model key's three verbs, the provider list, the
   // approval card, the Certificates card's one read, the rate-limit records'
   // one read, the updates surface's four verbs, and the side chat's opener.
@@ -1119,8 +1132,9 @@ cases.server = async () => {
     && !Object.keys(registered.handlers).includes("updates.setReleaseRestart"));
   eq("input validation refuses an empty key", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "" }).issues?.length, 1);
   eq("input validation refuses unknown fields", registered.contract["model.set"].input["~standard"].validate({ provider: "mistral", key: "x".repeat(20), extra: 1 }).issues?.length, 1);
-  eq("the composer picker's label names who sets the level",
-    registered.provider.reasoningLevels.map((level: any) => level.label), ["Set by the provider"]);
+  eq("the composer labels the levels in readable words",
+    registered.provider.reasoningLevels.map((level: any) => level.label),
+    ["No extra thinking", "Brief thinking", "Balanced thinking", "Deep thinking", "Extra-deep thinking", "Maximum thinking"]);
 
   const secret = "sk-test-0123456789abcdef";
   const set = await registered.handlers["model.set"]({ provider: "mistral", key: secret });
@@ -3357,6 +3371,253 @@ cases.models = async () => {
   } finally {
     out.restore();
     await agent.close();
+  }
+};
+
+// cases.modelCatalog: bb's model/list in catalog mode is drawn from pc-agentd's
+// model-catalog (lane bb-model-choice): every keyed servable chat row the daemon
+// listed, canonical <row>/<model> ids, real display names, the row as
+// routeProviderId, each model's levels with descriptions, one default (the
+// daemon's own) first, provider-pi's alias/dated split in two lists capped at
+// 1000 each, and the 60 s cache.
+cases.modelCatalog = async () => {
+  const { validate } = await import("./schema.ts");
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const mistralModels = [
+    { id: "mistral-small", name: "Mistral Small", levels: ["none", "low"], default_level: "none" },
+    { id: "deepseek-v4-1-flash-1017", name: "DeepSeek V4.1 Flash 1017", levels: ["none", "low", "medium", "high", "max"], default_level: "max" },
+  ];
+  const aliases = Array.from({ length: 1005 }, (_, i) => ({
+    id: "alias-" + String(i + 1).padStart(4, "0"),
+    name: "Alias " + String(i + 1),
+    levels: ["low", "medium", "high"],
+    default_level: "high",
+  }));
+  const dated = [
+    { id: "vendor-a-20250101", name: "Vendor A", levels: ["none"], default_level: "none" },
+    { id: "vendor-b-20250102", name: "Vendor B", levels: ["none"], default_level: "none" },
+    { id: "vendor-c-20250103", name: "Vendor C", levels: ["none"], default_level: "none" },
+  ];
+  const catalog = {
+    rows: [
+      { id: "mistral", label: "Mistral", auth: "key", default_model: "deepseek-v4-1-flash-1017", servable: true, holds_key: true, models: mistralModels },
+      { id: "openrouter", label: "OpenRouter", auth: "key", default_model: "alias-0001", servable: true, holds_key: true, models: [...aliases, ...dated] },
+    ],
+    default: "mistral/deepseek-v4-1-flash-1017",
+    truncated: true,
+  };
+  // The fixture itself is a valid daemon answer: the schema pins the shape the
+  // bridge composes bb's menu from.
+  const catalogProblems = validate(protocol.frames.results["model-catalog"], catalog);
+  check("the fixture model-catalog matches the schema", catalogProblems.length === 0, catalogProblems.join("; "));
+  const agent = fakeAgentd({ modelCatalog: catalog });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
+    await waitFor("model list", () => out.messages.some((m: any) => m.id === 1));
+    const answer = out.messages.find((m: any) => m.id === 1).result;
+    const problems = validateModelCatalog(answer);
+    check("the catalog answer satisfies bb's availableModelSchema", problems.length === 0, problems.join("; "));
+    eq("models is capped at 1000", answer.models.length, 1000);
+    eq("selectedOnlyModels kept the dated ids and took the alias overflow", answer.selectedOnlyModels.length, 10);
+    eq("the total is the cap and the moved overflow", answer.models.length + answer.selectedOnlyModels.length, 1010);
+    const all = [...answer.models, ...answer.selectedOnlyModels];
+    eq("every canonical id is distinct", new Set(all.map((m: any) => m.id)).size, all.length);
+    const defaultEntries = all.filter((m: any) => m.isDefault);
+    eq("exactly one entry is the default", defaultEntries.map((m: any) => m.id), ["mistral/deepseek-v4-1-flash-1017"]);
+    eq("the default entry is first in the menu", answer.models[0].id, "mistral/deepseek-v4-1-flash-1017");
+    const def = answer.models[0];
+    eq("the model carries the canonical pair as id and model", [def.id, def.model], ["mistral/deepseek-v4-1-flash-1017", "mistral/deepseek-v4-1-flash-1017"]);
+    eq("the display name is the model's real name", def.displayName, "DeepSeek V4.1 Flash 1017");
+    eq("the row is the provider qualifier", def.routeProviderId, "mistral");
+    eq("the levels are the model's own, with readable descriptions",
+      def.supportedReasoningEfforts.map((e: any) => e.reasoningEffort), ["none", "low", "medium", "high", "max"]);
+    check("every effort carries a description", def.supportedReasoningEfforts.every((e: any) => typeof e.description === "string" && e.description.length > 0));
+    eq("the default effort is the model's default level", def.defaultReasoningEffort, "max");
+    eq("the description names the row", def.description, "Mistral through this piercloud's model relay");
+    const small = answer.models.find((m: any) => m.id === "mistral/mistral-small");
+    eq("a second model of the row is listed with its own levels", small?.supportedReasoningEfforts.map((e: any) => e.reasoningEffort), ["none", "low"]);
+    eq("and its own default level", small?.defaultReasoningEffort, "none");
+    check("the dated ids went to selectedOnlyModels", answer.selectedOnlyModels.some((m: any) => m.id === "openrouter/vendor-a-20250101"));
+    check("the alias overflow went to selectedOnlyModels too", answer.selectedOnlyModels.some((m: any) => /^openrouter\/alias-/.test(m.id)));
+    check("every selected-only entry keeps its row qualifier", answer.selectedOnlyModels.every((m: any) => m.routeProviderId === "openrouter"));
+    eq("the answer is cached: one model-catalog probe served the first list", agent.state.modelCatalogs.length, 1);
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "model/list", params: {} }));
+    await waitFor("second model list", () => out.messages.some((m: any) => m.id === 2));
+    eq("the cached answer is the same shape", out.messages.find((m: any) => m.id === 2).result.models[0].id, "mistral/deepseek-v4-1-flash-1017");
+    eq("and no second probe was made", agent.state.modelCatalogs.length, 1);
+    for (const frame of agent.state.frames) {
+      const frameProblems = validate(protocol.frames.request, frame);
+      check("model-catalog request frame matches the schema", frameProblems.length === 0, frameProblems.join("; "));
+    }
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+
+  // A catalog whose default names nothing the daemon listed still offers
+  // exactly one default: the first entry, first in models.
+  const sparse = fakeAgentd({
+    modelCatalog: {
+      rows: [{ id: "mistral", label: "Mistral", auth: "key", default_model: "m1", servable: true, holds_key: true,
+        models: [{ id: "m1", name: "M One", levels: ["medium"], default_level: "medium" }] }],
+      default: "mistral/gone",
+      truncated: false,
+    },
+  });
+  await sparse.listen();
+  const sparseHost = await loadHost(sparse.socketPath);
+  const sparseOut = captureStdout();
+  try {
+    sparseHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
+    await waitFor("sparse model list", () => sparseOut.messages.some((m: any) => m.id === 1));
+    const sparseAnswer = sparseOut.messages.find((m: any) => m.id === 1).result;
+    eq("a default the daemon did not list falls back to the first entry", sparseAnswer.models[0].isDefault, true);
+    eq("and only that one entry is default", sparseAnswer.models.filter((m: any) => m.isDefault).length, 1);
+  } finally {
+    sparseOut.restore();
+    await sparse.close();
+  }
+
+  // An empty catalog is catalog mode with two empty lists: the daemon answered,
+  // it simply holds no key, so the durable fallback must not come back.
+  const emptyAgent = fakeAgentd({ modelCatalog: { rows: [], default: "", truncated: false } });
+  await emptyAgent.listen();
+  const emptyHost = await loadHost(emptyAgent.socketPath);
+  const emptyOut = captureStdout();
+  try {
+    emptyHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
+    await waitFor("empty model list", () => emptyOut.messages.some((m: any) => m.id === 1));
+    eq("an empty catalog answers no models", emptyOut.messages.find((m: any) => m.id === 1).result, { models: [], selectedOnlyModels: [] });
+  } finally {
+    emptyOut.restore();
+    await emptyAgent.close();
+  }
+};
+
+// cases.modelChoice: the per-chat model and thinking level travel on bb's
+// thread/start and turn/start options as pc-agent/1 create/submit model and
+// thinking_level when the daemon can list its models (lane bb-model-choice):
+// canonical <row>/<model>, bb none -> pi off, an unlisted/invalid model left
+// out so the daemon keeps the stored model, and a submit refusal's sentence
+// reaching bb as the JSON-RPC error message.
+cases.modelChoice = async () => {
+  const { validate } = await import("./schema.ts");
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const catalog = {
+    rows: [
+      { id: "mistral", label: "Mistral", auth: "key", default_model: "m1", servable: true, holds_key: true,
+        models: [{ id: "m1", name: "M One", levels: ["low", "medium", "high"], default_level: "medium" }] },
+      { id: "openrouter", label: "OpenRouter", auth: "key", default_model: "alias-0001", servable: true, holds_key: true,
+        models: [{ id: "vendor/model-20250101", name: "Vendor", levels: ["none", "low"], default_level: "none" }] },
+    ],
+    default: "mistral/m1",
+    truncated: false,
+  };
+  const agent = fakeAgentd({ modelCatalog: catalog });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_choice", cwd: "/", options: { model: "mistral/m1", reasoningLevel: "high" }, instructionMode: "default" } }));
+    await waitFor("thread create", () => out.messages.some((m: any) => m.id === 1));
+    eq("the create answered", out.messages.find((m: any) => m.id === 1).result?.providerThreadId, "conv-1");
+    const creates = agent.state.frames.filter((f: any) => f.op === "create");
+    eq("one create was sent", creates.length, 1);
+    eq("the create carries the requested model", creates[0].model, "mistral/m1");
+    eq("and the requested thinking level", creates[0].thinking_level, "high");
+    eq("the create frame matches the schema", validate(protocol.frames.request, creates[0]), []);
+
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_choice", clientRequestId: "turn-1", input: [{ type: "text", text: "hi" }], options: { model: "openrouter/vendor/model-20250101", reasoningLevel: "none" } } }));
+    await waitFor("turn boundary", () => deltasFor(out.messages, "thr_choice").some((d: any) => d.kind === "turn.boundary"));
+    const submits = agent.state.frames.filter((f: any) => f.op === "submit");
+    eq("one submit was sent", submits.length, 1);
+    eq("the submit carries the chosen model", submits[0].model, "openrouter/vendor/model-20250101");
+    eq("bb none maps to pi off", submits[0].thinking_level, "off");
+    eq("the submit frame matches the schema", validate(protocol.frames.request, submits[0]), []);
+
+    // A level bb has but pi does not (ultracode) is left out; a model that is
+    // not a canonical pair (the legacy "durable" id) is left out too: the
+    // daemon keeps what the conversation already runs.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_choice", clientRequestId: "turn-2", input: [{ type: "text", text: "again" }], options: { model: "durable", reasoningLevel: "ultracode" } } }));
+    await waitFor("second boundary", () => deltasFor(out.messages, "thr_choice").filter((d: any) => d.kind === "turn.boundary").length === 2);
+    const second = agent.state.frames.filter((f: any) => f.op === "submit")[1];
+    check("an uncanonical model is not sent", !("model" in second));
+    check("a level pi does not have is not sent", !("thinking_level" in second));
+    eq("the model-catalog probe ran once across both starts and both turns", agent.state.modelCatalogs.length, 1);
+    for (const frame of agent.state.frames) {
+      const problems = validate(protocol.frames.request, frame);
+      check("a request frame matches the schema", problems.length === 0, problems.join("; "));
+    }
+  } finally {
+    out.restore();
+    await agent.close();
+  }
+
+  // The key-gone refusal: pc-agentd answers submit with a sentence naming the
+  // model and the next move; the bridge's turn/start error is that sentence
+  // verbatim, so bb's failed-turn row shows it as written.
+  const gone = "Mistral's key is gone, so the model \"mistral/m1\" cannot run. Pick another model in the model menu, or add Mistral's key back in this plugin's settings.";
+  const refusing = fakeAgentd({ modelCatalog: catalog, refuseSubmitMessage: gone, refuseSubmitCode: "conflict" });
+  await refusing.listen();
+  const refusingHost = await loadHost(refusing.socketPath);
+  const refusingOut = captureStdout();
+  try {
+    const refusingBridge = refusingHost.experimental_providerBridge;
+    refusingBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_gone", cwd: "/", options: { model: "mistral/m1" }, instructionMode: "default" } }));
+    await waitFor("gone thread", () => refusingOut.messages.some((m: any) => m.id === 1));
+    refusingBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_gone", clientRequestId: "turn-gone", input: [{ type: "text", text: "hi" }], options: { model: "mistral/m1" } } }));
+    await waitFor("gone refusal", () => refusingOut.messages.some((m: any) => m.id === 2));
+    const refused = refusingOut.messages.find((m: any) => m.id === 2);
+    eq("the turn/start error is the daemon's sentence verbatim", refused.error?.message, gone);
+    eq("and is the bridge's JSON-RPC failure", refused.error?.code, -32000);
+  } finally {
+    refusingOut.restore();
+    await refusing.close();
+  }
+};
+
+// cases.modelChoiceLegacy: an older pc-agentd (unknown-op) or a new daemon on
+// an older relay (model-catalog not-found) keeps the single durable harness
+// model, and the bridge never sends model/thinking_level to it: the pinned
+// schema's strict decode would refuse the whole frame and end the connection.
+cases.modelChoiceLegacy = async () => {
+  const sentence = "pc-agentd: the model relay did not answer /.pc-model-relay/rows (an older relay without the row list), so this daemon cannot list the slice's models";
+  for (const [name, options] of [
+    ["old daemon", { modelCatalog: undefined }],
+    ["old relay", { modelCatalogError: { code: "not-found", message: sentence } }],
+  ] as any[]) {
+    const agent = fakeAgentd(options);
+    await agent.listen();
+    const host = await loadHost(agent.socketPath);
+    const bridge = host.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "model/list", params: {} }));
+      await waitFor(name + " model list", () => out.messages.some((m: any) => m.id === 1));
+      const answer = out.messages.find((m: any) => m.id === 1).result;
+      eq(name + ": the model catalog is the durable harness", answer.models.map((m: any) => m.id), ["durable"]);
+      eq(name + ": it satisfies bb's schema", validateModelCatalog(answer), []);
+      eq(name + ": its level is bb's default", answer.models[0].defaultReasoningEffort, BB_DEFAULT_REASONING_LEVEL);
+      eq(name + ": selectedOnlyModels is empty", answer.selectedOnlyModels, []);
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_legacy", cwd: "/", options: { model: "mistral/m1", reasoningLevel: "high" }, instructionMode: "default" } }));
+      await waitFor(name + " create", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_legacy", clientRequestId: "turn-legacy", input: [{ type: "text", text: "hi" }], options: { model: "mistral/m1", reasoningLevel: "high" } } }));
+      await waitFor(name + " boundary", () => deltasFor(out.messages, "thr_legacy").some((d: any) => d.kind === "turn.boundary"));
+      const create = agent.state.frames.find((f: any) => f.op === "create");
+      const submit = agent.state.frames.find((f: any) => f.op === "submit");
+      check(name + ": create carries no model", create !== undefined && !("model" in create));
+      check(name + ": create carries no thinking_level", create !== undefined && !("thinking_level" in create));
+      check(name + ": submit carries no model", submit !== undefined && !("model" in submit));
+      check(name + ": submit carries no thinking_level", submit !== undefined && !("thinking_level" in submit));
+    } finally {
+      out.restore();
+      await agent.close();
+    }
   }
 };
 
