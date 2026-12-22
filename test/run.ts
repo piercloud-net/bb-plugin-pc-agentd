@@ -15372,6 +15372,84 @@ cases.accountsPage = async () => {
   }
 };
 
+// The restart sentence names the window it belongs to (lane stale-dates, 2026-12-22; main's ruling).
+//
+// MEASURED (user walk run 160, Pier's own laptop slice, 15:10Z, shots/20261222T1510Z/pier-30-card.png):
+// the Updates card read "The last service restart for updates ran on 12/20/2026 at 04:00." over a
+// piercloud that RESTARTED AT 15:01:39Z THAT SAME DAY to finish 0.3.207001. The sentence was not
+// stale: the fact behind it is the document's own patch_restart, and scripts/pc-release-update's
+// patch_restart() is its only writer -- it fires for the restart the tenant's WINDOW runs for their
+// own packages (a userspace soft-reboot, or needrestart's services), and the restart that finishes a
+// RELEASE update is do_restart(), which leaves last_result {action: "restart"} instead. So "for
+// updates" read as "the last restart that finished an update", which it is not, and the person had
+// one line naming Dec 20 and a card one click away naming today.
+//
+// The console prints the same fact as "Last restart in your update window", and both surfaces now use
+// those words: the label says WHICH restart it means (the window's, not the release's), and the card
+// and the console agree about one fact. No document key, no wire shape and no kind changes: the
+// instant is the same stamp and the kind is still read from the same closed vocabulary.
+cases.restartSentence = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-restart-sentence-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const app = await loadAppInTemp("pc-restart-sentence-app-");
+    try {
+      const at = "2026-12-20T04:00:52Z";
+      const doc = (restart: any) => writeFileSync(statusPath, JSON.stringify({
+        v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.207001" },
+        apt: { unattended: true, kernel_blacklist: "release-owned", pending: { upgradable: 0, security: 0 },
+          last_success: "2026-12-22T15:40:52Z", reboot_required: false, severity: { feed: "fresh", counts: null } },
+        patch_restart: restart,
+      }));
+      const one = async (restart: any) => {
+        doc(restart);
+        const view = await registered.handlers["updates.status"]({});
+        return app.loaded.patchLines(view.patch, false, view.window);
+      };
+      const services = await one({ at, on: "services", digest: "d1", outcome: "services-restarted" });
+      eq("a window restart names its window, so the line is not read as the restart that finished an update",
+        services.includes("The last restart in your update window was " + app.loaded.updateWhen(at) + "."), true);
+      // ONE 'on', and it is the stamp's own: updateWhen answers "on 12/20/2026 at 4:00:52 AM" for a past
+      // day, so the sentence cannot carry a second preposition (measured by the render, 16:1xZ).
+      check("... and the instant is the stamp's own words, with no second 'on'",
+        !services.some((line: string) => /was on on /.test(line)), JSON.stringify(services));
+      check("... and it no longer says 'for updates', which is the release restart's words",
+        !services.some((line: string) => /restart for updates/.test(line)), JSON.stringify(services));
+      // The userspace soft-reboot is the same fact and the same sentence: one fact, one name.
+      const reboot = await one({ at, on: "reboot", digest: "d2", outcome: "soft-reboot" });
+      eq("a userspace restart of the window is the same sentence",
+        reboot.includes("The last restart in your update window was " + app.loaded.updateWhen(at) + "."), true);
+      // The failed arm keeps its parallel, and its promise is the window's.
+      const failed = await one({ at, on: "services", digest: "d3", outcome: "failed" });
+      eq("a restart that did not finish says so in the same words",
+        failed.includes("The last restart in your update window (" + app.loaded.updateWhen(at) + ") did not finish. We'll try again in your next window."), true);
+      // A document with no restart draws no sentence at all: the claim is the record's.
+      const none = await one(null);
+      eq("a document with no restart claims none",
+        none.some((line: string) => /update window/.test(line)), false);
+    } finally {
+      rmSync(app.dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);

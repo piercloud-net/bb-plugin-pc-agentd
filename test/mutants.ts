@@ -495,6 +495,10 @@ const LAST_RUN_CLAIM = "a last-run instant the slice's clock cannot vouch for is
 // least: a sentence that names the run it dates, and a check the card can date (or
 // refuse to) -- either one alone leaves the reader with a number and no subject.
 const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and dates the piercloud's own version check from the document";
+// Lane stale-dates (2026-12-22): the restart sentence names the WINDOW it belongs to, so it is not
+// read as the last restart that finished an update (the fact is patch_restart, the window restart;
+// the release restart never writes it), and the console's row and this card say one phrase.
+const RESTART_WINDOW_CLAIM = "the restart sentence names the window it belongs to, not 'the last restart for updates'";
 // THE PANE A ROUTE NAMES (user-walk run 53, NEW-53-3, all three slices): the section
 // answered every address that was not one of its rows with the first row's page, so a
 // mistyped deep link ("security-records" for the row called "Security records") landed
@@ -2758,6 +2762,22 @@ const allMutants = [
     from: '  patchLastRun: (when: any) => "The last system patch run finished " + when + ".",',
     to: '  patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",',
     case: "app",
+  },
+  {
+    claim: RESTART_WINDOW_CLAIM,
+    name: "the restart sentence reads as the last restart that finished an update again",
+    file: "src/app.ts",
+    from: '  patchRestart: (_kind: any, when: any) => "The last restart in your update window was " + when + ".",',
+    to: '  patchRestart: (_kind: any, when: any) => "The last service restart for updates ran " + when + ".",',
+    case: "restartSentence",
+  },
+  {
+    claim: RESTART_WINDOW_CLAIM,
+    name: "a restart that did not finish borrows the finished sentence, so a failure reads as a restart that happened",
+    file: "src/app.ts",
+    from: '  patchRestartFailed: (when: any) => "The last restart in your update window (" + when + ") did not finish. We\'ll try again in your next window.",',
+    to: '  patchRestartFailed: (when: any) => "The last restart in your update window was " + when + ".",',
+    case: "restartSentence",
   },
   {
     claim: RUN_NAMED_CLAIM,
