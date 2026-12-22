@@ -57,7 +57,13 @@ const REQUEST_TIMEOUT_MS = 5000;
 // and `code` is the class a reader can RECOGNISE rather than guess at
 // ("agent-unreachable", beside AgentTimeout's "agent-timeout").
 const AGENT_COPY: Record<string, any> = {
-  notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.",
+  // WHERE THE RESTART IS, IN WORDS, BECAUSE THIS SENTENCE CANNOT CARRY A LINK (2026-12-23):
+  // it reaches bb's surface as a plain string, and that row draws its text in a <pre>
+  // (bb apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx, TimelineSystemDetailBlock),
+  // so a markdown link or a bare URL would arrive as characters. The console's own name for
+  // the page is "your piercloud page" (pc-control, templates/console_repair.html: "open your
+  // piercloud page and press Restart"); the card it names is /your-pc#your-pc-restart.
+  notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
 };
 
 function agentUnreachable(cause: any = undefined) {
@@ -1042,9 +1048,17 @@ function durationWords(ms: any = undefined) {
 // still may: what is true (the message was taken, nothing has started), how long
 // is left, and nothing to do yet. It fails nothing.
 function turnStartNoticeWords(noticeMs: any = undefined, timeoutMs: any = undefined) {
-  const left = Math.max(0, positiveMs(timeoutMs, turnStartTimeoutMs()) - positiveMs(noticeMs, turnStartNoticeMs()));
+  // NO COUNTDOWN, AND THE BOUNDS ARE STILL PASSED (2026-12-23, main's ruling after Pier's
+  // 390 px picture): this line STAYS in the transcript above the verdict, so "if nothing
+  // starts in 45 seconds" went on promising a future that the line beneath it had already
+  // spent -- two rows contradicting each other. What is true in both states is the state
+  // (the message was taken, nothing has started) and the two endings, one of which is the
+  // verdict. Neither argument is read any more: the callers still pass their clocks, and
+  // turnStartWords is the sentence that names the bound, because it can only be drawn once
+  // the bound has run out.
+  void noticeMs; void timeoutMs;
   return "Your piercloud's agent has your message and has not started answering yet. "
-    + "If nothing starts in " + durationWords(left) + ", the send is given up on.";
+    + "It ends either in an answer, here, or in a line that says the send was given up on.";
 }
 
 // turnStartWords is the sentence a turn that never began shows: what happened
