@@ -7668,10 +7668,50 @@ export function watchChipCorner(settle: any, win: any = undefined) {
   const stopFrame = typeof view.cancelAnimationFrame === "function"
     ? (id: any) => view.cancelAnimationFrame(id)
     : (id: any) => clearTimeout(id);
+  // The boxes that decide the corner's room: the window body and main, the open right
+  // panel and its wrapper. bb's panel opens and closes with a 220 ms flex transition on
+  // its wrapper, so the panel's left edge moves frame by frame without any attribute
+  // change; observing the wrapper's box follows the transition to its end. New boxes
+  // (a panel mounted after this watcher started) are taken on at every measurement.
+  const Resize = view.ResizeObserver || (typeof ResizeObserver === "function" ? ResizeObserver : null);
+  let resizeObserver: any = null;
+  if (doc !== null && typeof Resize === "function") {
+    try {
+      resizeObserver = new Resize(() => schedule());
+    } catch {
+      resizeObserver = null;
+    }
+  }
+  const watched: any[] = [];
+  const watchBox = (element: any) => {
+    if (resizeObserver === null || element === null || typeof element !== "object") return;
+    if (watched.indexOf(element) !== -1) return;
+    watched.push(element);
+    try {
+      resizeObserver.observe(element);
+    } catch {
+      // Not an element this browser will size-observe; the other boxes still count.
+    }
+  };
+  const watchBoxes = () => {
+    if (resizeObserver === null || doc === null) return;
+    watchBox(doc.body);
+    if (doc.documentElement !== doc.body) watchBox(doc.documentElement);
+    const main = typeof doc.querySelector === "function" ? doc.querySelector("main") : null;
+    watchBox(main);
+    if (typeof doc.querySelectorAll === "function") {
+      for (const panel of doc.querySelectorAll("aside[data-surface-tone=\"sidebar\"]")) {
+        watchBox(panel);
+        watchBox(panel.parentElement);
+      }
+    }
+  };
+  watchBoxes();
   const schedule = () => {
     if (frame !== null) return;
     frame = startFrame(() => {
       frame = null;
+      watchBoxes();
       settle();
     });
   };
@@ -7720,30 +7760,7 @@ export function watchChipCorner(settle: any, win: any = undefined) {
       // resizes: the chip still draws, just not on a panel toggle.
     }
   }
-  // The boxes that decide the corner's room: a side panel sliding, the sidebar
-  // collapsing under main, the window changing.
-  const Resize = view.ResizeObserver || (typeof ResizeObserver === "function" ? ResizeObserver : null);
-  if (doc !== null && typeof Resize === "function") {
-    try {
-      const boxes: any[] = [];
-      const add = (element: any) => {
-        if (element !== null && typeof element === "object" && boxes.indexOf(element) === -1) boxes.push(element);
-      };
-      add(doc.body);
-      if (typeof doc.querySelector === "function") add(doc.querySelector("main"));
-      if (typeof doc.querySelectorAll === "function") {
-        for (const panel of doc.querySelectorAll("aside[data-surface-tone=\"sidebar\"]")) add(panel);
-      }
-      if (boxes.length > 0) {
-        const observer = new Resize(() => schedule());
-        for (const box of boxes) observer.observe(box);
-        stops.push(() => observer.disconnect());
-      }
-    } catch {
-      // Same as above: a browser without a usable ResizeObserver keeps the resize
-      // listener and the attribute watcher.
-    }
-  }
+  if (resizeObserver !== null) stops.push(() => resizeObserver.disconnect());
   return () => {
     while (stops.length > 0) {
       const stop = stops.pop();

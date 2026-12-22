@@ -13937,7 +13937,8 @@ cases.nameChip = async () => {
     }
     const body: any = { nodeType: 1, tagName: "BODY" };
     const mainEl: any = { nodeType: 1, tagName: "MAIN" };
-    const aside: any = { nodeType: 1, tagName: "ASIDE", querySelector: () => null };
+    const wrapper: any = { nodeType: 1, tagName: "DIV" };
+    const aside: any = { nodeType: 1, tagName: "ASIDE", querySelector: () => null, parentElement: wrapper };
     const other: any = { nodeType: 1, tagName: "DIV", closest: () => null, querySelector: () => null };
     const watcherDoc: any = {
       body,
@@ -13963,8 +13964,9 @@ cases.nameChip = async () => {
       && guarded.includes("aria-hidden") && guarded.includes("inert") && guarded.includes("style"),
       JSON.stringify(mut && mut.observed && mut.observed.options));
     const sizing = resizes.find((observer: any) => observer.targets.indexOf(body) !== -1
-      && observer.targets.indexOf(mainEl) !== -1 && observer.targets.indexOf(aside) !== -1);
-    check("... and the boxes that decide its room", sizing !== undefined,
+      && observer.targets.indexOf(mainEl) !== -1 && observer.targets.indexOf(aside) !== -1
+      && observer.targets.indexOf(wrapper) !== -1);
+    check("... and the boxes that decide its room, the panel's animating wrapper included", sizing !== undefined,
       JSON.stringify(resizes.map((observer: any) => observer.targets.length)));
     listeners.resize();
     listeners.resize();
