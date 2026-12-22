@@ -1852,7 +1852,10 @@ export function caaLabel(node: any = undefined) {
 export const CERT_COPY: Record<string, any> = {
   unreadTitle: "What the last check could not read",
   unreadLead: "Nothing in this list needs doing: the check reads it again the next time it runs.",
-  checkedUnread: "The check ran at ",
+  // ... AND ITS INSTANT CARRIES ITS OWN DAY: "at " in front of a stamp that opens with one read
+  // "The check ran at today at 07:51", the doubled preposition the page's read line was fixed for
+  // on 2026-12-21. The stamp says when; the sentence says what happened.
+  checkedUnread: "The check ran ",
   checkedUnreadUnknown: "The check ran, but the time of that run is not known",
   checkedRead: "Checked ",
   checkedReadUnknown: "Checked at an unknown time",
@@ -1912,6 +1915,23 @@ export function sourceReason(source: any = undefined) {
   return state === "blind" ? "no read has succeeded recently" : "the last read did not finish";
 }
 
+// firstSeenSentence is a finding's own line, and its instant is SAID ONLY WITH ITS LABEL
+// (2026-12-22, the record-rows sweep): when() answers "" for an instant no clock on this tree can
+// vouch for (pier's guest clock wrapped into 2217 and its card printed the year), so a guard on
+// the FIELD alone left "First seen " with nothing after it. The label goes with the instant or it
+// does not go.
+export function firstSeenSentence(firstSeen: any = undefined) {
+  const at = when(firstSeen);
+  return at === "" ? "" : "First seen " + at;
+}
+
+// ledgerRecordedClause is the same rule for the ledger's own instant: the clause is a fragment
+// that opens with a comma, so an instant that cannot be said leaves nothing behind.
+export function ledgerRecordedClause(lastAt: any = undefined) {
+  const at = when(lastAt);
+  return at === "" ? "" : ", last recorded " + at;
+}
+
 // sourcesLines replaces "Watching: certspotter delayed, crtsh delayed", which
 // told a tenant neither what was wrong nor whether anything was: no log could be
 // read means a new certificate would not show yet, and each source says why.
@@ -1951,10 +1971,20 @@ export function sourcesLines(sources: any[] = []) {
 }
 
 export function when(value: any = undefined) {
-  if (typeof value !== "string" || value === "") return "";
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) return "";
-  return new Date(parsed).toLocaleString();
+  // THE RECORD ROWS SPEAK THE CARD'S ONE STYLE (main's ruling on the walk's carried item,
+  // 2026-12-22). This helper dates every instant the plugin prints from a platform record: the
+  // seen rows, the certificates block's two "checked" lines, a source's own retry, the ledger's
+  // "last recorded" and the access card's "last used". It printed `toLocaleString()` — the
+  // browser's numeric day with a 12-hour clock, "12/20/2026, 4:00:52 AM": the same day in two
+  // orders, on the cards whose every other instant is "today at 21:02". It is `updateWhen` now,
+  // which is one style for the whole plugin and one home for it.
+  //
+  // The walls ride along, and that is the second half of the fix rather than a side effect: an
+  // instant before this tree's epoch or at 2100 and later is not a reading any clock here can
+  // vouch for, and an instant more than a day ahead of the reader's clock is a wrong clock, not a
+  // future one. The card has refused both since pier's guest clock wrapped into 2217 and its card
+  // printed "Last run 4/3/2217, 9:05:30 AM"; these rows printed the same string beside it.
+  return updateWhen(value);
 }
 
 // THE PAGE DRAWS BEFORE IT READS (user-walk 2026-12-20, Y1: on tutto the card's
@@ -2140,7 +2170,7 @@ function CertificatesSection() {
               h("p", { className: "font-medium" }, FINDING_SENTENCE[finding.class] || FINDING_SENTENCE["ledger-gap"]),
               finding.detail !== "" ? h("p", { className: "text-muted-foreground" }, finding.detail) : null,
               h("p", { className: "text-muted-foreground" },
-                (finding.first_seen !== "" ? "First seen " + when(finding.first_seen) : "") +
+                firstSeenSentence(finding.first_seen) +
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
@@ -2172,7 +2202,7 @@ function CertificatesSection() {
         h("p", { className: "text-muted-foreground" },
           status.ledger.readable
             ? status.ledger.entries + " certificate" + (status.ledger.entries === 1 ? "" : "s") +
-              " requested by this piercloud" + (status.ledger.last_at !== "" ? ", last recorded " + when(status.ledger.last_at) : "") + "."
+              " requested by this piercloud" + ledgerRecordedClause(status.ledger.last_at) + "."
             : "We cannot show the certificates your piercloud asked for right now. Reload this page in a minute."),
         subscribe !== null
           ? h("p", null, h("a", { href: subscribe.url, className: "underline", rel: "noreferrer", target: "_blank" },
@@ -3112,6 +3142,16 @@ function dayStart(ms: any) {
 
 // updateNewsWhen names the instant the way a person says it: "today at 21:02",
 // "yesterday at 21:02", and the day itself once it is older than that.
+//
+// THE DAY IS NAMED, NOT NUMBERED (user-walk, carried item on pier's card, 2026-12-22;
+// NEW-155-B). The third arm printed the browser's own numeric date -- pier's card read
+// "The last service restart for updates ran on 12/20/2026 at 04:00" -- and a numeric date
+// in that order is ambiguous by construction: the same sentence names 12 December in one
+// house and 20 December in another, on the card whose OTHER two arms already say their day
+// out loud ("today", "yesterday"). Every instant this arm draws rides it: the release
+// check, the news line and the restart line, so one fix and no second alphabet. The clock
+// is the card's own (updateClock, 24-hour, reader's zone): the locale picks the ORDER of
+// the day, the month and the year, and never whether the reader can tell them apart.
 export function updateNewsWhen(at: any, now: any = Date.now()) {
   const when = new Date(at);
   if (!Number.isFinite(when.getTime())) return "";
@@ -3119,7 +3159,8 @@ export function updateNewsWhen(at: any, now: any = Date.now()) {
   const clock = updateClock(when);
   if (days === 0) return "today at " + clock;
   if (days === 1) return "yesterday at " + clock;
-  return "on " + when.toLocaleDateString() + " at " + clock;
+  return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+    + " at " + clock;
 }
 
 export function updateNews(view: any = undefined, now: any = Date.now()) {
