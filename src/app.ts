@@ -2515,6 +2515,13 @@ export const UPDATE_COPY: Record<string, any> = {
   // sentence promising it, and where it carries none, a promise is a control that is not
   // there. So the sentence says the fact and stops.
   windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",
+  // ... AND WHAT IS HAPPENING INSTEAD, WHILE THE SLICE IS RETRYING (NEW-205-A, main 23:51Z off
+  // pier's console): the retry gate is not a failure's epilogue, it is six automatic tries, and
+  // a live one takes the slice's own home down for a moment each time. pier's 0.3.212004 record
+  // carried retry {try:1,of:6} with no stopped word -- tries left, the gate's retry at 23:47:03Z
+  // -- while this card said nobody would try it again. The sentence names the try, the count,
+  // and the one consequence the reader will notice; the words are main's.
+  windowRetrying: (t: any, n: any) => "Trying again (" + t + " of " + n + "), your chat will pause for a moment.",
   waiting: (version: any) => "The update to " + (version === "" ? "the new version" : version)
     + " is approved. It starts by itself when your piercloud finishes its own start-up work.",
   // NOTHING HERE IS FOR YOU TO APPROVE (2026-12-20, pc-tenant #3418). On a machine of the
@@ -3958,9 +3965,11 @@ function UpdatesSection() {
     // sat three lines under "No window is set, so an update waits for your approval", and both
     // cannot be true. The hold is the updater's; the ACTOR this sentence names is the window's,
     // and with no window there is no such actor. windowHeldShown is the one predicate.
-    windowHeldShown(heldHere, primary, window)
+    windowHeldShown(heldHere, primary, window, view)
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
-      : null,
+      : retryLive(view) === null
+        ? null
+        : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowRetrying(retryLive(view).try, retryLive(view).of)),
     // The restart the window carries, in one sentence, and only when there is a
     // window to carry it: with no window the line above already says an update
     // waits for the owner's approval, and nothing restarts by itself.
@@ -5603,10 +5612,33 @@ export function windowFormDrawn(view: any = undefined, haveDoc: any = undefined)
 // a release the updater has stopped relaunching is a fact about the RELEASE, and the sentence
 // that says it names a WINDOW as the actor. With no window set there is no such actor, and the
 // card drew both sentences three lines apart (user-walk run 57, NEW-57-3).
-export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {
+export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined, view: any = undefined) {
+  // ... AND NOT WHILE THE SLICE IS RETRYING IT BY ITSELF (NEW-205-A): the sentence's own
+  // subject is the window, and a reader who takes "does not try it again" as "nobody will" was
+  // told the opposite of what the record holds (retry {try:1,of:6}, no stopped word). Where a
+  // try is live the card says so instead (windowRetrying).
+  if (retryLive(view) !== null) return false;
   if (window === null || window === undefined || typeof window !== "object") return false;
   if (primary === null || primary === undefined || typeof primary !== "object") return false;
   return typeof held === "string" && held !== "" && held === primary.version;
+}
+
+// retryLive is THE RETRY THE SLICE IS RUNNING, from its own document: retry {try, of} with no
+// stopped word means the boot retry gate has not declined, so the piercloud is trying the
+// release again by itself (pc-first-boot's retry_gate, six tries; pier's console showed
+// "PCCONVERGE-RETRY try=1/6 release=0.3.212004" at 23:47:03Z). A gate that declined writes its
+// word (noretry, budget, refused, repeat) and the record then carries it -- that is not a
+// retry this card may promise. Anything this build cannot read is no retry at all.
+export function retryLive(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const retry = view.retry;
+  if (retry === null || retry === undefined || typeof retry !== "object" || Array.isArray(retry)) return null;
+  if (typeof retry.stopped === "string" && retry.stopped !== "") return null;
+  const of = Number(retry.of);
+  const attempt = Number(retry.try);
+  if (!Number.isInteger(of) || !Number.isInteger(attempt)) return null;
+  if (of <= 0 || attempt <= 0 || attempt > of) return null;
+  return { try: attempt, of };
 }
 
 // updateBadgeLabel is the accessible name of the sidebar's update mark, in the same words the

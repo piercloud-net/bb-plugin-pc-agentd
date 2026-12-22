@@ -4273,6 +4273,16 @@ const allMutants = [
     case: "updatesWindowHeld",
   },
   {
+    // ... and with the held line drawn over a slice that is retrying the release by itself
+    // (NEW-205-A, pier's 0.3.212004: retry {try:1,of:6}, the gate's own retry at 23:47:03Z).
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line says nobody will try it again while the slice is retrying",
+    file: "src/app.ts",
+    from: '  if (retryLive(view) !== null) return false;',
+    to: '  if (retryLive(view) !== null && window === undefined) return false;',
+    case: "updatesWindowHeld",
+  },
+  {
     // ... and with a press promised from a page that may carry none (NEW-204-A, user walk run 204,
     // pier): the shipped clause this lane deleted, put back.
     claim: WINDOW_HOLD_COPY_CLAIM,
