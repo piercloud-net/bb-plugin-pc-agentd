@@ -24,7 +24,7 @@ import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } fro
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { registerWhoamiRoute } from "./whoami.ts";
-import { accountRows, knownZone, restingLine, switchedLine } from "./accounts.ts";
+import { accountRows, exhaustedLine, knownZone, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 // The relay's own provider-id rule: a
@@ -4029,7 +4029,7 @@ const accountsZoneInput = objectSchema((value: any) => {
 });
 const accountsLineInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  if (value.type !== "account.switched" && value.type !== "accounts.resting") return "expected an account event";
+  if (value.type !== "account.switched" && value.type !== "accounts.resting" && value.type !== "accounts.exhausted") return "expected an account event";
   return null;
 });
 const accountsLineOutput = objectSchema((value: any) => {
@@ -4564,7 +4564,11 @@ function handlers(bb: any = undefined) {
       // says an account needs a new sign-in, so the page can offer it.
       if (input.why === "signed-out" && typeof input.from === "string" && ACCOUNT_ID.test(input.from)) await markSignedOut(bb, input.from, true);
       const [rows, zone] = await Promise.all([accountsView(bb), personZone(bb)]);
-      return { text: (input.type === "account.switched" ? switchedLine : restingLine)(rows, input, Date.now(), zone) };
+      const at = Date.now();
+      const text = input.type === "account.switched" ? switchedLine(rows, input, at, zone)
+        : input.type === "accounts.exhausted" ? exhaustedLine(rows, input, at, zone)
+          : restingLine(rows, input, at, zone);
+      return { text };
     },
     // seen.status reads the card's file and nothing else: a missing file is
     // never_fetched, an unreadable one is unavailable, and a file older than

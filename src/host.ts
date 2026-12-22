@@ -1109,7 +1109,9 @@ async function accountLine(event: any = undefined) {
   }
   return event.type === "account.switched"
     ? "Switched to another of your accounts: the one in use ran out."
-    : "All your accounts for this model are at their limit. To go on now, pick another model.";
+    : event.type === "accounts.exhausted"
+      ? "Every account for this model failed this turn. To go on now, pick another model."
+      : "All your accounts for this model are at their limit. To go on now, pick another model.";
 }
 
 function clearAccountHold(turn: any = undefined) {
@@ -1173,7 +1175,9 @@ function onAccountEvent(threadId: any = undefined, turn: any = undefined, event:
     }
     return true;
   }
-  if (event.type === "accounts.resting") {
+  if (event.type === "accounts.resting" || event.type === "accounts.exhausted") {
+    // Both lines are a turn's end: every account is at its limit, or every one
+    // failed this turn. The held failure is said with that line, once.
     if (turn.held !== undefined) sayAccountLine(threadId, turn, event, (text: any) => failHeldTurn(threadId, turn, text));
     return true;
   }

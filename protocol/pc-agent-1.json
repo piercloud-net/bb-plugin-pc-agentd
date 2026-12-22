@@ -2105,6 +2105,7 @@
                 "turn.completed",
                 "account.switched",
                 "accounts.resting",
+                "accounts.exhausted",
                 "helper.open",
                 "subagent.report"
               ]
@@ -2644,7 +2645,8 @@
                   "enum": [
                     "limit",
                     "credit",
-                    "signed-out"
+                    "signed-out",
+                    "error"
                   ]
                 }
               },
@@ -2684,6 +2686,56 @@
                       "until": {
                         "type": "integer",
                         "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "next": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "base",
+                "accounts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "Every account of one provider failed this turn for a reason none of the four words names, so the half stopped: the fallback.accounts-exhausted line, with each account and the word the chat already gave for it when it moved away (an account the journal has no switch for, which is always the one whose failure closed the turn, reads error), and next, the soonest rest end the journal knows for one of them, left out when it knows none. Ids and words only, for the same reason as account.switched: the provider's own text stays in the journal. No turn follows this event.",
+              "properties": {
+                "type": {
+                  "const": "accounts.exhausted"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                },
+                "accounts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "account",
+                      "why"
+                    ],
+                    "properties": {
+                      "account": {
+                        "type": "string"
+                      },
+                      "why": {
+                        "enum": [
+                          "limit",
+                          "credit",
+                          "signed-out",
+                          "error"
+                        ]
                       }
                     },
                     "additionalProperties": false
