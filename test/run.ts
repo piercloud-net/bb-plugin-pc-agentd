@@ -3202,7 +3202,7 @@ cases.app = async () => {
     "Checked " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... a check with something unread is about the run, not the readings",
     loaded.certCheckedLine("2026-12-20T06:51:21Z", 1, true),
-    "The check ran at " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
+    "The check ran " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... and a document with no instant says the time is not known",
     loaded.certCheckedLine("", 1, true),
     "The check ran, but the time of that run is not known. Anyone with these names can see the records above.");
@@ -13356,6 +13356,57 @@ cases.updatesDayForm = async () => {
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
         generated_at: date.toISOString() }, olderNow),
       "Checked for a new piercloud version " + words + " (2 days ago).");
+  } finally {
+    Date.now = realNow;
+  }
+};
+
+cases.recordRowsOneClock = async () => {
+  const app = await loadAppInTemp("pc-record-rows-one-clock-");
+  // THE OTHER INSTANTS THIS PLUGIN PRINTS (main's ruling on the walk's carried item, 2026-12-22):
+  // the card's one style reached the card and stopped. The platform's record rows — the seen
+  // list, the certificates block's two "checked" lines, the source's own retry, the ledger's
+  // "last recorded" and the access card's last sign-in — still printed the browser's locale
+  // string, "12/20/2026, 4:00:52 AM", which is the same numeric day in two orders and, in the
+  // retry sentence, says AM/PM on the one card whose every other instant is 24-hour. One style,
+  // one helper, and the walls as well: an instant before the tree's epoch or at 2100 and later
+  // is not a reading any clock here can vouch for, and these rows printed pier's wrapped-clock
+  // "4/3/2217, 9:05:30 AM" wherever the card itself refused it.
+  //
+  // The wall is pinned, so every call below reads one instant: `when` and `updateWhen` default
+  // to Date.now().
+  const now = Date.parse("2026-12-20T09:05:00Z");
+  const stamp = "2026-12-20T06:51:21Z";
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    eq("a record row's instant is the card's own form",
+      app.loaded.when(stamp), app.loaded.updateWhen(stamp, now));
+    check("... and never the browser's numeric day",
+      !/[0-9]\s*\/\s*[0-9]/.test(app.loaded.when(stamp)), app.loaded.when(stamp));
+    eq("... on the seen rows",
+      app.loaded.seenRowLine({ at: stamp, path: "/e", ip: "203.0.113.7" }),
+      app.loaded.when(stamp) + " · /e · 203.0.113.7");
+    eq("... on the check that read everything",
+      app.loaded.certCheckedLine(stamp, 0, true),
+      "Checked " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... and on the one that did not, whose sentence adds no 'at' of its own",
+      app.loaded.certCheckedLine(stamp, 1, true),
+      "The check ran " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... on the last sign-in of the account's own passkeys",
+      app.loaded.ACCESS_COPY.inBody(2, app.loaded.when(stamp)),
+      "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
+    eq("... and on the wait a source named",
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
+      "crtsh: rate-limited. It is read again after " + app.loaded.when(stamp) + ".");
+    eq("... and on the two clauses whose instant sits beside a label",
+      [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
+      ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
+    eq("an instant no clock on this tree can vouch for prints nothing at all",
+      app.loaded.when("2217-04-03T07:05:30Z"), "");
+    eq("... and takes its label with it, so no sentence is left with a colon and no time",
+      [app.loaded.firstSeenSentence("2217-04-03T07:05:30Z"),
+        app.loaded.ledgerRecordedClause("2217-04-03T07:05:30Z")], ["", ""]);
   } finally {
     Date.now = realNow;
   }
