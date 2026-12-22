@@ -11843,6 +11843,12 @@ cases.updatesInstallLine = async () => {
   // UNION (0.3.213, #454): this document's console read did not answer either, so with nothing
   // installing it still says what runs and does not claim to be the current release. The old
   // expectation here was the false green #454 was written to remove.
+  // UNION (0.3.213): drawn WITH the console's answer, so the converge guard is the only thing
+  // withholding the sentence -- otherwise #454's gate withholds it and this arm proves nothing.
+  eq("... and a converge running withholds the sentence even when the console answered",
+    loaded.updateVersionLines({ ...installing, platform: { state: "current", from: "", to: "",
+      offer: "", reason: "", attempt: null } }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
   eq("... while with no run in flight and no console answer it says what runs, not that it is current",
     loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text),
