@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - One step number while the slice's count is a line this build can read (closes #440) ([#441](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/441))
+- A watch outlives the daemon's absence, and the acceptance opens its own turn (closes #444)
 
 
 ## [0.2.82] - 2026-12-22
