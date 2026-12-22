@@ -2,15 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.82] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Where a provider hands out keys, the welcome page now says so. Under Maple's note, beside "Choose Maple", it reads "Get a key at maple.ai" and opens Maple's own page for API keys, so the one row a person reaches with no key no longer leaves them at a password field with no path to one. The page it offers is the provider table's and not a sentence written into the app: Google's card draws its link the same way now, and a row whose table entry names no page draws no link. The menu chip that opens your piercloud is the last row of the menu, and it says where it goes.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
-- Manage your piercloud is the last menu row and names where it goes (closes #434)
+- chip: the console is the app's way out, named and last (closes #434) ([#435](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/435))
+- model page: the featured confidential row says where a key comes from (closes #436) ([#437](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/437))
 
 
 ## [0.2.81] - 2026-12-22
