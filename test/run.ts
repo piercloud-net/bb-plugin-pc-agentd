@@ -15637,9 +15637,21 @@ cases.accountWords = async () => {
     words.exhaustedLine(rows, { ...exhausted, next: undefined, accounts: [{ account: "anthropic", why: "network" }] }, ACCOUNTS_NOW, ROME),
     "Your Claude account failed this turn: pier@example.com (stopped). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
 
-  eq("today is a time, this week a weekday, later a date",
+  // A day RIDES WITH the time, never in front of it: "until 17:00 on Thu" and "back at 17:00 on Thu"
+  // are what a person reads, and "back at Thu 00:33" is not English. The day is there because the
+  // clock alone would read backwards (a time before midnight, arriving after it).
+  eq("today is a clock, this week a day and a clock, later a date and a clock",
     [BACK_AT_FIVE, BACK_AT_FIVE + 2 * 86400000, BACK_AT_FIVE + 12 * 86400000].map((at) => words.clockWords(at, ACCOUNTS_NOW, ROME)),
-    ["17:00", "Thu 17:00", "3 Jan, 17:00"]);
+    ["17:00", "17:00 on Thu", "17:00 on 3 Jan"]);
+  // The boundary the run's own wall clock used to decide this (2026-12-22, the 00:33 red): 23:30 in
+  // Rome and a time one hour later is the NEXT day there, so the day has to be named -- and the
+  // sentence that carries it is still a sentence.
+  const LATE = Date.UTC(2026, 11, 22, 22, 30, 0);            // 23:30 on Tue in Rome
+  const AFTER_MIDNIGHT = Date.UTC(2026, 11, 22, 23, 30, 0);  // 00:30 on Wed there
+  eq("a time that crosses the person's midnight names the next day", words.clockWords(AFTER_MIDNIGHT, LATE, ROME), "00:30 on Wed");
+  check("... and the sentence it rides in stays one",
+    words.exhaustedLine(rows, { ...exhausted, next: AFTER_MIDNIGHT }, LATE, ROME).includes("The first one is back at 00:30 on Wed."),
+    words.exhaustedLine(rows, { ...exhausted, next: AFTER_MIDNIGHT }, LATE, ROME));
   eq("a time is rounded up, never early", words.clockWords(BACK_AT_FIVE + 20000, ACCOUNTS_NOW, ROME), "17:01");
   eq("a typed name becomes one the relay takes", ["Work", " Pier's Plan ", "Università", "!!!"].map(words.nicknameFrom), ["work", "pier-s-plan", "universita", ""]);
   eq("one step up, one step down, and no step past an end",
@@ -15732,10 +15744,13 @@ cases.accounts = async () => {
     // a time on their own clock.
     const spent = await handlers["accounts.line"]({ type: "accounts.exhausted", line: "e", base: "anthropic",
       accounts: [{ account: "anthropic-2", why: "limit" }, { account: "anthropic-3-work", why: "error" }], next: until });
-    // The time is the person's own clock, and this handler reads the real one, so
-    // the sentence is held by its shape, not by an hour that drifts.
+    // This handler reads the real clock, and the time it prints is the person's own: what is pinned
+    // here is the WORDS, not an hour that drifts with the run -- "at" takes a clock, so when the day
+    // is there it comes after the clock ("back at 00:33 on Wed"), and a bare "back at Wed 00:33",
+    // which this case used to read as a bare clock, is the shape that put it red (2026-12-22: it went
+    // red for one hour a day, whenever now+1h crossed midnight in the person's zone).
     check("the closing line names every account and its own reason",
-      new RegExp("^Every Claude account failed this turn: pier@example\\.com \\(2\\) \\(at its limit\\), pier@example\\.com \\(3\\) \\(an error from the provider\\)\\. The first one is back at \\d\\d:\\d\\d\\. To go on now").test(spent.text), spent.text);
+      new RegExp("^Every Claude account failed this turn: pier@example\\.com \\(2\\) \\(at its limit\\), pier@example\\.com \\(3\\) \\(an error from the provider\\)\\. The first one is back at \\d\\d:\\d\\d(?: on (?:[A-Z][a-z]{2}|\\d{1,2} [A-Z][a-z]{2}))?\\. To go on now").test(spent.text), spent.text);
     const empty = await handlers["accounts.line"]({ type: "accounts.exhausted", base: "anthropic" });
     check("... and one naming no account never draws a dangling colon",
       /^(Your|Every) Claude account failed this turn\. To go on now/.test(empty.text), empty.text);

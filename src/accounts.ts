@@ -93,7 +93,9 @@ export function knownZone(zone: unknown): string {
   }
 }
 
-/** The person's clock: "17:00" today, "Thu 17:00" this week, "3 Jan, 17:00" later. */
+/** The person's clock: "17:00" today, "17:00 on Thu" this week, "17:00 on 3 Jan" later. The
+ * day rides AFTER the clock because every sentence puts a preposition in front of this word -- "back
+ * at 17:00", "at its limit until 17:00" -- and "back at Thu 00:33" is not a thing a person says. */
 export function clockWords(at: number, now: number, zone: string): string {
   const parts = (options: Intl.DateTimeFormatOptions, ms: number) =>
     new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...options }).format(ms);
@@ -102,8 +104,8 @@ export function clockWords(at: number, now: number, zone: string): string {
   const clock = parts({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, back);
   const day: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit" };
   if (parts(day, back) === parts(day, now)) return clock;
-  if (back - now < 6 * 86400000) return parts({ weekday: "short" }, back) + " " + clock;
-  return parts({ day: "numeric", month: "short" }, back) + ", " + clock;
+  if (back - now < 6 * 86400000) return clock + " on " + parts({ weekday: "short" }, back);
+  return clock + " on " + parts({ day: "numeric", month: "short" }, back);
 }
 
 function relativeWords(at: number, now: number): string {
