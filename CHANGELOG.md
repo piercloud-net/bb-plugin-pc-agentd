@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The account chip keeps clear of bb's right side panel at every width, following it as it opens, closes and resizes (closes #402)
+
+
 ## [0.2.75] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
