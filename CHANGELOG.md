@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - Pin the restarted story and the restart-owed control on the home rail and Updates card (closes #392)
+- The account chip links to the console's own page, above Switch account (closes #396)
 
 ### 🧪 Testing
 
