@@ -1216,10 +1216,27 @@ const CONVERGE_PROGRESS = process.env.PC_CONVERGE_PROGRESS_FILE || "/run/pc-boot
 // defect as the pass pair one field earlier (cases.updatesProgress), same rule: the
 // grammar is pc-install's, line for line, the pairs are optional and all-or-nothing,
 // and the order on the line is the order the converge appends them in.
-const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\n?$/;
+// AND THE HALF'S OWN BUDGET COMES AFTER IT (user walk run 176, NEW-176-B, test,
+// 2026-12-22 18:43-18:47Z, lane page-followups-4). pc_timer.py's _budget_fields appends
+// the work the whole half is worth ("part_step=10 part_of=35 base=0 total=70") to the
+// same line, and pc-install's reader has carried those four fields since it started
+// sending them (update_serve.go's updateConvergeProgressRE); this one did not, so a
+// converge on the CURRENT shape read as no progress at all. The card then had no count
+// it could vouch for and drew the executor's step line -- a SECOND number -- beside the
+// story's own "step 10 of 35", frozen at "step 4 since today at 19:42" while the count
+// moved. Same defect as the pass pair and the half before it, same rule: the grammar is
+// pc-install's, line for line, every field after the count is optional and appended in
+// the converge's own order, and a trailer this reader cannot read exactly is no count.
+// The four budget fields are pc-install's arithmetic for its own page's share of the
+// whole install; this card's bar is drawn from the count, the pass pair and the half
+// (homeCardPercent), so they are matched and not kept.
+const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?(?: part_step=([0-9]{1,4}) part_of=([0-9]{1,4}) base=([0-9]{1,4}) total=([0-9]{1,4}))?\n?$/;
 function convergeProgress() {
   try {
-    const match = CONVERGE_PROGRESS_RE.exec(readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 64));
+    // THE BOUND IS THE WHOLE LINE, NOT THE FIRST COUNT (pc-install's own read, 256
+    // bytes): the count, the pass, the half and the budget are 80-odd characters, so a
+    // 64-byte window cut the line before its end and no whole-line match could land.
+    const match = CONVERGE_PROGRESS_RE.exec(readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 256));
     if (match === null) return null;
     const step = Number(match[1]);
     const of = Number(match[2]);

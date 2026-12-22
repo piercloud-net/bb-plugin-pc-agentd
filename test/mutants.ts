@@ -2454,7 +2454,7 @@ const allMutants = [
     claim: CONVERGE_PROGRESS_CLAIM,
     name: "the progress line is matched without its pass pair, so a two-pass converge draws nothing",
     file: "src/server.ts",
-    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\\n?$/;",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?(?: part_step=([0-9]{1,4}) part_of=([0-9]{1,4}) base=([0-9]{1,4}) total=([0-9]{1,4}))?\\n?$/;",
     to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})\\n?$/;",
     case: "updatesProgress",
   },
@@ -2507,7 +2507,7 @@ const allMutants = [
     claim: CONVERGE_PROGRESS_CLAIM,
     name: "the progress line is matched without its part pair, so a two-half converge draws nothing",
     file: "src/server.ts",
-    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?\\n?$/;",
+    from: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?(?: part_step=([0-9]{1,4}) part_of=([0-9]{1,4}) base=([0-9]{1,4}) total=([0-9]{1,4}))?\\n?$/;",
     to: "const CONVERGE_PROGRESS_RE = /^step=([0-9]{1,3}) of=([0-9]{1,3})(?: pass=([0-9]{1,2}) passes=([0-9]{1,2}))?\\n?$/;",
     case: "updatesPosition",
   },
@@ -4248,6 +4248,39 @@ const allMutants = [
     file: "src/app.ts",
     from: '  if (homeCardProgress(view) !== null) return "";',
     to: '  if (false) return "";',
+    case: "updatesOneStepNumberSurfaces",
+  },
+  {
+    // The other half of the same rule, and the one run 176 caught (NEW-176-B): the card's count
+    // does not always come from the slice's progress line, it also comes from the decider's own
+    // sentence. With this removed, a slice whose line this build cannot read draws
+    // "step 10 of 35" over the executor's "step 4 since today at 19:42" again.
+    claim: ONE_STEP_CLAIM,
+    name: "a card whose story counts the steps also draws the executor's step and its clock",
+    file: "src/app.ts",
+    from: '  if (storyNamesAStep(updateStory(view))) return "";',
+    to: '  if (false) return "";',
+    case: "updatesOneStepNumberSurfaces",
+  },
+  {
+    // The count the card draws has to be readable in the first place: this is the line pc_timer.py
+    // writes today, and the reader that did not accept its last four fields read every load of a
+    // current converge as no progress at all.
+    claim: ONE_STEP_CLAIM,
+    name: "the converge's own line with the half's budget is read as no count",
+    file: "src/server.ts",
+    from: "(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?(?: part_step=([0-9]{1,4}) part_of=([0-9]{1,4}) base=([0-9]{1,4}) total=([0-9]{1,4}))?",
+    to: "(?: part=([0-9]{1,2}) parts=([0-9]{1,2}))?",
+    case: "updatesOneStepNumberSurfaces",
+  },
+  {
+    // ... and the window it is read through: the whole line is 80-odd bytes, so a 64-byte read cut
+    // every count the converge writes today before its end.
+    claim: ONE_STEP_CLAIM,
+    name: "the converge's line is read through a window that cuts it before its end",
+    file: "src/server.ts",
+    from: 'readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 256)',
+    to: 'readFileSync(CONVERGE_PROGRESS, "utf8").slice(0, 64)',
     case: "updatesOneStepNumberSurfaces",
   },
 ];

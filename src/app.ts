@@ -5684,7 +5684,26 @@ const UPDATE_STEP_ORDER = [
 export function cardStepLine(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return "";
   if (homeCardProgress(view) !== null) return "";
+  if (storyNamesAStep(updateStory(view))) return "";
   return platformStepLine(view.platform);
+}
+
+// ... AND THE COUNT THE CARD IS ALREADY SHOWING IS WHATEVER NAMED IT (user walk run 176,
+// NEW-176-B, test, 2026-12-22 18:43-18:47Z). The rule above was written over the view's
+// progress object, and the card draws its count from TWO places: that object, and the
+// decider's own sentence, which spells its count in words ("Version 0.3.209 is installing
+// (part 1 of 2, step 10 of 35)."). Where the slice's progress line was one this build
+// could not read, the first was null while the card was plainly printing the second, and
+// the executor's line came back underneath it: "step 10 of 35" over "step 4 since today
+// at 19:42", on the home rail, the card page and /updates, and the lower number stood
+// still across a re-read that moved the upper one.
+//
+// SO A CARD THAT IS PRINTING A STEP COUNT PRINTS NO SECOND ONE, whatever named it. The
+// one position and the one clock belong to the count a person is reading.
+export function storyNamesAStep(story: any = undefined) {
+  if (story === null || story === undefined || !Array.isArray(story.sentences)) return false;
+  return story.sentences.some((line: any) => typeof line === "string"
+    && /(^|[^0-9])step [0-9]{1,4} of [0-9]{1,4}([^0-9]|$)/.test(line));
 }
 
 // platformStepLine is the ONE sentence a move in flight owes about its step clock:
