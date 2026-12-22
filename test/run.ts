@@ -510,9 +510,13 @@ cases.turnStart = async () => {
       String(host.turnStartNoticeMs()));
     check("the failure sentence says the number it waited",
       /did not start answering within 60 seconds/.test(host.turnStartWords(undefined)), host.turnStartWords(undefined));
-    check("... and the notice says how long is left, asking for nothing yet",
+    // THE NOTICE STAYS IN THE TRANSCRIPT AFTER THE VERDICT (main's ruling, 2026-12-23, after
+    // Pier's 390 px picture showed it above the give-up line): a countdown would then be a
+    // promise that is already false, so the line names the state and BOTH endings instead.
+    check("... and the notice names the state and both endings, with no countdown to go stale",
       /has not started answering yet/.test(host.turnStartNoticeWords(undefined, undefined))
-      && /If nothing starts in 45 seconds, the send is given up on./.test(host.turnStartNoticeWords(undefined, undefined)),
+      && /It ends either in an answer, here, or in a line that says the send was given up on\./.test(host.turnStartNoticeWords(undefined, undefined))
+      && !/seconds/.test(host.turnStartNoticeWords(undefined, undefined)),
       host.turnStartNoticeWords(undefined, undefined));
     // The bounds the case itself runs under, so a red is about the claim and never
     // about a minute of clock.
@@ -3532,7 +3536,7 @@ cases.app = async () => {
     [agentDown.reading, agentDown.failure], [true, "agent"]);
   eq("the agent's sentence is plain, and says what the person can do",
     loaded.UPDATE_COPY.agentNotRunning,
-    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.");
+    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
   eq("a gone socket keeps the tick, so the card clears by itself when it is back",
     loaded.updateMoving(agentDown), 5000);
   const unnamed = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null,
@@ -8465,7 +8469,7 @@ cases.agentGone = async () => {
     await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
     const answer = out.messages.find((m: any) => m.id === 1);
     eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.");
+      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
     // The same failure as the card reads it: the CLASS, never the words.
