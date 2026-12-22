@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - Pin the restarted story and the restart-owed control on the home rail and Updates card (closes #392)
 - The account chip links to the console's own page, above Switch account (closes #396)
+- List every keyed provider's chat models in bb's model menu, carry each chat's model and thinking level on create and submit (closes #398)
 
 ### 🧪 Testing
 
