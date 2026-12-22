@@ -7012,9 +7012,13 @@ cases.updatesRestart = async () => {
       const chainAt = Date.now() - 3600_000;
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "unknown", from_version: "0.3.106" });
       const unproved = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): this document's console read did not answer (platform.state "unknown"), so
+      // #454's rule lands here too -- "the current release" is a claim about the whole piercloud and
+      // a read that did not happen has not earned it. What the chain arm owns is the sentence that says
+      // what runs, and that is what is left: the claim is #454's to withhold, the chain's failure is this arm's.
       eq("a chain the slice could not prove leaves the card saying what runs",
         chainApp.loaded.updateVersionLines(unproved, chainAt).map((line: any) => line.text),
-        ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
+        ["Your piercloud runs version 0.3.107."]);
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
       const proved = await registered.handlers["updates.status"]({});
       check("a proved chain says the update, with the release it came from",
@@ -7216,12 +7220,19 @@ cases.updatesRestart = async () => {
       // this case is about IS the restart that finished the update, and the card says so in the act's
       // words instead of the news' "Updated to …" — same fact, same instant, the sentence names what
       // happened. That is the line Pier's own laptop slice had no version of at all on 2026-12-22.
-      eq("the card says the update happened, first, before the version it runs", lines, [
+      // UNION (0.3.213, #454's rule over this case's shape): this document's console read did not
+      // answer, so the current-release sentence underneath is withheld and the restart's own sentence
+      // is the card: it is the one line that names the release, which is the "named once" claim this
+      // case makes. The row under this one shows the sentence returning with the console's answer.
+      eq("the card says the update happened, first, and names the release once", lines, [
         "Restarted to finish version 0.3.147001 today at "
           + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
-        "Operating system packages are a separate thing.",
       ]);
+      eq("... and with the console's own answer the version line comes back under it",
+        restartApp.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, restartedMs)
+          .map((line: any) => line.text).length, 2);
       eq("... and the updater's log line is no longer the card's last sentence",
         restartApp.loaded.updateLastLine(view), "");
     } finally {
@@ -7395,9 +7406,15 @@ cases.updatesFellBack = async () => {
       // that this case is about the arm and not about a document nobody read.
       const without = app.loaded.updateAnswer({ ...view, fell_back: null, boot_chain: null, restart_owed: false,
         state: "up_to_date", offers: [] });
-      check("... while the same document with no fallback is today's wrong answer",
-        /current release/.test(String(without?.headline))
-        || without?.headline === app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
+      // UNION (0.3.213, #454): the same document with no fallback record is still the card the walk
+      // measured, and the console read behind it did not answer -- so what it must NOT say is "the
+      // current release" or "Everything is up to date". It says the release it runs; the fallback arm
+      // above is then proven by the sentence it adds, not by the false green it replaced.
+      check("... while the same document with no fallback draws the bare release line and no fallback sentence",
+        /runs version 0\.3\.175008/.test(String(without?.headline))
+        && !/went back to/.test(String(without?.headline))
+        && !/current release/.test(String(without?.headline))
+        && without?.headline !== app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
       // A RESTART OWED FOR THE RELEASE THAT DID NOT TAKE IS NOT THIS CARD'S NEXT STEP, and
       // neither is its boot chain: both would act on a move the piercloud went back from.
       eq("an owed restart is not the next step over a fallback", app.loaded.updateNextStep(view), "");
@@ -7550,21 +7567,41 @@ cases.updatesFellBack = async () => {
         restart_owed: false, fell_back: null,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" } });
       view = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): drawn WITH the console's own answer ("current"), so the guard this row is
+      // about -- the chain waiting for a passkey -- is the only thing withholding the sentence. With
+      // the read unanswered instead, #454 withholds it anyway and this row would prove nothing about
+      // the chain (its mutant survived exactly that way).
       eq("over a chain waiting for a passkey the card says what runs, and not that it is current",
-        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        app.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, now)
+          .map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.running("0.3.178009")]);
-      // ... AND THE ORDINARY DOCUMENT KEEPS TODAY'S SENTENCE: the claim is narrowed, not deleted.
+      // ... AND AN ORDINARY DOCUMENT SAYS WHAT RUNS WHILE THE CONSOLE HAS NOT ANSWERED (#454,
+      // 0.3.213's union): "the current release" is the console's fact to give, this handler's read
+      // of it did not come back, so the claim is withheld here -- not deleted, which is the row
+      // beneath this one.
       doc({ running: { version: "0.3.175008" }, state: "up_to_date", staged: null, boot: null,
         restart_owed: false, fell_back: null, boot_chain: null });
       view = await registered.handlers["updates.status"]({});
-      eq("an ordinary up-to-date document keeps today's sentence",
+      eq("an ordinary up-to-date document says what runs while the console has not answered",
         app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        [app.loaded.UPDATE_COPY.running("0.3.175008")]);
+      // ... AND THE CLAIM COMES BACK WITH THE CONSOLE'S OWN ANSWER: the same document, with the
+      // answer the console gives when there is nothing to offer.
+      const answered = { ...view, platform: { state: "current", from: "", to: "", offer: "",
+        reason: "", attempt: null } };
+      eq("the current-release sentence is drawn again when the console answers",
+        app.loaded.updateVersionLines(answered, now).map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.upToDate("0.3.175008")]);
-      // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
+      // A SLICE WITH NO FALLBACK ANSWERS THE SAME WAY: the arm is added, not moved.
       doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a slice that never fell back is up to date, as before",
-        app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
+      eq("a slice that never fell back draws the same release line",
+        app.loaded.updateAnswer(view)?.headline, app.loaded.UPDATE_COPY.running("0.3.175008"));
+      check("... and the up-to-date pill needs that console answer too",
+        /^Everything is up to date\. Version 0\.3\.175008\.$/.test(
+          String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline)),
+        String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline));
       // ... AND NO ARM OF ANY SURFACE PRINTS TWO VERSIONS (v0.2.51's own document, kept
       // because it was the measurement: 39 operating-system packages waiting behind a
       // security feed that is up to date, state up_to_date, no offer, no restart, no
@@ -8919,7 +8956,10 @@ cases.platformCard = async () => {
   const quiet = loaded.updateAnswer(view({ state: "current", from: "0.3.170", to: "0.3.170", offer: "" }));
   eq("a console with nothing to offer keeps the card's line", quiet.headline, "Everything is up to date. Version 0.3.170.");
   const silent = loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" }));
-  eq("a console that did not answer keeps the card's line", silent.headline, "Everything is up to date. Version 0.3.170.");
+  // UNION (0.3.213, #454 over #452-era copy): a read that did not happen is no answer. The card keeps
+  // its own line -- the release it runs -- and claims neither "up to date" nor "the current release".
+  eq("a console that did not answer keeps the card's own line, and claims no current release",
+    silent.headline, "Your piercloud runs version 0.3.170.");
   // ON A MACHINE OF THE PERSON'S OWN the offer is still said and the console's door is not
   // drawn: the console never offers that machine a release (pc-tenant #3418).
   const own = loaded.updateAnswer({ ...offered, own_machine: true });
@@ -9100,9 +9140,11 @@ cases.platformUpdating = async () => {
     loaded.platformUpdating(view({ state: "updating", from: "0.3.175", to: "not-a-version", offer: "" })), null);
   eq("an unknown state is no move",
     loaded.platformUpdating(view({ state: "unknown", from: "0.3.175", to: "0.3.182", offer: "" })), null);
+  // UNION (0.3.213): the same rule as platformCard's -- "unknown" is a read that did not happen,
+  // so the card draws the release it runs and neither of the two claims about being current.
   eq("a console that did not answer leaves the card's own line",
     loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" })).headline,
-    "Everything is up to date. Version 0.3.175.");
+    "Your piercloud runs version 0.3.175.");
 };
 
 // cases.paneRouting: the section draws the ROW a sub path names, and a page of its
@@ -11783,9 +11825,17 @@ cases.updatesInstallLine = async () => {
     loaded.updateVersionLines({ ...installing, state: "applying", converge_running: null,
       applying: "0.3.183", phase: "installing" }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
-  eq("... while a document with no run in flight still says it is the current release",
+  // UNION (0.3.213, #454): this document's console read did not answer either, so with nothing
+  // installing it still says what runs and does not claim to be the current release. The old
+  // expectation here was the false green #454 was written to remove.
+  eq("... while with no run in flight and no console answer it says what runs, not that it is current",
     loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.175."]);
+  eq("... and the current-release sentence needs the console's own answer",
+    loaded.updateVersionLines({ ...installing, converge_running: null,
+      platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } },
+      Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text),
     [loaded.UPDATE_COPY.upToDate("0.3.175")]);
 
   // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (NEW-63-2's second half).
