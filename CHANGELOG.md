@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.79] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+A subagent in bb is now its own chat, nested under the chat that started it. It opens as soon as the subagent gets its first message, so you see its steps from the start; you can write in it while it works (your message lands there as Steer, and the subagent answers it); its report arrives in the parent chat as that subagent's own words; and Stop in its chat ends only that subagent. If a chat cannot be opened you are told in one sentence in the parent chat, naming the subagent, saying it is running anyway, and that its answer will arrive there. Tool rows also now carry a title, so a step reads what it does.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- subagents: a subagent in bb is its own chat, nested under the parent (closes #421)
+
 ## [0.2.78] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
