@@ -42,6 +42,10 @@ const STREAM_CLAIM = "two threads stream at once, each into its own thread";
 const WIRE_CLAIM = "the frames on the wire match protocol/pc-agent-1.json";
 const GRAMMAR_CLAIM = "the delta grammar carries bb's channel and the item's own key";
 const RESUME_CLAIM = "a dropped pc-agentd connection is resumed from the last seq";
+// Lane turn-watch (2026-12-22): the chat a pc-agentd restart froze. User walk 175,
+// NEW-175-A, and the same shape with a real model on this laptop.
+const REWATCH_CLAIM = "a watch outlives the daemon's absence: it says so in plain words, keeps trying while bb runs, and draws the resumed run once";
+const ACCEPT_OPEN_CLAIM = "an acceptance is never the first thing bb hears about its turn (its post opens the turn first)";
 const PROVIDER_CLAIM = "the set input's provider is validated before it reaches the socket";
 const LIST_CLAIM = "provider.list carries only the allowlisted row fields (no auth material)";
 // Lane bb-keep-warm: the per-provider Keep cache warm switch in the Model key
@@ -822,7 +826,7 @@ const allMutants = [
     claim: STEER_CLAIM,
     name: "the steer's acceptance never reaches bb",
     file: "src/host.ts",
-    from: "      sendDeltas(threadId, [{ kind: \"input.accepted\", clientRequestId: params.clientRequestId, providerTurnId: turn.turn }]);",
+    from: "      sendDeltas(threadId, acceptedAgainst(threadId, turn.turn, params.clientRequestId));",
     to: "      void turn.turn;",
     case: "steer",
   },
@@ -4777,7 +4781,13 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "up moves down", "src/app.ts", "order: movedOrder(ids, account.id, -1)", "order: movedOrder(ids, account.id, 1)", "accountsPage"],
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any);
+// Lane turn-watch: the frozen row (NEW-175-A) and the 409 its close was filed with.
+const TURN_WATCH_MUTANTS = ([
+  [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
+  [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
+  [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
