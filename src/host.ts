@@ -732,6 +732,14 @@ state.client.onClose = () => {
 // next handshake tries again.
 state.client.onReady = () => {
   if (state.skills !== null) void pushSkills(state.skills);
+  // A connection that came back for ANY request is the moment every stopped
+  // watch is owed its stream: from the seq it last saw, so the daemon's replay is
+  // exactly what bb is missing and nothing is drawn twice. Waiting for the slow
+  // timer would hold a resumed run back by up to one interval for no reason.
+  for (const watch of [...state.watches.values()]) {
+    if (watch.stopped || watch.live || watch.opening !== null) continue;
+    void openStream(watch).catch(() => undefined);
+  }
 };
 
 function threadRecord(threadId: any = undefined) {
@@ -1650,7 +1658,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { failedTurnWords, turnStartNoticeMs, turnStartNoticeWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, failedTurnWords, turnStartNoticeMs, turnStartNoticeWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -1677,8 +1685,34 @@ async function explainFailedTurn(threadId: any = undefined, event: any = undefin
 // connection dropped: the daemon's view is committed, so a re-watch replays
 // exactly what was missed and a turn a pc-agentd restart cut is still closed
 // instead of staying "running" in bb forever.
+//
+// A watch NEVER gives up while bb runs. pc-agentd is restarted by every update and
+// every converge, and its own durability is what carries a cut turn to its answer
+// (the daemon resumes the run and commits the rest); a bridge that abandons the
+// thread after a few seconds closes the person's turn over a run that is still
+// coming, and the resumed answer is then never drawn. Measured on this laptop
+// 2026-12-22 and on a slice in user walk 175 (NEW-175-A): about six seconds of an
+// absent daemon — MAX_REWATCH 30 x REWATCH_DELAY_MS 200 — froze the chat's turn row
+// on "Working…" for good.
 const MAX_REWATCH = 30;
 const REWATCH_DELAY_MS = 200;
+// Past the fast burst the daemon may be away for an update's minutes, so the tries
+// go on slowly and the INTERVAL is capped, not the count: a daemon that comes back
+// is watched again within one interval (and at once, on the next handshake, see
+// client.onReady below). Two seconds is deliberate: a slice's daemon is restarted
+// by every update, so this is the loop that runs while a person waits, and it must
+// cost the box nothing to sit in it.
+const SLOW_REWATCH_DELAY_MS = 2000;
+
+// awayWords is the line a chat shows while the agent it runs on is not there. A
+// bare "Working…" over an absent daemon is a promise nothing is keeping, and the
+// person cannot tell a slow answer from a dead one. It claims only what is true
+// (the answer is paused, not lost), names no error a person cannot act on, and
+// says what will happen: the chat picks up where it stopped.
+function awayWords() {
+  return "Your piercloud's agent is not running at the moment, so this answer is paused, not lost: "
+    + "it picks up where it stopped as soon as the agent is back.";
+}
 
 // watchRecord() is a thread's one watch: its stream, the last seq it saw, its
 // reconnect budget, and whether that stream is open on the current connection.
@@ -1688,6 +1722,14 @@ function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq
     record,
     lastSeq: fromSeq,
     attempts: 0,
+    // Whether this outage has been said in words (sayAway): one line per outage,
+    // cleared by the stream that ends it.
+    said: false,
+    // The one retry this watch has in flight (resumeWatch): a failure reaches the
+    // bridge twice — the connection's own close, and the request that was owed an
+    // answer — and one retry per watch per outage is what keeps a dead daemon from
+    // being dialled by two chains at once.
+    retry: undefined,
     id: null,
     stopped: false,
     live: false,
@@ -1739,6 +1781,12 @@ function openStream(watch: any = undefined) {
     .then(() => {
       watch.live = true;
       watch.failed = false;
+      // The outage is over: the fast burst is owed to the next one, and a retry
+      // that was waiting is done with.
+      watch.attempts = 0;
+      watch.said = false;
+      if (watch.retry !== undefined) clearTimeout(watch.retry);
+      watch.retry = undefined;
       return watchId;
     })
     .catch((error: any) => {
@@ -1759,8 +1807,23 @@ function stopWatch(threadId: any = undefined) {
   if (!watch) return;
   watch.stopped = true;
   watch.live = false;
+  if (watch.retry !== undefined) clearTimeout(watch.retry);
+  watch.retry = undefined;
   if (watch.id !== null) state.client.unsubscribe(watch.id);
   state.watches.delete(threadId);
+}
+
+// sayAway draws the one line an outage gets: only for a chat with a turn in
+// flight (a thread with no turn open has nothing to be paused), and once per
+// outage — the watch remembers it spoke, and the stream that ends the outage
+// clears the flag. The warning is a LINE, never a verdict: nothing is closed, and
+// the resumed run still closes its own turn when the daemon commits the rest.
+function sayAway(threadId: any = undefined, watch: any = undefined) {
+  if (watch.said === true) return;
+  const turn = state.turns.get(threadId);
+  if (!turn || turn.boundarySent) return;
+  watch.said = true;
+  sayWarning(threadId, awayWords());
 }
 
 function resumeWatch(threadId: any = undefined) {
@@ -1768,26 +1831,25 @@ function resumeWatch(threadId: any = undefined) {
   if (!watch || watch.stopped) return;
   // The connection this watch was streaming on is gone.
   watch.live = false;
-  if (watch.attempts >= MAX_REWATCH) {
-    stopWatch(threadId);
-    // The daemon did not come back: the interrupted boundary below is what the
-    // user sees, and pi-durable's resumed run settles any steer it never placed.
-    const turn = state.turns.get(threadId);
-    if (turn && !turn.boundarySent) {
-      closeOpenItem(threadId, "interrupted");
-      sendTurnClose(threadId, turn.turn, "interrupted", "pc-agentd did not come back");
-    }
-    return;
-  }
+  // A retry is already in flight for this watch: the same outage, one chain.
+  if (watch.retry !== undefined) return;
   watch.attempts += 1;
+  // The fast burst is for the blinks: a socket that dropped, a daemon restarting
+  // this second. Past it the daemon may be away for an update's minutes, so the
+  // tries go on slowly (SLOW_REWATCH_DELAY_MS) for as long as this process runs,
+  // and the chat is told in plain words rather than sat out under "Working…".
+  const slow = watch.attempts > MAX_REWATCH;
+  if (slow) sayAway(threadId, watch);
   const timer = setTimeout(() => {
+    watch.retry = undefined;
     const current = state.watches.get(threadId);
     if (!current || current !== watch || watch.stopped) return;
     // A turn may have re-opened the stream while this timer waited.
     if (watch.live || watch.opening !== null) return;
     void openStream(watch).catch(() => resumeWatch(threadId));
-  }, REWATCH_DELAY_MS);
+  }, slow ? SLOW_REWATCH_DELAY_MS : REWATCH_DELAY_MS);
   if (typeof timer.unref === "function") timer.unref();
+  watch.retry = timer;
 }
 
 

@@ -14,7 +14,7 @@ import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeAgentd, fakeAdminRelay, helloResult, listResult } from "./fakes.ts";
+import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult } from "./fakes.ts";
 import {
   BB_DEFAULT_REASONING_LEVEL,
   bundleDefaultReasoningLevel,
@@ -133,6 +133,77 @@ async function waitFor(what: any, predicate: any, timeoutMs = 5000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error("timed out waiting for " + what);
+}
+
+// fakeClock is the suite's virtual timer, for the one claim whose subject IS a
+// clock: an agent that is away for seconds or for minutes and then comes back.
+// Waiting for the real thing would make a case's wall time a measurement of the
+// machine, and would put a multi-minute outage out of reach of the mutant runner's
+// case bound. Only setTimeout/clearTimeout are taken for the duration of the case;
+// advance() steps time, settle() lets the real event loop run the socket work in
+// between, and until() alternates the two until a predicate holds.
+function fakeClock() {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetImmediate = setImmediate;
+  let now = 0;
+  let order = 0;
+  const timers = new Map<any, { due: number; fn: any; args: any[]; order: number }>();
+  globalThis.setTimeout = ((fn: any, ms: any = 0, ...args: any[]) => {
+    const handle = { unref: () => handle, ref: () => handle, hasRef: () => true };
+    timers.set(handle, { due: now + Math.max(0, Number(ms) || 0), fn, args, order: order++ });
+    return handle;
+  }) as any;
+  globalThis.clearTimeout = ((handle: any) => { timers.delete(handle); }) as any;
+  const settle = async (rounds = 6) => {
+    for (let round = 0; round < rounds; round += 1) await new Promise<any>((resolve) => realSetImmediate(resolve));
+  };
+  const advance = async (ms: number) => {
+    const target = now + ms;
+    await settle();
+    for (;;) {
+      let next: any = null;
+      for (const [handle, timer] of timers) {
+        if (timer.due > target) continue;
+        if (next === null || timer.due < next[1].due || (timer.due === next[1].due && timer.order < next[1].order)) next = [handle, timer];
+      }
+      if (next === null) break;
+      timers.delete(next[0]);
+      now = next[1].due;
+      next[1].fn(...next[1].args);
+      await settle();
+    }
+    now = target;
+    await settle();
+  };
+  // wait is until WITHOUT moving the clock: the event loop is turned until the
+  // predicate holds, so a timer the case is deliberately holding back stays held.
+  const wait = async (what: any, predicate: any, rounds = 20000) => {
+    for (let round = 0; round < rounds; round += 1) {
+      if (predicate()) return true;
+      await settle(2);
+    }
+    throw new Error("timed out waiting for " + what);
+  };
+  const until = async (what: any, predicate: any, budgetMs = 120000) => {
+    let spent = 0;
+    while (spent <= budgetMs) {
+      if (predicate()) return true;
+      await settle();
+      if (predicate()) return true;
+      await advance(20);
+      spent += 20;
+    }
+    throw new Error("timed out waiting for " + what);
+  };
+  return {
+    advance,
+    settle,
+    until,
+    wait,
+    get now() { return now; },
+    restore: () => { globalThis.setTimeout = realSetTimeout; globalThis.clearTimeout = realClearTimeout; },
+  };
 }
 
 // captureStdout replaces process.stdout.write so the bridge's JSON lines can
@@ -790,6 +861,167 @@ cases.reconnectBudget = async () => {
   check("the fake daemon dropped the connection " + String(drops) + " times", agent.state.drops === drops, String(agent.state.drops));
   eq("every turn closed", boundaries.length, turns);
   eq("no turn was closed as an abandoned daemon", boundaries.filter((d: any) => d.error !== undefined).map((d: any) => d.error.message), []);
+};
+
+// cases.daemonAway: pc-agentd stays away far longer than the fast burst, then
+// comes back. This is the fault a person met (user walk 175, NEW-175-A, and the
+// same shape on this laptop with a real model): after about six seconds of an
+// absent daemon the bridge gave up on the thread for good, closed the turn as
+// "interrupted / pc-agentd did not come back", and the run pc-agentd resumed and
+// finished was never drawn — so the chat's turn row said Working... forever.
+// What the bridge owes instead: keep trying while bb runs (a capped slow interval
+// after the fast burst), say in plain words that the agent is away, and when it
+// returns draw the resumed run exactly once and end the row idle.
+cases.daemonAway = async () => {
+  const hour = 60 * 60 * 1000;
+  for (const awayMs of [10000, 4 * 60 * 1000]) {
+    const agent = fakeAgentd({ script: ["one"], display: true, awaitAnswer: true });
+    await agent.listen();
+    const host = await loadHost(agent.socketPath);
+    const bridge = host.experimental_providerBridge;
+    const clock = fakeClock();
+    const out = captureStdout();
+    try {
+      const threadId = "thr_away";
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
+      await clock.until("thread", () => out.messages.some((m: any) => m.id === 1));
+      bridge.handleLine(JSON.stringify({
+        jsonrpc: "2.0", id: 2, method: "turn/start",
+        params: { threadId, clientRequestId: "turn-away", input: [{ type: "text", text: "go" }], options: {} },
+      }));
+      // The call is on screen, so the turn is running and the watch is live.
+      await clock.until("the tool row", () => deltasFor(out.messages, threadId).some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+      const lastWatch = () => agent.state.frames.filter((f: any) => f.op === "watch").slice(-1)[0];
+      const refusedBefore = agent.state.refused;
+      // The last seq the daemon had committed when it went away: the bridge must
+      // come back from exactly there, so the replay is what bb is missing and
+      // nothing is drawn twice.
+      const seenAtCut = agent.state.conversations.get("conv-1").lastSeq;
+      // The agent goes away mid-run and stays away for far longer than the fast
+      // burst: an update, a converge, a crash.
+      agent.away();
+      await clock.advance(awayMs);
+      const away = deltasFor(out.messages, threadId);
+      eq("the turn is not closed while the agent is away (" + String(awayMs / 1000) + "s)", away.filter((d: any) => d.kind === "turn.boundary").length, 0);
+      eq("... and no delta says it gave up", away.filter((d: any) => String(d.error?.message ?? "").includes("did not come back")).length, 0);
+      eq("the chat is told, in one line", away.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary), [host.awayWords()]);
+      check("the bridge kept trying while the agent was away", agent.state.refused > refusedBefore + 1, String(agent.state.refused - refusedBefore));
+      // The agent comes back and carries the run on: the call the restart cut is
+      // settled, the answer is committed, the turn ends.
+      agent.revive();
+      agent.resume("conv-1", "the rest of the answer");
+      await clock.until("the turn's close", () => deltasFor(out.messages, threadId).some((d: any) => d.kind === "turn.boundary"), 30000);
+      await clock.settle();
+      const deltas = deltasFor(out.messages, threadId);
+      eq("the re-watch resumed from the seq the bridge had seen", lastWatch().fromSeq, seenAtCut);
+      eq("the resumed answer is drawn once", deltas.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text), ["the rest of the answer"]);
+      eq("the call the restart cut is closed", deltas.filter((d: any) => d.kind === "item.close" && d.key?.providerItemId === "call-1").length, 1);
+      eq("the turn ends with the daemon's own ending", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+      eq("... and idle follows it", deltas.slice(deltas.findIndex((d: any) => d.kind === "turn.boundary")).filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
+      eq("one line said the agent was away, not one per attempt", deltas.filter((d: any) => d.kind === "provider.warning").length, 1);
+      // The rate, not the count: the fast burst, then no more than one try a
+      // second on average — a four-minute outage must not cost four minutes of
+      // dialling (six a second is what the fast burst alone would make of it).
+      check("the tries are capped in RATE, not in number", agent.state.refused - refusedBefore <= 40 + awayMs / 1000,
+        String(agent.state.refused - refusedBefore));
+      check("the whole outage cost less wall time than an hour of it", clock.now < hour, String(clock.now));
+    } finally {
+      out.restore();
+      clock.restore();
+      await agent.close();
+    }
+  }
+};
+
+// cases.acceptNeedsOpen: the 409 bb answers when an acceptance names a turn it
+// holds no turn/started for. Read from the pinned bb source
+// (packages/db/src/data/events.ts, resolveDaemonTurnStartDisposition): the store
+// skips a turn/started it already has, and REFUSES the whole post for every other
+// turn-scoped event of a turn it has not stored — "Cannot append
+// turn/input/accepted for turn X before turn/started is stored". Seen live on this
+// laptop 2026-12-22, in a subagent's chat after a daemon restart: the person's row
+// never learned the text was taken.
+//
+// The state that bites is a bridge that has no history yet: a daemon streams a
+// watch's replay AFTER it acks the watch, so a chat adopted onto a run already in
+// flight accepts its opening message against a turn bb has not been told about.
+// The fake holds the replay back (replayDelayMs, on the virtual clock) so that
+// window is not a race, and the post the bridge writes in it is handed to a store
+// that has never heard of the turn.
+cases.acceptNeedsOpen = async () => {
+  const agent = fakeAgentd({
+    keepWatch: true,
+    helperHold: true,
+    replayDelayMs: 500,
+    helperOpen: { conversation: "conv-9", requestId: "h9", name: "reviewer", task: "check the diff", answer: "Found 3 issues." },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const clock = fakeClock();
+  try {
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await clock.wait("parent thread", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent", input: [{ type: "text", text: "review it" }], options: {} } }));
+    // The helper is announced and is still running: its chat is opened LATE, on a
+    // run that already has a turn — the adopt answer names it.
+    await clock.wait("the helper announced", () => agent.state.helpers.size === 1);
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { threadId: "thr_helper", cwd: "/", options: {}, instructionMode: "default" } }));
+    await clock.wait("child thread", () => out.messages.some((m: any) => m.id === 3));
+    bridge.handleLine(JSON.stringify({
+      jsonrpc: "2.0", id: 4, method: "turn/start",
+      params: {
+        threadId: "thr_helper",
+        clientRequestId: "turn-helper-open",
+        input: [{ type: "text", text: "check the diff" }, { type: "text", text: "pc-helper:h9", visibility: "agent-only" }],
+        options: {},
+      },
+    }));
+    await clock.wait("the thread was adopted", () => agent.state.adopts.length === 1);
+    // The post that accepts the opening message against the helper's turn, written
+    // while the watch's replay is still held back: the bridge has no history of
+    // this conversation, so the acceptance has to carry its own turn.open.
+    await clock.wait("the acceptance", () => out.messages.some((m: any) => m.method === "thread/delta"
+      && m.params.threadId === "thr_helper" && m.params.deltas.some((d: any) => d.kind === "input.accepted")));
+    eq("the replay has not arrived yet", agent.state.frames.filter((f: any) => f.op === "watch" && f.conversation === "conv-9").length, 1);
+    const post = out.messages.find((m: any) => m.method === "thread/delta"
+      && m.params.threadId === "thr_helper" && m.params.deltas.some((d: any) => d.kind === "input.accepted"));
+    const deltas = post.params.deltas;
+    const accepted = deltas.find((d: any) => d.kind === "input.accepted");
+    const turn = accepted.providerTurnId;
+    check("the acceptance names the helper's running turn", typeof turn === "string" && turn !== "", JSON.stringify(accepted));
+    const openAt = deltas.findIndex((d: any) => d.kind === "turn.open" && d.providerTurnId === turn);
+    const acceptAt = deltas.findIndex((d: any) => d.kind === "input.accepted");
+    check("the acceptance's own post opens the turn first", openAt !== -1 && openAt < acceptAt, JSON.stringify(deltas.map((d: any) => d.kind)));
+    // Bb's rule, in a store that never saw this turn (a daemon restart is exactly
+    // that state): the post is taken whole, and the acceptance is stored against
+    // the turn.
+    const bb = fakeBb();
+    eq("bb takes the post", bb.apply("thr_helper", deltas), { ok: true, accepted: deltas.slice() });
+    eq("... and stores the acceptance against the turn", bb.thread("thr_helper").acceptances, [{ clientRequestId: "turn-helper-open", turn }]);
+    eq("... with no refusal anywhere", bb.refusals(), []);
+    // THE CONTROL: the same post without its turn.open, handed to a store that has
+    // never heard of the turn (what the bridge used to write, and the state bb was
+    // in): bb refuses the whole of it — the 409 the fault was filed for.
+    const withoutOpen = deltas.filter((d: any) => !(d.kind === "turn.open" && d.providerTurnId === turn));
+    const refused = fakeBb().apply("thr_helper", withoutOpen);
+    eq("... and refuses the same post without it", refused.ok, false);
+    eq("... in bb's own words", refused.error, "Cannot append turn/input/accepted for turn " + String(turn) + " before turn/started is stored");
+    // AND THE SESSION AS A WHOLE: once the replay lands, everything the bridge
+    // wrote for this chat is what bb's store takes — no post refused, and the turn
+    // bb was told about in the acceptance post is the one the replay opens.
+    await clock.advance(600);
+    await clock.wait("the replayed turn", () => out.messages.some((m: any) => m.method === "thread/delta"
+      && m.params.threadId === "thr_helper" && m.params.deltas.some((d: any) => d.kind === "turn.open")));
+    const session = fakeBb().posts(out.messages, "thr_helper");
+    eq("the whole session is taken by bb's store", fakeBb().posts(out.messages, "thr_helper").acceptances.length, 1);
+    check("the acceptance is stored against the turn that is open", session.acceptances.every((a: any) => a.turn === turn), JSON.stringify(session.acceptances));
+  } finally {
+    out.restore();
+    clock.restore();
+    await agent.close();
+  }
 };
 
 // cases.singleFlight: one dial, one connection, however many requests arrive

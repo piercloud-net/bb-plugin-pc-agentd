@@ -87,6 +87,127 @@ export function listResult(state: any = undefined) {
   };
 }
 
+// fakeBb is bb's own store, modelled only as far as the bridge can break it: it
+// takes the thread/delta posts the bridge writes, in arrival order, and refuses
+// one the way bb refuses it. The rules are read from the pinned bb source
+// (packages/db/src/data/events.ts, resolveDaemonTurnStartDisposition and the item
+// settlement set):
+//
+//   - a turn/started for a turn already stored is SKIPPED, so a repeated turn.open
+//     costs nothing (bb's own idempotence, which the bridge relies on);
+//   - every other event scoped to a turn bb holds no turn/started for refuses the
+//     WHOLE post with MissingStoredTurnStartedError — "Cannot append
+//     turn/input/accepted for turn X before turn/started is stored". This is the
+//     409 seen on this laptop 2026-12-22 in a subagent's chat after a daemon
+//     restart, where the acceptance rode a turn whose open the bridge had never
+//     sent;
+//   - an item/completed for an item already settled is skipped; an item/started
+//     re-opens it.
+//
+// A case reads refusals() to prove the bridge wrote something bb takes, and
+// thread(id) for the store's own view of a thread.
+export function fakeBb() {
+  const threads = new Map();
+  const refusals: any[] = [];
+  function thread(threadId: any = undefined) {
+    let held = threads.get(threadId);
+    if (held === undefined) {
+      held = { turns: new Map(), items: new Map(), acceptances: [], boundaries: [], mainRuns: [], warnings: [] };
+      threads.set(threadId, held);
+    }
+    return held;
+  }
+  // The event type a delta would be stored as, and the turn it would be scoped to:
+  // the pair bb's rule is about. Deltas with no provider turn are thread-scoped and
+  // never refused.
+  function targetOf(delta: any = undefined) {
+    const turn = delta.providerTurnId;
+    if (turn === undefined || turn === null) return null;
+    switch (delta.kind) {
+      case "turn.open": return { type: "turn/started", turn, opens: true };
+      case "turn.boundary": return { type: "turn/completed", turn };
+      case "input.accepted": return { type: "turn/input/accepted", turn };
+      case "item.open": return { type: "item/started", turn };
+      case "item.close":
+      case "item.textClose": return { type: "item/completed", turn };
+      case "item.textDelta":
+      case "item.progress":
+      case "item.outputDelta": return { type: "item/agentMessage/delta", turn };
+      default: return null;
+    }
+  }
+  function apply(threadId: any = undefined, deltas: any = []) {
+    const held = thread(threadId);
+    // bb stores a post in one transaction: a refusal leaves nothing behind.
+    const heldTurns = new Map(held.turns);
+    const heldItems = new Map(held.items);
+    const accepted: any[] = [];
+    for (const delta of deltas) {
+      const target = targetOf(delta);
+      if (target !== null && target.opens !== true) {
+        if (!heldTurns.has(target.turn)) {
+          held.turns = heldTurns;
+          held.items = heldItems;
+          const error = "Cannot append " + target.type + " for turn " + String(target.turn) + " before turn/started is stored";
+          refusals.push({ threadId, deltas, error });
+          return { ok: false, error };
+        }
+      }
+      switch (delta.kind) {
+        case "turn.open":
+          // A turn/started for a turn already stored is skipped by bb, and one for a
+          // turn it does not have opens it.
+          if (!heldTurns.has(delta.providerTurnId)) heldTurns.set(delta.providerTurnId, { status: "open" });
+          break;
+        case "input.accepted":
+          held.acceptances.push({ clientRequestId: delta.clientRequestId, turn: delta.providerTurnId ?? null });
+          break;
+        case "turn.boundary":
+          if (delta.providerTurnId !== undefined && delta.providerTurnId !== null) heldTurns.set(delta.providerTurnId, { status: delta.status });
+          held.boundaries.push({ turn: delta.providerTurnId ?? null, status: delta.status, error: delta.error ?? null });
+          break;
+        case "turn.mainRun":
+          held.mainRuns.push(delta.state);
+          break;
+        case "provider.warning":
+          held.warnings.push(delta.summary);
+          break;
+        case "item.open": {
+          const id = delta.key?.providerItemId ?? String(heldItems.size + 1);
+          heldItems.set(id, "open");
+          break;
+        }
+        case "item.close": {
+          const id = delta.key?.providerItemId ?? String(heldItems.size + 1);
+          if (heldItems.get(id) === "settled") break;
+          heldItems.set(id, "settled");
+          break;
+        }
+        default:
+          break;
+      }
+      accepted.push(delta);
+    }
+    held.turns = heldTurns;
+    held.items = heldItems;
+    return { ok: true, accepted };
+  }
+  return {
+    thread,
+    apply,
+    refusals: () => refusals,
+    // post applies every thread/delta line a capture holds for one thread, in the
+    // order the bridge wrote them: the store's own view of a session, as bb builds it.
+    posts(messages: any = undefined, threadId: any = undefined) {
+      for (const message of messages) {
+        if (message.method !== "thread/delta" || message.params.threadId !== threadId) continue;
+        apply(threadId, message.params.deltas);
+      }
+      return thread(threadId);
+    },
+  };
+}
+
 // fakeAgentd is the the daemon stand-in: six verbs, idempotent create per thread,
 // submit deduplicated by requestId, a watch that replays committed events and
 // streams the scripted turn, and abort that ends the turn as interrupted.
@@ -100,6 +221,11 @@ export function fakeAgentd(options: any = {}) {
     runs: 0,
     aborted: 0,
     hold: options.hold === true,
+    // awaitAnswer: the turn opens its call and STOPS there. What pc-agentd looks
+    // like when a restart cuts a run: the frames after the cut are committed with
+    // no connection watching, and only the re-watch's replay carries them. resume()
+    // is what the restarted daemon then commits.
+    awaitAnswer: options.awaitAnswer === true,
     holdTurn: null,
     // A submit accepted and never started, switchable per turn so one case can
     // hold a turn that never begins and then let the next one run.
@@ -156,6 +282,8 @@ export function fakeAgentd(options: any = {}) {
     dropped: false,
     // The daemon is away (stayDown): new connections are refused until revive().
     down: false,
+    // The dials refused while it was away (see the connection handler).
+    refused: 0,
     // The repeated drops dropEvery caused, and the emitted-frame count the next
     // one is due at (see send).
     drops: 0,
@@ -169,7 +297,14 @@ export function fakeAgentd(options: any = {}) {
   const server = createServer((socket) => {
     // stayDown: the daemon is away for good (an update that outlasts the
     // bridge's reconnect budget). Every new connection is refused until revive().
-    if (state.down) { socket.destroy(); return; }
+    if (state.down) {
+      // Every dial the bridge makes while the daemon is away is counted: "the
+      // bridge kept trying" is a claim about these, since a request that never
+      // reaches a listener writes no frame.
+      state.refused += 1;
+      socket.destroy();
+      return;
+    }
     sockets.add(socket);
     state.connections += 1;
     socket.on("close", () => { state.closed += 1; sockets.delete(socket); });
@@ -250,6 +385,7 @@ export function fakeAgentd(options: any = {}) {
     const record = state.conversations.get(conversation);
     const turnId = "turn-" + String(state.runs);
     state.runs += 1;
+    record.lastTurn = turnId;
     emit(conversation, { type: "state", state: "running" });
     emit(conversation, { type: "turn.started", turn: turnId, requestId });
     // A turn the harness took and then failed without an answer: the run's own
@@ -349,6 +485,9 @@ export function fakeAgentd(options: any = {}) {
           emit(conversation, { type: "tool.progress", turn: turnId, call: "call-1", tool: "bash", output: snapshot });
         }
       }
+      // awaitAnswer: the run stops at the call, the way a restart cuts it. The
+      // call's own settlement and the answer are resume()'s to commit.
+      if (state.awaitAnswer) return;
       // toolHeld: the call never completes, which is the row a turn cut mid-call
       // leaves open if the bridge does not close it on the way out.
       if (options.display && !options.toolHeld) {
@@ -571,7 +710,16 @@ export function fakeAgentd(options: any = {}) {
         record.watchId = id;
         reply(socket, id, { watching: true });
         record.watchers.add(socket);
-        for (const event of record.events) if (event.seq > frame.fromSeq) send(socket, { ...event, watch: id });
+        // The replay is STREAMED after the ack, which is what the daemon really does
+        // (it answers the watch, then reads the conversation's events off the
+        // journal). replayDelayMs makes that window explicit, so a case can hold the
+        // history back and see what the bridge does while it has none of it.
+        const replay = () => {
+          for (const event of record.events) if (event.seq > frame.fromSeq) send(socket, { ...event, watch: id });
+        };
+        if (options.replayDelayMs === undefined) { replay(); return; }
+        const later = setTimeout(replay, options.replayDelayMs);
+        if (typeof later.unref === "function") later.unref();
         return;
       }
       // The pi package answer (t875): the same dedup as respond, on its own op.
@@ -645,6 +793,22 @@ export function fakeAgentd(options: any = {}) {
     // revive brings a stayDown daemon back: the update finished and pc-agentd is
     // listening again, which is exactly the moment the bridge has to re-attach.
     revive: () => { state.down = false; },
+    // resume is what a restarted pc-agentd commits for a run a restart cut: the
+    // harness carries the run on, the call the cut left open is settled as
+    // interrupted, and the turn's answer and its close follow. Nothing is written
+    // to a socket: the frames are committed and only a re-watch's replay carries
+    // them, which is exactly the state the bridge has to recover from.
+    resume: (conversation: any = undefined, answer = "the rest of the answer") => {
+      const record = state.conversations.get(conversation);
+      if (!record) throw new Error("no conversation " + String(conversation));
+      const turnId = record.lastTurn;
+      if (turnId === undefined) throw new Error("no turn to resume on " + String(conversation));
+      emit(conversation, { type: "tool.interrupted", turn: turnId, call: "call-1", tool: "bash" });
+      emit(conversation, { type: "assistant.completed", turn: turnId, text: answer });
+      emit(conversation, { type: "turn.completed", turn: turnId, status: "completed" });
+      emit(conversation, { type: "state", state: "idle" });
+      state.holdTurn = null;
+    },
     // away takes the daemon down NOW: every open connection dies and new ones are
     // refused until revive(). What a converge, an update or a crash looks like.
     away: () => {
