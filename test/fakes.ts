@@ -68,22 +68,48 @@ export function tempSocketDir(prefix: any = undefined) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-// The two daemon answers the plugin never asks for: hello and list are the
-// operator's verbs, so nothing in the bridge exercises them. The fake and the
-// suite share these builders, and the suite validates them against
-// protocol/pc-agent-1.json's declared results, so the shapes are pinned
-// without a hand-written copy of them in the test.
+// hello is the operator's verb the bridge never asks. list IS asked now (lane
+// durable-shared): a restarted bridge asks the daemon which runs are live instead of
+// keeping a record of its own, so list carries running, turn and turnSeq — the
+// daemon's own answer, derived here from the frames the fake committed, the way
+// pc-agentd derives them from pi-durable's journal and its pi.live document. The
+// fake and the suite share these builders, and the suite validates them against
+// protocol/pc-agent-1.json's declared results, so the shapes are pinned without a
+// hand-written copy of them in the test.
 export function helloResult(state: any = undefined) {
   return { proto: 1, harness: "fake", conversations: state.conversations.size };
 }
 
 export function listResult(state: any = undefined) {
   return {
-    conversations: [...state.conversations.entries()].map(([conversation, record]) => ({
-      conversation,
-      thread: record.thread,
-      lastSeq: record.lastSeq,
-    })),
+    conversations: [...state.conversations.entries()].map(([conversation, record]) => {
+      // oldList: a daemon older than lane durable-shared, whose list carries the
+      // three fields this bridge can re-attach from and nothing more.
+      if (state?.oldList === true) {
+        return { conversation, thread: record.thread, lastSeq: record.lastSeq };
+      }
+      // running: the conversation's own state frame, which is what pc-agentd's
+      // pi.live document says (a run present while busy, gone when idle).
+      const states = (record.events ?? []).filter((frame: any) => frame.event?.type === "state");
+      const running = states.length > 0 && states[states.length - 1].event.state === "running";
+      // The live turn's seq: the newest turn.started, exactly the daemon's rule.
+      let turn: string | undefined;
+      let turnSeq: number | undefined;
+      for (let index = (record.events ?? []).length - 1; index >= 0; index -= 1) {
+        const frame = record.events[index];
+        if (frame.event?.type !== "turn.started") continue;
+        turn = frame.event.turn;
+        turnSeq = frame.seq;
+        break;
+      }
+      return {
+        conversation,
+        thread: record.thread,
+        lastSeq: record.lastSeq,
+        running,
+        ...(running ? { turn, turnSeq } : {}),
+      };
+    }),
   };
 }
 
@@ -230,6 +256,9 @@ export function fakeAgentd(options: any = {}) {
     // A submit accepted and never started, switchable per turn so one case can
     // hold a turn that never begins and then let the next one run.
     noTurnStart: options.noTurnStart === true,
+    // A daemon older than lane durable-shared: list answers conversation/thread/
+    // lastSeq alone, so "which run is live" has no answer on the wire.
+    oldList: options.oldList === true,
     frames: [],
     emitted: [],
     // The respond frames the bridge wrote, in order, and the requestIds already
@@ -563,7 +592,9 @@ export function fakeAgentd(options: any = {}) {
         return reply(socket, id, options.proto === undefined
           ? helloResult(state)
           : { proto: options.proto, harness: "fake", conversations: 0 });
-      case "list": return reply(socket, id, listResult(state));
+      // daemonList: the exact answer a case wants, for the server half's wake pass
+      // (lane durable-shared), which asks about threads this fake never created.
+      case "list": return reply(socket, id, Array.isArray(state.daemonList) ? { conversations: state.daemonList } : listResult(state));
       // The accounts op (pc-tenant #4485): absent options.accountRows is a daemon
       // that predates it.
       case "accounts": {

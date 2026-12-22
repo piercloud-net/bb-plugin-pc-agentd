@@ -1232,6 +1232,7 @@
         "additionalProperties": false
       },
       "list": {
+        "description": "One row per thread the daemon holds, and the one answer a client that lost its watch re-attaches from (lane durable-shared, 2026-12-22): running says whether a run is live on that conversation (pi-durable's own pi.live document, never a reading of the journal), and turn/turnSeq name the newest turn the journal holds and the seq it started at -- the run in flight while there is one, and the turn to re-read once it ended, which is how a chat whose run finished unobserved gets its answer. A daemon older than these fields answers conversation/thread/lastSeq alone.",
         "type": "object",
         "required": [
           "conversations"
@@ -1256,6 +1257,19 @@
                 "lastSeq": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "running": {
+                  "description": "Whether a run is live on this conversation now (pi.live's run present).",
+                  "type": "boolean"
+                },
+                "turn": {
+                  "description": "The daemon's turn id of the newest turn the journal holds: the run in flight while there is one, and after it ended the turn a client that missed the end re-reads. Absent for a conversation that never ran a turn.",
+                  "type": "string"
+                },
+                "turnSeq": {
+                  "description": "The seq that turn started at (turn.started is event turnSeq, 1-based). Watch from turnSeq - 1 to replay it whole, its answer and its boundary included.",
+                  "type": "integer",
+                  "minimum": 1
                 }
               },
               "additionalProperties": false

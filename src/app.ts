@@ -1852,7 +1852,10 @@ export function caaLabel(node: any = undefined) {
 export const CERT_COPY: Record<string, any> = {
   unreadTitle: "What the last check could not read",
   unreadLead: "Nothing in this list needs doing: the check reads it again the next time it runs.",
-  checkedUnread: "The check ran at ",
+  // ... AND ITS INSTANT CARRIES ITS OWN DAY: "at " in front of a stamp that opens with one read
+  // "The check ran at today at 07:51", the doubled preposition the page's read line was fixed for
+  // on 2026-12-21. The stamp says when; the sentence says what happened.
+  checkedUnread: "The check ran ",
   checkedUnreadUnknown: "The check ran, but the time of that run is not known",
   checkedRead: "Checked ",
   checkedReadUnknown: "Checked at an unknown time",
@@ -1912,6 +1915,23 @@ export function sourceReason(source: any = undefined) {
   return state === "blind" ? "no read has succeeded recently" : "the last read did not finish";
 }
 
+// firstSeenSentence is a finding's own line, and its instant is SAID ONLY WITH ITS LABEL
+// (2026-12-22, the record-rows sweep): when() answers "" for an instant no clock on this tree can
+// vouch for (pier's guest clock wrapped into 2217 and its card printed the year), so a guard on
+// the FIELD alone left "First seen " with nothing after it. The label goes with the instant or it
+// does not go.
+export function firstSeenSentence(firstSeen: any = undefined) {
+  const at = when(firstSeen);
+  return at === "" ? "" : "First seen " + at;
+}
+
+// ledgerRecordedClause is the same rule for the ledger's own instant: the clause is a fragment
+// that opens with a comma, so an instant that cannot be said leaves nothing behind.
+export function ledgerRecordedClause(lastAt: any = undefined) {
+  const at = when(lastAt);
+  return at === "" ? "" : ", last recorded " + at;
+}
+
 // sourcesLines replaces "Watching: certspotter delayed, crtsh delayed", which
 // told a tenant neither what was wrong nor whether anything was: no log could be
 // read means a new certificate would not show yet, and each source says why.
@@ -1951,10 +1971,20 @@ export function sourcesLines(sources: any[] = []) {
 }
 
 export function when(value: any = undefined) {
-  if (typeof value !== "string" || value === "") return "";
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) return "";
-  return new Date(parsed).toLocaleString();
+  // THE RECORD ROWS SPEAK THE CARD'S ONE STYLE (main's ruling on the walk's carried item,
+  // 2026-12-22). This helper dates every instant the plugin prints from a platform record: the
+  // seen rows, the certificates block's two "checked" lines, a source's own retry, the ledger's
+  // "last recorded" and the access card's "last used". It printed `toLocaleString()` — the
+  // browser's numeric day with a 12-hour clock, "12/20/2026, 4:00:52 AM": the same day in two
+  // orders, on the cards whose every other instant is "today at 21:02". It is `updateWhen` now,
+  // which is one style for the whole plugin and one home for it.
+  //
+  // The walls ride along, and that is the second half of the fix rather than a side effect: an
+  // instant before this tree's epoch or at 2100 and later is not a reading any clock here can
+  // vouch for, and an instant more than a day ahead of the reader's clock is a wrong clock, not a
+  // future one. The card has refused both since pier's guest clock wrapped into 2217 and its card
+  // printed "Last run 4/3/2217, 9:05:30 AM"; these rows printed the same string beside it.
+  return updateWhen(value);
 }
 
 // THE PAGE DRAWS BEFORE IT READS (user-walk 2026-12-20, Y1: on tutto the card's
@@ -2140,7 +2170,7 @@ function CertificatesSection() {
               h("p", { className: "font-medium" }, FINDING_SENTENCE[finding.class] || FINDING_SENTENCE["ledger-gap"]),
               finding.detail !== "" ? h("p", { className: "text-muted-foreground" }, finding.detail) : null,
               h("p", { className: "text-muted-foreground" },
-                (finding.first_seen !== "" ? "First seen " + when(finding.first_seen) : "") +
+                firstSeenSentence(finding.first_seen) +
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
@@ -2172,7 +2202,7 @@ function CertificatesSection() {
         h("p", { className: "text-muted-foreground" },
           status.ledger.readable
             ? status.ledger.entries + " certificate" + (status.ledger.entries === 1 ? "" : "s") +
-              " requested by this piercloud" + (status.ledger.last_at !== "" ? ", last recorded " + when(status.ledger.last_at) : "") + "."
+              " requested by this piercloud" + ledgerRecordedClause(status.ledger.last_at) + "."
             : "We cannot show the certificates your piercloud asked for right now. Reload this page in a minute."),
         subscribe !== null
           ? h("p", null, h("a", { href: subscribe.url, className: "underline", rel: "noreferrer", target: "_blank" },
@@ -2267,7 +2297,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // about the thing that was missing). The one class this build can name is
   // readFailure's, and this is what it says: the agent is not running, and what
   // the person can do about it.
-  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
+  // THE SAME RULE AS THE CHAT'S COPY (2026-12-23): this sentence is drawn as text by the
+  // card's own lines (updatesLead / updatesReadingLine -> bb's surface), so the restart is
+  // named in words and the console's address is not pasted into it.
+  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
   // ... AND NEVER AN INSTRUCTION TO RELOAD (owner ruling, restated after user-walk run 50 on
   // tutto, 2026-12-20): the card reads by itself every minute, so telling a person to
@@ -3112,6 +3145,16 @@ function dayStart(ms: any) {
 
 // updateNewsWhen names the instant the way a person says it: "today at 21:02",
 // "yesterday at 21:02", and the day itself once it is older than that.
+//
+// THE DAY IS NAMED, NOT NUMBERED (user-walk, carried item on pier's card, 2026-12-22;
+// NEW-155-B). The third arm printed the browser's own numeric date -- pier's card read
+// "The last service restart for updates ran on 12/20/2026 at 04:00" -- and a numeric date
+// in that order is ambiguous by construction: the same sentence names 12 December in one
+// house and 20 December in another, on the card whose OTHER two arms already say their day
+// out loud ("today", "yesterday"). Every instant this arm draws rides it: the release
+// check, the news line and the restart line, so one fix and no second alphabet. The clock
+// is the card's own (updateClock, 24-hour, reader's zone): the locale picks the ORDER of
+// the day, the month and the year, and never whether the reader can tell them apart.
 export function updateNewsWhen(at: any, now: any = Date.now()) {
   const when = new Date(at);
   if (!Number.isFinite(when.getTime())) return "";
@@ -3119,7 +3162,8 @@ export function updateNewsWhen(at: any, now: any = Date.now()) {
   const clock = updateClock(when);
   if (days === 0) return "today at " + clock;
   if (days === 1) return "yesterday at " + clock;
-  return "on " + when.toLocaleDateString() + " at " + clock;
+  return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+    + " at " + clock;
 }
 
 export function updateNews(view: any = undefined, now: any = Date.now()) {
@@ -3283,7 +3327,23 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // nothing replaces it: an up-to-date document says the current release, a fallback says
   // what did not take (updateFellBackLine) and stands aside, and every other state says
   // what runs.
+  // ... AND NEITHER IS A READ THAT DID NOT HAPPEN (lane offer-early, 2026-12-22; user-walk run 202,
+  // NEW-202-A). Measured on tutto and test at 22:41-22:44Z while the console was already offering
+  // 0.3.212 ("Version 0.3.212 is ready for your approval", from 22:40:51Z): both cards, Settings ->
+  // Updates and progress read "runs 0.3.211 / up to date". This reader's console read is bounded at
+  // 2 s and answers "unknown" when it fails, and the claim below was drawn from
+  // platformOffer === "" ALONE -- so a read that FAILED was drawn exactly like the console's own
+  // "there is nothing for you". "the current release" and "up to date" are claims about the whole
+  // piercloud; a page that has not heard from the console has not earned them, and the check line
+  // beside this one (checkWhyLine) already says which way the read went.
+  // ... AND THE GATE IS THE HOSTED ARM'S ALONE: a piercloud on a machine of the person's own is
+  // not offered the platform's release at all (pc-tenant #3418), so its document IS the reader of
+  // truth and "up to date" there is a fact about its own chain, never a claim about a console read
+  // that was never made (view.own_machine, the same word checkWhyLine branches on). A view with no
+  // platform member is the document-only shape (platformPresent says why this is unreachable in
+  // production), and it keeps the sentences it always had.
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)
     && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack && !runEnded
     && !chainWaiting
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
@@ -5078,6 +5138,17 @@ export function platformOffer(view: any = undefined) {
 // three states that are about an offer (available, current, updating). "unavailable" is the
 // executor that could not be asked, and "unknown" is a read that did not happen -- neither is
 // an answer about a release, and the card makes no claim from either.
+// platformPresent is "this view carries the console's answer at all", which is a different question
+// from platformAnswered's "did that answer name a release". updates.status ALWAYS sets the member --
+// updatePlatformOnScreen answers even for a read that failed (state "unknown") -- so a view without
+// it never came from this plugin's handler: it is a document-only shape (the card's own fixtures,
+// and a caller that draws a document with no console read). Such a view keeps the sentences it
+// always had; the gate below is about an answer that was ASKED FOR and did not come back.
+export function platformPresent(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  return view.platform !== null && view.platform !== undefined && typeof view.platform === "object";
+}
+
 export function platformAnswered(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
@@ -6243,6 +6314,15 @@ export function updateAnswer(view: any = undefined) {
   // this card's own words, once nothing above it has anything newer to say (the second
   // version that sentence used to make room for is deleted: owner ruling 2026-12-21
   // 02:16Z, "The card shows ONE version. booted stays only as a fault detector").
+  // ... AND "EVERYTHING IS UP TO DATE" OVER A READ THAT DID NOT HAPPEN IS THE SAME FALSE GREEN
+  // (lane offer-early, 2026-12-22): the pill is drawn from the document alone when the console
+  // answered nothing, so on a hosted piercloud whose bounded read failed it claimed more than any
+  // reader had. It names the release it runs instead, and the check line under it says the
+  // console did not answer. A document that names no release keeps the sentence it always had
+  // (there is no version to claim anything about).
+  if (!platformAnswered(view) && platformPresent(view) && view.own_machine !== true && running !== "") {
+    return { headline: UPDATE_COPY.running(running), action: null };
+  }
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
