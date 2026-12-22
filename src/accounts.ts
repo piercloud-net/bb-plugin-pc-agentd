@@ -37,6 +37,26 @@ export type AccountRow = {
   accounts: Account[];
 };
 
+/** One name per provider, everywhere: the connect cards' own (app.ts CONNECT_CARDS;
+ * a test holds the two together). A provider with no card keeps its row's label. */
+const PROVIDER_NAMES: Record<string, string> = {
+  "anthropic": "Claude",
+  "openai-codex": "ChatGPT",
+  "github-copilot": "GitHub Copilot",
+  "mistral": "Mistral",
+  "google": "Google Gemini",
+};
+export function providerName(id: unknown, fallback: unknown = ""): string {
+  if (typeof id === "string" && Object.hasOwn(PROVIDER_NAMES, id)) return PROVIDER_NAMES[id];
+  return typeof fallback === "string" && fallback !== "" ? fallback : String(id ?? "");
+}
+
+/** The account a chat runs on now: the first in the person's order that can answer.
+ * With automatic switching off nothing moves away from an account at its limit. */
+export function accountInUse(row: AccountRow, now: number): string {
+  return row.accounts.find((account) => account.usable && (!row.auto || account.until <= now))?.id ?? "";
+}
+
 /** The place a person changes any of this, as every other sentence names it. */
 export const ACCOUNTS_PLACE = "Settings → Pi (durable) → Model key";
 
@@ -139,7 +159,7 @@ export function restingLine(rows: AccountRow[], event: any, now: number, zone: s
 export function removeWords(row: AccountRow, account: Account): string {
   return account.kind === "subscription"
     ? "This removes the sign-in on this piercloud. Your " + row.label + " account itself stays as it is."
-    : "This removes the key from this piercloud. The key itself still works at " + row.label + " until you delete it there.";
+    : "This removes the key from this piercloud. The key itself still works until you delete it where you made it.";
 }
 
 /** The person's typed name as the relay stores it: lower-case letters, digits and
@@ -171,9 +191,10 @@ function label(value: unknown): string {
 
 /** The accounts page's rows, from the relay's status (which accounts exist and what
  * they are called) and the harness's accounts answer (their order, the switch, who
- * rests). emails is what earlier sign-ins told this plugin, by account id. A relay
+ * rests). emails is what earlier sign-ins told this plugin, by account id; signedOut
+ * the accounts a provider has refused as signed out since their last sign-in. A relay
  * that predates accounts names no slot and gives no rows. */
-export function accountRows(status: any, harness: any, emails: Record<string, string> = {}, logins: string[] = []): AccountRow[] {
+export function accountRows(status: any, harness: any, emails: Record<string, string> = {}, logins: string[] = [], signedOut: string[] = []): AccountRow[] {
   const providers: any[] = Array.isArray(status?.providers) ? status.providers : [];
   const settings: any[] = Array.isArray(harness?.rows) ? harness.rows : [];
   const out: AccountRow[] = [];
@@ -191,7 +212,7 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
     if (row === undefined) {
       row = {
         row: held.slot,
-        label: label(provider.label) || "model",
+        label: providerName(held.slot, label(provider.label) || "model"),
         managed: setting !== undefined,
         auto: setting === undefined ? true : setting.auto !== false,
         login: logins.includes(held.slot),
@@ -207,12 +228,13 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       email: label(held.account) || (Object.hasOwn(emails, held.provider) ? label(emails[held.provider]) : ""),
       number: Number.isInteger(held.number) && held.number > 0 ? held.number : 1,
       kind: held.auth === "subscription" ? "subscription" : "key",
-      usable: held.servable === true,
+      usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
     });
   }
   for (const row of out) {
-    const order: any[] = settings.find((entry) => entry?.row === row.row)?.order ?? [];
+    const order: any[] = settings.find((entry) => entry?.row === row.row)?.order
+      ?? (Array.isArray(status.accounts) ? status.accounts : []).find((entry: any) => entry?.provider === row.row)?.order ?? [];
     const place = (account: Account) => { const at = order.indexOf(account.id); return at < 0 ? order.length + account.number : at; };
     row.accounts.sort((a, b) => place(a) - place(b));
   }

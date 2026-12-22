@@ -1630,7 +1630,9 @@ cases.app = async () => {
     // Nine since the name chip (owner decision 2026-12-21, "A home, B thread, A
     // setup"): an app overlay, the one slot bb mounts once per window, gated by the
     // route to the home and the settings pages.
-    eq("the app registers nine slots", app.slots.length, 9);
+    // Ten since the accounts' zone reporter: an overlay that draws nothing and tells
+    // the server the person's time zone, for the chat's "until 17:00".
+    eq("the app registers ten slots", app.slots.length, 10);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -10525,7 +10527,7 @@ cases.keepWarm = async () => {
         .every((node: any) => text(node).includes("Keep cache warm") && text(node).includes(loaded.KEEP_WARM_HINT)), true);
     check("no retention control is drawn and no provider label is missed",
       !elements(tree).some((node: any) => node.type === "select") && !/retention/i.test(said)
-      && said.includes("Anthropic") && said.includes("Radius"), said);
+      && said.includes("Claude") && said.includes("Radius"), said);
 
     const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
@@ -14652,7 +14654,15 @@ cases.accountWords = async () => {
   const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com" }, ["anthropic"]);
   eq("one row per provider, its accounts in the person's order",
     rows.map((row: any) => [row.row, row.label, row.managed, row.auto, row.accounts.map((account: any) => account.id)]),
-    [["anthropic", "Anthropic", true, true, ["anthropic", "anthropic-2-work"]]]);
+    [["anthropic", "Claude", true, true, ["anthropic", "anthropic-2-work"]]]);
+  eq("the account in use is the first in the order that can answer", [
+    words.accountInUse(rows[0], ACCOUNTS_NOW), words.accountInUse(rows[0], BACK_AT_FIVE), words.accountInUse({ ...rows[0], auto: false }, ACCOUNTS_NOW),
+    words.accountInUse({ ...rows[0], accounts: [{ ...rows[0].accounts[0], until: 0, usable: false }] }, ACCOUNTS_NOW),
+  ], ["anthropic-2-work", "anthropic", "anthropic", ""]);
+  const refusedOnce = words.accountRows(accountsStatus(keys), harness(), {}, [], ["anthropic"]);
+  eq("an account that was signed out is not usable", refusedOnce[0].accounts.map((account: any) => account.usable), [false, true]);
+  const unmanaged = words.accountRows(accountsStatus(keys, { accounts: [{ provider: "anthropic", order: ["anthropic-2-work", "anthropic"], auto: true }] }), null);
+  eq("without the harness the relay's own order stands", unmanaged[0].accounts.map((account: any) => account.id), ["anthropic-2-work", "anthropic"]);
   eq("a sign-in's email names an account, and a nickname wins",
     rows[0].accounts.map((account: any) => words.accountName(account, rows[0].accounts)), ["pier@example.com", "work"]);
   const bare = words.accountRows(accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]), null);
@@ -14678,9 +14688,9 @@ cases.accountWords = async () => {
   const resting = { type: "accounts.resting", line: "e2", base: "anthropic", next: BACK_AT_FIVE,
     accounts: [{ account: "anthropic", until: BACK_AT_FIVE + 3600000 }, { account: "anthropic-2-work", until: BACK_AT_FIVE }] };
   eq("when all rest: the first one back, and what to do now", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
-    "All your Anthropic accounts are at their limit. Your work account is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+    "All your Claude accounts are at their limit. Your work account is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
   eq("a person with one account reads about one account", words.restingLine(rows, { ...resting, accounts: [resting.accounts[1]] }, ACCOUNTS_NOW, ROME),
-    "Your Anthropic account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+    "Your Claude account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
 
   eq("today is a time, this week a weekday, later a date",
     [BACK_AT_FIVE, BACK_AT_FIVE + 2 * 86400000, BACK_AT_FIVE + 12 * 86400000].map((at) => words.clockWords(at, ACCOUNTS_NOW, ROME)),
@@ -14753,10 +14763,25 @@ cases.accounts = async () => {
       { provider: "mistral", key: "k-123456789", slot: "new", nickname: "two" });
     check("a nickname without a new account is refused", refused("login.start", { provider: "anthropic", nickname: "x" }) && refused("model.set", { provider: "mistral", key: "k-123456789", nickname: "x" }));
 
+    // A new sign-in or key for an account that has one: the same account, in place.
+    const wakes = () => agent.state.frames.filter((frame: any) => frame.wake !== undefined).map((frame: any) => frame.wake);
+    await handlers["accounts.line"]({ type: "account.switched", line: "e", from: "anthropic-2", to: "anthropic-3-work", why: "signed-out" });
+    const usable = async (id: string) => (await handlers["accounts.list"]()).rows[0].accounts.find((account: any) => account.id === id)?.usable;
+    check("an account the provider signed out says so on the page", await usable("anthropic-2") === false);
+    const again = await handlers["login.start"]({ provider: "anthropic", account: "anthropic-2" });
+    eq("signing in again names the account it is for", JSON.parse(relay.state.requests.findLast((ask: any) => ask.path === "/v1/login").body), { provider: "anthropic", slot: "anthropic-2" });
+    const waked = wakes().length;
+    await handlers["login.finish"]({ id: again.id, code: "good-code#state" });
+    check("... after which it can be used, and its rest is over", await usable("anthropic-2") === true && wakes().slice(waked).join() === "anthropic-2", JSON.stringify(wakes()));
+    eq("... under its own email", store.get("accounts:emails")["anthropic-2"], "pier@example.com");
+    await handlers["model.set"]({ provider: "mistral", key: "k-123456789", account: "mistral-2" });
+    eq("a new key replaces that account's key", JSON.parse(relay.state.requests.findLast((ask: any) => ask.method === "PUT").body), { provider: "mistral", key: "k-123456789", slot: "mistral-2" });
+    eq("... and ends its rest", wakes().at(-1), "mistral-2");
+
     await handlers["accounts.zone"]({ zone: ROME });
     check("a zone nobody knows is refused", refused("accounts.zone", { zone: "Mars/Olympus" }));
     const line = await handlers["accounts.line"]({ type: "account.switched", line: "e", from: "anthropic-2", to: "anthropic-3-work", why: "credit" });
-    eq("the chat line names the accounts", line.text, "Switched to pier@example.com: the other one is out of credit.");
+    eq("the chat line names the accounts, two with one email by number", line.text, "Switched to pier@example.com (3): the other one is out of credit.");
     eq("the person's zone is kept", store.get("accounts:zone"), ROME);
   } finally {
     await agent.close();
@@ -14853,12 +14878,14 @@ cases.accountsPage = async () => {
     : node !== null && typeof node === "object" ? text(node.children ?? []) : "";
   try {
     const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, ...extra });
-    const row = { row: "anthropic", label: "Anthropic", managed: true, auto: true, login: true, key: true,
+    const { providerName } = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
+    for (const card of loaded.CONNECT_CARDS) if (card.provider !== null) eq("one name per provider: " + card.title, providerName(card.provider), card.title);
+    const row = { row: "anthropic", label: "Claude", managed: true, auto: true, login: true, key: true,
       accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE })] };
     const sent: any[] = [];
     const draw = (props: any = {}) => loaded.AccountsBlock({ row, now: ACCOUNTS_NOW, zone: ROME, busy: false, removing: "", adding: false,
       onSet: (input: any) => sent.push(["set", input]), onAskRemove: (id: any) => sent.push(["ask", id]), onRemove: (id: any) => sent.push(["remove", id]),
-      onAdd: (id: any) => sent.push(["add", id]), onAdded: () => {}, ...props });
+      onAdd: (id: any) => sent.push(["add", id]), onRenew: (id: any) => sent.push(["renew", id]), onAdded: () => {}, ...props });
     const tree = draw();
     const said = text(tree);
     check("no account id is on the page", !/anthropic-2|anthropic(?!\w)/.test(said), said);
@@ -14882,9 +14909,19 @@ cases.accountsPage = async () => {
     eq("the switch sends itself", sent.splice(0), [["set", { row: "anthropic", auto: false }]]);
     const asking = draw({ removing: "anthropic-2-work" });
     check("Remove says what goes and what stays",
-      text(asking).includes("Remove work? This removes the sign-in on this piercloud. Your Anthropic account itself stays as it is."), text(asking));
+      text(asking).includes("Remove work? This removes the sign-in on this piercloud. Your Claude account itself stays as it is."), text(asking));
     press("Remove", asking);
     eq("only the second press removes", sent.splice(0), [["remove", "anthropic-2-work"]]);
+    const inUse = (from: any) => elements(from).filter((node) => node.type === "li" && elements(node).some((part) => part.props?.["data-account-in-use"] !== undefined)).map((node) => node.props["data-account-place"]);
+    eq("the account in use is marked", inUse(tree), ["1"]);
+    const first = { ...row, accounts: [row.accounts[1], row.accounts[0]] };
+    eq("... which is not the first one while that rests", inUse(draw({ row: first })), ["2"]);
+    const out = { ...row, accounts: [{ ...row.accounts[0], usable: false }, account("anthropic-3", 3, { kind: "key", usable: false })] };
+    press("Sign in again", draw({ row: out }));
+    press("Replace key", draw({ row: out }));
+    eq("an account that cannot answer is renewed in place", sent.splice(0), [["renew", "anthropic-2-work"], ["renew", "anthropic-3"]]);
+    const renewing = elements(draw({ row: out, renewing: "anthropic-3" })).find((node) => node.type === loaded.AddAccount);
+    eq("... as itself", renewing?.props.account.id, "anthropic-3");
     const arrows = elements(tree).filter((node) => /^Move /.test(node.props?.["aria-label"] ?? ""));
     check("the arrows are touch size", arrows.length === 4 && arrows.every((node) => /\bh-11 w-11\b/.test(node.props.className)));
 

@@ -443,7 +443,7 @@ the new turn is shown as the same bb turn; `accounts.resting` ends the turn with
 means the old failure sentence, 1.5 s later than before. A plugin without this never closes the turn that
 follows a failed one, so this ships with or before the half that switches.
 
-Cases `accountWords`, `accounts`, `accountSwitch`, `accountsPage`; 17 mutants over four claims. The page was
+Cases `accountWords`, `accounts`, `accountSwitch`, `accountsPage`; 21 mutants over four claims. The page was
 looked at from fixtures at 390 px and 1200 px. Owed live: two accounts on a slice, one of them out, and
 the chat moving on in one turn.
 

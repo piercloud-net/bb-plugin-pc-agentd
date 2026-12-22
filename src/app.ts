@@ -36,7 +36,7 @@ import {
   useBbNavigate,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { accountName, movedOrder, nicknameFrom, removeWords, untilWords } from "./accounts.ts";
+import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, untilWords } from "./accounts.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -566,8 +566,8 @@ export function cardLine(card: any = undefined, read: any = undefined) {
   return cardAvailable(card, logins) ? card.plan : CONNECT_COPY.needsUpdate;
 }
 
-// account "new" makes the sign-in one more account of its provider instead of a
-// replacement of the first; nickname is the person's own name for it.
+// account "new" makes the sign-in one more account of its provider, an account id
+// renews that one in place; nickname is the person's own name for a new one.
 function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: any = undefined) {
   const rpc = useRpc();
   const [view, setView] = useState(null as any);
@@ -577,9 +577,9 @@ function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: 
 
   useEffect(() => {
     let live = true;
-    rpc.call("login.start", account === "new"
-      ? { provider: card.provider, account, nickname }
-      : { provider: card.provider }).then((next: any) => {
+    rpc.call("login.start", account === undefined
+      ? { provider: card.provider }
+      : { provider: card.provider, account, ...(nickname === "" ? {} : { nickname }) }).then((next: any) => {
       if (!live) return;
       setView(next);
       if (next.status === "failed") setMessage(next.message || "The sign-in could not start. Try again.");
@@ -1051,7 +1051,7 @@ export function KeepWarmSettings() {
   return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm", "data-prompt-cache": "" },
     h("p", { className: "font-medium" }, "Prompt cache"),
     warmable.map((row: any) => h("div", { key: row.id, className: "flex flex-col gap-1", "data-provider-warm": row.id },
-      h("span", { className: "font-medium" }, row.label || row.id),
+      h("span", { className: "font-medium" }, providerName(row.id, row.label)),
       h("label", { className: "flex items-start gap-2" },
         h("input", {
           type: "checkbox",
@@ -1080,8 +1080,11 @@ export const ACCOUNTS_COPY = {
   autoHint: "Your chat moves to the next account in this order and says so.",
   one: "Add a second account and your chats can move to it when this one runs out.",
   unmanaged: "Your piercloud needs an update before it can switch between these accounts.",
-  first: "Used first",
-  unusable: "Needs a new sign-in or key. Remove it, then add it again.",
+  inUse: "In use",
+  signIn: "Needs a new sign-in",
+  newKey: "Needs a new key",
+  signInAgain: "Sign in again",
+  replaceKey: "Replace key",
   anyway: "Use it anyway",
   add: "+ Add account",
   nickname: "Name (optional), like work",
@@ -1095,16 +1098,17 @@ function browserZone() {
 
 /** What one account's second line says: how it signs in, and what stops it. */
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
-  if (account.usable !== true) return ACCOUNTS_COPY.unusable;
+  if (account.usable !== true) return account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey;
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
   return account.until > now ? kind + ". At its limit" + untilWords(account.until, now, zone) + "." : kind;
 }
 
 /** Add one account to a row: a name if they want one, then the same sign-in or key
- * every first account uses. */
-export function AddAccount({ row, onDone, onCancel }: any = undefined) {
+ * every first account uses. With an account it renews that one instead, in the way
+ * it signs in already, and asks for no name: its name and place stay. */
+export function AddAccount({ row, account = undefined, onDone, onCancel }: any = undefined) {
   const [name, setName] = useState("");
-  const [step, setStep] = useState("");
+  const [step, setStep] = useState(account === undefined ? "" : account.kind === "subscription" ? "login" : "key");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1113,7 +1117,7 @@ export function AddAccount({ row, onDone, onCancel }: any = undefined) {
   if (step === "login") {
     const card = CONNECT_CARDS.find((entry: any) => entry.provider === row.row && entry.kind !== "key")
       ?? { provider: row.row, title: row.label, plan: "sign-in" };
-    return h(SignIn, { card, account: "new", nickname, onDone, onCancel });
+    return h(SignIn, { card, account: account?.id ?? "new", nickname, onDone, onCancel });
   }
   const save = async (event: any) => {
     event.preventDefault();
@@ -1121,7 +1125,7 @@ export function AddAccount({ row, onDone, onCancel }: any = undefined) {
     setBusy(true);
     setError("");
     try {
-      await rpc.call("model.set", { provider: row.row, key, account: "new", nickname });
+      await rpc.call("model.set", { provider: row.row, key, account: account?.id ?? "new", ...(nickname === "" ? {} : { nickname }) });
       setKey("");
       onDone();
     } catch (next: any) {
@@ -1132,7 +1136,7 @@ export function AddAccount({ row, onDone, onCancel }: any = undefined) {
   };
   const keyStep = row.login !== true || step === "key";
   return h("form", { onSubmit: save, className: "flex flex-col gap-2 rounded-md border border-border p-3", "data-account-add": row.row },
-    h("input", {
+    account !== undefined ? null : h("input", {
       type: "text", value: name, maxLength: 32, autoComplete: "off", spellCheck: false, disabled: busy,
       placeholder: ACCOUNTS_COPY.nickname, "aria-label": "A name for this account",
       onChange: (event: any) => setName(event.target.value),
@@ -1157,7 +1161,8 @@ export function AddAccount({ row, onDone, onCancel }: any = undefined) {
 }
 
 /** One provider's block, drawn from facts alone: AccountsSettings holds the calls. */
-export function AccountsBlock({ row, now, zone, busy, removing, adding, onSet, onAskRemove, onRemove, onAdd, onAdded }: any = undefined) {
+export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing = "", onSet, onAskRemove, onRemove, onAdd, onAdded, onRenew }: any = undefined) {
+  const inUse = accountInUse(row, now);
   const ids = row.accounts.map((account: any) => account.id);
   const several = ids.length > 1;
   return h("section", { className: "flex flex-col gap-3", "data-accounts": row.row, "aria-label": row.label + " accounts" },
@@ -1169,7 +1174,7 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, onSet, o
         h("div", { className: "flex flex-wrap items-center gap-2" },
           h("div", { className: "min-w-0 flex-1 basis-32" },
             h("p", { className: "break-words font-medium" }, name,
-              several && index === 0 && account.usable && !resting ? h("span", { className: "ml-2 text-xs font-normal text-muted-foreground" }, ACCOUNTS_COPY.first) : null),
+              several && account.id === inUse ? h("span", { className: "ml-2 rounded-md border border-border px-2 text-xs font-normal", "data-account-in-use": row.row }, ACCOUNTS_COPY.inUse) : null),
             h("p", { className: "text-xs text-muted-foreground" }, accountState(account, now, zone))),
           several && row.managed ? [
             h("button", { key: "up", type: "button", disabled: busy || index === 0, "aria-label": "Move " + name + " up",
@@ -1185,6 +1190,11 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, onSet, o
             h("div", { className: "flex flex-wrap gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onRemove(account.id), className: ACCOUNT_BUTTON + " text-destructive" }, "Remove"),
               h("button", { type: "button", disabled: busy, onClick: () => onAskRemove(""), className: ACCOUNT_BUTTON }, "Keep it")))
+          : renewing === account.id
+            ? h(AddAccount, { row, account, onDone: onAdded, onCancel: () => onRenew("") })
+          : !account.usable
+            ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" },
+              account.kind === "subscription" ? ACCOUNTS_COPY.signInAgain : ACCOUNTS_COPY.replaceKey)
           : resting && row.managed
             ? h("div", { className: "flex items-center gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
@@ -1210,6 +1220,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   const [adding, setAdding] = useState("");
+  const [renewing, setRenewing] = useState("");
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
@@ -1240,12 +1251,12 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
     rows.map((row: any) => h(AccountsBlock, {
-      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row,
+      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, onRenew: setRenewing,
       onSet: (input: any) => { void run("accounts.set", input); },
       onAskRemove: setRemoving,
       onRemove: (id: any) => { void run("accounts.remove", { id }).then(changed); },
       onAdd: setAdding,
-      onAdded: () => { setAdding(""); void run("accounts.list").then(changed); },
+      onAdded: () => { setAdding(""); setRenewing(""); void run("accounts.list").then(changed); },
     })),
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );

@@ -2743,19 +2743,20 @@ const emptyInput = objectSchema((value: any) => {
   return null;
 });
 
-/** The two fields that make a key or a sign-in a NEW account of its provider
- * instead of a replacement of the first one: account "new", and the person's own
- * name for it. The relay allocates the account's id and refuses a taken name. */
+/** Which account of its provider a key or a sign-in is for. Absent is the first one,
+ * as it always was; "new" adds one, with the person's own name for it; an account id
+ * replaces that account's key or sign-in in place, so its name and its place in the
+ * order stay. */
 function newAccountProblem(value: any = undefined) {
-  if (value.account !== undefined && value.account !== "new") return 'account must be "new" or absent';
+  if (value.account !== undefined && (typeof value.account !== "string" || !ACCOUNT_ID.test(value.account))) return 'account must be "new" or an account id';
   if (value.nickname === undefined) return null;
   if (value.account !== "new") return "nickname is only for a new account";
   if (typeof value.nickname !== "string" || !/^[a-z0-9-]{0,32}$/.test(value.nickname)) return "nickname must be up to 32 lower-case letters, digits and dashes";
   return null;
 }
 function newAccountFields(input: any = undefined) {
-  if (input.account !== "new") return {};
-  return { slot: "new", ...(input.nickname ? { nickname: input.nickname } : {}) };
+  if (input.account === undefined) return {};
+  return { slot: input.account, ...(input.nickname ? { nickname: input.nickname } : {}) };
 }
 
 const setInput = objectSchema((value: any) => {
@@ -3973,6 +3974,7 @@ const AGENT_MAX_FRAME = 1024 * 1024;
 const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ACCOUNTS_ZONE_KEY = "accounts:zone";
 const ACCOUNTS_EMAILS_KEY = "accounts:emails";
+const ACCOUNTS_SIGNED_OUT_KEY = "accounts:signed-out";
 
 const accountsOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || !Array.isArray(value.rows)) return "expected {rows}";
@@ -4079,6 +4081,24 @@ async function rememberEmail(bb: any = undefined, id: string, email: string) {
   try { await kv.set(ACCOUNTS_EMAILS_KEY, emails); } catch { /* see above */ }
 }
 
+async function signedOutAccounts(bb: any = undefined): Promise<string[]> {
+  try {
+    const held = await accountsStore(bb)?.get(ACCOUNTS_SIGNED_OUT_KEY);
+    return Array.isArray(held) ? held.filter((id: any) => typeof id === "string") : [];
+  } catch { return []; }
+}
+async function markSignedOut(bb: any = undefined, id: string, out: boolean) {
+  const held = await signedOutAccounts(bb);
+  if (held.includes(id) === out) return;
+  try { await accountsStore(bb)?.set(ACCOUNTS_SIGNED_OUT_KEY, out ? [...held, id] : held.filter((other) => other !== id)); } catch { /* the page then says it rests */ }
+}
+/** An account got a new sign-in or key: nothing it was refused for still holds, so
+ * its rest ends too. A harness that cannot do that lets the rest run out. */
+async function accountRenewed(bb: any = undefined, row: string, id: string) {
+  await markSignedOut(bb, id, false);
+  await agentRequest("accounts", { row, wake: id }).catch(() => null);
+}
+
 async function accountsView(bb: any = undefined) {
   const [status, harness]: any = await Promise.all([
     adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
@@ -4091,13 +4111,14 @@ async function accountsView(bb: any = undefined) {
     const email = boundedLabel(status.account);
     if (inUse !== undefined && email !== "") await rememberEmail(bb, inUse.provider, email);
   }
-  return accountRows(status, harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS));
+  return accountRows(status, harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS), await signedOutAccounts(bb));
 }
 
 // Which accounts a provider had when a sign-in for a NEW one started, by sign-in id:
 // the relay's answer names the email but not the account it made, so the one that
 // was not there before is it.
-const accountLogins = new Map<string, Promise<string[] | null>>();
+// A sign-in that replaces one names it (account), and there is nothing to look for.
+const accountLogins = new Map<string, { account: string; before: Promise<string[] | null> }>();
 function heldAccounts(provider: string): Promise<string[] | null> {
   return adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }).then(
     (status: any) => Array.isArray(status?.keys)
@@ -4107,20 +4128,26 @@ function heldAccounts(provider: string): Promise<string[] | null> {
   );
 }
 function startedLogin(input: any, view: any) {
-  if (input.account === "new" && view.id !== "") {
+  if (input.account !== undefined && view.id !== "") {
     // Bounded: a sign-in nobody finished must not be kept for ever.
     if (accountLogins.size >= 16) accountLogins.delete([...accountLogins.keys()][0]);
-    accountLogins.set(view.id, heldAccounts(input.provider));
+    accountLogins.set(view.id, { account: input.account, before: input.account === "new" ? heldAccounts(input.provider) : Promise.resolve(null) });
   }
   return view;
 }
 async function finishedLogin(bb: any, id: string, view: any) {
-  const before = accountLogins.get(id);
+  const started = accountLogins.get(id);
   if (view.status === "pending") return view;
   accountLogins.delete(id);
-  if (view.status !== "done" || view.account === "" || view.provider === "") return view;
-  if (before === undefined) { await rememberEmail(bb, view.provider, view.account); return view; }
-  const [had, has] = [await before, await heldAccounts(view.provider)];
+  if (view.status !== "done" || view.provider === "") return view;
+  if (started?.account !== "new") {
+    const account = started?.account ?? view.provider;
+    if (view.account !== "") await rememberEmail(bb, account, view.account);
+    await accountRenewed(bb, view.provider, account);
+    return view;
+  }
+  if (view.account === "") return view;
+  const [had, has] = [await started.before, await heldAccounts(view.provider)];
   const added = had === null || has === null ? [] : has.filter((held) => !had.includes(held));
   if (added.length === 1) await rememberEmail(bb, added[0], view.account);
   return view;
@@ -4337,6 +4364,7 @@ function handlers(bb: any = undefined) {
       if (typeof input.account_id === "string" && input.account_id !== "") body.account_id = input.account_id;
       const answer: any = await adminRequest("PUT", "/v1/model", JSON.stringify(body));
       if (!Number.isInteger(answer.kv_version)) throw new Error("the relay stored the key without a version");
+      if (input.account !== "new") await accountRenewed(bb, input.provider, input.account ?? input.provider);
       return { kv_version: answer.kv_version };
     },
     "model.delete": async () => {
@@ -4456,6 +4484,7 @@ function handlers(bb: any = undefined) {
       // ?provider= names ONE account: without it the relay forgets every key.
       await adminRequest("DELETE", "/v1/model?provider=" + encodeURIComponent(input.id));
       await rememberEmail(bb, input.id, "");
+      await markSignedOut(bb, input.id, false);
       return { rows: await accountsView(bb) };
     },
     "accounts.zone": async (input: any) => {
@@ -4467,6 +4496,9 @@ function handlers(bb: any = undefined) {
     // The chat line, composed here because this side can name an account and knows
     // the person's zone; host.ts asks for it when the harness reports a switch.
     "accounts.line": async (input: any) => {
+      // The harness's rest says until when, not why: this event is the one place that
+      // says an account needs a new sign-in, so the page can offer it.
+      if (input.why === "signed-out" && typeof input.from === "string" && ACCOUNT_ID.test(input.from)) await markSignedOut(bb, input.from, true);
       const [rows, zone] = await Promise.all([accountsView(bb), personZone(bb)]);
       return { text: (input.type === "account.switched" ? switchedLine : restingLine)(rows, input, Date.now(), zone) };
     },

@@ -840,7 +840,7 @@ export function fakeAdminRelay(options: any = {}) {
         try { ask = JSON.parse(body); } catch { ask = null; }
         const id = "0123456789abcdef0123456789abcdef";
         const paste = ask?.provider === "anthropic";
-        state.login = { id, provider: ask?.provider, polls: 0 };
+        state.login = { id, provider: ask?.provider, slot: ask?.slot, polls: 0 };
         return send(200, options.login ?? {
           id,
           provider: ask?.provider,
@@ -860,7 +860,7 @@ export function fakeAdminRelay(options: any = {}) {
         if (req.method === "POST") {
           state.loginCode = JSON.parse(body).code;
           const ok = state.loginCode === "good-code#state";
-          if (ok && options.loginAdds !== undefined) state.status.keys.push(options.loginAdds);
+          if (ok && options.loginAdds !== undefined && state.login.slot === "new") state.status.keys.push(options.loginAdds);
           return send(200, { id: loginPath[1], provider: state.login.provider, flow: "paste", url: "", status: ok ? "done" : "failed",
             ...(ok ? { account: "pier@example.com" } : { message: "That code did not work. Start again and paste the new code." }), expires_at: 1900000000, refresh: "tok-leak-value" });
         }
