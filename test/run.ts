@@ -13953,9 +13953,17 @@ cases.nameChip = async () => {
       const chip: any = { style: {}, attrs: {}, setAttribute: (key: any, value: any) => { chip.attrs[key] = value; } };
       const title: any = titleBox === null ? null : { style: { maxWidth: "" }, getBoundingClientRect: () => titleBox };
       const host: any = title === null ? null : { firstElementChild: title };
+      const main: any = { tagName: "MAIN", getBoundingClientRect: () => ({ left: width >= 700 ? 320 : 0, top: 0, width, height: 844 }) };
       const doc: any = {
-        querySelectorAll: () => anchorBox === null ? [] : [{ getBoundingClientRect: () => anchorBox, closest: () => ({}) }],
-        querySelector: () => host,
+        querySelectorAll: (selector: any) => {
+          if (String(selector).startsWith("aside")) return [];
+          return anchorBox === null ? [] : [{ getBoundingClientRect: () => anchorBox, closest: () => ({}) }];
+        },
+        querySelector: (selector: any) => {
+          if (String(selector).includes("app-page-header-content-row")) return host;
+          if (selector === "main") return main;
+          return null;
+        },
       };
       chip.getBoundingClientRect = () => ({
         left: width - Number(String(chip.style.right || "16").replace("px", "")) - 210,
@@ -13988,6 +13996,154 @@ cases.nameChip = async () => {
     // and stops 12 px short of it.
     eq("... and stops the title before the chip", roomy.title.style.maxWidth, "122px");
     eq("... which the caller can put back", roomyPlaced.restore, "");
+    // THE RIGHT SIDE PANEL (owner report on pier, 2026-12-22): with bb's right side
+    // panel open the chip sat on top of the panel's own tab bar ("Home" cut to "Hor"
+    // at 950 px). The panel is bb's, not this plugin's: it lives at the right edge
+    // inside main, and placeChip must keep clear of it at every width, the same 6 px
+    // it keeps from a control, and follow it as it opens, closes and resizes.
+    const panelWindow = (width: any, panel: any, anchorBox: any = null) => {
+      const chip: any = { style: {}, attrs: {}, setAttribute: (key: any, value: any) => { chip.attrs[key] = value; } };
+      const main: any = { tagName: "MAIN", getBoundingClientRect: () => ({
+        left: width >= 700 ? 320 : 0, top: 0, width: width >= 700 ? width - 320 : width, height: 820 }) };
+      const panelEl: any = panel === null ? null : {
+        tagName: "ASIDE",
+        getAttribute: (name: any) => (name === "aria-hidden" ? (panel.open ? "false" : "true") : null),
+        hasAttribute: (name: any) => (name === "inert" ? !panel.open : false),
+        getBoundingClientRect: () => panel.box,
+      };
+      const doc: any = {
+        querySelectorAll: (selector: any) => {
+          if (String(selector).startsWith("aside")) return panelEl === null ? [] : [panelEl];
+          return anchorBox === null ? [] : [{ getBoundingClientRect: () => anchorBox, closest: () => ({}) }];
+        },
+        querySelector: (selector: any) => (selector === "main" ? main : null),
+      };
+      chip.getBoundingClientRect = () => ({
+        left: width - Number(String(chip.style.right || "16").replace("px", "")) - 203,
+        top: Number(String(chip.style.top || "10").replace("px", "")),
+        width: 203,
+        height: 28,
+      });
+      return { window: { innerWidth: width, innerHeight: 820, document: doc }, chip };
+    };
+    // 950 px, panel open at the right (bb's own boxes measured on pier: 635..950): the
+    // chip sits left of the panel's edge, never over its tab bar. The panel's own tab
+    // pill (652) is a control in main and must not pull the chip back over the panel.
+    const narrowPanel = panelWindow(950, { open: true, box: { left: 635, top: 0, width: 315, height: 820 } },
+      { left: 652, top: 10, width: 83, height: 28 });
+    const narrowPlaced = loaded.placeChip(narrowPanel.chip, narrowPanel.window);
+    eq("with the right panel open the chip sits left of the panel, clear of its tab bar",
+      [narrowPlaced.right, narrowPlaced.hidden], [321, false]);
+    eq("... its right edge stops 6 px short of the panel", 950 - narrowPlaced.right, 629);
+    // 1280 px, panel open (800..1280): the same rule against the larger panel.
+    const widePanel = panelWindow(1280, { open: true, box: { left: 800, top: 0, width: 480, height: 900 } });
+    const widePlaced = loaded.placeChip(widePanel.chip, widePanel.window);
+    eq("... and at laptop width too", [widePlaced.right, widePlaced.hidden], [486, false]);
+    // A CLOSED PANEL (aria-hidden and inert, parked off screen) IS NOT A PANEL.
+    const parked = panelWindow(1280, { open: false, box: { left: 1280, top: 0, width: 480, height: 900 } },
+      { left: 1236, top: 10, width: 28, height: 28 });
+    const parkedPlaced = loaded.placeChip(parked.chip, parked.window);
+    eq("a closed panel does not move the chip", [parkedPlaced.right, parkedPlaced.hidden], [50, false]);
+    // 390 px: bb's right panel is a drawer over the whole page (0..390), so no corner is
+    // left beside it: the chip is not drawn over the panel's tab bar.
+    const drawer = panelWindow(390, { open: true, box: { left: 0, top: 0, width: 390, height: 844 } });
+    const drawerPlaced = loaded.placeChip(drawer.chip, drawer.window);
+    eq("on a phone the open right panel drawer hides the chip instead of covering its tabs",
+      [drawerPlaced.hidden, drawer.chip.style.display], [true, "none"]);
+    // ... and closing it gives the chip its corner back (the next placement clears the hide).
+    const reopened = panelWindow(390, { open: false, box: { left: 390, top: 0, width: 390, height: 844 } },
+      { left: 346, top: 10, width: 28, height: 28 });
+    reopened.chip.style.display = "none";
+    const backPlaced = loaded.placeChip(reopened.chip, reopened.window);
+    eq("... and the closed drawer gives the chip its corner back",
+      [backPlaced.hidden, reopened.chip.style.display, backPlaced.right], [false, "", 50]);
+    // A PANEL THAT LEAVES THE PAGE'S OWN AREA NO ROOM for the chip hides it too rather
+    // than pushing it over the sidebar.
+    const squeezed = panelWindow(950, { open: true, box: { left: 500, top: 0, width: 450, height: 820 } });
+    const squeezedPlaced = loaded.placeChip(squeezed.chip, squeezed.window);
+    eq("a panel that leaves the page no room hides the chip", squeezedPlaced.hidden, true);
+    // THE CORNER FOLLOWS THE PANEL WITHOUT A WINDOW RESIZE. bb opens, closes and resizes
+    // its right panel in the DOM (inserting the panel, toggling aria-hidden/inert and
+    // changing the widths of the boxes around it), which fires no window resize; the
+    // watcher follows those and coalesces every report into one measurement a frame.
+    let settled = 0;
+    const frames: any[] = [];
+    const listeners: any = {};
+    const mutations: any[] = [];
+    const resizes: any[] = [];
+    class FakeMutationObserver {
+      callback: any;
+      observed: any = null;
+      disconnected = false;
+      constructor(callback: any) { this.callback = callback; mutations.push(this); }
+      observe(target: any, options: any) { this.observed = { target, options }; }
+      disconnect() { this.disconnected = true; }
+    }
+    class FakeResizeObserver {
+      callback: any;
+      targets: any[] = [];
+      disconnected = false;
+      constructor(callback: any) { this.callback = callback; resizes.push(this); }
+      observe(target: any) { this.targets.push(target); }
+      disconnect() { this.disconnected = true; }
+    }
+    const body: any = { nodeType: 1, tagName: "BODY" };
+    const mainEl: any = { nodeType: 1, tagName: "MAIN" };
+    const wrapper: any = { nodeType: 1, tagName: "DIV" };
+    const aside: any = { nodeType: 1, tagName: "ASIDE", querySelector: () => null, parentElement: wrapper };
+    const other: any = { nodeType: 1, tagName: "DIV", closest: () => null, querySelector: () => null };
+    const watcherDoc: any = {
+      body,
+      documentElement: body,
+      querySelector: (selector: any) => (selector === "main" ? mainEl : null),
+      querySelectorAll: (selector: any) => (String(selector).startsWith("aside") ? [aside] : []),
+    };
+    const watcherWindow: any = {
+      document: watcherDoc,
+      addEventListener: (name: any, fn: any) => { listeners[name] = fn; },
+      removeEventListener: (name: any, fn: any) => { if (listeners[name] === fn) delete listeners[name]; },
+      MutationObserver: FakeMutationObserver,
+      ResizeObserver: FakeResizeObserver,
+      requestAnimationFrame: (fn: any) => { frames.push(fn); return frames.length; },
+      cancelAnimationFrame: () => {},
+    };
+    const stopWatch = loaded.watchChipCorner(() => { settled++; }, watcherWindow);
+    const mut = mutations.find((observer: any) => observer.observed !== null && observer.observed.options.attributes === true);
+    const guarded: any[] = mut === undefined ? [] : [].concat(mut.observed.options.attributeFilter || []);
+    check("the chip watches the document's panel attributes and panel insertions",
+      mut !== undefined && mut.observed.target === body && mut.observed.options.subtree === true
+      && mut.observed.options.childList === true
+      && guarded.includes("aria-hidden") && guarded.includes("inert") && guarded.includes("style"),
+      JSON.stringify(mut && mut.observed && mut.observed.options));
+    const sizing = resizes.find((observer: any) => observer.targets.indexOf(body) !== -1
+      && observer.targets.indexOf(mainEl) !== -1 && observer.targets.indexOf(aside) !== -1
+      && observer.targets.indexOf(wrapper) !== -1);
+    check("... and the boxes that decide its room, the panel's animating wrapper included", sizing !== undefined,
+      JSON.stringify(resizes.map((observer: any) => observer.targets.length)));
+    listeners.resize();
+    listeners.resize();
+    eq("a window resize schedules one measurement on the next frame", [frames.length, settled], [1, 0]);
+    frames.shift()();
+    eq("... which runs on that frame", settled, 1);
+    mut.callback([{ type: "attributes", attributeName: "aria-hidden", target: aside }]);
+    mut.callback([{ type: "childList", target: body, addedNodes: [aside], removedNodes: [] }]);
+    eq("panel open and close changes are reported and coalesced", frames.length, 1);
+    frames.shift()();
+    eq("... into one measurement", settled, 2);
+    mut.callback([{ type: "attributes", attributeName: "class", target: other }]);
+    mut.callback([{ type: "childList", target: body, addedNodes: [{ nodeType: 3, textContent: "ok" }], removedNodes: [] }]);
+    eq("chat text and unrelated classes do not move the corner", frames.length, 0);
+    sizing.callback([{ target: aside }]);
+    eq("a resized panel box schedules a measurement", frames.length, 1);
+    frames.shift()();
+    eq("... which runs", settled, 3);
+    stopWatch();
+    eq("stopping the watcher stops listening",
+      [listeners.resize === undefined, mut.disconnected, sizing.disconnected], [true, true, true]);
+    // THE EFFECT WIRES THE WATCHER, and cleans it up with the title's style.
+    const chipEffect = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
+    check("the chip's placement effect follows the panel through the watcher",
+      chipEffect.includes("watchChipCorner(settle, window)"));
     // A bb whose slots table has no overlay is not an error: the chip is simply not
     // offered, exactly as a bb with no setup guide draws no guide section.
     const older = await loadAppInTemp("pc-name-chip-old-", { noOverlaySlot: true });
