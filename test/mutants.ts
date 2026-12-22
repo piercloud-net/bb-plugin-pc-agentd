@@ -54,6 +54,7 @@ const SINGLE_FLIGHT_CLAIM = "one dial serves every concurrent request (N request
 const WATCH_REUSE_CLAIM = "one watch per thread is reused across turns";
 const FRAME_CAP_CLAIM = "no frame the pinned schema forbids is written";
 const REASONING_CLAIM = "the declared reasoning level is bb's default, so a fresh project's create is not refused";
+const MODEL_CHOICE_CLAIM = "the model menu lists every keyed model from pc-agentd and each chat's chosen model and thinking level travel with it, while an older daemon keeps the durable harness and gets no choice fields";
 // W3 : the plugin request path.
 const STAGED_CLAIM = "the installed plugin is always the staged copy, never the agent's tree";
 const APPROVAL_FIRST_CLAIM = "nothing is installed before the owner answers";
@@ -1634,16 +1635,16 @@ const allMutants = [
     claim: REQUEST_ID_CLAIM,
     name: "requestId replaced by a random id",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
-    to: "  const submit = { conversation: record.conversation, requestId: \"random-\" + String(Math.random()), text, ...(space === undefined ? {} : { space }) };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
+    to: "  const submit = { conversation: record.conversation, requestId: \"random-\" + String(Math.random()), text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
     case: "bridge",
   },
   {
     claim: REQUEST_ID_CLAIM,
     name: "requestId dropped",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
-    to: "  const submit = { conversation: record.conversation, requestId: \"dropped\", text, ...(space === undefined ? {} : { space }) };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
+    to: "  const submit = { conversation: record.conversation, requestId: \"dropped\", text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
     case: "bridge",
   },
   {
@@ -1733,8 +1734,8 @@ const allMutants = [
     claim: WIRE_CLAIM,
     name: "a request frame grows an unknown field",
     file: "src/host.ts",
-    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
-    to: "  const submit = { conversation: record.conversation, requestIdX: clientRequestId, text, ...(space === undefined ? {} : { space }) };",
+    from: "  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
+    to: "  const submit = { conversation: record.conversation, requestIdX: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };",
     case: "schema",
   },
   {
@@ -2037,7 +2038,7 @@ const allMutants = [
     claim: REASONING_CLAIM,
     name: "the declaration goes back to none (the A14 400)",
     file: "src/server.ts",
-    from: 'reasoningLevels: ["medium"],',
+    from: 'reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],',
     to: 'reasoningLevels: ["none"],',
     case: "server",
   },
@@ -4298,7 +4299,91 @@ const MEMBER_FRAME_MUTANTS = [
     case: "memberFrame",
   },
 ];
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any);
+// Lane bb-model-choice: the model catalog, the per-chat model and thinking
+// level on create/submit, and the legacy fallback for an older daemon/relay.
+const MODEL_CHOICE_MUTANTS = [
+  {
+    claim: MODELS_CLAIM,
+    name: "a catalog model's reasoning efforts go back to bare strings",
+    file: "src/host.ts",
+    from: "          supportedReasoningEfforts: supported.map((level: string) => ({ reasoningEffort: level, description: LEVEL_COPY[level] })),",
+    to: "          supportedReasoningEfforts: supported.map((level: string) => level),",
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "the catalog's default entry is not moved first",
+    file: "src/host.ts",
+    from: "    if (defaultAt > 0) entries.unshift(...entries.splice(defaultAt, 1));",
+    to: "    if (false) entries.unshift(...entries.splice(defaultAt, 1));",
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "no catalog entry is marked the default",
+    file: "src/host.ts",
+    from: "    entries[defaultAt].model.isDefault = true;",
+    to: "    entries[defaultAt].model.isDefault = false;",
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "a model's row qualifier is lost",
+    file: "src/host.ts",
+    from: "          routeProviderId: rowId,",
+    to: "          routeProviderId: canonical,",
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "a model's default reasoning effort is not its own",
+    file: "src/host.ts",
+    from: "          defaultReasoningEffort: chosen,",
+    to: '          defaultReasoningEffort: "none",',
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "the 1000-entry list cap is dropped to half",
+    file: "src/host.ts",
+    from: "const MODEL_LIST_CAP = 1000;",
+    to: "const MODEL_LIST_CAP = 500;",
+    case: "modelCatalog",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "bb's none is sent as pi's none, not off",
+    file: "src/host.ts",
+    from: 'const CHOICE_LEVELS: Record<string, string> = { none: "off", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };',
+    to: 'const CHOICE_LEVELS: Record<string, string> = { none: "none", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };',
+    case: "modelChoice",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "the legacy mode sends choice fields to an old daemon",
+    file: "src/host.ts",
+    from: '  if (state.modelCatalog?.mode !== "catalog") return out;',
+    to: "  if (false) return out;",
+    case: "modelChoiceLegacy",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "a catalog model that is not a canonical pair is still sent",
+    file: "src/host.ts",
+    from: '  if (typeof model === "string" && MODEL_ID.test(model)) out.model = model;',
+    to: '  if (typeof model === "string") out.model = model;',
+    case: "modelChoice",
+  },
+  {
+    claim: MODEL_CHOICE_CLAIM,
+    name: "the model catalog is declared workspace-scoped",
+    file: "src/server.ts",
+    from: 'models: { fallback: [], scope: "host" },',
+    to: 'models: { fallback: [], scope: "workspace" },',
+    case: "server",
+  },
+];
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

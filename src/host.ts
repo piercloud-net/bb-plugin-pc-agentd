@@ -551,7 +551,171 @@ const state: any = {
   // with the promise a turn/start waits on.
   staged: new Map(), // staged conversation -> { from, at, workspace }
   choices: new Map(), // threadId -> { settled: Promise<void> }
+  // The model-catalog probe and its last answer (lane bb-model-choice). mode is
+  // null before the first probe, "catalog" on a daemon and relay that can list
+  // the slice's models, and "legacy" on one that cannot (an older pc-agentd
+  // answers unknown-op to model-catalog, an older relay answers not-found):
+  // legacy keeps the one durable harness model and never sends a choice field.
+  modelCatalog: { at: 0, mode: null, answer: null },
 };
+
+// --- the model menu (lane bb-model-choice) ----------------------------------
+//
+// bb's model/list is drawn from pc-agentd's model-catalog: every row this slice
+// holds a key for, the chat models it serves, and each model's thinking levels.
+// The canonical id is "<row id>/<model id>" — the same spelling provider-pi and
+// pc-agent-1.json use, so the menu entry, the create and the submit name one
+// pair. The probe also decides whether the daemon takes per-chat choices at all:
+// an older pc-agentd refuses the model/thinking_level fields strictly (and ends
+// the connection), so in legacy mode this bridge never sends them.
+const MODEL_CATALOG_FRESH_MS = 60000;
+const MODEL_LIST_CAP = 1000;
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9._:/@+~-]{1,128}$/;
+const DATED_MODEL_ID = /^.*-\d{8}$/;
+// bb's declared reasoning level to pi's thinking level: the one rename is
+// none -> off. Any other bb level (ultracode, ultra) is not a pi level and is
+// left out of the frame.
+const CHOICE_LEVELS: Record<string, string> = { none: "off", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
+const LEVEL_COPY: Record<string, string> = {
+  none: "No extra thinking",
+  low: "Brief thinking",
+  medium: "Balanced thinking",
+  high: "Deep thinking",
+  xhigh: "Extra-deep thinking",
+  max: "Maximum thinking",
+};
+
+function legacyModelList() {
+  return {
+    models: [{
+      id: "durable",
+      model: "durable",
+      displayName: "Durable harness",
+      description: "The slice's pi-durable harness through pc-model-relay",
+      supportedReasoningEfforts: [{
+        reasoningEffort: "medium",
+        description: "pc-agentd runs the turn at the thinking level the chosen provider row sets",
+      }],
+      defaultReasoningEffort: "medium",
+      isDefault: true,
+    }],
+    selectedOnlyModels: [],
+  };
+}
+
+// composeModelList turns pc-agentd's model-catalog into bb's answer: each model
+// once, its real name, its row as the provider qualifier, the levels the model
+// supports with a readable description, exactly one default (the daemon's own,
+// else the first entry), default entry first, and the provider-pi split bb's
+// list caps require: alias ids in models, dated ids (-YYYYMMDD) in
+// selectedOnlyModels, at most 1000 in each list, overflow moved to the other
+// list while it has room.
+function composeModelList(catalog: any = undefined) {
+  const rows: any[] = Array.isArray(catalog?.rows) ? catalog.rows : [];
+  const entries: any[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (row === null || typeof row !== "object") continue;
+    const rowId = String(row.id ?? "");
+    const label = typeof row.label === "string" && row.label !== "" ? row.label : rowId;
+    for (const model of Array.isArray(row.models) ? row.models : []) {
+      if (model === null || typeof model !== "object") continue;
+      const canonical = rowId + "/" + String(model.id ?? "");
+      if (seen.has(canonical) || !MODEL_ID.test(canonical)) continue;
+      const levels: string[] = (Array.isArray(model.levels) ? model.levels : [])
+        .filter((level: any) => typeof level === "string" && LEVEL_COPY[level] !== undefined)
+        .map((level: any) => String(level));
+      const supported: string[] = levels.length > 0 ? [...new Set<string>(levels)] : ["none"];
+      const chosen = typeof model.default_level === "string" && supported.includes(model.default_level)
+        ? model.default_level
+        : supported[0];
+      seen.add(canonical);
+      entries.push({
+        canonical,
+        model: {
+          id: canonical,
+          model: canonical,
+          displayName: typeof model.name === "string" && model.name !== "" ? model.name : String(model.id ?? canonical),
+          description: label + " through this piercloud's model relay",
+          supportedReasoningEfforts: supported.map((level: string) => ({ reasoningEffort: level, description: LEVEL_COPY[level] })),
+          defaultReasoningEffort: chosen,
+          isDefault: false,
+          routeProviderId: rowId,
+        },
+      });
+    }
+  }
+  const defaultId = typeof catalog?.default === "string" ? catalog.default : "";
+  let defaultAt = entries.findIndex((entry) => entry.canonical === defaultId);
+  if (defaultAt < 0 && entries.length > 0) defaultAt = 0;
+  if (defaultAt >= 0) {
+    entries[defaultAt].model.isDefault = true;
+    if (defaultAt > 0) entries.unshift(...entries.splice(defaultAt, 1));
+  }
+  const aliases = entries.filter((entry) => !DATED_MODEL_ID.test(entry.canonical)).map((entry) => entry.model);
+  const dated = entries.filter((entry) => DATED_MODEL_ID.test(entry.canonical)).map((entry) => entry.model);
+  const models = aliases.slice(0, MODEL_LIST_CAP);
+  const selectedOnlyModels = dated.slice(0, MODEL_LIST_CAP);
+  // The default is first overall, so a cap keeps it in its own list; overflow
+  // from a full list joins the tail of the other one while it has room.
+  for (const model of aliases.slice(MODEL_LIST_CAP)) {
+    if (selectedOnlyModels.length < MODEL_LIST_CAP) selectedOnlyModels.push(model);
+  }
+  for (const model of dated.slice(MODEL_LIST_CAP)) {
+    if (models.length < MODEL_LIST_CAP) models.push(model);
+  }
+  return { models, selectedOnlyModels };
+}
+
+// probeModelCatalog() asks the daemon for the menu and remembers the answer (or
+// the legacy fallback) for bb's own 60 s catalog freshness. ANY failure is
+// legacy: an old daemon's unknown-op, an old relay's not-found, a transport
+// error — in every one of them the old single-model answer and no choice fields
+// is the contract that works.
+async function probeModelCatalog() {
+  const held = state.modelCatalog;
+  if (held.mode !== null && Date.now() - held.at < MODEL_CATALOG_FRESH_MS) return held;
+  let next: any;
+  try {
+    const catalog = await state.client.request("model-catalog", {});
+    next = { at: Date.now(), mode: "catalog", answer: composeModelList(catalog) };
+  } catch {
+    next = { at: Date.now(), mode: "legacy", answer: legacyModelList() };
+  }
+  state.modelCatalog = next;
+  return next;
+}
+
+async function ensureChoiceMode() {
+  return (await probeModelCatalog()).mode;
+}
+
+// hasChoiceOption() says whether bb handed over a choice worth probing the
+// daemon for: a canonical model or a level this bridge would send. With neither,
+// the frame carries no choice field in either mode, so an old plugin's start and
+// turn cost no extra round trip (and a silent daemon's first request stays the
+// handshake or the create it always was).
+function hasChoiceOption(options: any = undefined) {
+  const model = options?.model;
+  if (typeof model === "string" && MODEL_ID.test(model)) return true;
+  const level = options?.reasoningLevel;
+  return typeof level === "string" && CHOICE_LEVELS[level] !== undefined;
+}
+
+// choiceFields() is what bb's start and turn options become on a pc-agent/1
+// frame. Nothing is sent in legacy mode. A model must be a canonical pair the
+// schema's pattern accepts (bb's legacy "durable" is not, so it is left out and
+// the daemon keeps the conversation's stored model); a level bb declared maps
+// to pi's name.
+function choiceFields(options: any = undefined) {
+  const out: Record<string, any> = {};
+  if (state.modelCatalog?.mode !== "catalog") return out;
+  const model = options?.model;
+  if (typeof model === "string" && MODEL_ID.test(model)) out.model = model;
+  const level = options?.reasoningLevel;
+  if (typeof level === "string" && CHOICE_LEVELS[level] !== undefined) out.thinking_level = CHOICE_LEVELS[level];
+  return out;
+}
 
 // A dropped socket resumes every live watch; nothing else in the bridge
 // reacts to the daemon going away.
@@ -642,6 +806,9 @@ function startFrame(params: any = undefined) {
     workspace: threadWorkspace(params?.cwd),
     fresh: true,
   };
+  const choice = choiceFields(params?.options);
+  if (choice.model !== undefined) frame.model = choice.model;
+  if (choice.thinking_level !== undefined) frame.thinking_level = choice.thinking_level;
   checkFields("create", frame);
   const instructions = checkedInstructions(params?.options?.instructions);
   if (instructions !== null) frame.instructions = instructions;
@@ -3759,8 +3926,9 @@ const CAPABILITIES = {
 // take this same path, so steered text runs exactly like typed text, and the
 // acceptance rides the delta stream only when the text is actually handed to
 // the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
-async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined) {
-  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }) };
+async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined) {
+  if (hasChoiceOption(options)) await ensureChoiceMode();
+  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
   checkFields("submit", submit);
@@ -3937,37 +4105,20 @@ async function dispatch(message: any = undefined) {
     case "initialize":
       sendResult(id, { protocolVersion: params?.protocolVersion ?? 1, capabilities: CAPABILITIES });
       return;
-    case "model/list":
+    case "model/list": {
       // bb 0.49.0 validates this answer against its own availableModelSchema
       // (packages/domain/src/provider-types.ts:17,34): every
       // supportedReasoningEfforts entry is an OBJECT {reasoningEffort,
       // description}, description mandatory — a bare string array makes the
       // whole catalog load fail ("Invalid input: expected object, received
       // string") while the plugin still reports status running, so a tenant
-      // would have no model to pick.
-      //
-      // The effort is bb's own default reasoning level (D6, A14): the composer
-      // preselects defaultReasoningEffort, and bb's create-thread fallback is
-      // DEFAULT_REASONING_LEVEL ("medium", server/dist/start-server.js:73495),
-      // so a catalog that offered anything else would disagree with the value
-      // bb validates. The level never reaches the model: pc-agentd runs the
-      // turn at the thinking level the chosen provider row sets.
-      sendResult(id, {
-        models: [{
-          id: "durable",
-          model: "durable",
-          displayName: "Durable harness",
-          description: "The slice's pi-durable harness through pc-model-relay",
-          supportedReasoningEfforts: [{
-            reasoningEffort: "medium",
-            description: "pc-agentd runs the turn at the thinking level the chosen provider row sets",
-          }],
-          defaultReasoningEffort: "medium",
-          isDefault: true,
-        }],
-        selectedOnlyModels: [],
-      });
+      // would have no model to pick. The answer is the daemon's model-catalog
+      // (lane bb-model-choice), composed into that shape; a daemon or relay
+      // that cannot answer it keeps the single durable harness model.
+      const held = await probeModelCatalog();
+      sendResult(id, held.answer);
       return;
+    }
     case "provider/health":
       sendResult(id, {
         supported: true,
@@ -4000,6 +4151,7 @@ async function dispatch(message: any = undefined) {
         // thread whose conversation already ran a turn gets a new one (the old
         // stays as the branch it left), and the cache is bypassed, because it
         // still names the old conversation.
+        if (hasChoiceOption(params?.options)) await ensureChoiceMode();
         const frame = startFrame(params);
         const result = await state.client.request("create", frame);
         const held = threadRecord(params.threadId);
@@ -4041,7 +4193,7 @@ async function dispatch(message: any = undefined) {
           await choice.settled;
           const record = await ensureConversation(threadId);
           const space = await memberSpace(threadId, params.clientRequestId);
-          await submitTurn(threadId, record, params.clientRequestId, text, space);
+          await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
         } catch (error: any) {
           sendDeltas(threadId, [
             { kind: "turn.boundary", status: "failed", error: { message: String(error?.message ?? error) }, claimIfIdle: true },
@@ -4055,7 +4207,7 @@ async function dispatch(message: any = undefined) {
         const text = await promptTextWithAttachments(threadId, params.input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         const space = await memberSpace(threadId, params.clientRequestId);
-        await submitTurn(threadId, record, params.clientRequestId, text, space);
+        await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
         sendResult(id, { threadId });
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));

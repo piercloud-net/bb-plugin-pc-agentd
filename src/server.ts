@@ -180,20 +180,31 @@ function declaration() {
       supportsThreadArchive: false,
       supportsThreadRename: true,
       permissionModes: ["full"],
-      // D6 (A14, every fresh slice): bb's create-thread path falls back to
-      // DEFAULT_REASONING_LEVEL when the project has no remembered default
-      // (server/dist/start-server.js:73304; the constant is "medium", :73495)
-      // and refuses a level the provider does not declare (:73878). A fresh
-      // project can never have a remembered default -- bb writes it only after
-      // a successful create (:73501, :73575) -- and the composer cannot make
-      // the level explicit (its only option is the declared one, already
-      // selected), so the declared level must BE bb's default or the first chat
-      // on every slice is a 400. The value never reaches the model: pc-agentd
-      // runs the turn at the thinking level the chosen provider row sets.
-      reasoningLevels: ["medium"],
+      // bb validates a thread's requested reasoning level against this set
+      // (server/dist/start-server.js:73878) and refuses a level the provider
+      // does not declare, so bb's own DEFAULT_REASONING_LEVEL ("medium",
+      // :73495) must be in it: a fresh project has no remembered default and
+      // its first create would be a 400 without medium (D6, A14). The six are
+      // bb's standard chat levels (packages/domain/src/provider-types.ts);
+      // per-model lists in model/list narrow the picker to what a chosen model
+      // supports (lane bb-model-choice). The level travels to pc-agentd as the
+      // chat's thinking_level, which clamps it to the model.
+      reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
     },
-    // The composer's picker: the same one level, under the label a tenant sees.
-    reasoningLevels: [{ id: "medium", label: "Set by the provider" }],
+    // The composer's picker: each level under the label a tenant sees.
+    reasoningLevels: [
+      { id: "none", label: "No extra thinking" },
+      { id: "low", label: "Brief thinking" },
+      { id: "medium", label: "Balanced thinking" },
+      { id: "high", label: "Deep thinking" },
+      { id: "xhigh", label: "Extra-deep thinking" },
+      { id: "max", label: "Maximum thinking" },
+    ],
+    // The model catalog is the slice's, not a workspace's: the provider rows
+    // and their keys are global to the piercloud, so every workspace reads the
+    // same menu (bb's models.scope, "host" | "workspace", defaults workspace).
+    // No static fallback models: the host's model/list answers the catalog.
+    models: { fallback: [], scope: "host" },
     composerActions: [],
   };
 }
@@ -4485,6 +4496,8 @@ export default function plugin(bb: any = undefined) {
   // The name chip's read (owner decision 2026-12-21): who the gate says is signed
   // in, on the plugin's own HTTP namespace, because the identity is a REQUEST fact
   // and only an http handler is handed the headers the gate wrote. See whoami.ts
-  // for the one name it answers with and the two rulings behind it.
-  registerWhoamiRoute(bb);
+  // for the one name it answers with, the two rulings behind it, and the console
+  // page the chip links to: its origin is the one console address this slice
+  // already carries, UPDATE_INTENT_URL's own origin, never a second literal.
+  registerWhoamiRoute(bb, { consoleIntentUrl: UPDATE_INTENT_URL });
 }
