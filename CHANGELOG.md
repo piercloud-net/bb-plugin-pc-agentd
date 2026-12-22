@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The chat says when a provider error moved it, and when every account failed (closes #426)
+
+
 ## [0.2.79] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
