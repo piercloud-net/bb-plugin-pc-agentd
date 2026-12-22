@@ -1336,6 +1336,14 @@ cases.helperChat = async () => {
   const dir = mkdtempSync(join(tmpdir(), "j4c-helper-"));
   const cli = fakeBbCli(dir);
   process.env.PC_BB_CLI = cli.path;
+  // A SLICE'S OWN SHAPE: bb gives this host its URL (PC_BB_SERVER_URL), so the
+  // runtime file beside it must never be read instead. Written to name a port
+  // nothing listens on: if the fallback ran anyway, the CLI call would go there.
+  const runtimeHome = join(dir, "runtime-home");
+  mkdirSync(join(runtimeHome, ".bb-data"), { recursive: true });
+  writeFileSync(join(runtimeHome, ".bb-data", "bb-app-runtime.json"), JSON.stringify({ serverUrl: "http://127.0.0.1:65000" }));
+  process.env.HOME = runtimeHome;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
   process.env.FAKE_BB_LOG = cli.log;
   delete process.env.FAKE_BB_HOLD;
   // The CLI's answer to the op: server.ts spawns the child thread and answers its id.
@@ -1363,6 +1371,9 @@ cases.helperChat = async () => {
     await waitFor("the helper's chat was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
     const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
     check("the op is helper.open", call.args.includes("helper.open"), JSON.stringify(call.args));
+    // The URL bb gave this host is the one the CLI got, even though a runtime file
+    // beside it names another: on a slice the fallback is never reached.
+    eq("the CLI dialled the URL bb gave, not the runtime file's", call.url, "http://127.0.0.1:55555");
     eq("the op names the parent chat, the request and the helper",
       { ...call.input },
       { sourceThreadId: "thr_parent", requestId: "h9", conversation: "conv-9", name: "reviewer", task: "check the diff" });
@@ -1441,6 +1452,7 @@ cases.helperChat = async () => {
   } finally {
     out.restore();
     await agent.close();
+    delete process.env.PC_BB_SERVER_URL;
     rmSync(dir, { recursive: true, force: true });
   }
 };
