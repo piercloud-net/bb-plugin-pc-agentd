@@ -2989,6 +2989,30 @@ const sideChatOutput = objectSchema((value: any) => {
   return null;
 });
 
+// A helper's chat (design B, 2026-12-22): called by this plugin's host artifact
+// from the helper.open event, never by the model. It spawns the child thread
+// under the parent (bb's own nesting, no double answer: parentNotifications off,
+// lifecycleOwnerThreadId the parent) with the task as its visible message and
+// the request id as an agent-only part the opening turn hands back to adopt.
+const MAX_HELPER_TASK_CHARS = 8192;
+
+const helperOpenInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId", "conversation", "name", "task"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId", "conversation", "name"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  if (typeof value.task !== "string" || value.task.length > MAX_HELPER_TASK_CHARS) return "task must be a string of at most " + MAX_HELPER_TASK_CHARS + " characters";
+  return null;
+});
+
+const helperOpenOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || typeof value.thread !== "string" || value.thread === "") return "expected {thread}";
+  return null;
+});
+
 /** bb's plugin SDK, which is where the projects, hosts and threads the side
  * chat needs live: the API root a plugin's factory is handed (`BbPluginApi` on
  * bb 0.51.1) carries no `projects`, no `threads` and no `hosts.list` — its
@@ -4192,6 +4216,9 @@ const contract = {
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
+  // A helper's chat (design B): called by this plugin's host artifact only, from
+  // the helper.open event; the answer is the new child thread's id.
+  "helper.open": { input: helperOpenInput, output: helperOpenOutput },
   // The rate-limit card's read (V14, an earlier fix): the snapshot pc-seen
   // writes, normalized. No input, no side effect.
   "seen.status": { input: emptyInput, output: statusOutput },
@@ -4325,6 +4352,43 @@ function handlers(bb: any = undefined) {
     // The side chat: one project lookup (or create), one spawn. The thread
     // runs on this plugin's own provider, so the side chat is a pc-agentd
     // conversation in the routed folder, started on the source thread's behalf.
+    // A helper's chat (design B): the child thread in the parent's project,
+    // nested under the parent with bb's own hierarchy, no parent notice (the
+    // engine's own report is the only one), started with the task visible and
+    // the request id as an agent-only part the opening turn adopts by.
+    "helper.open": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      let projectId: any;
+      try {
+        const listed = await sdk.threads.list({ threadIds: [input.sourceThreadId], limit: 1 });
+        projectId = Array.isArray(listed) ? listed[0]?.projectId : undefined;
+      } catch {
+        projectId = undefined;
+      }
+      if (typeof projectId !== "string" || projectId === "") {
+        const projects = await sdk.projects.list({});
+        const first = Array.isArray(projects) ? projects[0] : undefined;
+        if (first && typeof first.id === "string" && first.id !== "") projectId = first.id;
+      }
+      if (typeof projectId !== "string" || projectId === "") throw new Error("bb has no project for the parent thread");
+      const parts: any[] = [];
+      const task = input.task.trim();
+      if (task !== "") parts.push({ type: "text", text: task });
+      parts.push({ type: "text", text: "pc-helper:" + input.requestId, visibility: "agent-only" });
+      const title = input.name.length > 80 ? input.name.slice(0, 80) : input.name;
+      const thread = await sdk.threads.spawn({
+        projectId,
+        providerId: "pi-durable",
+        environment: { type: "project-default" },
+        parentThreadId: input.sourceThreadId,
+        lifecycleOwnerThreadId: input.sourceThreadId,
+        parentNotifications: "off",
+        title,
+        input: parts,
+      });
+      if (thread === null || typeof thread !== "object" || typeof thread.id !== "string") throw new Error("bb answered no thread");
+      return { thread: thread.id };
+    },
     "sidechat.open": async (input: any) => {
       const sdk = pluginSdk(bb);
       const project = await projectFor(bb, input.folder);

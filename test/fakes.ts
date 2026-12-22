@@ -34,6 +34,8 @@ const FIELD_CAPS: Record<string, any> = {
   // protocol/pc-agent-1.json's model-route-result branch. provider, host and
   // reason may be empty: an answer that named nothing still answers.
   "model-route-result": { conversation: 256, requestId: 256, outcome: 16, provider: 64, host: 256, reason: 512 },
+  // adopt (lane subagents, design B): a child thread's first turn binds to the helper's running conversation.
+  adopt: { thread: 256, requestId: 256 },
 };
 
 // respond is the one frame whose hash may be empty (disable, uninstall and a
@@ -136,6 +138,21 @@ export function fakeAgentd(options: any = {}) {
     // switch, on the op the pi package card answers.
     piPackageRequest: options.piPackageRequest ?? null,
     modelRouteRequest: options.modelRouteRequest ?? null,
+    // The helper a turn announces (lane subagents, design B): pc-agentd writes
+    // helper.open on the parent's watch and the helper is a conversation of its
+    // own. The announced conversation runs a turn of its own at once, which is
+    // what a chat opened a moment later replays from seq 0.
+    helperOpen: options.helperOpen ?? null,
+    // The helper's report this turn carries (lane subagents, design B).
+    subagentReport: options.subagentReport ?? null,
+    // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
+    helpers: new Map(),
+    // The adopt frames the bridge wrote, in order: a case reads them to prove the
+    // binding happened and named the announced helper.
+    adopts: [],
+    // The abort frames, in order, and which conversation each named: a helper's
+    // Stop must end that helper and nothing else.
+    aborts: [],
     dropped: false,
     nextId: 1,
     connections: 0,
@@ -250,6 +267,38 @@ export function fakeAgentd(options: any = {}) {
     // The row the agent asked the owner to add or edit (lane classifier-models):
     // the event the bridge dry-runs, cards and answers with model-route-result.
     if (state.modelRouteRequest) emit(conversation, { type: "model.route-request", turn: turnId, ...state.modelRouteRequest });
+    // A helper's report to this chat (lane subagents, design B): the engine places it
+    // as an input here, so it opens a turn of its own in which this event lands.
+    if (state.subagentReport) emit(conversation, { type: "subagent.report", turn: turnId, ...state.subagentReport });
+    // The helper this turn announced (lane subagents, design B). pc-agentd writes
+    // helper.open on the PARENT's journal and the helper runs in a conversation of
+    // its own, so the announced conversation gets its own turn — the steps a chat
+    // opened a moment later replays from seq 0. helperHold keeps that turn open
+    // (a helper still working when its chat opens).
+    if (state.helperOpen) {
+      const announced = state.helperOpen;
+      const helper = String(announced.conversation);
+      emit(conversation, { type: "helper.open", turn: turnId, requestId: announced.requestId, conversation: helper, name: announced.name, task: announced.task });
+      if (!state.conversations.has(helper)) {
+        state.conversations.set(helper, { thread: helper, lastSeq: 0, events: [], watchers: new Set() });
+      }
+      // Announced means adoptable at once: the chat may be opened before the helper's
+      // own turn has committed its first event (adopt then answers no turn, and the
+      // bridge accepts the opening message on the first replayed turn.started).
+      state.helpers.set(helper, { requestId: announced.requestId, open: true });
+      setImmediate(() => {
+        const opened = "helper-turn-" + String(state.runs);
+        state.runs += 1;
+        emit(helper, { type: "state", state: "running" });
+        emit(helper, { type: "turn.started", turn: opened, requestId: "helper-open" });
+        emit(helper, { type: "assistant.completed", turn: opened, text: announced.answer ?? "checking the diff" });
+        state.helpers.set(helper, { requestId: announced.requestId, turn: opened, open: options.helperHold === true });
+        if (options.helperHold === true) return;
+        emit(helper, { type: "turn.completed", turn: opened, status: "completed" });
+        emit(helper, { type: "state", state: "idle" });
+        state.helpers.set(helper, { requestId: announced.requestId, turn: opened, open: false });
+      });
+    }
     // The turn's display events (#349): the thinking part and the call are
     // parts of the same committed assistant entry, so they land together,
     // before the call's own result entry.
@@ -468,6 +517,27 @@ export function fakeAgentd(options: any = {}) {
         }
         return;
       }
+      // adopt (lane subagents, design B): bind this thread to the helper's running
+      // conversation and submit NOTHING. The daemon answers the conversation, the
+      // last turn it opened and whether that turn still runs, which is what the
+      // bridge replays from seq 0. A request id that was never announced is the
+      // daemon's own conflict; a repeat for the same thread is idempotent.
+      case "adopt": {
+        const announced = [...state.helpers.entries()].find(([, helper]) => helper.requestId === frame.requestId);
+        if (state.refuseAdopt) return refuse(socket, id, options.refuseAdoptCode ?? "conflict", options.refuseAdoptMessage ?? "pc-agent/1: helper request was never announced");
+        if (!announced) return refuse(socket, id, "conflict", "pc-agent/1: helper request '" + String(frame.requestId) + "' was never announced");
+        const [conversation, helper] = announced;
+        state.adopts.push(frame);
+        state.byThread.set(frame.thread, conversation);
+        const record = state.conversations.get(conversation);
+        return reply(socket, id, {
+          conversation,
+          thread: frame.thread,
+          ...(helper.turn === undefined ? {} : { turn: helper.turn }),
+          open: helper.open === true,
+          lastSeq: record?.lastSeq ?? 0,
+        });
+      }
       case "watch": {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
@@ -527,6 +597,7 @@ export function fakeAgentd(options: any = {}) {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
         state.aborted += 1;
+        state.aborts.push({ conversation: frame.conversation });
         if (state.holdTurn && state.holdTurn.conversation === frame.conversation) {
           const held = state.holdTurn;
           state.holdTurn = null;
@@ -562,6 +633,21 @@ export function fakeAgentd(options: any = {}) {
     modelRoutesAtLeast: (count: any) => {
       if (state.modelRoutes.length >= count) return Promise.resolve();
       return new Promise((resolve) => state.modelRouteWaiters.push({ count, resolve }));
+    },
+    // report is one helper's report arriving in a chat nobody typed in: Pi Roam places
+    // it as an input, so pc-agentd opens a turn of its own (a turn.started with no
+    // requestId), and the answer the chat gives follows in that same turn.
+    report: (conversation: any, report: any, answer = "Reviewing the diff: three issues, all fixed.") => {
+      const record = state.conversations.get(conversation);
+      if (!record) throw new Error("no conversation " + String(conversation));
+      const turnId = "report-turn-" + String(state.runs);
+      state.runs += 1;
+      emit(conversation, { type: "state", state: "running" });
+      emit(conversation, { type: "turn.started", turn: turnId });
+      emit(conversation, { type: "subagent.report", turn: turnId, ...report });
+      emit(conversation, { type: "assistant.completed", turn: turnId, text: answer });
+      emit(conversation, { type: "turn.completed", turn: turnId, status: "completed" });
+      emit(conversation, { type: "state", state: "idle" });
     },
     // push writes one frame to every open socket, unrecorded: a frame the
     // client must refuse because the watch it names is closed.

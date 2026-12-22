@@ -33,6 +33,7 @@
             "submit",
             "steer",
             "fork",
+            "adopt",
             "watch",
             "abort",
             "respond",
@@ -364,6 +365,37 @@
             "conversation",
             "thread",
             "workspace"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Bind a bb thread to a helper's existing conversation (design B, 2026-12-22). The helper's first message wrote pc.helper-open into its parent's journal; the bridge opened a child thread whose first turn carries the request id as an agent-only part, and answers that turn by adopting the helper's conversation: the thread is bound to it (a pc.thread entry and the conversation's thread-binding document), NOTHING is submitted, and the answer names the conversation, the last opened turn id and whether that turn is still open so the bridge's watch replay fills the new chat from the helper's first step. Refused conflict when the request was never announced, the helper already has another chat, or the thread is bound to a conversation with a history.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "adopt"
+            },
+            "thread": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "required": [
+            "op",
+            "thread",
+            "requestId"
           ],
           "additionalProperties": false
         },
@@ -1329,6 +1361,35 @@
         },
         "additionalProperties": false
       },
+      "adopt": {
+        "description": "The helper's conversation a thread was just bound to. Nothing was submitted; a bridge opens a watch from seq 0 to show the helper's steps from the start. turn is the last turn the helper opened (the bridge accepts its own opening turn against it), open says whether that turn is still running, and lastSeq the journal position after it.",
+        "type": "object",
+        "required": [
+          "conversation",
+          "thread",
+          "open",
+          "lastSeq"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "string"
+          },
+          "open": {
+            "type": "boolean"
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "abort": {
         "type": "object",
         "required": [
@@ -2043,7 +2104,9 @@
                 "model.route-request",
                 "turn.completed",
                 "account.switched",
-                "accounts.resting"
+                "accounts.resting",
+                "helper.open",
+                "subagent.report"
               ]
             }
           },
@@ -2362,6 +2425,76 @@
               "additionalProperties": false
             },
             {
+              "description": "A helper got its first message and asks bb for its own chat: the bridge opens a child thread under this one, whose opening message names the request in an agent-only part; the thread's first turn then calls adopt and the watch replay shows the helper's steps from the start.",
+              "properties": {
+                "type": {
+                  "const": "helper.open"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "conversation": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "task": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "conversation",
+                "name",
+                "task"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "One helper's report to the chat that started it (lane subagents, design B 2026-12-22). Pi Roam's engine places the report as an input in the PARENT conversation with its author (kind subagent), so it opens that chat's next turn; this event says who said it, and the answer that follows is that turn's own. text is what the helper said, after the sender block the harness wrote.",
+              "properties": {
+                "type": {
+                  "const": "subagent.report"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "conversation": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "enum": [
+                    "answered",
+                    "stopped",
+                    "failed"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 262144
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "conversation",
+                "name",
+                "outcome",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "One bb command the agent asked for through the bb_command tool, derived from the conversation's own bb.cli-request journal entry, append-only and seq-stable like every other event. plugin and verb are the tool's whitelist; args is that verb's fields as a JSON object string. The provider's host artifact inside bb validates it again, runs the bb CLI in the thread's workspace as pc-bb, and answers with the bb-cli-result op, never through this event.",
               "properties": {
                 "type": {
@@ -2611,6 +2744,7 @@
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
     "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
     "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries.",
-    "accounts": "The person's accounts setting: the order of one provider's accounts and whether the harness may move a chat to the next one by itself. A READ with no fields answers every row this slice holds accounts for (the account list is /etc/pi/accounts.json, root-owned), the order and switch really in force after the stored setting is merged, and the accounts that rest right now with the epoch ms each is back. A WRITE names one row and its order, auto and/or wake (an account whose rest ends now, so the next switch may use it) and answers the whole list after the write, so a panel needs no second read. The setting is a pi-durable session document (pc.accounts) written only by pc-agentd and read through host.accounts.groups(), so the half that switches, the pi CLI and bb mean the same thing; it is never the relay's admin verb, because the relay is going away. An account id is the relay's row id plus the account suffix (-2, -2-work): the panel shows names, the wire carries ids. When the half switches, the stream says turn.completed (failed), then account.switched {from, to, why}, then the next account's answer as a turn of its own, whose turn.started carries a requestId no client sent (it starts with fallback-continue:). When every account of one provider rests it says accounts.resting {accounts, next} and no turn follows. Both events carry ids and epoch milliseconds only."
+    "accounts": "The person's accounts setting: the order of one provider's accounts and whether the harness may move a chat to the next one by itself. A READ with no fields answers every row this slice holds accounts for (the account list is /etc/pi/accounts.json, root-owned), the order and switch really in force after the stored setting is merged, and the accounts that rest right now with the epoch ms each is back. A WRITE names one row and its order, auto and/or wake (an account whose rest ends now, so the next switch may use it) and answers the whole list after the write, so a panel needs no second read. The setting is a pi-durable session document (pc.accounts) written only by pc-agentd and read through host.accounts.groups(), so the half that switches, the pi CLI and bb mean the same thing; it is never the relay's admin verb, because the relay is going away. An account id is the relay's row id plus the account suffix (-2, -2-work): the panel shows names, the wire carries ids. When the half switches, the stream says turn.completed (failed), then account.switched {from, to, why}, then the next account's answer as a turn of its own, whose turn.started carries a requestId no client sent (it starts with fallback-continue:). When every account of one provider rests it says accounts.resting {accounts, next} and no turn follows. Both events carry ids and epoch milliseconds only.",
+    "adopt": "bind a bb thread to a helper's running conversation; submits nothing and answers {conversation, thread, turn?, open, lastSeq} for the bridge's replay from seq 0"
   }
 }
