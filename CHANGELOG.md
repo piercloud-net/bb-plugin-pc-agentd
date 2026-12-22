@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 🧪 Testing
+
+- Pin updatesOneClock's clock so a run past local midnight stays today (closes #394)
+
+
 ## [0.2.74] - 2026-12-21
 
 <!-- USER-EDITABLE SECTION START -->
