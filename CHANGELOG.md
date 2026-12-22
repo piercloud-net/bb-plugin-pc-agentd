@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A submit the harness accepts and never starts says so at fifteen seconds, fails at sixty, and a failed turn's close carries its idle (closes #410)
+
+
 ## [0.2.76] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
