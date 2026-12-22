@@ -699,6 +699,10 @@ const PRESET_ROWS = [
     // Not a helper name but the helper's ADDRESS: the shape that must never
     // reach a page, on the same principle as the "key" field above.
     managed_proxy: "http://127.0.0.1:8080",
+    // A key page that is not one https page with no query (pc-tenant #3431),
+    // carried here for the same reason: it would become an href, so it must be
+    // read as no page at all rather than passed through.
+    key_url: "http://opencode.ai/keys?token=leak",
   },
   // A confidential-inference row (pc-tenant #3087): its upstream is the helper
   // this release installs, and managed_proxy names that helper. It is the one
@@ -717,6 +721,10 @@ const PRESET_ROWS = [
     context_window: 131072,
     max_tokens: 32768,
     managed_proxy: "maple",
+    // ... and where a person gets that row's key (#3431): the featured block
+    // offers a key form for exactly this row, so the row says where one comes
+    // from and the page writes the words around it.
+    key_url: "https://maple.ai/docs/proxy/authentication",
   },
   // A prompt-caching row (the real table marks anthropic, github-copilot and
   // radius): the Models form shows the keep-warm switch only for these rows.

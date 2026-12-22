@@ -39,6 +39,24 @@ const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 // row's destination, the local helper included, because that is where the
 // request goes and the relay's own view says so).
 const HELPER_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+// keyPage is a row's key-acquisition page as this side will hand it to a page
+// (pc-tenant #3431): one https URL, no query, no credentials, inside the relay's
+// own bound (maxKeyURL in agent/internal/modelrelay/config.go). Anything else is
+// "" and the form draws no link -- a row's URL is the one field here a browser
+// acts on, so it is narrowed where it becomes an href and never passed through.
+const KEY_PAGE_MAX = 200;
+function keyPage(value: any) {
+  if (typeof value !== "string" || value === "" || value.length > KEY_PAGE_MAX) return "";
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "https:" || url.search !== "" || url.username !== "" || url.password !== "") return "";
+  return value;
+}
 const MAX_ANSWER = 64 * 1024;
 const MAX_KEY = 512;
 const MIN_KEY = 8;
@@ -558,6 +576,13 @@ function providersView(answer: any = undefined) {
       // tenant can be shown here, so the form carries it and the page draws its
       // confidential block from it — never by matching on a label.
       managed_proxy: typeof row.managed_proxy === "string" && HELPER_PATTERN.test(row.managed_proxy) ? row.managed_proxy : "",
+      // Where a PERSON gets a key for this row (pc-tenant #3431): the provider's own
+      // page, one https URL with no query, bounded. The relay validates it and
+      // serves it on the row (config.go: validateKeyURL); this narrowing is the
+      // second half of that one rule, because this value becomes an href on a page
+      // and a URL is the one row field a browser acts on. A row that names no page
+      // answers "" here and the page draws no link for it.
+      key_url: keyPage(row.key_url),
       role: row.role === "classifier" ? "classifier" : "",
       // The row's provider keeps a prompt prefix for reuse (the relay's
       // prompt_caching fact, true only where the release table marks it): the

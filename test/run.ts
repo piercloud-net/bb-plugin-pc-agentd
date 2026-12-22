@@ -1556,7 +1556,14 @@ cases.server = async () => {
   // rows are theirs to edit.
   eq("a listed row carries the description-line fields",
     listed.providers[0],
-    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", role: "", prompt_caching: false, keep_warm: true });
+    { id: "mistral", label: "Mistral", custom: false, default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017", thinking_level: "max", auth: "", host: "api.mistral.ai", account_required: false, managed_proxy: "", key_url: "", role: "", prompt_caching: false, keep_warm: true });
+  // Where a PERSON gets a key (pc-tenant #3431): the row's own page, carried the
+  // way managed_proxy is — the table's fact, narrowed here because it becomes an
+  // href. A row that names none answers "", and a row whose page is not one https
+  // URL with no query is read as no page rather than passed through.
+  eq("a row names its own key page", listed.providers[2].key_url, "https://maple.ai/docs/proxy/authentication");
+  eq("a row that names no key page says that", listed.providers[0].key_url, "");
+  eq("a key page that is not one https page with no query is read as none", listed.providers[1].key_url, "");
   eq("a prompt-caching row carries that fact and its switch defaults on",
     [listed.providers[3].prompt_caching, listed.providers[3].keep_warm], [true, true]);
   // The confidential block's whole input (pc-tenant #3039): the helper name the
@@ -13845,6 +13852,124 @@ cases.checkWhy = async () => {
     check("the card draws which check it is dating, under the dated line",
       appSource.includes("checkWhyLine(view) === \"\" ? null")
       && appSource.indexOf("checkWhyLine(view) === \"\" ? null") > appSource.indexOf("releaseCheckLine(view) === \"\" ? null"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.featuredKeyPage: WHERE A PERSON GETS A KEY (pc-tenant #3431).
+//
+// The finding, from #3039's own follow-up: the featured Confidential inference
+// block names the provider, prints the one sentence that matters and offers
+// "Choose Maple" -- and says nothing about where a key comes from. A tenant who
+// has never held a Maple key tapped it, faced a password field, and had to know on
+// their own that a Maple key comes from a Maple account. The one "Get a key" link
+// on that page was Google's, hardcoded here, which is exactly the shape #3039
+// forbade for a provider's own copy.
+//
+// THE CLAIM, and it is the table's: the page is the ROW's fact (key_url, one https
+// page, no query -- the relay validates it and carries it in the row document),
+// and this file draws the sentence around it and never the URL itself. So a row
+// that names a page says so beside its own action; a row that names none draws no
+// link at all; a row whose page is not one https page with no query draws no link
+// either; and Google's card holds no link of its own -- the page it offers is the
+// google row's.
+cases.featuredKeyPage = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-featured-key-page-", { captureTree: true });
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const said = (tree: any) => text(tree).replace(/\s+/g, " ");
+  try {
+    const section = loaded.default.slots.find((slot: any) => slot.id === "model-key");
+    check("the Model key page is the section this case renders", typeof section?.component === "function");
+    const paint = (read: any) => {
+      capture.hasFirstState = false;
+      const tree = section.component({});
+      const pageEl = elements(tree).find((node: any) => typeof node.type === "function"
+        && node.type.name === "ConnectAI");
+      check("the section draws the connect page", pageEl !== undefined);
+      capture.hookIndex = 0;
+      capture.firstState = read;
+      capture.hasFirstState = true;
+      return pageEl.type(pageEl.props || {});
+    };
+    const MAPLE_PAGE = "https://maple.ai/docs/proxy/authentication";
+    const answer = (maple: any, google: any = undefined) => ({
+      status: { key_set: true, provider: "mistral", auth: "key", providers: [{ id: "mistral", label: "Mistral" }] },
+      rows: [
+        { id: "mistral", label: "Mistral", default_model: "deepseek-v4-1-flash-1017", default_model_name: "DeepSeek V4.1 Flash 1017" },
+        ...(google === undefined ? [] : [{ id: "google", label: "Google", default_model: "gemini-4-argon", default_model_name: "Gemini 4 Argon", key_url: google }]),
+        { id: "maple", label: "Maple (confidential inference, attested by the local proxy)", managed_proxy: "maple", ...maple },
+      ],
+      logins: [],
+    });
+    const keyLinks = (tree: any) => elements(tree).filter((node: any) => node.type === "a"
+      && node.props?.["data-connect-key-url"] !== undefined);
+    const featuredAction = (tree: any) => elements(tree).filter((node: any) => node.type === "button"
+      && String(node.props?.["data-connect-featured-choose"] ?? "").startsWith("featured-"));
+
+    // (1) A ROW THAT NAMES A PAGE SAYS SO, in the table's own words around it.
+    const named = paint(answer({ key_url: MAPLE_PAGE }));
+    const link = keyLinks(named)[0];
+    check("a featured row that names a key page draws the link", link !== undefined, said(named));
+    eq("... pointing at the row's own page, in a new tab and never back at this slice",
+      [link?.props?.href, link?.props?.target, link?.props?.rel],
+      [MAPLE_PAGE, "_blank", "noreferrer noopener"]);
+    eq("... and the words are the page's site, not a sentence this file wrote",
+      [link?.props?.["data-connect-key-url"], text(link)], ["featured-maple", "Get a key at maple.ai"]);
+    // ... BESIDE the row's own action, which is what "next to Choose Maple" means:
+    // the two are children of one row, and the action comes first.
+    const actionRow = elements(named).find((node: any) => Array.isArray(node.children)
+      && node.children.some((child: any) => child?.props?.["data-connect-key-url"] !== undefined)
+      && node.children.some((child: any) => String(child?.props?.["data-connect-featured-choose"] ?? "").startsWith("featured-")));
+    check("the link is drawn in the row's own line, beside its action", actionRow !== undefined);
+    eq("... after the action, so the choice stays the thing a thumb lands on",
+      (actionRow?.children ?? []).findIndex((child: any) => child?.props?.["data-connect-key-url"] !== undefined)
+        > (actionRow?.children ?? []).findIndex((child: any) => String(child?.props?.["data-connect-featured-choose"] ?? "").startsWith("featured-")),
+      true);
+    eq("... and the action is still the row's own button", featuredAction(named).length, 1);
+
+    // (2) A ROW THAT NAMES NO PAGE DRAWS NO LINK. Silence is the honest answer for a
+    // provider this table has not read a page for -- the block's own line is the
+    // choice, and a link to nowhere would be a second one.
+    const silent = paint(answer({}));
+    eq("a featured row with no key page draws none", keyLinks(silent).length, 0);
+    check("... and the row is still drawn", featuredAction(silent).length === 1 && said(silent).includes("Confidential inference"));
+
+    // (3) A PAGE THAT IS NOT ONE HTTPS PAGE WITH NO QUERY IS NOT A PAGE THIS FILE
+    // ACTS ON: the relay refuses these, and a page that drew one anyway would be
+    // trusting the answer it was handed.
+    for (const bad of ["http://maple.ai/docs/proxy/authentication", MAPLE_PAGE + "?ref=piercloud", "maple.ai/docs", ""]) {
+      eq("a key page that is " + JSON.stringify(bad) + " is not drawn", keyLinks(paint(answer({ key_url: bad }))).length, 0);
+    }
+
+    // (4) GOOGLE'S CARD HOLDS NO LINK OF ITS OWN: the page it offers is the google
+    // row's, read from the same field as Maple's, so there is one mechanism and not
+    // two (the pre-#3431 shape was a URL hardcoded in CONNECT_CARDS).
+    eq("no connect card carries a link of its own",
+      loaded.CONNECT_CARDS.filter((card: any) => card.link !== undefined || card.linkText !== undefined)
+        .map((card: any) => card.id), []);
+    const gemini = loaded.CONNECT_CARDS.find((card: any) => card.id === "gemini");
+    eq("the Gemini card is offered by its own page in the table",
+      loaded.cardKeyPage(gemini, answer({}, "https://aistudio.google.com/apikey").rows),
+      "https://aistudio.google.com/apikey");
+    eq("... and a table that names no page for it offers none",
+      loaded.cardKeyPage(gemini, answer({}).rows), "");
+    // The sentence is derived from the page, so a table edit moves it with the link.
+    eq("the words name the site the page is on",
+      loaded.keySite("https://aistudio.google.com/apikey"), "aistudio.google.com");
+    eq("... and a page this file cannot read names nothing",
+      [loaded.keySite("not a url"), loaded.rowKeyPage({ key_url: "http://x.y/z" })], ["", ""]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
