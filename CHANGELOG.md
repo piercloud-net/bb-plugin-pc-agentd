@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A subagent in bb is its own chat, nested under the parent (closes #421)
+
+
 ## [0.2.78] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
