@@ -13485,15 +13485,15 @@ cases.nameChip = async () => {
         && link.props.role === "menuitem",
         JSON.stringify(link && link.props));
       const renderedWithConsole = text(chipTree);
-      const atManage = renderedWithConsole.indexOf("Manage your piercloud");
+      const atConsole = renderedWithConsole.indexOf("Console");
       const atSwitch = renderedWithConsole.indexOf("Switch account");
       const atSignOut = renderedWithConsole.indexOf("Sign out");
       check("the console row sits under the name block and above Switch account",
-        atManage > renderedWithConsole.indexOf("@test") && atManage < atSwitch && atSwitch < atSignOut,
+        atConsole > renderedWithConsole.indexOf("@test") && atConsole < atSwitch && atSwitch < atSignOut,
         renderedWithConsole.slice(0, 240));
       const renderedMember = draw({ alias: "anya", name: "", slice: "test", idp: "https://id.test.piercloud.net", console: "" });
       check("a person the slice cannot name as its tenant gets no console row",
-        !renderedMember.includes("Manage your piercloud"), renderedMember.slice(0, 240));
+        !renderedMember.includes("Console"), renderedMember.slice(0, 240));
       // THE SLICE IS DRAWN ONLY BESIDE A NAME: a slice whose tenant is the alias has
       // the same word twice in a 28 px pill, so it says it once.
       const unnamed = draw({ alias: "test", name: "", slice: "test", idp: "" });

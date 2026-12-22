@@ -7341,7 +7341,7 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
 // One small pill in the top right corner of the pages where a person arrives rather
 // than works — the home and every settings page — showing the account behind the
 // passkey that opened this browser: the initial, the name, and the slice. Behind it:
-// who is signed in, Manage your piercloud (the slice's own tenant's console page,
+// who is signed in, Console (the slice's own tenant's console page,
 // opening in a new tab), Switch account and Sign out. Threads keep their corner: a chip
 // there costs the title the room it needs on a phone (the decision's own note), and a
 // person in a conversation already knows who they are.
@@ -7360,7 +7360,7 @@ function BranchChoiceCard({ interaction, submit, cancel }: any = undefined) {
 // an empty one and never a guess.
 export const NAME_CHIP_COPY: Record<string, any> = {
   signedInAs: "Signed in as",
-  managePiercloud: "Manage your piercloud",
+  console: "Console",
   switchAccount: "Switch account",
   signOut: "Sign out",
 };
@@ -7744,7 +7744,7 @@ export function NameChip(props: any = undefined) {
               onClick: () => setOpen(false),
             },
             chipIcon(EXTERNAL_PATH, 14, "pcw-ic", 2),
-            NAME_CHIP_COPY.managePiercloud,
+            NAME_CHIP_COPY.console,
           )
         : null,
       h(
