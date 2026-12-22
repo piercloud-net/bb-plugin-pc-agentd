@@ -12180,9 +12180,16 @@ cases.updatesOneRecord = async () => {
 // differently-formatted account of the same minute.
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
+  // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
+  // 2026-12-21T14:18:44Z: updateWhen and pageReadLine default to Date.now(), so
+  // without pinning the wall a run past local midnight (2026-12-22) reads the
+  // same 2026-12-21 stamp as "yesterday" and the case goes red for a product
+  // that is right. Restored in finally so no later case sees the fixed wall.
+  const now = Date.parse("2026-12-21T14:18:44Z");
+  const stamp = "2026-12-21T14:18:32Z";
+  const realNow = Date.now;
+  Date.now = () => now;
   try {
-    const now = Date.parse("2026-12-21T14:18:44Z");
-    const stamp = "2026-12-21T14:18:32Z";
     const expected = app.loaded.updateNewsWhen(Date.parse(stamp), now);
     check("the card's instant style is the 24-hour one a person says",
       /^today at \d\d:\d\d$/.test(expected), expected);
@@ -12196,7 +12203,13 @@ cases.updatesOneClock = async () => {
       app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
     check("... and no instant on it carries the browser's am/pm",
       !/\d\d?:\d\d:\d\d\s*[ap]\.?m\.?$/i.test(app.loaded.updateWhen(stamp, now)), app.loaded.updateWhen(stamp, now));
+    // The product's own midnight rule, checked rather than assumed: one day on,
+    // the same stamp is "yesterday at HH:MM" (never "today"), which is what a
+    // run past midnight saw before this clock was pinned.
+    eq("... and one day on the same stamp says yesterday",
+      app.loaded.updateWhen(stamp, now + 86400_000), "yesterday at " + expected.slice("today at ".length));
   } finally {
+    Date.now = realNow;
     rmSync(app.dir, { recursive: true, force: true });
   }
 };
