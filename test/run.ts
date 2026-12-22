@@ -14642,6 +14642,7 @@ cases.updatesReleaseRoute = async () => {
   delete process.env.PC_UPDATE_INTENT_URL;
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const startedAt = Date.now() - 120_000;
+  let appDir = "";
   // ONE LOAD, ONE bb: the route is registered on the object bb hands the plugin,
   // and the case keeps what it was registered as.
   const load = async (withHttp: any = true) => {
@@ -14683,8 +14684,11 @@ cases.updatesReleaseRoute = async () => {
     // installing, and the converge's own position. Every one of them is a field the
     // Updates page draws already -- same handler, same view -- and none is a second
     // reading of the document.
+    // ... AND THE RELEASE IT HOLDS IS NOT "WAITING" WHILE IT INSTALLS: "applying" names it,
+    // and a page that drew both would say two things about one minute.
     eq("the facts are the release that runs, the install in flight and its step",
-      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6 });
+      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6,
+        staged: "", ended: "" });
     // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
     // are one view. A page that asked both would read two numbers only if this plugin
     // had two readers, which is exactly what the route must not be.
@@ -14699,14 +14703,106 @@ cases.updatesReleaseRoute = async () => {
     rmSync(convergeRunning, { force: true });
     live = await load(true);
     const settled = JSON.parse(await (await live.route[2]()).text());
-    eq("a settled slice publishes the release it runs and no step",
-      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0 });
+    eq("a settled slice publishes the release it runs, no held release and no step",
+      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0,
+        staged: "", ended: "" });
     // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
     // document's own, so text that is not a release never reaches a page as one.
     document({ running: { version: "banana" }, state: "partly" });
     live = await load(true);
     const unreadable = JSON.parse(await (await live.route[2]()).text());
     eq("a release word that is not a version is published as nothing", [unreadable.running, unreadable.state], ["", ""]);
+    // THE TWO FACTS A PAGE OF bb's COULD NOT NAME BEFORE (main's item, 2026-12-22): which
+    // release this piercloud HOLDS and is waiting to install, and how its last try ENDED.
+    // Both are facts the Updates card draws, both are read from the field the card reads
+    // them from, and neither is a second reading of the document.
+    //
+    // THE SHAPE THE ITEM IS ABOUT (pc-tenant #4828, pier's own 18:01Z document): a release
+    // staged and verified above the one that runs, and the attempt before it failed.
+    const appLoad = await loadAppInTemp("pc-updates-release-facts-");
+    appDir = appLoad.dir;
+    const app = appLoad.loaded;
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.195", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: { action: "apply", version: "0.3.194", at: stamp(Date.now() - 3_600_000),
+        outcome: "failed", detail: "0.3.194 was not installed" },
+    });
+    live = await load(true);
+    const held = JSON.parse(await (await live.route[2]()).text());
+    const heldCard = await live.registered.handlers["updates.status"]({});
+    eq("a slice holding a release publishes the one it is waiting to install",
+      [held.running, held.state, held.staged, held.ended],
+      ["0.3.194", "staged", "0.3.195", "did not finish"]);
+    // ... AND IT IS THE CARD'S OWN READING, NOT A SECOND ONE: primaryOffer is the one offer
+    // the card draws for the one release it is about (a boot-image before a release), and it
+    // reads view.offers -- the field this projection reads too.
+    eq("... the offer the card's own answer names",
+      held.staged, app.primaryOffer(heldCard)?.version ?? "");
+    // THE ENDING, IN THE CARD'S WORD FOR EACH OUTCOME THE DOCUMENT RECORDS. The words are
+    // asserted and so is the card's own sentence carrying each of them, so the projection
+    // cannot drift from the copy it is quoting.
+    const endings = {
+      applied: live.module.updateReleaseFacts({ last_result: { outcome: "applied", version: "0.3.195" } }).ended,
+      failed: live.module.updateReleaseFacts({ last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      interrupted: live.module.updateReleaseFacts({ last_result: { outcome: "interrupted", version: "0.3.195" } }).ended,
+    };
+    eq("the ending is the card's own word for each outcome it draws",
+      endings, { applied: "installed", failed: "did not finish", interrupted: "was interrupted" });
+    check("... each the word the card's own sentence prints for it",
+      app.UPDATE_COPY.lastApplied("0.3.195", "today at 14:47").includes(endings.applied)
+      && app.UPDATE_COPY.failed("0.3.194", "0.3.194").includes(endings.failed)
+      && app.UPDATE_COPY.interrupted("0.3.195", "", "0.3.194").includes(endings.interrupted),
+      JSON.stringify(endings));
+    // THE FOUR SILENCES: no record at all, a RESTART's record (a restart is not how an
+    // install attempt ended), a word this build's view does not carry, and a run under way --
+    // where the card itself puts that record under Details and draws "Installing" instead.
+    eq("no record, a restart, a word this build does not carry and a run under way publish no ending",
+      [
+        live.module.updateReleaseFacts({}).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "restarted", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "exploded", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ state: "applying",
+          last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      ],
+      ["", "", "", ""]);
+    // A CONVERGE THE CONVERGE'S OWN RECORD NAMES, WHICH THE STATE WORD HAS NOT CAUGHT UP
+    // WITH, IS STILL A RUN UNDER WAY (the card's own sliceInstallRunning: its offer block is
+    // stood down and its line is "Installing <what runs>"): nothing is published as waiting.
+    writeFileSync(convergeRunning, "release=0.3.194 started=" + stamp(startedAt) + "\n");
+    live = await load(true);
+    const lagging = JSON.parse(await (await live.route[2]()).text());
+    eq("a converge record the state word has not caught up with publishes no waiting release",
+      [lagging.state, lagging.staged], ["staged", ""]);
+    rmSync(convergeRunning, { force: true });
+    // THE HELD RELEASE IS READ ONCE, FROM THE CARD'S OWN LIST, AND ONLY AS A RELEASE: a
+    // boot-image offer outranks a release (primaryOffer's order, because the chain move is
+    // the one offer the card draws), and a word the build cannot stand behind is no release.
+    eq("the held release is the card's one offer, a boot-image before a release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "0.3.196" },
+        { kind: "boot-image", version: "0.3.197" }] }).staged, "0.3.197");
+    eq("a release word that is not a version is no held release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "banana" }] }).staged, "");
+    // ... AND A RELEASE THE SLICE TOOK BACK IS NOT WAITING FOR A PRESS: the one reader that
+    // drops it from the card's list is the handler's (NEW-68-A), so a page reading this
+    // projection reads the list the card reads -- nothing here re-adds it.
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.199", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: null,
+      withdrawn: { version: "0.3.199", said: "Version 0.3.199 was taken back.",
+        at: stamp(Date.now() - 600_000) },
+    });
+    live = await load(true);
+    const takenBack = JSON.parse(await (await live.route[2]()).text());
+    eq("a release the slice took back is not published as waiting to install",
+      [takenBack.running, takenBack.staged], ["0.3.194", ""]);
     // A bb WITHOUT THE SURFACE IS NOT AN ERROR (the pin this ships before): no route
     // is offered, nothing throws, and the page keeps what it drew.
     live = await load(false);
@@ -14721,6 +14817,7 @@ cases.updatesReleaseRoute = async () => {
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
     rmSync(dir, { recursive: true, force: true });
+    if (appDir !== "") rmSync(appDir, { recursive: true, force: true });
   }
 };
 
