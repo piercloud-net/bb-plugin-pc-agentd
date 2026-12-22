@@ -3283,7 +3283,23 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // nothing replaces it: an up-to-date document says the current release, a fallback says
   // what did not take (updateFellBackLine) and stands aside, and every other state says
   // what runs.
+  // ... AND NEITHER IS A READ THAT DID NOT HAPPEN (lane offer-early, 2026-12-22; user-walk run 202,
+  // NEW-202-A). Measured on tutto and test at 22:41-22:44Z while the console was already offering
+  // 0.3.212 ("Version 0.3.212 is ready for your approval", from 22:40:51Z): both cards, Settings ->
+  // Updates and progress read "runs 0.3.211 / up to date". This reader's console read is bounded at
+  // 2 s and answers "unknown" when it fails, and the claim below was drawn from
+  // platformOffer === "" ALONE -- so a read that FAILED was drawn exactly like the console's own
+  // "there is nothing for you". "the current release" and "up to date" are claims about the whole
+  // piercloud; a page that has not heard from the console has not earned them, and the check line
+  // beside this one (checkWhyLine) already says which way the read went.
+  // ... AND THE GATE IS THE HOSTED ARM'S ALONE: a piercloud on a machine of the person's own is
+  // not offered the platform's release at all (pc-tenant #3418), so its document IS the reader of
+  // truth and "up to date" there is a fact about its own chain, never a claim about a console read
+  // that was never made (view.own_machine, the same word checkWhyLine branches on). A view with no
+  // platform member is the document-only shape (platformPresent says why this is unreachable in
+  // production), and it keeps the sentences it always had.
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)
     && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack && !runEnded
     && !chainWaiting
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
@@ -5078,6 +5094,17 @@ export function platformOffer(view: any = undefined) {
 // three states that are about an offer (available, current, updating). "unavailable" is the
 // executor that could not be asked, and "unknown" is a read that did not happen -- neither is
 // an answer about a release, and the card makes no claim from either.
+// platformPresent is "this view carries the console's answer at all", which is a different question
+// from platformAnswered's "did that answer name a release". updates.status ALWAYS sets the member --
+// updatePlatformOnScreen answers even for a read that failed (state "unknown") -- so a view without
+// it never came from this plugin's handler: it is a document-only shape (the card's own fixtures,
+// and a caller that draws a document with no console read). Such a view keeps the sentences it
+// always had; the gate below is about an answer that was ASKED FOR and did not come back.
+export function platformPresent(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  return view.platform !== null && view.platform !== undefined && typeof view.platform === "object";
+}
+
 export function platformAnswered(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
@@ -6243,6 +6270,15 @@ export function updateAnswer(view: any = undefined) {
   // this card's own words, once nothing above it has anything newer to say (the second
   // version that sentence used to make room for is deleted: owner ruling 2026-12-21
   // 02:16Z, "The card shows ONE version. booted stays only as a fault detector").
+  // ... AND "EVERYTHING IS UP TO DATE" OVER A READ THAT DID NOT HAPPEN IS THE SAME FALSE GREEN
+  // (lane offer-early, 2026-12-22): the pill is drawn from the document alone when the console
+  // answered nothing, so on a hosted piercloud whose bounded read failed it claimed more than any
+  // reader had. It names the release it runs instead, and the check line under it says the
+  // console did not answer. A document that names no release keeps the sentence it always had
+  // (there is no version to claim anything about).
+  if (!platformAnswered(view) && platformPresent(view) && view.own_machine !== true && running !== "") {
+    return { headline: UPDATE_COPY.running(running), action: null };
+  }
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
