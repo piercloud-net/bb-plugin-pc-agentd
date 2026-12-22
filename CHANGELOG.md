@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.77] - 2026-12-22
+
+<!-- USER-EDITABLE SECTION START -->
+A chat no longer sits in front of nothing. If your piercloud's agent has your message but has not begun answering within fifteen seconds, the chat says so, and how long is left before it gives up; if it never begins, the send is given up on after a minute with one sentence saying what happened and what to do next: send it again, and restart your piercloud if it keeps happening. A turn that fails now also stops showing "Working..." under its own error.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A submit the harness accepts and never starts says so at fifteen seconds, fails at sixty, and a failed turn's close carries its idle (closes #410)
+
+
 ## [0.2.76] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
