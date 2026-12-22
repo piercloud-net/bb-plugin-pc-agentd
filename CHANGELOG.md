@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Manage your piercloud is the last menu row and names where it goes (closes #434)
+
+
 ## [0.2.81] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
