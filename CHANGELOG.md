@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Stop a chat and the agents under it, or withdraw a spawn still waiting in the line (closes #525)
+- Main and session:<chat> name a chat outright, and the wake skips only the tree rule for them (closes #527)
+- The window's held line promises no press the page may not carry (closes #460)
+- A claim marker is read, not judged, so a landed message is never reported failed (closes #529)
+
+
 ## [0.2.91] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
