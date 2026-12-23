@@ -309,6 +309,11 @@ export function fakeAgentd(options: any = {}) {
     // The stop this turn asked for (the TaskStop tool, lane bb-agents-3): the
     // bridge answers with the thread-result op, outcome stopped.
     agentStop: options.agentStop ?? null,
+    // The message this turn sent (the SendMessage tool, lane bb-agents piece 2;
+    // its ADDRESSED arm — main and session:<chat> — lane bb-agents-3): pc-agentd
+    // writes agent.send.request on the chat's own watch, the bridge resolves the
+    // address and answers with the thread-result op, exactly as a wake does.
+    agentSend: options.agentSend ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -488,6 +493,9 @@ export function fakeAgentd(options: any = {}) {
     }
     if (state.agentStop) {
       emit(conversation, { type: "agent.stop.request", turn: turnId, ...state.agentStop });
+    }
+    if (state.agentSend) {
+      emit(conversation, { type: "agent.send.request", turn: turnId, ...state.agentSend });
     }
     if (state.helperOpen) {
       const announced = state.helperOpen;
