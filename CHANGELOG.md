@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.94] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+An updates check that came back "withdrawn" is drawn as the answer it is. A hosted piercloud whose platform took a release back records the withdrawal without naming a release in it, and this build refused that record for the missing name — so the updates card, the home rail and bb's own Updates page sat on "Checking for a new piercloud version…" over a verdict they already had, and the page whose subtitle is "The release this piercloud runs" named no release at all. Now the withdrawal ends the checking: the dated line ("Checked for a new piercloud version today at 15:22.") is drawn beside the withdrawal the slice recorded, and the Updates page names the release this piercloud runs again. An offer that names no release is still no answer, so nothing here invents a release it cannot name.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A withdrawal the slice recorded is an answer, so the asking word ends (closes #540)
+
+
 ## [0.2.93] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
