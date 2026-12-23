@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.93] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+An Agent call's answer now rides the op a wake, a message and a stop already answer on. When the daemon's handshake says it can carry one ("agent-spawn-on-thread-result"), the bridge answers `thread-result` with started or queued; a daemon that predates the word keeps getting `agent-spawn-result`, which is now the deprecated alias and goes with the first release after every piercloud runs the new daemon. The words are read once per connection, so a daemon updated under a live bridge can change its answer. The updates card and the restart block under it read every instant in the reader's own clock, and a stamp that lost its zone is UTC.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Every instant on the card and on the restart block under it is the reader's clock, and a stamp that lost its zone is UTC (closes #533)
+- The answer rides thread-result when the daemon says it can carry one (closes #535)
+
+
 ## [0.2.92] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
