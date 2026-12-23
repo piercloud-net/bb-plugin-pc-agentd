@@ -3293,6 +3293,12 @@ const sideChatInput = objectSchema((value: any) => {
 // which children are still running (thread.status), and a rule that had to trust
 // the daemon's bookkeeping instead would be a second truth. 24 is the pi CLI's
 // own limit (subagents.json maxConcurrent) and the person's.
+/** The frame's own cap on one list answer (pc-agent/1's MAX_AGENT_LIST_ROWS):
+ * the daemon decodes at most this many rows, so reading more would be a waste of
+ * a bb read and a promise the wire cannot carry. */
+const MAX_AGENT_LIST_ROWS = 50;
+const MAX_AGENT_TITLE_CHARS = 300;
+
 const MAX_AGENT_PROMPT_CHARS = 20000;
 const MAX_AGENT_DESCRIPTION_CHARS = 200;
 const MAX_AGENT_NAME_CHARS = 64;
@@ -3327,6 +3333,38 @@ const agentOpenOutput = objectSchema((value: any) => {
   if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
   if (thread !== "" && refused !== "") return "an open answers a thread or a refusal, never both";
   if (thread === "" && refused === "") return "an open answers a thread or a refusal";
+  return null;
+});
+
+// ListAgents (lane bb-agents, piece 2): called by this plugin's host artifact only,
+// from the agent.list.request event; the answer is bb's own children, read from
+// its tree. No request id is echoed beyond input checking: the bridge holds it,
+// and the op that carries the answer names it.
+const agentListInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  return null;
+});
+
+const agentListOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  const threads = value.threads;
+  if (!Array.isArray(threads)) return "expected {threads}";
+  if (threads.length > MAX_AGENT_LIST_ROWS) return "threads carries at most " + MAX_AGENT_LIST_ROWS + " rows";
+  for (const row of threads) {
+    if (row === null || typeof row !== "object" || Array.isArray(row)) return "every thread row must be an object";
+    for (const key of Object.keys(row)) {
+      if (!["id", "title", "status"].includes(key)) return "unknown thread row field " + JSON.stringify(key);
+    }
+    if (typeof row.id !== "string" || row.id === "" || row.id.length > 256) return "a row's id must be a non-empty string of at most 256 characters";
+    if (typeof row.title !== "string" || row.title.length > MAX_AGENT_TITLE_CHARS) return "a row's title must be a string of at most " + MAX_AGENT_TITLE_CHARS + " characters";
+    if (typeof row.status !== "string" || row.status.length > 256) return "a row's status must be a string of at most 256 characters";
+  }
   return null;
 });
 
@@ -4563,6 +4601,9 @@ const contract = {
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
   "agent.spawn": { input: agentOpenInput, output: agentOpenOutput },
+  // The children of the thread that asked, for pc-agentd's ListAgents tool: bb's
+  // own id, title and status per row, read from its tree and nothing inferred.
+  "agent.list": { input: agentListInput, output: agentListOutput },
   // A helper's chat (design B): called by this plugin's host artifact only, from
   // the helper.open event; the answer is the new child thread's id.
   "helper.open": { input: helperOpenInput, output: helperOpenOutput },
@@ -4761,6 +4802,25 @@ function handlers(bb: any = undefined) {
     // with the child's answer when its turn ends (parentNotifications auto).
     // Refusals are answers here, not throws: the cap, a name already running in
     // this chat, a chat bb does not know.
+    "agent.list": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      // The same read the spawn's cap check makes, with the same limit, so a list
+      // and a refusal never disagree about how many children a chat has. bb
+      // answers the rows it has; an unreadable parent answers an empty list rather
+      // than an error, because "no children" and "bb forgot the parent" are the
+      // same fact to the model and the second one is bb's to say elsewhere.
+      const rows = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_AGENT_LIST_ROWS });
+      const list = Array.isArray(rows) ? rows : [];
+      const threads = list
+        .map((row: any) => ({
+          id: String(row?.id ?? ""),
+          title: String(row?.title ?? "").slice(0, MAX_AGENT_TITLE_CHARS),
+          status: String(row?.status ?? "").slice(0, 256),
+        }))
+        .filter((row: any) => row.id !== "")
+        .slice(0, MAX_AGENT_LIST_ROWS);
+      return { threads };
+    },
     "agent.spawn": async (input: any) => {
       const sdk = pluginSdk(bb);
       const parent = await sdk.threads.get({ threadId: input.sourceThreadId });

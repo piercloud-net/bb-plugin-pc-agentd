@@ -302,6 +302,9 @@ export function fakeAgentd(options: any = {}) {
     // pc-agentd writes agent.spawn.request on the chat's own watch and the bridge
     // answers with the agent-spawn-result op.
     agentSpawn: options.agentSpawn ?? null,
+    // The list this turn asked for (the ListAgents tool, lane bb-agents): the
+    // bridge answers with the agent-list-result op.
+    agentList: options.agentList ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -475,6 +478,9 @@ export function fakeAgentd(options: any = {}) {
     // (a helper still working when its chat opens).
     if (state.agentSpawn) {
       emit(conversation, { type: "agent.spawn.request", turn: turnId, ...state.agentSpawn });
+    }
+    if (state.agentList) {
+      emit(conversation, { type: "agent.list.request", turn: turnId, ...state.agentList });
     }
     if (state.helperOpen) {
       const announced = state.helperOpen;
