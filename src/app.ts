@@ -4178,6 +4178,14 @@ function UpdatesSection() {
   // missing AND while it is one this build could not vouch for.
   const windowReadable = windowFormReadable(haveDoc ? view : null);
   const windowFormOff = busy || !windowReadable;
+  // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
+  // main 2026-12-23). While an install runs, this card drew the window's form under its own
+  // "installing now" story, and with no window set it also read "No window is set, so the next
+  // update waits for your approval" three lines under an update that was installing at that
+  // minute: a schedule nobody set, offered over a release nobody scheduled. The next update is
+  // a question for after this one lands, so neither the form nor that sentence is drawn while
+  // one installs; the window's own facts (what is set, what it restarts) stay where they are.
+  const windowInstalling = updateInFlight(view);
   // THE WINDOW'S OWN BLOCK, BUILT ONCE: the page that is still waiting and the page that has
   // read the document draw the same form, and a second copy is the copy that drifts.
   const windowBlock = h("div", { className: "flex flex-col gap-2" },
@@ -4189,6 +4197,9 @@ function UpdatesSection() {
       const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
+        // ... and not while one installs (windowInstalling): "the next update waits for your
+        // approval" is true and is not this minute's answer.
+        if (windowInstalling) return null;
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
           (saved ? UPDATE_COPY.windowPendingClear : ""));
       }
@@ -4214,7 +4225,7 @@ function UpdatesSection() {
     h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
     // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn, NEW-88-A): a disabled form still
     // shows this component's defaults, and a first option is a guess, not a setting.
-    windowFormDrawn(view, haveDoc) ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+    windowFormDrawn(view, haveDoc) && !windowInstalling ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
       h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
         h("select", {
           value: day,
