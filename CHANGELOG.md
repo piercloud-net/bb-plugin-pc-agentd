@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The three ways the platform read fails are held to making no claim (closes #494)
+- Start a turn in a thread this conversation may reach, and answer with thread-result (closes #497)
+- The release facts carry the slice's own move (closes #499)
+- The Agent tool's op, and one child chat under the chat that asked (closes #496)
+- The send is bb's /send route, not a /messages that bb does not have (closes #506)
+- The bridge's half of ListAgents, in one read of bb's own tree (closes #509)
+- A page of the owner's own machines, each with what it is, and the add step that asks it once (closes #504)
+
+
 ## [0.2.89] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
