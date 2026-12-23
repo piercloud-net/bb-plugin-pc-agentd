@@ -8075,6 +8075,302 @@ export function AdminAccessPanel() {
   return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
 }
 
+// --- the machines your agents may use (lane machine-kind, 2026-12-23) ----------
+//
+// WHY THIS PAGE IS A CALLER AND HOLDS NOTHING. A machine of the owner's joins the
+// tenant's own Teleport, and the ONE process that may add one, remove one or say what
+// one is, is the door (slice_teleport's pc-teleport-door): it admits the Pocket ID
+// identity that equals the enrolled alias and a same-origin request, and it passes a
+// uuid and one of two words to a verb that owns every literal. pc-agentd has no op
+// that could — the catalog NAMES a machine, it never mints, approves or describes one
+// — so this page keeps that boundary by being two HTTP calls and no state of its own.
+//
+// WHAT DECIDES HOW LONG AN ACCESS LASTS is the person, once, in the add step: "my
+// computer" (the access lives only while this page is open, and at the time limit) or
+// "a server" (closing the page changes nothing). Nothing the machine says about itself
+// answers it — a machine's labels are its own claim — and no agent may: the slice
+// stores the kind, on the owner's own press.
+//
+// AND NOTHING IS PRESSABLE BEFORE THE RULES THAT JUDGE A COMMAND ON THAT MACHINE ARE
+// INSTALLED (pi-steering's component, decision 2026-12-23): the panel draws its words
+// and no button at all, which is what "ships closed" means on a slice without them.
+export const MACHINES_COPY: Record<string, any> = {
+  loading: "Reading your machines…",
+  unreadable: "We cannot show your machines right now. Reload this page in a minute.",
+  doorDown: "Your piercloud's access door is not running right now. It starts again by itself.",
+  failed: "That did not work. Try again in a minute.",
+  slowDown: "That was a moment too soon. Tap again in a few seconds.",
+  closedHeadline: "Machines wait for the rules",
+  closedBody: "The rules that judge what an agent runs on your own computer are not installed on this piercloud yet, so nothing here can be pressed. This page works the day they are.",
+  empty: "No machine of yours is here yet.",
+  addHeadline: "Add a machine",
+  chooseHeadline: "Is it your computer, or a server?",
+  computer: "My computer",
+  computerWhy: "Agents can use it only while this page is open, and until the time limit you set runs out.",
+  server: "A server",
+  serverWhy: "Closing this page changes nothing. It ends at the time limit, or when you press Stop.",
+  add: "Add this machine",
+  adding: "Getting the line ready…",
+  lineHeadline: "Run this on that machine. It works once, for ten minutes.",
+  lineBody: "Nothing is reachable until the machine appears below.",
+  kindComputer: "your computer",
+  kindServer: "a server",
+  changeToComputer: "Change it to my computer",
+  changeToServer: "Change it to a server",
+  changeComputerWarn: "A computer's access ends when this page closes, and two minutes after. Change it?",
+  changeServerWarn: "A server keeps its access after this page closes, until the time limit or a Stop. Change it?",
+  change: "Change it",
+  cancel: "Cancel",
+};
+
+/** What a machine is, in the words a row uses. Anything this build does not know is a
+ * computer: the stricter of the two, which is the answer every reader of the record
+ * gives — a word no build wrote must never widen an access. */
+export function machineKindWord(kind: any) {
+  return kind === "server" ? MACHINES_COPY.kindServer : MACHINES_COPY.kindComputer;
+}
+
+/** The consequence, in one line. The add step's choice carries it and so does the row,
+ * so a person never has to remember which one they picked. */
+export function machineKindWhy(kind: any) {
+  return kind === "server" ? MACHINES_COPY.serverWhy : MACHINES_COPY.computerWhy;
+}
+
+/** A machine's row as one line: the name it registered and what it is. The name is what
+ * the machine says about itself, so it is display only; a row with no name falls back
+ * to the id the cluster made, never to a guess. */
+export function machineRowLine(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const name = typeof doc.name === "string" && doc.name !== "" && doc.name !== "-"
+    ? doc.name
+    : (typeof doc.node === "string" ? doc.node : "");
+  // A colon, not a dash: the copy rule (V10) bans an em dash in a string literal, and this
+  // line is the one this page draws most.
+  return name + ": " + machineKindWord(doc.machine);
+}
+
+/** Whether this page may draw a button at all: the door's own answer about the
+ * pi-steering component, and nothing else. A door that could not be read, or a slice
+ * whose component is absent, is a page of words. */
+export function machinesPressable(state: any = undefined) {
+  return state !== null && typeof state === "object" && state.steering === "present";
+}
+
+async function machinesRead() {
+  const res = await fetch(ACCESS_BASE + "node", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (res.status === 404) return { state: "hidden" };
+  if (!res.ok) return { state: "unavailable" };
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (doc === null || typeof doc !== "object") return { state: "unreadable" };
+  const rows = Array.isArray(doc.machines)
+    ? doc.machines.filter((row: any) => row !== null && typeof row === "object" && typeof row.node === "string" && row.node !== "")
+    : [];
+  return { state: typeof doc.state === "string" ? doc.state : "unreadable", machines: rows };
+}
+
+async function machinesGate() {
+  // The window's own answer, read for the one field this page needs before a button:
+  // whether the rules that judge a command on a machine are installed here.
+  const res = await fetch(ACCESS_BASE + "window", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (!res.ok) return { steering: "" };
+  try {
+    const doc = await res.json();
+    return doc !== null && typeof doc === "object" ? doc : { steering: "" };
+  } catch {
+    return { steering: "" };
+  }
+}
+
+async function machinesPost(body: any) {
+  const res = await fetch(ACCESS_BASE + "node", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    // The verb's own sentence, when the door carried one: every refusal it makes is
+    // one a person can act on, and a generic failure would hide what it said.
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** The page's state: the machines the cluster knows, the door's gate answer, and the
+ * one press in flight. One read on mount, one every half minute, and one when the tab
+ * comes back into focus — the same rule the access card follows, for the same reason:
+ * a machine joins in another window, and a page must be able to say when it did. */
+function useMachines() {
+  const [view, setView] = useState(null);
+  const [gate, setGate] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const refresh = useCallback(async () => {
+    try {
+      const [nodes, door] = await Promise.all([machinesRead(), machinesGate()]);
+      setView(nodes);
+      setGate(door);
+    } catch {
+      setView({ state: "unavailable" });
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const id = setInterval(() => { void refresh(); }, 30000);
+    const onFocus = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+  const press = useCallback(async (body: any, done: any) => {
+    if (busy) return null;
+    setBusy(true);
+    setMessage("");
+    try {
+      const answer = await machinesPost(body);
+      await refresh();
+      // A DOOR THAT IS NOT RUNNING ANSWERS ITS OWN WORD AND A 200 (the slice restarts it
+      // by itself), so a press has to read it: without this, "Add this machine" while the
+      // door was down put the page back to the state before the press and said nothing at
+      // all, which reads as a button that does not work.
+      if (answer !== null && typeof answer === "object" && answer.state === "door_down") {
+        setMessage(MACHINES_COPY.doorDown);
+        return null;
+      }
+      return done === undefined ? answer : done(answer);
+    } catch (error: any) {
+      setMessage(error !== null && typeof error === "object" && typeof error.why === "string" && error.why !== ""
+        ? error.why
+        : error !== null && typeof error === "object" && error.status === 429
+          ? MACHINES_COPY.slowDown
+          : MACHINES_COPY.failed);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refresh]);
+  return { view, gate, busy, message, press, refresh };
+}
+
+export function MachinesPanel() {
+  const { view, gate, busy, message, press } = useMachines();
+  const [kind, setKind] = useState("computer");
+  const [line, setLine] = useState("");
+  // The row whose change is being confirmed, by the uuid a machine is named by. One
+  // press opens it and one closes it: nothing is changed by a tap that could mean two.
+  const [changing, setChanging] = useState("");
+  const state = view === null ? "loading" : view.state;
+  if (state === "hidden") return null;
+  const body = [];
+  const muted = (text: any, key: any) => h("p", { key, className: "text-muted-foreground" }, text);
+  const pressable = machinesPressable(gate);
+  if (state === "loading") {
+    body.push(muted(MACHINES_COPY.loading, "loading"));
+  } else if (state === "unavailable" || state === "unreadable") {
+    body.push(muted(MACHINES_COPY.unreadable, "unreadable"));
+  } else {
+    const rows = Array.isArray(view.machines) ? view.machines : [];
+    if (!pressable) {
+      body.push(h("p", { key: "closed-h", className: "font-medium" }, MACHINES_COPY.closedHeadline));
+      body.push(muted(MACHINES_COPY.closedBody, "closed-b"));
+    }
+    if (rows.length === 0) {
+      body.push(muted(MACHINES_COPY.empty, "empty"));
+    }
+    for (const row of rows) {
+      const next = row.machine === "server" ? "computer" : "server";
+      body.push(h("div", { key: "row-" + row.node, className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, machineRowLine(row)),
+        muted(machineKindWhy(row.machine), "why-" + row.node),
+        pressable === false
+          ? null
+          : changing === row.node
+            // The change is confirmed where it is read: what it does to the access, and
+            // the two presses that end it.
+            ? h("div", { className: "flex flex-col gap-1" },
+              muted(next === "server" ? MACHINES_COPY.changeServerWarn : MACHINES_COPY.changeComputerWarn, "warn-" + row.node),
+              h("div", { className: "flex flex-wrap gap-2" },
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_PRIMARY,
+                  onClick: () => {
+                    // The confirm closes on the press that LANDED: a refusal's own
+                    // sentence (the verb's, or the door's) stays beside the question it
+                    // answers, where the person reads it and can press again.
+                    void press({ mode: "machine", node: row.node, machine: next })
+                      .then((answer: any) => { if (answer !== null) setChanging(""); });
+                  },
+                }, MACHINES_COPY.change),
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_BUTTON,
+                  onClick: () => { setChanging(""); },
+                }, MACHINES_COPY.cancel)))
+            : h("div", { className: "flex flex-wrap gap-2" },
+              h("button", {
+                type: "button", disabled: busy, className: ACCESS_BUTTON,
+                onClick: () => { setChanging(row.node); },
+              }, row.machine === "server" ? MACHINES_COPY.changeToComputer : MACHINES_COPY.changeToServer))));
+    }
+    if (pressable) {
+      body.push(h("div", { key: "add", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, MACHINES_COPY.addHeadline),
+        h("p", null, MACHINES_COPY.chooseHeadline),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "computer", checked: kind === "computer",
+            disabled: busy, onChange: () => setKind("computer"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.computer),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.computerWhy))),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "server", checked: kind === "server",
+            disabled: busy, onChange: () => setKind("server"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.server),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.serverWhy))),
+        h("button", {
+          type: "button", disabled: busy, className: ACCESS_PRIMARY,
+          onClick: () => {
+            void press({ mode: "join", machine: kind }, (answer: any) => {
+              setLine(typeof answer.line === "string" ? answer.line : "");
+            });
+          },
+        }, busy ? MACHINES_COPY.adding : MACHINES_COPY.add)));
+      if (line !== "") {
+        body.push(h("div", { key: "line", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+          h("p", { className: "font-medium" }, MACHINES_COPY.lineHeadline),
+          muted(MACHINES_COPY.lineBody, "line-body"),
+          h(CopyLine, { text: line })));
+      }
+    }
+  }
+  if (message !== "") body.push(muted(message, "msg"));
+  return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
+}
+
 // tenant-teleport-enroll's panel joins the section through the seam above
 // (the access lane, #1427): the Access row sits where the owner's order puts
 // it, between Certificates and names and Security records, and its home line
@@ -8087,6 +8383,17 @@ PIERCLOUD_EXTRA_PANELS.push({
   description: PIERCLOUD_COPY.accessDescription,
   render: AdminAccessPanel,
   homeLine: AdminAccessHomeLine,
+});
+
+// The machines of the owner's that agents may use (lane machine-kind, 2026-12-23): its
+// own row, right after Access, and its own address, so Pi Roam can open it by name the
+// way it opens Accounts. pc-prefix-ok: PIERCLOUD_EXTRA_PANELS and PIERCLOUD_COPY are
+// this file's existing names.
+PIERCLOUD_EXTRA_PANELS.push({
+  id: "machines",
+  title: "Machines",
+  description: "Your own computers and servers that agents may work on, and how long they may.",
+  render: MachinesPanel,
 });
 
 // --- pi's three choices for the branch a fork leaves (#17) ----------------
