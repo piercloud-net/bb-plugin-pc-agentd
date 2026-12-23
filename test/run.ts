@@ -2110,6 +2110,56 @@ cases.agentSpawnQueuedBridge = async () => {
   }
 };
 
+// AND THE PAIR THE RELEASE SHIPS (lane bb-fold): one answer, on the op a wake, a
+// message and a stop already answer on. The hello answer's feature list is what
+// decides — the two cases above are the other mixed pair, a daemon with no marker,
+// and they keep asserting the deprecated alias exactly as before.
+cases.agentSpawnOnThreadResult = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agents-fold-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_agent", refused: "" } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    // The daemon learned the word: this is what a slice's pc-agentd answers once the
+    // fold is in the image.
+    features: ["agent-spawn-on-thread-result"],
+    agentSpawn: { conversation: "conv-1", requestId: "ag_3", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer", max_concurrent: 4 },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent-fold", input: [{ type: "text", text: "go" }], options: {} } }));
+    const call = await (async () => {
+      await waitFor("the agent was asked for in bb", () => cli.calls().some((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc"));
+      return cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    })();
+    eq("the op still carries the person's cap", call.input.maxConcurrent, 4);
+    // THE ANSWER RIDES thread-result: the same five fields, on the op the daemon said
+    // it accepts them on.
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "thread-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "thread-result");
+    eq("one answer, on the fold's op, carrying the started child", { outcome: answers[0].outcome, thread: answers[0].thread, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "started", thread: "thr_agent", requestId: "ag_3", conversation: "conv-1" });
+    // AND NOT THE ALIAS: a daemon that advertised the word must never receive the
+    // deprecated op, because a daemon that has both would answer twice.
+    eq("the deprecated alias was not sent at all", agent.state.frames.filter((f: any) => f.op === "agent-spawn-result").length, 0);
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // ListAgents (lane bb-agents, piece 2): the rows are bb's OWN children of the
 // thread that asked, read through the plugin SDK, and nothing is inferred here —
 // the name, the description and the words for a state are the daemon's reading of
