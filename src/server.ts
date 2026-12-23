@@ -2736,6 +2736,47 @@ function updateStorySupersededByWithdrawal(story: any = undefined, platform: any
   return updateStoryAboutRelease(story, platform.to);
 }
 
+/**
+ * updateStoryFromConsole is THE CONSOLE'S OWN ACCOUNT OF A STOPPED UPDATE, as this card draws it,
+ * or null where the console composed none.
+ *
+ * A WITHDRAWAL ADDS AND NEVER REPLACES, AND THE ADDITION IS THE CONSOLE'S (user walk run 257,
+ * NEW-257-B, and run 258's NEW-258-A). This card had exactly two behaviours for a release the
+ * console took back, and each lost half of the truth:
+ *
+ *   - the persisted story was dropped (updateStorySupersededByWithdrawal, NEW-132-A/B), so test's
+ *     card read "Version 0.3.229 was withdrawn. Your piercloud still runs version 0.3.225. Your
+ *     piercloud keeps version 0.3.225." -- the failed attempt eight minutes earlier and its reason
+ *     ("your agent could not be set up") gone;
+ *   - the persisted story was drawn (NEW-226-A), so the same card said "did not finish" and never
+ *     said the release was withdrawn, while the console said both.
+ *
+ * pc-control composes the ONE account that carries both facts in the order a person reads them --
+ * what stopped, the piercloud's own reason verbatim, what is kept, that the release was taken
+ * back, and what is owed (release_stop_story.go) -- and hands it to the slice in the intent
+ * answer this plugin already reads. So where that list is here, THE LIST is the story: one
+ * composer, three surfaces (the console's card, this card, Settings > Updates), and no surface
+ * composing over another. Where the console composed none -- an older console, a read that
+ * failed -- the slice's own persisted story stands exactly as it did.
+ *
+ * The shape is this file's own story shape, so updateStory reads it and the pane, the home pill
+ * and the door draw it with no second reader: the console's first sentence is the headline, the
+ * rest are the sentences under it, and there is no control (the console decided what is owed).
+ */
+export function updateStoryFromConsole(platform: any = undefined) {
+  if (platform === null || typeof platform !== "object") return null;
+  const list = Array.isArray(platform.story)
+    ? platform.story.filter((said: any) => typeof said === "string" && said !== "") : [];
+  if (list.length === 0) return null;
+  return {
+    state: typeof platform.state === "string" && platform.state !== "" ? platform.state : "failed",
+    version: updateVersion(platform.to),
+    headline: list[0],
+    sentences: list.slice(1),
+    action: null,
+  };
+}
+
 function updatePlatformOnScreen(platform: any, view: any) {
   const base = platform !== null && typeof platform === "object" ? platform : updateIntentUnknown();
   // The state is the reader's own answer and is not re-judged here: updateIntentView is the
@@ -5846,7 +5887,16 @@ function handlers(bb: any = undefined) {
       // A STALE STORY CANNOT OUTRANK THE CONSOLE'S WITHDRAWAL: a story about the release
       // the console just said was taken back is dropped here, so the card draws the
       // withdrawal sentence and offers no "Try again"/"starts next run" over it.
-      if (updateStorySupersededByWithdrawal((view as any).story, (view as any).platform)) {
+      // THE CONSOLE'S ACCOUNT IS THE ONE THE CARD DRAWS WHERE IT COMPOSED ONE (NEW-257-B,
+      // NEW-258-A): it carries the failure AND the withdrawal, in the console's words, so this
+      // card cannot print one half, print the other twice, or print a version twice in one
+      // paragraph (that last one was consoleWithdrawnSays' own clause, now gone).
+      const composed = updateStoryFromConsole((view as any).platform);
+      if (composed !== null) {
+        (view as any).story = composed;
+      } else if (updateStorySupersededByWithdrawal((view as any).story, (view as any).platform)) {
+        // A console that composed nothing: the old rule, unchanged -- a story about the release
+        // the console said was taken back cannot go on drawing "did not finish" over it.
         (view as any).story = null;
       }
       // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
@@ -5994,9 +6044,38 @@ export const UPDATE_RELEASE_ROUTE = "/update-release";
 function ownStorySentences(raw: any = undefined) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
   const sentences = Array.isArray(raw.sentences) ? raw.sentences : [];
-  const headline = boundedStory([raw.headline]);
-  if (headline.length === 0) return [];
-  return [headline[0], ...boundedStory(sentences.slice(0, 2))];
+  // THE HEADLINE IS THIS BUILD'S GATE AND NOT THIS PAGE'S SENTENCE (user walk runs 257 and
+  // 258, main's ruling 2026-12-23). pc-tenant's Settings > Updates draws facts.story as ONE
+  // PARAGRAPH after "Your piercloud runs version Y.", and the headline is the CARD's title
+  // ("Your piercloud's update", "The update to version 0.3.229 stopped"): published first it
+  // read as a sentence with no full stop -- "...0.3.225. Your piercloud's update Version
+  // 0.3.227 was withdrawn..." -- or said the failure twice. A story whose headline this build
+  // will not print is still no story at all (the sentences under it are the detail of a
+  // sentence that is not there), so the check stays and only the published list changes.
+  if (boundedStory([raw.headline]).length === 0) return [];
+  const spoken = boundedStory(sentences.slice(0, 2));
+  // A STORY WITH NO SENTENCE UNDER IT STILL HAS ITS HEADLINE: the up-to-date account is one
+  // line ("Your piercloud is running version 0.3.222."), and dropping it would leave the page
+  // with the release line alone where it used to say it was up to date.
+  return spoken.length > 0 ? spoken : boundedStory([raw.headline]);
+}
+
+/**
+ * updateStoryRestatesRuns is whether one sentence of an account is exactly "what this piercloud
+ * runs", in the shared words pc-control composes it with (release_stop_story.go) or the slice's
+ * own record uses (pc-tenant scripts/pc-release-update): the page this projection feeds says that
+ * fact itself, as its first sentence, so carrying it here prints it twice.
+ *
+ * It is an EQUALITY over three known sentences and never a search for a version number: a
+ * sentence about another version ("part of version X may already be in place") is the account
+ * and stays, and a sentence this build does not recognise is never dropped.
+ */
+function updateStoryRestatesRuns(said: any, running: any) {
+  if (typeof said !== "string" || running === "") return false;
+  const plain = said.replace(/\s+/gu, " ").trim();
+  return plain === "Your piercloud still runs version " + running + "."
+    || plain === "Your piercloud keeps version " + running + "."
+    || plain === "Your piercloud keeps the version it runs.";
 }
 
 /**
@@ -6038,7 +6117,25 @@ export function updateReleaseFacts(view: any = undefined) {
   // FIRST THREE SENTENCES — what stopped, why, what is kept — and none of the withdrawn line,
   // which only the console can compose. One function for both, so a page never has to know which
   // of the two composers spoke.
-  const story = consoleStory.length > 0 ? consoleStory : ownStorySentences(source.story);
+  const composed = consoleStory.length > 0 ? consoleStory : ownStorySentences(source.story);
+  // THE RUNNING VERSION IS SAID ONCE PER PARAGRAPH (user walk run 257, NEW-257-B, one page down).
+  // The console's account carries "Your piercloud still runs version Y." as its third sentence,
+  // and this projection feeds pc-tenant's Settings > Updates, whose ONE paragraph OPENS with
+  // "Your piercloud runs version Y." -- so the page read the same version twice, two clauses
+  // apart, which is the stutter the walk filed against the card. The account sentence that
+  // restates the running version is dropped here, in the projection that knows the page's own
+  // first sentence; every other sentence is the console's and is carried unchanged.
+  const runningSaid = updateVersion(source.running);
+  const story = composed.filter((said: any) => !updateStoryRestatesRuns(said, runningSaid));
+  // A CHECK NEVER REPLACES AN ANSWER THIS PAGE ALREADY HAS (user walk runs 257 and 258,
+  // NEW-257-C and NEW-258-D). pc-tenant's Settings > Updates draws the checking word INSTEAD
+  // of this line for the ten seconds its own ask is pending, so on test the page read "Your
+  // piercloud runs version 0.3.225. Checking for a new piercloud version…" and nothing else
+  // while a failed attempt and a withdrawal were in the slice's own record, and on pier the
+  // same word sat over an up-to-date answer on every load. The word is for a page with nothing
+  // to say yet; a page with a settled account says it (the rule updateCheckAnswered already
+  // keeps for a DATED check, one fact wider: the account is the answer too).
+  const checking = source.checking === true && story.length === 0;
   const facts: any = {
     running: updateVersion(source.running),
     state: UPDATE_STATES.includes(source.state) ? source.state : "",
@@ -6049,7 +6146,7 @@ export function updateReleaseFacts(view: any = undefined) {
     // carries a dated check, because a page that already has its answer keeps its words (user walk
     // 229: pc-tenant's Settings > Updates draws this word IN THE PARAGRAPH the version sentence goes
     // in, so a true here is the version sentence's loss).
-    checking: source.checking === true,
+    checking,
     // The release the run is applying. This view has no "version" of its own --
     // the staged release IS "applying" for as long as an apply runs -- so a page
     // that asked for one would be asking this plugin for a name it does not use.

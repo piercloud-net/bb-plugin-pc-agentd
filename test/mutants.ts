@@ -3492,8 +3492,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the withdrawal is told in the card's own words over the console's sentence",
     file: "src/app.ts",
-    from: '  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
-    to: '  const base = withdrawn.said !== "" ? UPDATE_COPY.offerWithdrawn(withdrawn.version) : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    from: '  return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    to: '  return UPDATE_COPY.offerWithdrawn(withdrawn.version);',
     case: "updatesPlatform",
   },
   {
@@ -3510,8 +3510,8 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the fallback names the staged release over the one the console took back",
     file: "src/app.ts",
-    from: '  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
-    to: '  const staged = Array.isArray(view?.offers) && view.offers[0] ? view.offers[0].version : withdrawn.version;\n  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(staged);',
+    from: '  return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);',
+    to: '  const staged = Array.isArray(view?.offers) && view.offers[0] ? view.offers[0].version : withdrawn.version;\n  return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(staged);',
     case: "updatesPlatform",
   },
   {

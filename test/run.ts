@@ -16435,7 +16435,13 @@ cases.updateStoryOneAccount = async () => {
   // says today.
   const server = await loadServer(undefined);
   const published = server.updateReleaseFacts(consoleWithStory);
-  eq("the projection carries the console's account unchanged", published.story, story);
+  // ... LESS THE ONE SENTENCE THAT ONLY RESTATES WHAT RUNS (NEW-257-B, the page's half of it):
+  // pc-tenant's Settings > Updates opens the paragraph with "Your piercloud runs version
+  // 0.3.220." itself, so the account's "keeps version 0.3.220." is dropped from the projection
+  // (updateStoryRestatesRuns) and every other sentence is the console's, in its order and words.
+  const printed = story.filter((said: string) => said !== "Your piercloud keeps version 0.3.220.");
+  eq("the projection carries the console's account, less the sentence that restates what runs",
+    published.story, printed);
   eq("... and omits it where there is none", server.updateReleaseFacts(consoleWithout).story, undefined);
 
   // OFFLINE: THE SLICE'S OWN ACCOUNT, WHERE THE CONSOLE COMPOSED NONE (main, 2026-12-23). The
@@ -16457,11 +16463,18 @@ cases.updateStoryOneAccount = async () => {
     action: null,
   };
   const offline = { running: "0.3.220", state: "failed", offers: [], last_result: attempt, story: ownStory };
-  eq("offline, the projection prints the slice's own three sentences",
+  // ... AND ITS SENTENCES, WITHOUT THE CARD'S HEADLINE (user walk runs 257 and 258): the pane
+  // draws this list as ONE PARAGRAPH under "Your piercloud runs version Y.", and the headline
+  // is a title with no full stop ("The update to version 0.3.229 stopped"), so publishing it
+  // first read as a sentence with the next one run into it.
+  // ... AND WITHOUT THE ONE THAT RESTATES WHAT RUNS: the page draws "Your piercloud runs
+  // version 0.3.220." first, so the account's own "keeps version 0.3.220." is not published
+  // twice (updateStoryRestatesRuns drops it from either composer's list).
+  eq("offline, the projection prints the slice's own sentences",
     server.updateReleaseFacts(offline).story,
-    [ownStory.headline, ownStory.sentences[0], ownStory.sentences[1]]);
+    [ownStory.sentences[0]]);
   eq("... and the console's account wins where the console composed one",
-    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, story);
+    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, printed);
   eq("... and a slice with no story of its own stays silent, as every page before this one read it",
     server.updateReleaseFacts({ running: "0.3.220", state: "up_to_date", story: null }).story, undefined);
   // THE OLD FAILURE DISAPPEARS WHEN A NEWER VERSION INSTALLS: the decider composes the new story
@@ -19379,8 +19392,12 @@ cases.checkAfterWithdrawal = async () => {
     check("... the dated check is a check",
       app.releaseCheckLine(withdrawn) !== "", JSON.stringify(app.releaseCheckLine(withdrawn)));
     const said = app.consoleWithdrawnSays(withdrawn);
-    check("... and the withdrawal sentence below it names the release it let go, and the one kept",
-      /0\.3\.223/.test(said) && /0\.3\.222/.test(said), JSON.stringify(said));
+    // THE CONSOLE'S SENTENCE IS THE WHOLE ANSWER (user walk run 257, NEW-257-B): this card used
+    // to append "Your piercloud keeps version 0.3.222." over a console sentence that already
+    // named what runs, so one paragraph said the same version twice. What runs is the card's
+    // own release line, drawn once.
+    check("... and the withdrawal sentence below it is the console's, with nothing appended",
+      /0\.3\.223/.test(said) && !/0\.3\.222/.test(said), JSON.stringify(said));
     // THE CLOCK. Without one this page names the release the platform publishes next only after a
     // person reloads by hand, which is the half of walk 231 that is not wording.
     eq("... and a settled withdrawal keeps the page's own clock",
