@@ -2937,6 +2937,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // nothing.
   releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
     + (age === "" ? "" : " (" + age + ")") + ".",
+  // A CHECK THIS PAGE OPEN ASKED FOR, STILL PENDING (main's rule 4, 2026-12-23; see
+  // server.ts's updateCheckAsk). It replaces the dated line for at most ten seconds, then the
+  // dated line comes back -- which is why this sentence promises nothing beyond the ask and
+  // names no release: "Checking…" is a fact about a question asked, and "up to date" is a
+  // claim the answer makes.
+  checking: "Checking for a new piercloud version…",
   // ... AND WHY THAT IS NOT A LIVE LOOK, where it is not (user-walk run 115, NEW-115-C, pier,
   // 2026-12-21). pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM
   // (38 minutes ago)" in run 115 and "(17 minutes ago)" in run 114 -- one instant, two runs --
@@ -3381,6 +3387,18 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
       ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+}
+
+// releaseCheckDrawn is the line the card draws for the check itself: the pending ask while a
+// page's own open is waiting on it (UPDATE_COPY.checking, for at most UPDATE_CHECK_BOUND_MS --
+// the bound is server.ts's, so no clock in this file can keep "Checking…" on the page), and
+// releaseCheckLine's dated fact every other second of the card's life (main's rule 4,
+// 2026-12-23).
+export function releaseCheckDrawn(view: any = undefined, now: any = Date.now()) {
+  if (view !== null && view !== undefined && typeof view === "object" && view.checking === true) {
+    return UPDATE_COPY.checking;
+  }
+  return releaseCheckLine(view, now);
 }
 
 // checkWhyLine is ONE sentence saying why the check line above is not a live look at the
@@ -4151,8 +4169,8 @@ function UpdatesSection() {
       reading
         ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
         : null,
-      releaseCheckLine(view) === "" ? null
-        : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+      releaseCheckDrawn(view) === "" ? null
+        : h("p", { className: "text-muted-foreground" }, releaseCheckDrawn(view)),
       checkWhyLine(view) === "" ? null
         : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
       h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
@@ -4191,8 +4209,8 @@ function UpdatesSection() {
     // looking, and when it last did (releaseCheckLine). It sits with the release lines
     // because it is about this piercloud's release, where the apt line sits under
     // "Security updates" because it is about the system patches.
-    releaseCheckLine(view) === "" ? null
-      : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+    releaseCheckDrawn(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, releaseCheckDrawn(view)),
     // ... AND, UNDER IT, WHICH CHECK THAT IS, where it is not a live look (NEW-115-C): one
     // sentence, the second half of the same fact, drawn only where checkWhyLine has one.
     checkWhyLine(view) === "" ? null
@@ -6712,6 +6730,12 @@ export function updateMoving(state: any = undefined) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   const tick = (drawn: any) => {
     if (drawn === null || drawn === undefined || typeof drawn !== "object") return 0;
+    // A CHECK THIS PAGE ASKED FOR IS ONE SECOND FROM ITS ANSWER (main's rule 4, 2026-12-23;
+    // server.ts's updateCheckAsk): the card re-reads once a second while the ask is pending, and
+    // the ask stops being pending by the slice's own clock -- ten seconds at most, or the moment
+    // the updater's run consumes it and writes the answer -- so this pace cannot outlive the
+    // sentence it is waiting for.
+    if (drawn.checking === true) return 1000;
     if (updateStory(drawn) !== null) return UPDATE_DOOR_POLL_MS;
     if (drawn.restart !== null && drawn.restart !== undefined) return 2000;
     if (drawn.state === "applying" || updateWaitingNow(drawn)) return APPLY_POLL_MS;

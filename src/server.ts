@@ -2764,6 +2764,88 @@ async function tapRequest(action: any = undefined, version: any = undefined, win
   return { ok: true };
 }
 
+// ------------------------------------------------ the check a page open asks for ----
+//
+// THE MEASUREMENT (user walk RUN 217, 2026-12-23 03:41-03:49Z; family 202-A/151-A, the
+// seventeen walks in a row that filed it; pc-tenant issue #5099). test's console card said
+// "Version 0.3.219 is ready for your approval" at 03:48:0xZ, while test's own card -- read
+// three minutes earlier -- said "Checked for a new piercloud version today at 04:45. Your
+// piercloud is up to date", and the slice's next check was ninety minutes out. The document
+// under this card was OLD, not wrong: pc-release-update's timer runs hourly, and a person
+// opening a page is none of the three things (a boot, a tap, the hour) that make it run.
+//
+// SO A PAGE OPEN ASKS. pc-tenant added one closed request word for it -- {"v":1,
+// "action":"check"} in /run/pc-slice/update-requests, the spool this plugin already writes
+// its taps into (1730 root:pc-bb, closed shapes, the path unit turns a file into a start of
+// the updater's own unit). Nothing here chooses a release and nothing here installs: the
+// ask carries no version, the run it starts is the one that already exists, and pc-tenant's
+// take_checks answers it from the scan that run makes anyway -- and refuses to apply,
+// restart or move an approval on a page's behalf.
+//
+// ONE ASK A MINUTE, AND THE ANSWER THAT ANSWERED. Two page opens inside a minute are one ask
+// (the spool file is the ask), the root half reuses an answer younger than a minute so a
+// platform outage is not read once per view, and a slice that is mid-install is not asked at
+// all (the run that is moving the machine writes the document both surfaces read).
+//
+// AND WHAT A PAGE DRAWS WHILE IT WAITS. updateCheckAsk says whether an ask this page made is
+// still pending, and a pending ask is drawn as "Checking for a new piercloud version…" for at
+// most UPDATE_CHECK_BOUND_MS: the page re-reads once a second while it is true, and then
+// falls back to the dated line it already had (releaseCheckLine), which dates the last GOOD
+// check. A card that said "checking" for ever beside an install that never wrote would be
+// the same lie as a confident "up to date".
+const UPDATE_CHECK_NAME = "check.json";
+export const UPDATE_CHECK_FRESH_MS = 60_000;
+export const UPDATE_CHECK_BOUND_MS = 10_000;
+
+/** updateCheckPending is the ask already in the spool, and how long it has waited. */
+function updateCheckPending() {
+  try {
+    const info = statSync(join(UPDATE_SPOOL, UPDATE_CHECK_NAME));
+    if (!info.isFile()) return { pending: false, age: 0 };
+    return { pending: true, age: Math.max(0, Date.now() - info.mtimeMs) };
+  } catch {
+    return { pending: false, age: 0 };
+  }
+}
+
+/**
+ * updateCheckAsk asks this piercloud for its check, or says one is already on its way.
+ *
+ * True is "a check is pending", which is what every surface draws as "checking". The three
+ * refusals are all of them the slice's own state and none of them an error: an ask waiting
+ * in the spool (EXCLUSIVE create is the whole concurrency story, like writeRequest's), a
+ * document written inside the last minute (the answer is already younger than anyone can
+ * need), and a spool this process may not write (the tenant has masked the door, or the
+ * bb uid does not hold it) -- which leaves the card exactly as it is today.
+ *
+ * A file older than UPDATE_CHECK_BOUND_MS is still PENDING (the run will read it on its next
+ * start) and stops being drawn as "checking": the bound is the sentence's, and the ask is
+ * never withdrawn by a page.
+ */
+export function updateCheckAsk(doc: any = undefined) {
+  const waiting = updateCheckPending();
+  if (waiting.pending) return waiting.age < UPDATE_CHECK_BOUND_MS;
+  const stamp = doc !== null && typeof doc === "object" && typeof doc.generated_at === "string"
+    ? Date.parse(doc.generated_at) : NaN;
+  if (Number.isFinite(stamp) && Date.now() - stamp < UPDATE_CHECK_FRESH_MS) return false;
+  try {
+    const fd = openSync(join(UPDATE_SPOOL, UPDATE_CHECK_NAME),
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o640);
+    try {
+      writeSync(fd, Buffer.from(JSON.stringify({ v: 1, action: "check" }) + "\n", "utf8"));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    return true;
+  } catch (error: any) {
+    // EEXIST is a second surface opening in the same second: the ask it is asking about is
+    // already there. Anything else (EROFS, EACCES, ENOENT) is the slice's switch, and the
+    // page keeps today's words rather than claiming a check it did not make.
+    return error && error.code === "EEXIST" ? updateCheckPending().age < UPDATE_CHECK_BOUND_MS : false;
+  }
+}
+
 // --- the rpc contract (Standard Schema v1, hand-rolled: no runtime deps) ---
 
 function schema(validate: any = undefined) {
@@ -4690,6 +4772,15 @@ function handlers(bb: any = undefined) {
       // "is something being installed right now" on a converge the EXECUTOR runs --
       // the path that leaves the document saying "failed" from the attempt before.
       (view as any).converge_running = convergeRun();
+      // A PAGE OPEN ASKS FOR THE CHECK (see updateCheckAsk): this handler is the ONE answer
+      // about the slice's update state -- the Updates page's card, the sidebar's door and the
+      // release facts a page of bb's draws all come through it -- so the ask is made here,
+      // once, and each of them draws the same word about it.
+      //
+      // NOT DURING A MOVE (main's rule 2, 2026-12-23): while a release is being applied the
+      // page draws the install, the run that is moving the machine writes the document, and a
+      // second start would be answered by the updater's own "a move is already running".
+      (view as any).checking = view.state === "applying" ? false : updateCheckAsk(read.doc);
       // THE STEP A FAILED ATTEMPT STOPPED AT comes from the converge's own two
       // records, never from this reader's reasoning, and it is read only for an
       // attempt the document itself says ended: a run that is under way is not
@@ -4857,6 +4948,11 @@ export function updateReleaseFacts(view: any = undefined) {
   return {
     running: updateVersion(source.running),
     state: UPDATE_STATES.includes(source.state) ? source.state : "",
+    // A CHECK THIS PAGE'S OWN OPEN ASKED FOR, and asked for less than ten seconds ago
+    // (updateCheckAsk): the one fact a page draws as "checking" instead of the dated line it
+    // already had. False for every page a slice is not currently checking for, which is what
+    // makes this additive for a reader that does not know the word.
+    checking: source.checking === true,
     // The release the run is applying. This view has no "version" of its own --
     // the staged release IS "applying" for as long as an apply runs -- so a page
     // that asked for one would be asking this plugin for a name it does not use.
