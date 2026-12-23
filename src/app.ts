@@ -5261,6 +5261,29 @@ export function platformWithdrawal(view: any = undefined) {
   return { version, said: typeof platform.said === "string" ? platform.said : "" };
 }
 
+// platformStory is the CONSOLE'S ONE ACCOUNT of an update that stopped, or null where it composed
+// none (pc-control #3204, main's ruling 2026-12-23; the field is server.ts's updateIntentView, read
+// there in this build's own bounds).
+//
+// A WITHDRAWAL ADDS TO THE FAILURE, IT NEVER REPLACES IT (user walk run 226, NEW-226-A). tutto's
+// home and card said, minutes after the console withdrew 0.3.221, "Version 0.3.221 was withdrawn,
+// so there is nothing to approve. Your piercloud keeps version 0.3.220." — and the failure the same
+// surfaces had carried a minute earlier was gone. Once the console withholds a release on its own
+// proving slice's failure that is the NORMAL state after every failure, so a surface that draws only
+// the withdrawal hides the failure by doing the right thing.
+//
+// The list is already ordered and already worded: what stopped, the piercloud's own reason verbatim,
+// what is kept, that it was taken back, and what is owed. Every arm below prints it and adds
+// nothing; the sentences are the console's, and this file composes none of them.
+export function platformStory(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  const story = platform !== null && Array.isArray(platform.story) ? platform.story : null;
+  if (story === null) return null;
+  const said = story.filter((one: any) => typeof one === "string" && one !== "");
+  return said.length === 0 ? null : said;
+}
+
 // noOfferSays is the one sentence a card draws where the console says it has nothing to offer
 // this piercloud. TWO ANSWERS, ONE RULE: "none" is the console's refusal with no release in it
 // (NEW-59-A), and "withdrawn" is the same fact about a named release (NEW-75-C) -- and where
@@ -6033,6 +6056,15 @@ export function updateAnswer(view: any = undefined) {
     && (releasedWithdrawn(view, platformOffer(view))
       || (primary !== null && releasedWithdrawn(view, primary.version))
       || releasedWithdrawn(view, attempted))) {
+    // ... AND THE CONSOLE'S ONE ACCOUNT WINS WHERE IT COMPOSED ONE (pc-control #3204, main's
+    // ruling 2026-12-23): the withdrawal adds its sentences to the failure's instead of standing
+    // in their place. First sentence as the headline, the rest as the section under it, in the
+    // console's order and in its own words (NEW-226-A: tutto's card replaced the failure with
+    // "Version 0.3.221 was withdrawn..." and said nothing about the update that had stopped).
+    const story = platformStory(view);
+    if (story !== null) {
+      return { headline: story[0], detail: story.slice(1).join(" "), action: null };
+    }
     return { headline: withdrawn.said, action: null };
   }
   // THE CONSOLE'S OWN WITHDRAWAL ANSWER OUTRANKS A STALE FAILURE OR OFFER (NEW-132-A/B,
@@ -6042,6 +6074,12 @@ export function updateAnswer(view: any = undefined) {
   // what it keeps; the same rule the door draws.
   const consoleWithdrawn = consoleWithdrawnSays(view);
   if (consoleWithdrawn !== "" && view.own_machine !== true) {
+    // THE SAME RULE AS THE ARM ABOVE, for the console's answer about a release this document did
+    // not attempt: where the console composed the account, this card prints its sentences.
+    const story = platformStory(view);
+    if (story !== null) {
+      return { headline: story[0], detail: story.slice(1).join(" "), action: null };
+    }
     return { headline: consoleWithdrawn, action: null };
   }
   // THE RUN THAT WAS GOING TO INSTALL IT HAS ENDED AND APPLIED NOTHING (NEW-81-B), and home
