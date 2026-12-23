@@ -11604,6 +11604,19 @@ cases.updatesPlatform = async () => {
         eq("a withdrawal that names no release is no claim",
           [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
       }
+      // THE ACCOUNT ON A STATE THAT IS NOT A WITHDRAWAL (console-offer, 2026-12-23): a release
+      // that stopped on THIS slice while a NEWER one is on offer is answered state=available with
+      // the same story list, because there IS something to do (approve the next one) and the
+      // failure must not vanish from the page for the good news beside it. The list was read on
+      // the withdrawn state only, so that answer's account was composed by the console and then
+      // DROPPED here -- the card drew the offer and said nothing about the failure.
+      const offeredWithAccount = { state: "available", from: "0.3.220", to: "0.3.222",
+        story: ["The update to version 0.3.221 stopped.", "The fault is in version 0.3.221."] };
+      answer = offeredWithAccount;
+      const offeredRead = await read();
+      eq("an account that comes with an offer is read, not dropped", offeredRead.platform.story,
+        offeredWithAccount.story);
+      eq("... and the answer is still an offer", offeredRead.platform.offer, "0.3.222");
       // The next arm is the undialled 404 again: this block answered 200 and the case's own
       // fixture is a refusing console, so the status goes back with it.
       status = 404;
@@ -14828,6 +14841,41 @@ cases.updateStoryOneAccount = async () => {
   const published = server.updateReleaseFacts(consoleWithStory);
   eq("the projection carries the console's account unchanged", published.story, story);
   eq("... and omits it where there is none", server.updateReleaseFacts(consoleWithout).story, undefined);
+
+  // OFFLINE: THE SLICE'S OWN ACCOUNT, WHERE THE CONSOLE COMPOSED NONE (main, 2026-12-23). The
+  // console's read is bounded at 2 s and answers "unknown" when it fails, and the console is the
+  // only holder of the withdrawn line -- so the pane was silent about a stopped update exactly
+  // when the console could not be reached, while the card beside it drew the slice's own record.
+  // The slice's decider story is the ONE such account the card already draws (app.ts updateStory),
+  // so the projection publishes its first THREE sentences -- what stopped, why, what is kept -- and
+  // never a withdrawal line, which only the console can compose. The pane then prints these
+  // without knowing which of the two composers spoke.
+  const ownStory = {
+    state: "failed", version: "0.3.221",
+    headline: "The update to version 0.3.221 did not finish.",
+    sentences: [
+      "The fault is in version 0.3.221, not in your piercloud: the AI model connection could not be set up.",
+      "Your piercloud keeps version 0.3.220.",
+      "Nothing for you to do: the next version arrives by itself.",
+    ],
+    action: null,
+  };
+  const offline = { running: "0.3.220", state: "failed", offers: [], last_result: attempt, story: ownStory };
+  eq("offline, the projection prints the slice's own three sentences",
+    server.updateReleaseFacts(offline).story,
+    [ownStory.headline, ownStory.sentences[0], ownStory.sentences[1]]);
+  eq("... and the console's account wins where the console composed one",
+    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, story);
+  eq("... and a slice with no story of its own stays silent, as every page before this one read it",
+    server.updateReleaseFacts({ running: "0.3.220", state: "up_to_date", story: null }).story, undefined);
+  // THE OLD FAILURE DISAPPEARS WHEN A NEWER VERSION INSTALLS: the decider composes the new story
+  // over the old one (that is its own lifecycle, and the card has drawn it since 2026-12-21), and
+  // the projection simply prints what is there now.
+  const installedSince = { running: "0.3.222", state: "up_to_date", offers: [], last_result: null,
+    story: { state: "up_to_date", headline: "Your piercloud is running version 0.3.222.", sentences: [], action: null } };
+  eq("... and a later install's own story replaces the failure it followed",
+    server.updateReleaseFacts(installedSince).story,
+    ["Your piercloud is running version 0.3.222."]);
 };
 
 cases.updatesReleaseRoute = async () => {
