@@ -378,7 +378,9 @@ cases.protocol = async () => {
     // environment.* and select are the environment lane's ops in the same copy.
     // accounts is a provider's account order, switch and rests (pc-tenant #4485).
     // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
-    ["abort", "accounts", "adopt", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    // agent-spawn-result is lane bb-agents' answer to the Agent tool's one request
+    // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
+    ["abort", "accounts", "adopt", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1847,7 +1849,7 @@ cases.agentSpawnBridge = async () => {
   process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_agent", refused: "" } });
   const agent = fakeAgentd({
     keepWatch: true,
-    agentSpawn: { conversation: "conv-9", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer" },
+    agentSpawn: { conversation: "conv-1", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer" },
   });
   await agent.listen();
   const host = await loadHost(agent.socketPath);
@@ -1870,7 +1872,9 @@ cases.agentSpawnBridge = async () => {
     await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
     const answers = agent.state.frames.filter((f: any) => f.op === "agent-spawn-result");
     eq("one answer, and it carries the started child", { outcome: answers[0].outcome, thread: answers[0].thread, requestId: answers[0].requestId, conversation: answers[0].conversation },
-      { outcome: "started", thread: "thr_agent", requestId: "ag_1", conversation: "conv-9" });
+      // The parent's own conversation: the fake daemon names its first one conv-1,
+      // and the answer goes back to the conversation the request came from.
+      { outcome: "started", thread: "thr_agent", requestId: "ag_1", conversation: "conv-1" });
   } finally {
     delete process.env.FAKE_BB_LOG;
     rmSync(dir, { recursive: true, force: true });
@@ -2136,7 +2140,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
