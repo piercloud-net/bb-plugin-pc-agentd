@@ -10587,6 +10587,125 @@ cases.windowUnreadable = async () => {
     /windowReadable \? \(\(\) =>/.test(source));
 };
 
+// A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
+// 15:10:01Z, while 0.3.229 installed). The card drew "When updates install by themselves" and
+// then, straight under the heading, "A restart can leave your piercloud locked until you
+// unlock it.": no "No window is set…", no Day/Start/Length/Time zone, no Save window. Five
+// minutes earlier, in the same install, the section was whole -- the section emptied the
+// moment the card's own view learned the run had started. The form is withheld while an
+// install runs (walk row 243-A, and that stands); the FACT is not, and this case holds the
+// state a person can read: the heading, then one sentence, and no form.
+cases.updatesWindowAlone = async () => {
+  const app = await loadAppInTemp("pc-updates-window-alone-", { captureTree: true });
+  try {
+    const copy = app.loaded.UPDATE_COPY;
+    const elements = (node: any): any[] => {
+      if (node === null || node === undefined || typeof node === "boolean") return [];
+      if (Array.isArray(node)) return node.flatMap(elements);
+      if (typeof node !== "object") return [];
+      return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+    };
+    const text = (node: any): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (Array.isArray(node)) return node.map(text).join("");
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+    };
+    const nav = app.loaded.default.slots.find((slot: any) => slot.id === "piercloud" && typeof slot.component === "function");
+    check("the card's section registers the component this case renders", nav !== undefined);
+    const section = nav.component({ subPath: "updates" });
+    const pane = elements(section).find((node: any) => typeof node.type === "function" && node.type.name === "UpdatesSection");
+    check("the updates route draws the Updates pane", pane !== undefined);
+    const render = (read: any) => {
+      app.capture.hookIndex = 0;
+      app.capture.firstState = read;
+      app.capture.hasFirstState = true;
+      return pane.type(pane.props);
+    };
+    const applying = {
+      state: "applying", running: "0.3.225", applying: "0.3.229", phase: "installing", percent: 62,
+      eta_seconds: 129, attempt_started: new Date(Date.now() - 7 * 60_000).toISOString(),
+      progress: { step: 11, of: 39, part: 2, parts: 2, pass: 1, passes: 2 },
+      move: { step: 50, of: 78 },
+      story: { state: "applying", version: "0.3.229", headline: "Installing 0.3.229", sentences: ["Started 7 minutes ago."] },
+      window: null, offers: [], last_result: null, release_restart: false, switched_off: [],
+    };
+    const read = { view: applying, known: applying, reading: false, failure: "", fails: 0 };
+    const tree = render(read);
+    // THE HEADING, AND THE NEXT LINE UNDER IT: not "is the sentence anywhere on the paint"
+    // (that passes on a card that says it twice) but the first paragraph after the heading the
+    // person reads -- which is exactly the line the walk found missing.
+    const paragraphs = elements(tree).filter((node: any) => node.type === "p");
+    const heading = paragraphs.findIndex((node: any) => text(node) === copy.windowTitle);
+    check("the window's section is drawn", heading >= 0, JSON.stringify(paragraphs.map(text)));
+    eq("... and the line under its heading is one sentence, never nothing",
+      text(paragraphs[heading + 1]), copy.windowNoneInstalling);
+    check("... which says no window is set and when one can be set",
+      /no window is set/i.test(copy.windowNoneInstalling) && /when this update finishes/i.test(copy.windowNoneInstalling),
+      copy.windowNoneInstalling);
+    check("... and it makes no promise about the update installing now",
+      !/waits for your approval/i.test(copy.windowNoneInstalling), copy.windowNoneInstalling);
+    const drawn = elements(tree);
+    check("... while the form is withheld, as an install's own paint requires",
+      !drawn.some((node: any) => node.type === "button" && text(node) === copy.windowSave)
+      && !drawn.some((node: any) => node.type === "select"));
+    check("... and the sentence it replaces is not drawn beside it",
+      !paragraphs.some((node: any) => text(node) === copy.windowNone));
+
+    // THE LAST WINDOW THIS PAGE COULD READ, WHERE THE READ STOPS ANSWERING: the section keeps
+    // what it knows instead of going blank or claiming the window is gone.
+    const window = { timezone: "Europe/Rome", slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "04:00", minutes: 60 }] };
+    const unreadable = { state: "unreadable", running: "", offers: [], window: null, last_result: null };
+    const kept = app.loaded.windowUnreadableLines({ view: unreadable, known: { ...applying, state: "up_to_date", window }, reading: true, failure: "reading", fails: 2 });
+    eq("a document this build cannot read says so once", kept[0], copy.windowUnreadableLast);
+    eq("... and keeps the window it read last", kept[1], copy.windowSet("every day at 04:00 for 1 h (Europe/Rome)"));
+    eq("... and a page with nothing behind it says only the one sentence",
+      app.loaded.windowUnreadableLines({ known: null }), [copy.windowUnreadable]);
+    eq("... as does a read state that is not an object", app.loaded.windowUnreadableLines(null), [copy.windowUnreadable]);
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
+// ONE STEP NUMBER, AND NEVER A BACKWARDS ONE (user-walk run 256, NEW-256-B, tenant test,
+// 2026-12-23 15:07 and 15:09:49Z): the slice's own record went "step 19 of 39" then "step 11
+// of 39" when part 2 began, /settings/updates printed that count, and the card printed none at
+// any moment. Both pages draw the slice's one move now (pc-tenant's update_move.go) -- a count
+// over the whole install, the slice's words where no total can be stood behind, and NOTHING
+// where it says neither, which is the only answer an older slice gets.
+cases.updatesPosition = async () => {
+  const app = await loadAppInTemp("pc-updates-position-");
+  try {
+    eq("the slice's count is the line, over the whole install", app.loaded.updateMoveLine({ step: 50, of: 78 }), "step 50 of 78");
+    eq("... its words are the line where the count cannot be one", app.loaded.updateMoveLine({ said: "part 2 of 2" }), "part 2 of 2");
+    eq("... a finished move draws no position", app.loaded.updateMoveLine({ done: "0.3.225", age: "just now" }), "");
+    eq("... an empty move draws none either", app.loaded.updateMoveLine({}), "");
+    eq("... and neither does no move at all", app.loaded.updateMoveLine(null), "");
+    const applying = {
+      state: "applying", running: "0.3.225", applying: "0.3.229", phase: "installing", percent: 62,
+      progress: { step: 11, of: 39, part: 2, parts: 2, pass: 1, passes: 2 },
+      move: { step: 50, of: 78 }, window: null, offers: [], last_result: null, switched_off: [],
+      story: { state: "applying", version: "0.3.229", headline: "Installing 0.3.229", sentences: ["Started 7 minutes ago."] },
+    };
+    // THE CARD PAGE DRAWS IT (the walk's card named no step at any moment): its bar carries no
+    // position, so cardStepLine's "a count is already drawn" rule is false here.
+    eq("the card's page draws the slice's position", app.loaded.cardPageStepLine(applying), "step 50 of 78");
+    // ... AND A PAINT THAT HAS ONLY THE CONVERGE'S OWN COUNT DRAWS NOTHING: that count restarts
+    // at every half, and the card's own page has no second number to offer instead.
+    const counted = { ...applying, move: null };
+    eq("a view with only the converge's count draws no position on the page",
+      app.loaded.cardPageStepLine(counted), "");
+    // ... the home rail is unchanged: its bar's line names the half and the count, and
+    // cardStepLine's "" is what keeps a second number off it (run 158's rule).
+    eq("... and the home card still draws no second number", app.loaded.cardStepLine(applying), "");
+    // A story that spells its own step is not given a second one.
+    eq("a story that names a step keeps its own number",
+      app.loaded.cardPageStepLine({ ...applying, story: { state: "applying", version: "0.3.229", headline: "Version 0.3.229 is installing", sentences: ["part 1 of 2, step 9 of 39."] } }), "");
+  } finally {
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
 cases.homeCard = async () => {
   const { dir, loaded, capture, captureKey } = await loadAppInTemp("j4c-home-card-", { captureTree: true });
   const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
