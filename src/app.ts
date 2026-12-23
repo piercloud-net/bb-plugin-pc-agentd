@@ -2302,6 +2302,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // named in words and the console's address is not pasted into it.
   agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
+  // THE ONE STATE THE VERSION LINE WENT MISSING IN, SAID OUT LOUD (main, 2026-12-23; user walk run 216's
+  // NEW-216-C). A card that draws every other block and no release line leaves the reader to notice an
+  // absence; this sentence is the honest one, and it says what the page does about it instead of asking
+  // for a reload (the rule every other line on this pane follows).
+  versionUnreadable: "This page cannot read which version your piercloud runs right now. It reads again by itself in a minute.",
   // ... AND NEVER AN INSTRUCTION TO RELOAD (owner ruling, restated after user-walk run 50 on
   // tutto, 2026-12-20): the card reads by itself every minute, so telling a person to
   // reload is advice that does nothing and blames them for a page that is already reading.
@@ -3274,6 +3279,43 @@ export function restartNews(view: any = undefined, now: any = Date.now()) {
 // draw both UPDATE_COPY.running and UPDATE_COPY.upToDate for an up-to-date
 // piercloud with no offer, so "Your piercloud runs version 0.3.147001." was
 // printed twice (the same report).
+// runningOf is the release a document says it runs, or "" (the one read of that field, so every
+// helper below asks it the same way).
+export function runningOf(view: any = undefined) {
+  return view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
+    ? view.running : "";
+}
+
+// versionView is the document the RELEASE LINE is drawn from, and it exists because that line is the
+// one thing this card could lose in silence (main's ruling, 2026-12-23; user walk run 216's NEW-216-C:
+// tutto's /settings/updates painted its "Your piercloud" pane with every block present and "Your
+// piercloud runs version 0.3.217." absent, on 1 load in 4).
+//
+// THE CARD ALWAYS SHOWS THE VERSION THAT IS RUNNING, AND WHEN IT CANNOT READ IT, IT SAYS SO. The line
+// comes from the document's running, and the pane paints whatever document the read returned: a record
+// caught mid-rewrite that still parses, a document an older tool wrote, one the platform could not
+// fill. Every other block renders from facts that paint carries, so the loss is exactly the version
+// line -- and the reader's one question of this card is what their piercloud runs.
+//
+// So this paint's document is used where it names the release; otherwise the LAST document this pane
+// could vouch for names it (the same one the rewritten arm already draws), with this paint's own facts
+// winning everywhere else; and where neither names it, versionUnreadable says so rather than dropping
+// the line.
+export function versionView(view: any = undefined, known: any = undefined) {
+  if (runningOf(view) !== "") return view;
+  const last = runningOf(known);
+  if (last === "") return view;
+  const current = view !== null && view !== undefined && typeof view === "object" ? view : {};
+  return { ...known, ...current, running: last };
+}
+
+// versionUnreadable answers whether NEITHER document this pane holds names the release: the one state
+// in which the card must say it cannot read the version rather than draw the rest and leave the reader
+// to notice what is missing.
+export function versionUnreadable(view: any = undefined, known: any = undefined) {
+  return runningOf(view) === "" && runningOf(known) === "";
+}
+
 export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
   if (updateStory(view) !== null) return [];
   const lines = [];
@@ -3287,8 +3329,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   const news = updateNews(view, now);
   if (restarted !== null) lines.push(restarted);
   else if (news !== null) lines.push(news);
-  const running = view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
-    ? view.running : "";
+  const running = runningOf(view);
   if (running === "") return lines;
   const offers = Array.isArray(view.offers) ? view.offers : [];
   // THE SAME RELEASE FACT, AND THE PLATFORM'S OFFER STANDS AGAINST IT (run 29, V1): an
@@ -4174,6 +4215,11 @@ function UpdatesSection() {
       checkWhyLine(view) === "" ? null
         : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
       h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
+      // ... AND THE ONE THING THE STORY MAY NOT CARRY: a card whose documents name no release says so
+      // instead of leaving the reader to find the absence (main, 2026-12-23).
+      versionUnreadable(view, read.known)
+        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
+        : null,
       cardStepLine(view) === "" ? null
         : h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)),
       h(PatchLines, { patch: view.patch, inFlight, window }),
@@ -4201,7 +4247,10 @@ function UpdatesSection() {
     // (updateVersionLines): the plain "runs version" line and the up-to-date
     // sentence said the same thing twice (owner report 2026-12-18, on the same
     // page as the update nobody could see).
-    updateVersionLines(view, drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
+    // THE RELEASE LINE IS DRAWN FROM THE DOCUMENT THAT NAMES IT, OR FROM THE ONE LAST VOUCHED FOR, AND
+    // THE PANE SAYS SO WHEN NEITHER DOES (versionView / versionUnreadable, main 2026-12-23): a paint
+    // whose own document lost the field used to drop exactly this line.
+    updateVersionLines(versionView(view, read.known), drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
       h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
         title: line.at === "" ? undefined : line.at }, line.text),
       line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
@@ -4209,6 +4258,9 @@ function UpdatesSection() {
     // looking, and when it last did (releaseCheckLine). It sits with the release lines
     // because it is about this piercloud's release, where the apt line sits under
     // "Security updates" because it is about the system patches.
+    versionUnreadable(view, read.known)
+      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
+      : null,
     releaseCheckDrawn(view) === "" ? null
       : h("p", { className: "text-muted-foreground" }, releaseCheckDrawn(view)),
     // ... AND, UNDER IT, WHICH CHECK THAT IS, where it is not a live look (NEW-115-C): one

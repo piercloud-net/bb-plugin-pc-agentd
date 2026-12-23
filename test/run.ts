@@ -3726,6 +3726,39 @@ cases.app = async () => {
   // up-to-date sentence already names the version, so the plain "runs version"
   // line above it said the same thing twice.
   const upToDate = newsView({ updated: null });
+  // A CARD ALWAYS SHOWS THE VERSION THAT IS RUNNING, AND WHEN IT CANNOT READ IT, IT SAYS SO (main,
+  // 2026-12-23; user walk run 216's NEW-216-C: tutto's /settings/updates painted its "Your piercloud"
+  // pane with every block present and "Your piercloud runs version 0.3.217." absent, 1 load in 4).
+  // The line comes from the document's running, and the pane paints whatever document the read
+  // returned -- a record caught mid-rewrite that still parses, a document an older tool wrote.
+  const noRunning = { ...upToDate } as any;
+  delete noRunning.running;
+  eq("a document that names no running release draws no release line",
+    loaded.updateVersionLines(noRunning, justAfter).length, 0);
+  eq("... so the pane draws it from the last document it could vouch for",
+    loaded.updateVersionLines(loaded.versionView(noRunning, upToDate), justAfter).map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("... this paint's own facts still win over that document's",
+    loaded.versionView({ ...noRunning, state: "staged" }, upToDate).state, "staged");
+  eq("... and the release it names is still the one that runs",
+    loaded.versionView({ ...noRunning, state: "staged" }, upToDate).running, "0.3.147001");
+  eq("a document that names the release is drawn as it is",
+    loaded.versionView(upToDate, { running: "0.3.100", state: "unreadable" }), upToDate);
+  eq("with nothing to vouch for, the card says it cannot read the version",
+    loaded.versionUnreadable(noRunning, null), true);
+  eq("... and says nothing of the sort when either document names it",
+    [loaded.versionUnreadable(noRunning, upToDate), loaded.versionUnreadable(upToDate, null)],
+    [false, false]);
+  check("... and the sentence says what the page does about it, never a reload",
+    /reads again by itself/.test(loaded.UPDATE_COPY.versionUnreadable)
+    && !/reload|refresh/i.test(loaded.UPDATE_COPY.versionUnreadable), loaded.UPDATE_COPY.versionUnreadable);
+  // A HELPER NOBODY CALLS IS NOT A FIX: the pane's release line is drawn from versionView, and the
+  // one sentence about a release nobody can read is drawn in both arms (the story arm and the plain).
+  const releasePaneSource = readFileSync(join(repoRoot, "src", "app.ts"), "utf8");
+  check("the pane draws its release line from versionView",
+    /updateVersionLines\(versionView\(view, read\.known\)/.test(releasePaneSource));
+  check("the pane says it cannot read the version in both arms",
+    (releasePaneSource.match(/versionUnreadable\(view, read\.known\)/g) || []).length >= 2);
   eq("the release the piercloud runs is said once",
     loaded.updateVersionLines(upToDate, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
