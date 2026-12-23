@@ -3281,6 +3281,55 @@ const sideChatInput = objectSchema((value: any) => {
   return null;
 });
 
+
+// The Agent tool (lane bb-agents): the child agent is a bb thread of its own,
+// nested under the chat that asked for it, in that chat's own environment (the
+// same folder) at "auto" notifications, so bb itself wakes the parent with the
+// child's answer when its turn ends. This artifact is asked by the provider
+// worker (host.ts) because bb's plugin SDK lives on the server context; it
+// answers {thread} or {refused} and never both.
+//
+// The cap of 24 running agents is checked HERE, not in pc-agentd: only bb knows
+// which children are still running (thread.status), and a rule that had to trust
+// the daemon's bookkeeping instead would be a second truth. 24 is the pi CLI's
+// own limit (subagents.json maxConcurrent) and the person's.
+const MAX_AGENT_PROMPT_CHARS = 20000;
+const MAX_AGENT_DESCRIPTION_CHARS = 200;
+const MAX_AGENT_NAME_CHARS = 64;
+const MAX_RUNNING_AGENTS = 24;
+const AGENT_NAME_CHARS = /^[A-Za-z0-9_-]+$/;
+/** A child counts against the cap until its turn is over: pending (spawned, not
+ * dispatched yet) and stopping (a stop not yet confirmed) both count, because a
+ * cap that lets them through is not a cap. */
+const AGENT_RUNNING_STATUSES = ["pending", "starting", "active", "stopping"];
+
+const agentOpenInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  if (typeof value.prompt !== "string" || value.prompt === "" || value.prompt.length > MAX_AGENT_PROMPT_CHARS) return "prompt must be 1.." + MAX_AGENT_PROMPT_CHARS + " characters";
+  if (typeof value.description !== "string" || value.description === "" || value.description.length > MAX_AGENT_DESCRIPTION_CHARS) return "description must be 1.." + MAX_AGENT_DESCRIPTION_CHARS + " characters";
+  if (typeof value.type !== "string" || value.type === "" || value.type.length > 64) return "type must be a non-empty string of at most 64 characters";
+  if (value.name !== undefined) {
+    if (typeof value.name !== "string" || value.name === "" || value.name.length > MAX_AGENT_NAME_CHARS || !AGENT_NAME_CHARS.test(value.name)) return "name must be 1.." + MAX_AGENT_NAME_CHARS + " characters of letters, digits, '_' or '-'";
+  }
+  return null;
+});
+
+const agentOpenOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  const thread = value.thread;
+  const refused = value.refused;
+  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
+  if (thread !== "" && refused !== "") return "an open answers a thread or a refusal, never both";
+  if (thread === "" && refused === "") return "an open answers a thread or a refusal";
+  return null;
+});
+
 const sideChatOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || typeof value.thread !== "string" || value.thread === "") return "expected {thread}";
   return null;
@@ -4513,6 +4562,7 @@ const contract = {
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
+  "agent.spawn": { input: agentOpenInput, output: agentOpenOutput },
   // A helper's chat (design B): called by this plugin's host artifact only, from
   // the helper.open event; the answer is the new child thread's id.
   "helper.open": { input: helperOpenInput, output: helperOpenOutput },
@@ -4703,6 +4753,53 @@ function handlers(bb: any = undefined) {
       });
       if (thread === null || typeof thread !== "object" || typeof thread.id !== "string") throw new Error("bb answered no thread");
       return { thread: thread.id };
+    },
+    // The Agent tool: ONE child bb thread, nested under the chat that asked for
+    // it. The child runs on this plugin's own provider, so the agent IS a
+    // pc-agentd conversation in the parent's folder — its own instructions, tools
+    // and guards, the same ones the parent has — and bb core wakes the parent
+    // with the child's answer when its turn ends (parentNotifications auto).
+    // Refusals are answers here, not throws: the cap, a name already running in
+    // this chat, a chat bb does not know.
+    "agent.spawn": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      const parent = await sdk.threads.get({ threadId: input.sourceThreadId });
+      if (parent === null || typeof parent !== "object" || typeof parent.projectId !== "string" || parent.projectId === "") {
+        throw new Error("bb does not know the chat that asked for this agent");
+      }
+      const children = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_RUNNING_AGENTS + 1 });
+      const rows = Array.isArray(children) ? children : [];
+      const running = rows.filter((row: any) => AGENT_RUNNING_STATUSES.includes(String(row?.status)));
+      if (running.length >= MAX_RUNNING_AGENTS) {
+        return { thread: "", refused: "This chat already has " + MAX_RUNNING_AGENTS + " agents running. Wait for one to finish, then ask again." };
+      }
+      if (typeof input.name === "string" && input.name !== "") {
+        const taken = running.some((row: any) => typeof row?.title === "string" && row.title.startsWith(input.name + ": "));
+        if (taken) {
+          return { thread: "", refused: "Agent name \"" + input.name + "\" is already used by an agent running in this chat. Pick another name, or wait for that agent to finish." };
+        }
+      }
+      const title = typeof input.name === "string" && input.name !== ""
+        ? input.name + ": " + input.description
+        : input.description;
+      // The child works in the parent's own folder: the parent's environment when
+      // bb has provisioned one, else the project's own. (PR 4: an agent in ANOTHER
+      // folder passes an environment of its own here, from the CLI's own rules.)
+      const environment = typeof parent.environmentId === "string" && parent.environmentId !== ""
+        ? { type: "reuse", environmentId: parent.environmentId }
+        : { type: "project-default" };
+      const thread = await sdk.threads.spawn({
+        projectId: parent.projectId,
+        providerId: "pi-durable",
+        environment,
+        parentThreadId: input.sourceThreadId,
+        lifecycleOwnerThreadId: input.sourceThreadId,
+        parentNotifications: "auto",
+        title,
+        input: [{ type: "text", text: input.prompt }],
+      });
+      if (thread === null || typeof thread !== "object" || typeof thread.id !== "string" || thread.id === "") throw new Error("bb answered no thread");
+      return { thread: thread.id, refused: "" };
     },
     // The Certificates card's only verb: a read of the witness's documents.
     "certificates.status": async () => witnessView(),

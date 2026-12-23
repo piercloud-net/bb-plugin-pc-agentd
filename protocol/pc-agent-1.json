@@ -39,6 +39,7 @@
             "respond",
             "site-result",
             "side-chat-result",
+            "agent-spawn-result",
             "thread-result",
             "bb-cli-result",
             "pi-package-result",
@@ -615,6 +616,57 @@
             },
             "message": {
               "description": "The bridge's sentence for a refused or failed side chat; the empty string when opened.",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "thread",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one agent.spawn.request (the pi CLI's subagents Agent tool, lane bb-agents): outcome started names the child bb thread the agent runs in, thread; refused and failed carry one sentence in message the agent can act on (the cap of 24 running agents, a name already running in this chat, a bb that would not open the chat). It is the only route by which an Agent call settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "agent-spawn-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "started",
+                "refused",
+                "failed"
+              ]
+            },
+            "thread": {
+              "description": "The child bb thread's id when started; the empty string otherwise.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "message": {
+              "description": "The bridge's sentence for a refused or failed start; the empty string when started.",
               "type": "string",
               "maxLength": 1024
             }
@@ -2509,6 +2561,41 @@
               "additionalProperties": false
             },
             {
+              "description": "The agent asked for a child agent (the Agent tool; the pi CLI's subagents extension is the reference): prompt is the task the child starts from, description names its chat, agent_type is the agent type's id, and name is the readable name it can be addressed by later. The bridge creates the child as a bb thread nested under this one and answers with agent-spawn-result; the child's own answer wakes this conversation through bb (child-thread-notifications.ts), never through this event.",
+              "properties": {
+                "type": {
+                  "const": "agent.spawn.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "agent_type": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "prompt",
+                "description",
+                "agent_type"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "A helper got its first message and asks bb for its own chat: the bridge opens a child thread under this one, whose opening message names the request in an agent-only part; the thread's first turn then calls adopt and the watch replay shows the helper's steps from the start.",
               "properties": {
                 "type": {
@@ -2924,6 +3011,7 @@
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
     "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
+    "agent-spawn-result": "the bridge's answer to one agent.spawn.request (the Agent tool in a bb chat, lane bb-agents), committed as that request's pc.agent-spawn-result entry: outcome started|refused|failed, the child bb thread's id when started, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result. The Agent tool that commits the request refuses an empty or oversized prompt, a description outside 1..200, a name outside the CLI's own rules, and any type but the ones that exist today; the cap of 24 running agents and a name already running are the bridge's, because only bb knows which children are still running.",
     "thread-result": "the bridge's answer to one thread.send.request (main's ruling 2026-12-23), committed by the daemon as that request's pc.thread-send-result entry: outcome sent|refused|failed, the destination thread whose new turn was started when sent, and the bridge's one sentence otherwise. Deduplicated by requestId across restarts under the same rule as side-chat-result. The three rules it carries live in the op: the destination must be the sending conversation's own thread, a child or its parent; the idempotencyKey makes a replayed wake ONE turn; and a person's stop recorded at or after the wake's commit refuses it.",
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
     "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
