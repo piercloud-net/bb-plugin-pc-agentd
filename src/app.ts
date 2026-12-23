@@ -4391,7 +4391,13 @@ function UpdatesSection() {
           onChange: (event: any) => { setZonePicked(true); setZone(event.target.value); },
           className: "w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground sm:w-48",
         })),
-      h("div", null,
+      // BOTH CONTROLS ON ONE ROW, ON THE INPUTS' LINE (lane update-surfaces-2, 2026-12-23;
+      // user walk run 269, pier's card at 1280): the pair used to live in a plain div, so at
+      // sm they stacked vertically beside the form -- "Save window" above the inputs' line and
+      // "Remove window" below it, neither where a person reads a form's controls. The row
+      // sits in the form row's own sm:items-end, so both bottoms are the inputs' bottom, and
+      // it wraps at 390 instead of overflowing.
+      h("div", { className: "flex flex-row flex-wrap gap-2" },
         h("button", {
           type: "button",
           disabled: windowFormOff,

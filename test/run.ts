@@ -10756,6 +10756,61 @@ cases.windowUnreadable = async () => {
     /windowReadable \? \(\(\) =>/.test(source));
 };
 
+// BOTH WINDOW CONTROLS ARE ONE ROW, ON THE FORM'S OWN LINE (lane update-surfaces-2,
+// 2026-12-23; user walk run 269, pier's card at 1280): the pair used to live in a plain div,
+// so at sm they stacked -- "Save window" above the inputs' line and "Remove window" below
+// it. The container is the rendered tree's, not a class string in the source: a form whose
+// controls are two rows tall is the thing a person sees.
+cases.updatesWindowButtonsOneRow = async () => {
+  const app = await loadAppInTemp("pc-updates-window-row-", { captureTree: true });
+  try {
+    const copy = app.loaded.UPDATE_COPY;
+    const elements = (node: any): any[] => {
+      if (node === null || node === undefined || typeof node === "boolean") return [];
+      if (Array.isArray(node)) return node.flatMap(elements);
+      if (typeof node !== "object") return [];
+      return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+    };
+    const text = (node: any): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (Array.isArray(node)) return node.map(text).join("");
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+    };
+    const nav = app.loaded.default.slots.find((slot: any) => slot.id === "piercloud" && typeof slot.component === "function");
+    const section = nav.component({ subPath: "updates" });
+    const pane = elements(section).find((node: any) => typeof node.type === "function" && node.type.name === "UpdatesSection");
+    check("the card's Updates pane is what this case renders", pane !== undefined);
+    const view = {
+      state: "up_to_date", running: "0.3.231",
+      updated: { version: "0.3.231", at: "2026-12-23T19:44:59Z" },
+      generated_at: "2026-12-23T21:05:00Z",
+      window: { v: 1, timezone: "Europe/Rome", slots: [{ days: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], start: "04:00", minutes: 60 }] },
+      story: { state: "updated", version: "0.3.231", headline: "Updated to 0.3.231", sentences: ["The update finished 77 minutes ago."] },
+      offers: [], last_result: null, release_restart: false, switched_off: [],
+    };
+    app.capture.hookIndex = 0;
+    app.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
+    app.capture.hasFirstState = true;
+    const drawn = elements(pane.type(pane.props));
+    const save = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowSave);
+    const clear = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowClear);
+    check("a window that is set draws both controls", save !== undefined && clear !== undefined,
+      JSON.stringify(drawn.filter((node: any) => node.type === "button").map(text)));
+    const row = drawn.find((node: any) => Array.isArray(node.children)
+      && node.children.includes(save) && node.children.includes(clear));
+    check("... in ONE container, so neither sits on a row of its own", row !== undefined);
+    const rowClass = String(row?.props?.className ?? "");
+    check("... and that container is a row that wraps at 390, never a stack",
+      /(^|\s)flex-row(\s|$)/.test(rowClass) && /(^|\s)flex-wrap(\s|$)/.test(rowClass)
+      && !/(^|\s)flex-col(\s|$)/.test(rowClass), rowClass);
+    const formRow = drawn.find((node: any) => Array.isArray(node.children) && node.children.includes(row));
+    const formClass = String(formRow?.props?.className ?? "");
+    check("... sitting in the form's own row, bottom-aligned with the inputs",
+      /(^|\s)sm:flex-row(\s|$)/.test(formClass) && /(^|\s)sm:items-end(\s|$)/.test(formClass), formClass);
+  } finally { rmSync(app.dir, { recursive: true, force: true }); }
+};
+
 // A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
 // 15:10:01Z, while 0.3.229 installed). The card drew "When updates install by themselves" and
 // then, straight under the heading, "A restart can leave your piercloud locked until you
