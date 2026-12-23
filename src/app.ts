@@ -5583,10 +5583,20 @@ export function platformStory(view: any = undefined) {
 // card must never do: the staged release is not always the one taken back, and a sentence that
 // said so would take back a release the platform never touched.
 // consoleWithdrawnSays is the ONE sentence a card draws for the console's withdrawn answer:
-// the console's own sentence (or its fallback naming the release it took back) plus what
-// this piercloud keeps. The door composes the same two sentences from the same answer
-// (NEW-132-A/B, 2026-12-21): "was withdrawn, so there is nothing to approve. Your
-// piercloud keeps version X." The release it runs is the view's, never guessed.
+// the console's own sentence (or its fallback naming the release it took back). THE
+// CONSOLE'S SENTENCE IS THE WHOLE ANSWER, AND THIS CARD ADDS NOTHING TO IT (user walk run
+// 257, NEW-257-B, tenant test, 2026-12-23 15:21Z). The card read:
+//
+//	Version 0.3.229 was withdrawn. Your piercloud still runs version 0.3.225.
+//	Your piercloud keeps version 0.3.225.
+//
+// -- the console's sentence already naming the release this piercloud runs, and this
+// function appending a second clause about the same version in a different verb. One fact
+// said twice in one paragraph, on the card a person opens to find out what happened. The
+// kept clause is drawn ONCE and by the card's own release line (updateVersionLines), which
+// every page that draws this sentence also draws, so this function composes no second
+// account of it. A console that wrote no sentence still gets the fallback, which names the
+// release it took back and nothing else.
 export function consoleWithdrawnSays(view: any = undefined) {
   const withdrawn = platformWithdrawal(view);
   if (withdrawn === null) return "";
@@ -5599,11 +5609,7 @@ export function consoleWithdrawnSays(view: any = undefined) {
   // A withdrawal of the release this piercloud ALREADY RUNS is not an offer it lost: the
   // same guard the door's withdrawnHere keeps (the version must be above what runs).
   if (running !== "" && releaseNotBelow(running, withdrawn.version)) return "";
-  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
-  const keeps = running !== "" && running !== withdrawn.version
-    ? " Your piercloud keeps version " + running + "."
-    : " Your piercloud keeps the version it runs.";
-  return base + keeps;
+  return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
 }
 
 export function noOfferSays(view: any = undefined, version: any = undefined) {
@@ -8469,6 +8475,15 @@ export const MACHINES_COPY: Record<string, any> = {
   closedHeadline: "Machines wait for the rules",
   closedBody: "The rules that judge what an agent runs on your own computer are not installed on this piercloud yet, so nothing here can be pressed. This page works the day they are.",
   empty: "No machine of yours is here yet.",
+  // A MACHINE JOINED BEFORE THE SLICE COULD NAME IT (owner's order, 2026-12-23, pc-tenant
+  // #5720). The sentence is the owner's own, word for word, and it is the whole of what a
+  // person reads about the dead end: the refusal the verb answers with names a root verb
+  // ("pc-teleport-node join mints it"), and that is not a thing this page says. Everything
+  // this row offers is a press of THIS card's own road: the join that mints its line, and
+  // the door's revoke.
+  againSentence: "Connect this machine again to use it",
+  again: "Connect again",
+  remove: "Remove",
   addHeadline: "Add a machine",
   chooseHeadline: "Is it your computer, or a server?",
   computer: "My computer",
@@ -8520,6 +8535,69 @@ export function machineRowLine(row: any = undefined) {
  * whose component is absent, is a page of words. */
 export function machinesPressable(state: any = undefined) {
   return state !== null && typeof state === "object" && state.steering === "present";
+}
+
+/** What ONE machine says about being usable: "yes", "no", or "" when it says nothing.
+ *
+ * THE FIELD IS THE SLICE'S, NOT THIS PAGE'S (pc-tenant #5720). A node joined before the
+ * label a window names it with existed is still a node the cluster lists, and only the
+ * cluster knows which ones those are: the card cannot tell from a uuid, and a machine's
+ * own labels are what the machine says about itself. So the row carries one more field,
+ * and anything that is not an exact yes is a no — a word this build does not know must
+ * never keep a press the slice would refuse. */
+export function machineUsable(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  if (doc.usable === true) return "yes";
+  if (doc.usable === false) return "no";
+  if (typeof doc.usable !== "string") return "";
+  const word = doc.usable.trim().toLowerCase();
+  if (word === "") return "";
+  return word === "yes" ? "yes" : "no";
+}
+
+/** Whether a person may press this row on the way to a window: only an exact yes.
+ *
+ * AN ABSENT FIELD IS NOT A YES. The slice that answers it judges the row by the window
+ * verb's own rule, so a door that says nothing is a door older than that answer, and the
+ * safest reading of "this page cannot tell what that machine is" is the one that does not
+ * promise a press: the row is drawn as the owner's sentence says and the two presses it
+ * carries (connect again, remove) both work whatever the answer was. */
+export function machineRowPressable(row: any = undefined) {
+  return machineUsable(row) === "yes";
+}
+
+/** What names the same machine on two rows: the hostname it registered and the host id
+ * the cluster gave it. Only what a row actually carries — the verb prints "-" where it
+ * knows nothing — so an empty value names nothing and matches nothing. */
+export function machineIdentity(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const keys = [];
+  const name = typeof doc.name === "string" ? doc.name.trim() : "";
+  if (name !== "" && name !== "-") keys.push("name:" + name);
+  const hostId = typeof doc.host_id === "string" ? doc.host_id.trim() : "";
+  if (hostId !== "" && hostId !== "-") keys.push("host_id:" + hostId);
+  return keys;
+}
+
+/** The rows this page draws. A row that cannot be used whose machine now ALSO appears on
+ * a row that can is the old entry of a machine that has been connected again, and the
+ * owner's order is that it goes by itself: the card re-reads the list after a join
+ * (useMachines' press refreshes), and this is the reading that drops it. No route the
+ * door does not have is invented for it — the door's API is join / machine / revoke /
+ * window / enroll, and nothing else.
+ *
+ * NOTHING IS DROPPED ON A NAME ALONE: the pair must be one unusable row and one usable
+ * one. A machine that is merely unusable is still a row, so Remove is still reachable. */
+export function machinesDrawn(rows: any = undefined) {
+  const list = Array.isArray(rows) ? rows : [];
+  const named = new Set();
+  for (const row of list) {
+    if (machineUsable(row) !== "yes") continue;
+    for (const key of machineIdentity(row)) named.add(key);
+  }
+  if (named.size === 0) return list;
+  return list.filter((row: any) => machineUsable(row) === "yes"
+    || !machineIdentity(row).some((key: any) => named.has(key)));
 }
 
 // --- the window on a machine (lane machine-kind, 2026-12-23) -------------------
@@ -8882,14 +8960,48 @@ export function MachinesPanel() {
             },
           }, busy ? WINDOW_COPY.stopping : WINDOW_COPY.stop))));
     }
-    for (const row of rows) {
+    for (const row of machinesDrawn(rows)) {
       const next = row.machine === "server" ? "computer" : "server";
-      body.push(h("div", { key: "row-" + row.node, className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+      // A ROW THE SLICE CANNOT NAME YET (owner's order, 2026-12-23, pc-tenant #5720). It
+      // was joined before the label a window names it with existed, so the window's press
+      // would end in a refusal that names a root verb — the owner met exactly that dead
+      // end. So the row is grey, it says what to do in the owner's own sentence, and the
+      // only two presses it carries WORK: this card's own join (the add flow's mint, for
+      // this machine's own kind) and the door's revoke. A row that says nothing at all is
+      // one of these too: only an exact yes may be pressed towards a window.
+      const usable = machineRowPressable(row);
+      body.push(h("div", {
+        key: "row-" + row.node,
+        className: usable
+          ? "flex flex-col gap-1 rounded-md border border-border px-3 py-2"
+          : "flex flex-col gap-1 rounded-md border border-dashed border-border px-3 py-2 text-muted-foreground",
+      },
         h("p", { className: "font-medium" }, machineRowLine(row)),
         muted(machineKindWhy(row.machine), "why-" + row.node),
+        usable ? null : muted(MACHINES_COPY.againSentence, "again-" + row.node),
         pressable === false
           ? null
-          : changing === row.node
+          : !usable
+            // THE CARD'S OWN ADD-AWAY-FROM-THE-DEAD-END: the same join post the add step
+            // presses, started for what this machine says it is, and its line is drawn by
+            // the same CopyLine below. Nothing here names a command: the line the card
+            // mints is the one thing a person copies, and Remove takes the stale entry
+            // away now if they would rather not re-join.
+            ? h("div", { className: "flex flex-wrap gap-2" },
+              h("button", {
+                type: "button", disabled: busy, className: ACCESS_BUTTON,
+                onClick: () => {
+                  void press("node", { mode: "join", machine: row.machine === "server" ? "server" : "computer" },
+                    (answer: any) => { setLine(typeof answer.line === "string" ? answer.line : ""); });
+                },
+              }, MACHINES_COPY.again),
+              h("button", {
+                type: "button", disabled: busy, className: ACCESS_BUTTON,
+                onClick: () => {
+                  void press("node", { mode: "revoke", node: row.node });
+                },
+              }, MACHINES_COPY.remove))
+            : changing === row.node
             // The change is confirmed where it is read: what it does to the access, and
             // the two presses that end it.
             ? h("div", { className: "flex flex-col gap-1" },
@@ -8919,8 +9031,10 @@ export function MachinesPanel() {
         // the person's choice and never this page's. No row offers one while a window is
         // open: the verb refuses a second, so a button here would be a press that cannot
         // work. A computer's window is marked for THIS tab (the beat's marker); a
-        // server's is not, because no page holds a server's access.
-        pressable && windowDoc === null
+        // server's is not, because no page holds a server's access. A row the slice cannot
+        // name yet offers none: a window on it ends in a refusal (that is the dead end this
+        // row was given its own sentence for), so the press is not drawn at all.
+        pressable && usable && windowDoc === null
           ? h("div", { className: "flex flex-wrap items-center gap-2" },
             muted(WINDOW_COPY.openFor, "open-for-" + row.node),
             h("button", {
