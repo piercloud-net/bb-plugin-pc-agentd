@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - The release facts carry the slice's own move (closes #499)
 - The Agent tool's op, and one child chat under the chat that asked (closes #496)
 - The send is bb's /send route, not a /messages that bb does not have (closes #506)
+- The bridge's half of ListAgents, in one read of bb's own tree (closes #509)
 
 
 ## [0.2.89] - 2026-12-23
