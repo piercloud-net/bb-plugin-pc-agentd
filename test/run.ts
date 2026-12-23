@@ -1911,15 +1911,12 @@ cases.agentList = async () => {
       { id: "thr_b", title: "Read the docs", status: "idle" },
     ],
   });
-  // No input the model can name: an unknown field is refused by the schema, so a
-  // caller cannot ask for a filter this op would then have to keep true.
-  let refused = "";
-  try {
-    await registered.handlers["agent.list"]({ sourceThreadId: "thr_parent", requestId: "al_2", status: "active" });
-  } catch (error: any) {
-    refused = String(error?.message ?? error);
-  }
-  check("an unknown field is refused", /unknown field "status"/.test(refused), refused);
+  // No input the model can name: the contract's own schema refuses an unknown field,
+  // so a caller cannot ask for a filter this op would then have to keep true. (The
+  // schema is the rpc layer's, so it is validated here rather than by calling the
+  // handler with a field the wire would never let through.)
+  eq("an unknown field is refused", registered.contract["agent.list"].input["~standard"].validate({ sourceThreadId: "thr_parent", requestId: "al_2", status: "active" }).issues?.length, 1);
+  eq("... and a missing thread id is too", registered.contract["agent.list"].input["~standard"].validate({ requestId: "al_3" }).issues?.length, 1);
   await relay.close?.();
 };
 
