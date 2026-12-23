@@ -2,15 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.97] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The name in the top right is an item of the row the slice already draws, not a box that measures its own corner. The slice's bb now leaves one empty item, immediately right of its own Apps button, and this plugin renders the name into it: [Apps] [name], laid out by the page, covered by nothing and covering nothing, with the same menu under it (switch account, sign out, the way out to the platform console). With no such item in the page -- an older bb, another host, a page the patch does not reach -- the name keeps exactly its old place in the corner, so nothing has to be upgraded in step.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
 - The name is drawn in the row the slice hands it, not in a corner (closes #560)
+
 
 
 ## [0.2.96] - 2026-12-23
