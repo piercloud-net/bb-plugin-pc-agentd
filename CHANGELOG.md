@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The story carries its own step, and a pane that cannot draw says what it last read (closes #568)
+
+
 ## [0.2.98] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
