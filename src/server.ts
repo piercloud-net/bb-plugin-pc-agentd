@@ -2890,6 +2890,16 @@ const UPDATE_CHECK_NAME = "check.json";
 export const UPDATE_CHECK_FRESH_MS = 60_000;
 export const UPDATE_CHECK_BOUND_MS = 10_000;
 
+// THE ASK IS PACED BY THE PROCESS THAT MADE IT, and not only by the document (user walk 229,
+// NEW-229-A, 2026-12-23, tutto). The document guard below is the intended "one ask a minute", but a
+// run that answers a check and finds NO NEW FACT does not rewrite the document, so that guard stayed
+// false for ever: every read of the card asked again, every ask was drawn as "checking", and the
+// word had no end -- the page, which re-reads once a second while it says "checking", asked the
+// slice once a second for the twelve minutes the walk measured. When this process last asked is a
+// fact about the ask itself, so it is kept here: inside the window nothing is asked and nothing is
+// claimed, whatever the slice does or does not write.
+let updateCheckAskedMs = 0;
+
 /** updateCheckPending is the ask already in the spool, and how long it has waited. */
 function updateCheckPending() {
   try {
@@ -2917,7 +2927,16 @@ function updateCheckPending() {
  */
 export function updateCheckAsk(doc: any = undefined) {
   const waiting = updateCheckPending();
-  if (waiting.pending) return waiting.age < UPDATE_CHECK_BOUND_MS;
+  if (waiting.pending) {
+    // An ask already in the spool is one this slice made, whoever made it: the window is counted
+    // from the file's own instant, so a page that opens after it was consumed is inside the same
+    // minute and does not spend a second ask.
+    updateCheckAskedMs = Date.now() - waiting.age;
+    return waiting.age < UPDATE_CHECK_BOUND_MS;
+  }
+  // ONE ASK A MINUTE, COUNTED BY THE ASKER TOO (updateCheckAskedMs): a slice that answers without
+  // rewriting its document is asked once, not once a page read.
+  if (updateCheckAskedMs !== 0 && Date.now() - updateCheckAskedMs < UPDATE_CHECK_FRESH_MS) return false;
   const stamp = doc !== null && typeof doc === "object" && typeof doc.generated_at === "string"
     ? Date.parse(doc.generated_at) : NaN;
   if (Number.isFinite(stamp) && Date.now() - stamp < UPDATE_CHECK_FRESH_MS) return false;
@@ -2930,6 +2949,7 @@ export function updateCheckAsk(doc: any = undefined) {
     } finally {
       closeSync(fd);
     }
+    updateCheckAskedMs = Date.now();
     return true;
   } catch (error: any) {
     // EEXIST is a second surface opening in the same second: the ask it is asking about is
@@ -4873,7 +4893,11 @@ function handlers(bb: any = undefined) {
       // NOT DURING A MOVE (main's rule 2, 2026-12-23): while a release is being applied the
       // page draws the install, the run that is moving the machine writes the document, and a
       // second start would be answered by the updater's own "a move is already running".
-      (view as any).checking = view.state === "applying" ? false : updateCheckAsk(read.doc);
+      //
+      // ... AND WHETHER THE PAGE MAY SAY "CHECKING" IS DECIDED AT THE END OF THIS HANDLER, once the
+      // answer this view already has is drawn (updateCheckAnswered): the ASK is made on every open
+      // and is not in question -- an answer ends the WORD, not the look (user walk 229, 2026-12-23).
+      const asked = view.state === "applying" ? false : updateCheckAsk(read.doc);
       // THE STEP A FAILED ATTEMPT STOPPED AT comes from the converge's own two
       // records, never from this reader's reasoning, and it is read only for an
       // attempt the document itself says ended: a run that is under way is not
@@ -4953,6 +4977,14 @@ function handlers(bb: any = undefined) {
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
         ? updateIntentStamp(platformAt) : "";
+      // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
+      // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
+      // withdrawal that was the answer to that very check, and never printed the dated line; on
+      // /settings/updates the same word REPLACED "Your piercloud runs version 0.3.222.", so the page
+      // named no release at all. "Checking" is what a page says when it has NOTHING to say about the
+      // check; a dated check (the console's answer, the slice's stored one, or the slice's own last
+      // run) is that something, and the word stands down. The ask above is unchanged.
+      (view as any).checking = asked && !updateCheckAnswered(view, read.doc);
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
@@ -5063,6 +5095,20 @@ function ownStorySentences(raw: any = undefined) {
   return [headline[0], ...boundedStory(sentences.slice(0, 2))];
 }
 
+/**
+ * updateCheckAnswered is whether this page already has something to say about the check, in the two
+ * fields the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
+ * or the answer the slice itself wrote down, and generated_at, which is the slice's own last run and
+ * the line's fallback. A card that has either draws a dated check, and a dated check is never
+ * replaced by "Checking for a new piercloud version…" (user walk 229, NEW-229-A).
+ */
+function updateCheckAnswered(view: any, doc: any = undefined) {
+  if (view !== null && view !== undefined && typeof view === "object"
+    && typeof view.checked_at === "string" && view.checked_at !== "") return true;
+  return doc !== null && doc !== undefined && typeof doc === "object"
+    && typeof doc.generated_at === "string" && doc.generated_at !== "";
+}
+
 export function updateReleaseFacts(view: any = undefined) {
   const source = view !== null && typeof view === "object" ? view : {};
   const progress = source.progress !== null && typeof source.progress === "object" ? source.progress : null;
@@ -5095,7 +5141,10 @@ export function updateReleaseFacts(view: any = undefined) {
     // A CHECK THIS PAGE'S OWN OPEN ASKED FOR, and asked for less than ten seconds ago
     // (updateCheckAsk): the one fact a page draws as "checking" instead of the dated line it
     // already had. False for every page a slice is not currently checking for, which is what
-    // makes this additive for a reader that does not know the word.
+    // makes this additive for a reader that does not know the word — and false wherever the view
+    // carries a dated check, because a page that already has its answer keeps its words (user walk
+    // 229: pc-tenant's Settings > Updates draws this word IN THE PARAGRAPH the version sentence goes
+    // in, so a true here is the version sentence's loss).
     checking: source.checking === true,
     // The release the run is applying. This view has no "version" of its own --
     // the staged release IS "applying" for as long as an apply runs -- so a page
