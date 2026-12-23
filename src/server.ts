@@ -3333,6 +3333,17 @@ const AGENT_QUEUE_KEY = "agents.queue";
  * broken tree from being a read that never ends. */
 const AGENT_TREE_MAX_DEPTH = 6;
 const AGENT_TREE_PAGE = 200;
+/** The shortest id prefix a `session:` address may answer to. It is the shared
+ * package's own number (MIN_AGENT_ID_PREFIX, the pi CLI's rule), repeated here only
+ * because the plugin's half imports nothing from that package: shorter than four is
+ * a guess at a chat, and a message is never delivered on a guess. */
+const MIN_AGENT_ID_PREFIX = 4;
+/** How many of the person's chats one `session:` address reads, a page at a time,
+ * and the page bb's own list route takes. A name is answered out of what was read,
+ * never assumed: a slice holding more live chats than this refuses in words
+ * ("use the chat's id") instead of claiming there is no such chat. */
+const PEER_CHATS_PAGE = 200;
+const PEER_CHATS_MAX_PAGES = 5;
 const AGENT_NAME_CHARS = /^[A-Za-z0-9_-]+$/;
 /** A child counts against the cap until its turn is over: pending (spawned, not
  * dispatched yet) and stopping (a stop not yet confirmed) both count, because a
@@ -3529,6 +3540,76 @@ async function agentDescendants(sdk: any, root: string): Promise<any[]> {
   return found;
 }
 
+/** ANOTHER OF THE PERSON'S OWN CHATS, for SendMessage's `session:` arm and for a
+ * bare address this tree did not answer (lane bb-agents-3). bb is one person's
+ * slice, so "another chat" is another thread of this bb and there is no second
+ * fact to check: a chat here IS the person's. Read out of bb, never assumed —
+ * the exact id first, by a direct read so it is found however many chats exist,
+ * then a whole title (case-insensitive), then the start of an id of at least
+ * MIN_AGENT_ID_PREFIX characters. None found and more than one found both refuse
+ * in words: a message is never delivered to a chat picked by a coin toss.
+ *
+ * The addresses the OTHER arm owns are not answered here — @parent, main and a
+ * wildcard never leave the tree — because a name the tree did answer is never
+ * re-read outside it. Only the plain miss that ends agent.resolve's own search
+ * arrives with a bare name. */
+async function agentPeerChat(sdk: any, sourceThreadId: string, wanted: any = undefined): Promise<{ thread: string; refused: string }> {
+  const said = String(wanted ?? "").trim();
+  if (said === "") return { thread: "", refused: "session: needs a chat name or an id after it, so nothing was sent." };
+  const at = (row: any) => {
+    const id = String(row?.id ?? "");
+    return id === ""
+      ? { thread: "", refused: "This slice has no chat called or starting with \"" + said + "\", so nothing was sent." }
+      : id === String(sourceThreadId)
+        ? { thread: "", refused: "\"" + said + "\" is this chat itself, so there is nowhere to send it. Name another chat, or drop session: to message this chat's own tree." }
+        : { thread: id, refused: "" };
+  };
+  // An exact id: one direct read, so no page of chats can hide it.
+  let exact: any = null;
+  try {
+    exact = await sdk.threads.get({ threadId: said });
+  } catch {
+    exact = null;
+  }
+  if (exact !== null && typeof exact === "object" && String(exact.id ?? "") !== "") return at(exact);
+  const rows: any[] = [];
+  let more = false;
+  for (let page = 0; page < PEER_CHATS_MAX_PAGES; page += 1) {
+    let answer: any = [];
+    try {
+      answer = await sdk.threads.list({ limit: PEER_CHATS_PAGE, offset: page * PEER_CHATS_PAGE });
+    } catch {
+      return { thread: "", refused: "bb could not read this slice's chats just now, so nothing was sent. Try again." };
+    }
+    const pageRows = Array.isArray(answer) ? answer : [];
+    for (const row of pageRows) {
+      if (row !== null && typeof row === "object" && typeof row.id === "string" && row.id !== "") rows.push(row);
+    }
+    // A short page is the end of the list; PEER_CHATS_MAX_PAGES full pages means
+    // there may be more, and that is said rather than searched forever.
+    if (pageRows.length < PEER_CHATS_PAGE) {
+      more = false;
+      break;
+    }
+    more = true;
+  }
+  const lowered = said.toLowerCase();
+  const titled = rows.filter((row: any) => String(row.title ?? "").trim().toLowerCase() === lowered);
+  if (titled.length === 1) return at(titled[0]);
+  if (titled.length > 1) {
+    return { thread: "", refused: "\"" + said + "\" titles " + String(titled.length) + " of this slice's chats (" + titled.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use the chat's id." };
+  }
+  const prefixed = said.length >= MIN_AGENT_ID_PREFIX ? rows.filter((row: any) => String(row.id).startsWith(said)) : [];
+  if (prefixed.length === 1) return at(prefixed[0]);
+  if (prefixed.length > 1) {
+    return { thread: "", refused: "\"" + said + "\" starts more than one of this slice's chats (" + prefixed.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use more of the id." };
+  }
+  if (more) {
+    return { thread: "", refused: "This slice has more chats than one search reads and none of them is called or starts with \"" + said + "\". Use the chat's id." };
+  }
+  return { thread: "", refused: "This slice has no chat called or starting with \"" + said + "\", so nothing was sent." };
+}
+
 /** THE ONE PLACE A CHILD CHAT IS CREATED, so an agent that starts at once and one
  * that waited for a slot are the same spawn: the parent's project, the parent's
  * own environment (the same folder), nested under the parent and owned by it, at
@@ -3635,10 +3716,19 @@ const agentListInput = objectSchema((value: any) => {
 // The address a SendMessage names, resolved to a thread (lane bb-agents, piece 2):
 // called by this plugin's host artifact only, from the agent.send.request event.
 // The model's `to` is NEVER a thread id the bridge trusts: it is a name this chat
-// gave a child, an id or the start of one, or @parent, and this op says which chat
-// that is — or refuses in words the model can act on. bb is the only place the
-// answer exists. (The `session:` arm — another of the person's own chats — comes
-// with its own issue: it is a different rule from "a chat this one started".)
+// gave a child, an id or the start of one, @parent, main, or session:<chat> — and
+// this op says which chat that is, or refuses in words the model can act on. bb is
+// the only place the answer exists, because the chats are bb's own.
+//
+// TWO ARMS, and which one answered is a fact the wake needs (lane bb-agents-3):
+// the tree arm is "a chat it started or the chat that started it"
+// (threadFamily), and the ADDRESSED arm is a chat the model named outright — the
+// top of this tree (`main`) or another of the person's chats (`session:<chat>`,
+// and a bare name nothing in the tree answered). The addressed arm answers
+// external:true, and that is the one thing the wake does differently: it skips the
+// tree rule (a chat two levels up, or a chat in another project, is not one level
+// each way). The person's stop rule, the idempotency marker and bb's own /send are
+// the wake's for both arms.
 const agentResolveInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
@@ -3651,13 +3741,19 @@ const agentResolveInput = objectSchema((value: any) => {
   return null;
 });
 
+/** `external` is REQUIRED rather than optional (lane bb-agents-3): an answer that
+ * forgot to say which arm it came from would send the wake back through the tree
+ * rule and quietly refuse the chat the caller just named. A refusal is never
+ * external — there is no thread to be outside the tree. */
 const agentResolveOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   const thread = value.thread;
   const refused = value.refused;
-  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
+  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused, external}";
   if (thread !== "" && refused !== "") return "a resolve answers a thread or a refusal, never both";
   if (thread === "" && refused === "") return "a resolve answers a thread or a refusal";
+  if (typeof value.external !== "boolean") return "external must be true or false";
+  if (refused !== "" && value.external === true) return "a refusal is never external: there is no chat to name";
   return null;
 });
 
@@ -5225,36 +5321,65 @@ function handlers(bb: any = undefined) {
     "agent.resolve": async (input: any) => {
       const sdk = pluginSdk(bb);
       const said = String(input.to ?? "").trim();
+      // A WILDCARD IS NOT A MESSAGE (lane bb-agents-3). The CLI's SendMessage takes
+      // one ("*", "voice-*") because one pi session can hold many named agents and
+      // the tool writes to all of them at once. In bb a wake is ONE chat's turn, and
+      // a fan-out the model did not ask for is not a message: refused before any
+      // read, in the words the tool's own text promises.
+      if (said.includes("*")) {
+        return { thread: "", refused: "A wildcard is not a message: name the one chat (a name, an id, or session:<name or id>) and call SendMessage once per chat.", external: false };
+      }
+      // main: the top chat of this tree. The CLI's "main session"; a bb chat's tree
+      // has a top, and a nested agent cannot reach it through the tree rule (two
+      // levels up is not one), so it is answered as an ADDRESSED chat.
+      if (said === "main") {
+        const root = await agentMainChat(sdk, String(input.sourceThreadId));
+        return { thread: root, refused: "", external: true };
+      }
+      // session:<chat>: the other arm, forced. Nothing in this tree is looked at,
+      // which is the CLI's rule ("session: is what forces the other session").
+      if (said.toLowerCase().startsWith("session:")) {
+        const peer = await agentPeerChat(sdk, String(input.sourceThreadId), said.slice("session:".length));
+        if (peer.refused !== "") return { thread: "", refused: peer.refused, external: false };
+        return { thread: peer.thread, refused: "", external: true };
+      }
       // @parent: the chat that started this one. The one address the CLI spells
       // rather than naming, and the one a child most often needs.
       if (said === "@parent") {
         const own = await sdk.threads.get({ threadId: input.sourceThreadId });
         const parent = String(own?.parentThreadId ?? "");
-        if (parent === "") return { thread: "", refused: "This chat is the top of its tree, so there is no parent chat to message." };
-        return { thread: parent, refused: "" };
+        if (parent === "") return { thread: "", refused: "This chat is the top of its tree, so there is no parent chat to message.", external: false };
+        return { thread: parent, refused: "", external: false };
       }
       const rows = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_AGENT_LIST_ROWS });
       const children = (Array.isArray(rows) ? rows : []).filter((row: any) => typeof row?.id === "string" && row.id !== "");
       // A name this chat gave a child at spawn.
       const named = children.filter((row: any) => agentNameInTitle(row.title) === said);
-      if (named.length === 1) return { thread: String(named[0].id), refused: "" };
+      if (named.length === 1) return { thread: String(named[0].id), refused: "", external: false };
       if (named.length > 1) {
-        return { thread: "", refused: said + " names more than one agent in this chat (" + named.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use the id." };
+        return { thread: "", refused: said + " names more than one agent in this chat (" + named.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use the id.", external: false };
       }
       // An id, or the start of one.
       const exact = children.find((row: any) => String(row.id) === said);
-      if (exact !== undefined) return { thread: String(exact.id), refused: "" };
+      if (exact !== undefined) return { thread: String(exact.id), refused: "", external: false };
       const prefixed = children.filter((row: any) => String(row.id).startsWith(said));
-      if (prefixed.length === 1) return { thread: String(prefixed[0].id), refused: "" };
+      if (prefixed.length === 1) return { thread: String(prefixed[0].id), refused: "", external: false };
       if (prefixed.length > 1) {
-        return { thread: "", refused: said + " starts more than one agent's id in this chat (" + prefixed.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use more of the id." };
+        return { thread: "", refused: said + " starts more than one agent's id in this chat (" + prefixed.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use more of the id.", external: false };
       }
       // The chat that started this one, by its own id: still family, and a child
       // that needs to answer its parent should be able to name it.
       const own = await sdk.threads.get({ threadId: input.sourceThreadId });
       const parent = String(own?.parentThreadId ?? "");
-      if (parent !== "" && (parent === said || parent.startsWith(said))) return { thread: parent, refused: "" };
-      return { thread: "", refused: "This chat has no agent called or starting with \"" + said + "\" and no chat with that id, so nothing was sent. Use a name you gave an agent, its id, or @parent." };
+      if (parent !== "" && (parent === said || parent.startsWith(said))) return { thread: parent, refused: "", external: false };
+      // NOTHING HERE ANSWERED. Now — and only now — the address leaves this tree:
+      // the CLI's own order ("a bare name is resolved in this process first"), so a
+      // name this tree gave an agent can never be stolen by a chat of the person's
+      // that happens to share it. @parent, main and a wildcard were answered above
+      // and never reach this line.
+      const peer = await agentPeerChat(sdk, String(input.sourceThreadId), said);
+      if (peer.refused !== "") return { thread: "", refused: peer.refused, external: false };
+      return { thread: peer.thread, refused: "", external: true };
     },
     "agent.stop": async (input: any) => {
       const sdk = pluginSdk(bb);

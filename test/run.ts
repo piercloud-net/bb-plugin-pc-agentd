@@ -2120,9 +2120,12 @@ cases.agentList = async () => {
 
   // The address a SendMessage names (lane bb-agents, piece 2): resolved against
   // THIS chat's own tree, and the model's words are never trusted as a thread id.
+  // Piece 3 adds the ADDRESSED arm (lane bb-agents-3): main, session:<chat>, and a
+  // bare name the tree did not answer. Every answer says which arm it came from
+  // (`external`), because that is the one thing the wake does differently.
   {
-    const resolveWith = async (to: string, threads: any[], parent: string | null) => {
-      const built = bbLikeBundledSdk({ threads, threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: parent } } });
+    const resolveWith = async (to: string, threads: any[], parent: string | null, gets: any = {}) => {
+      const built = bbLikeBundledSdk({ threads, threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: parent }, ...gets } });
       server.default(built.bb);
       return built.registered.handlers["agent.resolve"]({ sourceThreadId: "thr_parent", requestId: "r1", to });
     };
@@ -2130,16 +2133,68 @@ cases.agentList = async () => {
       { id: "thr_alpha", title: "alpha: Read the CI gates", status: "active" },
       { id: "thr_beta", title: "beta: Try it", status: "idle" },
       { id: "thr_named", title: "Read the docs: all of them", status: "idle" },
+      // One of the person's OTHER chats. It names a parent of its own, so it never
+      // answers the tree read (which asks parentThreadId) — only the slice's own
+      // list does, and that is the point of the arm being tested.
+      { id: "thr_lunch", title: "Team lunch", status: "idle", parentThreadId: "thr_other" },
+      // A chat of the person's named exactly what this chat named a child: the
+      // tree answers first, so this row must never win the bare address below.
+      { id: "thr_personalpha", title: "alpha", status: "idle", parentThreadId: "thr_other3" },
     ];
-    eq("a name this chat gave a child resolves to its thread", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "" });
+    eq("a name this chat gave a child resolves to its thread", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "", external: false });
     eq("a description that holds ': ' is not a name", (await resolveWith("Read the docs", kids, null)).refused !== "", true);
-    eq("an id resolves exactly", await resolveWith("thr_beta", kids, null), { thread: "thr_beta", refused: "" });
-    eq("the start of an id resolves when it names one child", await resolveWith("thr_al", kids, null), { thread: "thr_alpha", refused: "" });
+    eq("an id resolves exactly", await resolveWith("thr_beta", kids, null), { thread: "thr_beta", refused: "", external: false });
+    eq("the start of an id resolves when it names one child", await resolveWith("thr_al", kids, null), { thread: "thr_alpha", refused: "", external: false });
     eq("a prefix that names two is refused, and says so", (await resolveWith("thr_", kids, null)).refused.includes("starts more than one agent's id"), true);
-    eq("an unknown name is refused, never guessed", (await resolveWith("gamma", kids, null)).refused.includes("no agent called"), true);
-    eq("@parent is the chat that started this one", await resolveWith("@parent", kids, "thr_top"), { thread: "thr_top", refused: "" });
+    eq("an unknown name is refused, never guessed", (await resolveWith("gamma", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("@parent is the chat that started this one", await resolveWith("@parent", kids, "thr_top"), { thread: "thr_top", refused: "", external: false });
     eq("@parent at the top of a tree is refused in plain words", (await resolveWith("@parent", kids, null)).refused.includes("top of its tree"), true);
-    eq("the parent's own id resolves too, so a child can answer its parent", await resolveWith("thr_top", kids, "thr_top"), { thread: "thr_top", refused: "" });
+    eq("the parent's own id resolves too, so a child can answer its parent", await resolveWith("thr_top", kids, "thr_top"), { thread: "thr_top", refused: "", external: false });
+
+    // main: the top chat of this tree, the CLI's "main session". A chat two levels
+    // up is not one family level, so this arm is answered as ADDRESSED (external).
+    eq("main is the top chat of this tree, and says the tree rule does not narrow it", await resolveWith("main", kids, "thr_top", { thr_top: { id: "thr_top", parentThreadId: null } }), { thread: "thr_top", refused: "", external: true });
+    eq("main at the top of a tree is that chat itself", await resolveWith("main", kids, null), { thread: "thr_parent", refused: "", external: true });
+
+    // session:<chat>: the other arm, forced. Nothing in this tree is looked at, so a
+    // child's name never answers it and a chat's title does.
+    eq("session:<title> reaches another of the person's chats", await resolveWith("session:Team lunch", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    eq("session: is not case-sensitive about its own prefix", await resolveWith("Session:teAm LuNcH", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    eq("session:<id> is a direct read, however many chats there are", await resolveWith("session:thr_far", [], null, { thr_far: { id: "thr_far", title: "Beyond any page" } }), { thread: "thr_far", refused: "", external: true });
+    eq("session: does not look at this tree: a child's name is no chat of the person's", (await resolveWith("session:beta", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("session: with nothing after it is refused", (await resolveWith("session:", kids, null)).refused.includes("needs a chat name or an id"), true);
+    eq("session: << this chat itself is refused", (await resolveWith("session:thr_parent", kids, null)).refused.includes("is this chat itself"), true);
+    eq("session: of a missing chat is refused in plain words", (await resolveWith("session:nowhere", kids, null)).refused.includes("no chat called or starting with"), true);
+    {
+      // Two of the person's chats titled the same thing: refused with both ids,
+      // never picked between — the CLI's own "name one chat" rule.
+      const twins = [...kids,
+        { id: "thr_same1", title: "Build notes", status: "idle", parentThreadId: "thr_other1" },
+        { id: "thr_same2", title: "build notes", status: "idle", parentThreadId: "thr_other2" }];
+      const doubled = await resolveWith("session:Build notes", twins, null);
+      eq("a title two chats share is refused, never picked between", doubled.refused.includes("thr_same1, thr_same2"), true);
+      eq("... and that answer is a refusal, not a chat", doubled.external, false);
+    }
+    // The shared MIN_AGENT_ID_PREFIX: three characters is a guess, four is an
+    // address. Both rows are read, so a prefix rule that forgot its floor would
+    // answer "starts more than one" instead of the plain miss below.
+    eq("a three-character start of an id is not an address, so it names nothing", (await resolveWith("session:thr", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("... and a longer start that names one chat answers it", await resolveWith("session:thr_lu", kids, null), { thread: "thr_lunch", refused: "", external: true });
+
+    // A BARE name: this tree first, and only a plain miss leaves it. That order is
+    // the CLI's, and it is why a chat of the person's cannot steal a name a child
+    // was given.
+    eq("a bare name the tree did not answer falls through to the person's chats", await resolveWith("Team lunch", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    // The words BOTH arms could answer (a child called "alpha" and a chat of the
+    // person's titled "alpha"): the child wins, always, because the tree is asked
+    // first. Same address, and the answer says which arm it came from.
+    eq("a name this tree gave a child is never stolen by a chat of the person's", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "", external: false });
+    eq("... while session: forces the other arm past it", await resolveWith("session:alpha", kids, null), { thread: "thr_personalpha", refused: "", external: true });
+
+    // A wildcard is not a message: the CLI fans one out over its named agents; in bb
+    // a wake is one chat's turn.
+    eq("a wildcard is refused, and says to call it once per chat", (await resolveWith("*", kids, null)).refused.includes("wildcard is not a message"), true);
+    eq("... whatever it is shaped like", (await resolveWith("voice-*", kids, null)).refused.includes("wildcard is not a message"), true);
   }
   await relay.close?.();
 };
@@ -2295,6 +2350,103 @@ cases.agentStopBridge = async () => {
     out.restore();
     delete process.env.FAKE_BB_LOG;
     delete process.env.FAKE_BB_DECISION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// The bridge's half of SendMessage's ADDRESSED arm (lane bb-agents-3): main and
+// session:<chat> name a chat this one's tree does not hold, so the resolver says
+// external:true and the wake skips ONLY the tree rule. Everything else the wake
+// does — one answer per request, the idempotency marker, bb's own /send as its
+// sender — is unchanged, and the SAME destination twice (external true, then
+// false) is what proves the tree rule is the one thing that moved.
+cases.agentSendBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-send-"));
+  const dataDir = join(dir, "data");
+  mkdirSync(dataDir, { recursive: true });
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = dataDir;
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  const resolvedWith = (external: boolean) => {
+    process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_peer", refused: "", external } });
+  };
+  resolvedWith(true);
+  // thr_own is the top of its own tree; thr_peer is nobody's family — the same
+  // stranger cases.wake refuses, reached this time because the model named it.
+  api.state.threadParents["thr_own"] = null;
+  api.state.threadStatus["thr_own"] = "idle";
+  api.state.threadParents["thr_peer"] = null;
+  api.state.threadStatus["thr_peer"] = "idle";
+  const agent = fakeAgentd({ keepWatch: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const results = () => agent.state.frames.filter((f: any) => f.op === "thread-result");
+  let turns = 0;
+  const send = async (event: any) => {
+    agent.state.agentSend = event;
+    turns += 1;
+    const before = results().length;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-send-" + String(turns), input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the message's answer", () => results().length > before);
+    agent.state.agentSend = null;
+    return results()[results().length - 1];
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_own", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("own thread", () => out.messages.some((m: any) => m.id === 2));
+
+    // 0. A turn of the chat's own, so an event has a conversation to land in.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_own", clientRequestId: "turn-plain", input: [{ type: "text", text: "go" }], options: {} } }));
+
+    // 1. AN ADDRESSED CHAT OUTSIDE THE TREE IS WOKEN: the resolver said it was
+    // addressed, and the wake's own send carries it — with this chat as the sender.
+    const peer = await send({ requestId: "msg_1", to: "session:Team lunch", text: "the build is green" });
+    eq("a chat the resolver called addressed is woken", { outcome: peer.outcome, thread: peer.thread, requestId: peer.requestId, conversation: peer.conversation },
+      { outcome: "sent", thread: "thr_peer", requestId: "msg_1", conversation: "conv-1" });
+    const calls = cli.calls().filter((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc");
+    check("the address the model typed is what bb is asked to resolve", calls[0].args.includes("agent.resolve") && calls[0].input.to === "session:Team lunch", JSON.stringify(calls[0]));
+    eq("one turn was started there, and it says the message came from this chat", { id: api.state.sends[0].id, sender: api.state.sends[0].body.senderThreadId, input: api.state.sends[0].body.input },
+      { id: "thr_peer", sender: "thr_own", input: [{ type: "text", text: "the build is green" }] });
+    eq("start stays start: a message never steals a live turn", api.state.sends[0].body.mode, "start");
+
+    // 2. THE SAME DESTINATION WITH THE TREE RULE IN FORCE is refused, and nothing
+    // is sent: external is the only thing that changed, so it is the only thing
+    // that let the message through above.
+    resolvedWith(false);
+    const stranger = await send({ requestId: "msg_2", to: "session:Team lunch", text: "again" });
+    eq("the same chat, resolved as the tree arm, is refused", stranger.outcome, "refused");
+    check("and the refusal is rule 1's own words", /not this one, a chat it started, or the chat that started it/.test(String(stranger.message)));
+    eq("nothing was sent the second time", api.state.sends.length, 1);
+
+    // 3. ONE REQUEST IS ONE MESSAGE, the wake's marker and not a second rule: the
+    // same requestId replayed is not sent twice.
+    resolvedWith(true);
+    const before = results().length;
+    agent.state.agentSend = { requestId: "msg_1", to: "session:Team lunch", text: "the build is green" };
+    turns += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-send-replay", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the replay was seen", () => cli.calls().some((call: any) => call.input?.to === "session:Team lunch"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    eq("a replayed request starts no second turn", api.state.sends.length, 1);
+    eq("and answers nothing a second time", results().length, before);
+  } finally {
+    out.restore();
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    try { await agent.close(); } catch { /* the fake daemon was already closed */ }
+    try { await api.close(); } catch { /* the fake bb API was already closed */ }
     rmSync(dir, { recursive: true, force: true });
   }
 };

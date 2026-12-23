@@ -4646,9 +4646,18 @@ async function threadFamily(sender: any = undefined, destination: any = undefine
 }
 
 /** Rules 1-3, then bb's own send: one turn in the destination, marked as coming
- * from THIS thread. */
+ * from THIS thread.
+ *
+ * ONE EXCEPTION TO RULE 1, and it is the address's, not the sender's (lane
+ * bb-agents-3): SendMessage's ADDRESSED arm names a chat outright — main (the top
+ * of this tree, which can be two levels up) or session:<chat> (another of the
+ * person's chats) — and a bare name that only the slice's other chats answered.
+ * The resolver says so with external:true, and this skips ONLY the tree check. The
+ * person's stop rule, the idempotency marker and bb's own /send are still the
+ * wake's: a chat outside this tree is a chat the person owns, not a chat this
+ * daemon may reach by accident. */
 async function sendWake(threadId: any = undefined, request: any = undefined) {
-  const family = await threadFamily(threadId, request.thread);
+  const family: any = request?.external === true ? {} : await threadFamily(threadId, request.thread);
   if (family.refusal !== undefined) return { outcome: "refused", thread: "", message: family.refusal };
   const stoppedAt = threadStoppedAt(request.thread);
   if (stoppedAt !== undefined && stoppedAt >= request.at) {
@@ -5003,9 +5012,12 @@ async function resolveAgent(threadId: any = undefined, request: any = undefined)
     let answer: any = JSON.parse(String(stdout));
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused };
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, external: false };
     if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb resolved no thread");
-    return { thread: answer.thread, refusal: "" };
+    // Which arm answered, read as a fact and never assumed: an answer from an older
+    // server half that does not say is treated as the tree arm, which is the strict
+    // one, so a message is never sent outside its tree on a missing field.
+    return { thread: answer.thread, refusal: "", external: answer.external === true };
   } finally {
     rmSync(inputPath, { force: true });
   }
@@ -5039,7 +5051,9 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
       return;
     }
     // The wake's own path, with the message as its text and a key made from this
-    // request: a replay after a crash is ONE turn in that agent's chat.
+    // request: a replay after a crash is ONE turn in that agent's chat. `external`
+    // carries which arm resolved the address, so the wake skips the tree rule for a
+    // chat this tree does not hold — and only for it.
     const sent = await sendWake(threadId, {
       requestId: request.requestId,
       thread: resolved.thread,
@@ -5047,6 +5061,7 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
       mode: "start",
       idempotencyKey: "send:" + request.requestId,
       at: Date.now(),
+      external: resolved.external,
     });
     await answer(sent.outcome, sent.thread, sent.message);
   } catch (error: any) {
