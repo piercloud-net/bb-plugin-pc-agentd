@@ -36,7 +36,7 @@ import {
   useBbNavigate,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -1295,6 +1295,79 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
   );
 }
 
+
+/** The model walk: ONE switch and ONE ordered list, drawn in the accounts section
+ * because that is the page Pi Roam links to — one screen for both apps, and the
+ * list one document for both halves (accounts.ts says where).
+ *
+ * OFF unless the person turns it on: every read here comes from the relay's own
+ * answer, and the relay stores `auto` false until asked. Nothing is drawn from a
+ * guess: the picker's models are the rows' own catalogs, and an entry the release
+ * dropped stays listed so a person can still remove it. */
+export function ModelWalk({ busy = false }: any = undefined) {
+  const [models, setModels] = useState({ order: [] as string[], auto: false });
+  const [choices, setChoices] = useState([] as any[]);
+  const [pick, setPick] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const rpc = useRpc();
+  const run = useCallback(async (input: any = undefined) => {
+    setLoading(true);
+    setError("");
+    try {
+      const answer: any = await rpc.call("accounts.models", input ?? {});
+      setModels({
+        order: Array.isArray(answer?.models?.order) ? answer.models.order : [],
+        auto: answer?.models?.auto === true,
+      });
+      setChoices(Array.isArray(answer?.choices) ? answer.choices : []);
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    } finally {
+      setLoading(false);
+    }
+  }, [rpc]);
+  useEffect(() => { void run(); }, [run]);
+  const working = busy || loading;
+  const offered = choices.filter((choice: any) => !models.order.includes(choice.value));
+  const pickValue = pick !== "" && offered.some((choice: any) => choice.value === pick) ? pick : "";
+  return h("div", { className: "flex flex-col gap-3 border-t border-border pt-3", "data-model-walk": "" },
+    h("p", { className: "font-medium" }, MODEL_WALK_COPY.title),
+    h("label", { className: "flex min-h-11 items-start gap-3" },
+      h("input", { type: "checkbox", role: "switch", checked: models.auto, disabled: working, "data-models-auto": "",
+        onChange: (event: any) => { void run({ auto: event.target.checked === true }); }, className: "mt-1 h-5 w-5 shrink-0" }),
+      h("span", { className: "min-w-0" },
+        h("span", { className: "font-medium" }, MODEL_WALK_COPY.auto),
+        h("span", { className: "block text-xs text-muted-foreground" }, MODEL_WALK_COPY.autoHint))),
+    models.order.length === 0
+      ? h("p", { className: "text-xs text-muted-foreground" }, MODEL_WALK_COPY.empty)
+      : h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-xs text-muted-foreground" }, MODEL_WALK_COPY.listTitle),
+        h("ol", { className: "flex flex-col gap-2" }, models.order.map((entry: string, index: number) => {
+          const name = modelLabel(choices, entry);
+          return h("li", { key: entry, className: "flex flex-wrap items-center gap-2 rounded-md border border-border p-3", "data-model-place": String(index + 1) },
+            h("p", { className: "min-w-0 flex-1 basis-32 break-words", "data-model-entry": entry }, name),
+            h("button", { key: "up", type: "button", disabled: working || index === 0, "aria-label": "Move " + name + " up",
+              onClick: () => { void run({ order: movedOrder(models.order, entry, -1) }); }, className: ACCOUNT_ARROW }, "\u2191"),
+            h("button", { key: "down", type: "button", disabled: working || index === models.order.length - 1, "aria-label": "Move " + name + " down",
+              onClick: () => { void run({ order: movedOrder(models.order, entry, 1) }); }, className: ACCOUNT_ARROW }, "\u2193"),
+            h("button", { type: "button", disabled: working, "aria-label": "Remove " + name,
+              onClick: () => { void run({ order: models.order.filter((other: string) => other !== entry) }); },
+              className: "min-h-11 rounded-md px-2 py-2 text-sm text-muted-foreground" }, MODEL_WALK_COPY.remove));
+        }))),
+    h("div", { className: "flex flex-wrap items-center gap-2" },
+      h("select", {
+        value: pickValue, disabled: working || offered.length === 0, "aria-label": MODEL_WALK_COPY.pick, "data-models-pick": "",
+        onChange: (event: any) => setPick(event.target.value),
+        className: "min-h-11 min-w-0 flex-1 basis-40 rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+      },
+        h("option", { value: "" }, MODEL_WALK_COPY.pick),
+        offered.map((choice: any) => h("option", { key: choice.value, value: choice.value }, choice.label))),
+      h("button", { type: "button", disabled: working || pickValue === "", "data-models-add": "",
+        onClick: () => { void run({ order: [...models.order, pickValue] }).then(() => setPick("")); }, className: ACCOUNT_BUTTON }, MODEL_WALK_COPY.add)),
+    error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error));
+}
+
 export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
   // A credential saved in the models section is an account this list has not read
@@ -1346,6 +1419,10 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       onAdd: setAdding,
       onAdded: () => { setAdding(""); setRenewing(""); void run("accounts.list").then(changed); },
     })),
+    // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
+    // go on with when a model's accounts are spent, and the person sent here because
+    // an account ran out is the one who needs it (both apps link to this page).
+    h(ModelWalk, { busy }),
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
@@ -9240,7 +9317,7 @@ export default definePluginApp((app: any) => {
   app.slots.settingsSection({
     id: "accounts",
     title: ACCOUNTS_COPY.title,
-    description: "The AI accounts your chats may use, in the order they are tried. Add one with a sign-in or a key, or remove one.",
+    description: "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.",
     component: AccountsSection,
   });
   // The same component as the first section of bb's setup guide. bb mounts a

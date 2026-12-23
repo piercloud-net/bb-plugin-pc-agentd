@@ -2241,7 +2241,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
@@ -2833,13 +2833,16 @@ cases.app = async () => {
     // ... AND NO RESTART SWITCH UNDER THE WINDOW (owner, 2026-12-18: "I don't
     // think that Apple has this checkbox to restart for updates by itself"). The
     // window is when, and what happens inside it is not a second question.
-    // The only checkbox app.ts draws is the per-provider Keep cache warm
-    // switch in the Model key settings (owner ruling 2026-12-21); the Updates
-    // page's window form still has none.
-    // The second one is the accounts block's switch, in the same settings section.
+    // The checkbox app.ts draws are the Model key settings' per-provider Keep
+    // cache warm switch (owner ruling 2026-12-21), the accounts block's switch
+    // (2026-12-22) and the model walk's switch (2026-12-23, lane model-walk) --
+    // all three in a settings section, and the Updates page's window form still
+    // has none. A fourth is how a restart switch would sneak back in here, so
+    // the count stays a pin: each is a setting a person turns on or off, never a
+    // behaviour the page chooses for them.
     const checkboxes = appSource.match(/type: "checkbox"/g) ?? [];
     check("the Updates page draws no restart checkbox",
-      !appSource.includes("restartToggle") && checkboxes.length === 2
+      !appSource.includes("restartToggle") && checkboxes.length === 3
       && appSource.indexOf('type: "checkbox"') > appSource.indexOf("export function KeepWarmSettings")
       && appSource.lastIndexOf('type: "checkbox"') < appSource.indexOf("function ProviderRows"));
     check("the page still names the restart the window carries",
@@ -4443,9 +4446,19 @@ cases.app = async () => {
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
   // Nineteen since the accounts block (pc-tenant #4485).
-  eq("the app calls only the nineteen pinned rpc methods",
+  eq("the app calls only the twenty pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("accounts.list"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+  // AN AGENT CANNOT TURN THE WALK ON (owner ruling, 2026-12-23). The write is this
+  // plugin's own settings page and nothing else: host.ts is the artifact the
+  // agent's harness loads, and it names neither the verb nor the relay's. There is
+  // no bb tool, no plugin tool and no http route of this side for it either -- the
+  // contract's one writer is `accounts.models`, an rpc only a page calls.
+  const hostSource = readFileSync(join(pluginDir, "src", "host.ts"), "utf8");
+  check("the model walk is not reachable from the agent's own artifact",
+    !/accounts\.models/.test(hostSource) && !/v1\/models/.test(hostSource));
+  check("... and this side registers no tool that could write it",
+    !/\.tools?\.register|registerTool|tool\(/.test(readFileSync(join(pluginDir, "src", "server.ts"), "utf8")));
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -14998,10 +15011,11 @@ cases.connectReadBound = async () => {
     // whose read is bounded at thirty seconds is a page this bound cannot save.
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
-    // The page's two reads, and the accounts block's two of the same status.
+    // The page's two reads, the accounts block's two of the same status, and the
+    // model walk's two (the list it shows and the rows it offers).
     eq("the settings reads carry a read's bound, not a write's",
       [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
-      [4, []]);
+      [6, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -16855,6 +16869,26 @@ cases.accountWords = async () => {
     [words.movedOrder(["a", "b", "c"], "b", -1), words.movedOrder(["a", "b", "c"], "b", 1), words.movedOrder(["a", "b", "c"], "a", -1)],
     [["b", "a", "c"], ["a", "c", "b"], ["a", "b", "c"]]);
   eq("an unknown zone is no zone", [words.knownZone("Mars/Olympus"), words.knownZone("x\ny"), words.knownZone(ROME)], ["", "", ROME]);
+
+  // THE MODEL WALK (lane model-walk, pc-tenant #68's other half): the switch's one
+  // sentence is the owner's, word for word, because BOTH apps show this page -- Pi
+  // Roam draws no copy of it (pc-tenant's plugins/pc-accounts links here). A reword
+  // here is a change to what Pi Roam's person reads, so it is pinned.
+  eq("the walk's switch says what it does, in the owner's words", words.MODEL_WALK_COPY.auto,
+    "When every account for a model is used up, go on with the next model in your list.");
+  eq("the walk is OFF unless the document says true, and an entry the halves cannot read is dropped",
+    [words.modelWalk({ models: { order: ["anthropic/claude-sonnet-4-5", "nope", 2, "anthropic/claude-sonnet-4-5"], auto: "yes" } }).models,
+      words.modelWalk({}).models, words.modelWalk({ models: { order: ["anthropic/claude-sonnet-4-5"], auto: true } }).models],
+    [{ order: ["anthropic/claude-sonnet-4-5"], auto: false }, { order: [], auto: false }, { order: ["anthropic/claude-sonnet-4-5"], auto: true }]);
+  // The picker: the rows' own catalogs, a row's default model when the release
+  // declares none, and an entry the release dropped kept so it can be removed.
+  eq("the picker names the slice's own models and keeps a dropped one removable",
+    words.modelChoices({ presets: [
+      { id: "anthropic", label: "Anthropic", models: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }, { id: "bad id", name: "nope" }] },
+      { id: "openai-codex", label: "OpenAI Codex", default_model: "gpt-5", default_model_name: "GPT-5" },
+      { id: "gone", label: "Gone", models: [] },
+    ] }, ["anthropic/claude-3-last-year"]).map((choice: any) => [choice.value, choice.label]),
+    [["anthropic/claude-sonnet-4-5", "Claude \u00b7 Claude Sonnet 4.5"], ["openai-codex/gpt-5", "ChatGPT \u00b7 GPT-5"], ["anthropic/claude-3-last-year", "anthropic/claude-3-last-year"]]);
 };
 
 // The server half: which socket each change goes to, and what is remembered.
@@ -16865,6 +16899,11 @@ cases.accounts = async () => {
   const relay = fakeAdminRelay({
     status: accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]),
     loginAdds: heldAccount("anthropic-3-work", 3, { nickname: "" }),
+    // The rows' catalogs, the shape GET /v1/providers carries (rowJSON marshals the
+    // row, models and all): the walk's picker is built from them and nothing else.
+    providerCatalogs: {
+      anthropic: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }, { id: "claude-opus-4-5", name: "Claude Opus 4.5" }],
+    },
   });
   const until = Date.now() + 3600000;
   const agent = fakeAgentd({ accountRows: [{ row: "anthropic", order: ["anthropic-2", "anthropic"], auto: true,
@@ -16888,6 +16927,41 @@ cases.accounts = async () => {
     eq("the list is in the harness's order, with who rests", listed.rows[0].accounts.map((account: any) => [account.id, account.until]),
       [["anthropic-2", 0], ["anthropic", until]]);
     eq("the relay's one named sign-in is remembered by account", store.get("accounts:emails"), { anthropic: "pier@example.com" });
+
+    // THE MODEL WALK (lane model-walk): the list and its switch live in the relay's
+    // keys document -- the one document both halves read, since
+    // pc-model-relay accounts-json renders /etc/pi/accounts.json from it -- and the
+    // page is the only writer. OFF and empty is the state every slice is in.
+    const walk = await handlers["accounts.models"]({});
+    eq("the walk is off and empty until the person asks for it", [walk.models.auto, walk.models.order], [false, []]);
+    check("the picker offers the slice's own models, named, and its rows' defaults",
+      walk.choices.some((choice: any) => choice.value === "anthropic/claude-sonnet-4-5" && choice.label === "Claude \u00b7 Claude Sonnet 4.5")
+      && walk.choices.some((choice: any) => choice.value === "mistral/deepseek-v4-1-flash-1017"),
+      JSON.stringify(walk.choices.map((choice: any) => choice.value)));
+    const wrote = await handlers["accounts.models"]({ order: ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"], auto: true });
+    eq("the list and its switch reach the relay's own verb, in one write", JSON.parse(relay.state.modelWrites.at(-1).body),
+      { order: ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"], auto: true });
+    eq("... and the page reads back exactly what the relay stored", [wrote.models.auto, wrote.models.order],
+      [true, ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"]]);
+    const offAgain = await handlers["accounts.models"]({ auto: false });
+    eq("the switch alone is a write of its own, and the list stays", [offAgain.models.auto, offAgain.models.order],
+      [false, ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"]]);
+    const dropped = await handlers["accounts.models"]({ order: ["anthropic/claude-3-last-year"] });
+    check("an entry the release no longer offers stays listed, by its own value",
+      dropped.choices.some((choice: any) => choice.value === "anthropic/claude-3-last-year" && choice.label === "anthropic/claude-3-last-year"),
+      JSON.stringify(dropped.choices.map((choice: any) => choice.value)));
+    await handlers["accounts.models"]({ order: ["anthropic/claude-sonnet-4-5"] });
+    check("a model the halves cannot read is refused before it is a request",
+      refused("accounts.models", { order: ["claude-sonnet-4-5"] })
+      && refused("accounts.models", { order: ["anthropic/-bad"] })
+      && refused("accounts.models", { order: ["Anthropic/Claude"] })
+      && refused("accounts.models", { auto: "yes" })
+      && refused("accounts.models", { order: [], extra: 1 })
+      && !refused("accounts.models", { order: [] })
+      && !refused("accounts.models", {}),
+      JSON.stringify(relay.state.modelWrites.map((write: any) => write.body)));
+    check("the walk never rides on the harness's accounts op",
+      !agent.state.frames.some((frame: any) => JSON.stringify(frame).includes("claude-sonnet")), JSON.stringify(agent.state.frames));
 
     const before = relay.state.requests.length;
     await handlers["accounts.set"]({ row: "anthropic", order: ["anthropic", "anthropic-2"] });

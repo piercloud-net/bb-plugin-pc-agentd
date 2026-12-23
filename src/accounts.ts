@@ -363,3 +363,107 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
   }
   return out;
 }
+
+// --- the model walk: the list a chat may go on with ------------------------
+//
+// When EVERY account of a model's row is used up, the harness (pi-fallback-provider's
+// durable half) may hand the conversation to the NEXT model of the person's list, in
+// the person's order. The list and its switch are ONE document for both apps and for
+// the pi CLI: the relay's keys document, which `pc-model-relay accounts-json` renders
+// into /etc/pi/accounts.json (the slice's copy pc-agentd reads, and the zone's copy Pi
+// Roam's half reads). This module holds the words and the two pure readings of that
+// document, so the page and the server cannot spell the list two ways.
+
+/** One entry of the list, as the relay spells it: "<row>/<model-id>".
+ *
+ * THE GRAMMAR IS THE NARROWEST OF THE TWO RULES ALREADY ON THE SLICE, copied
+ * deliberately: the relay refuses what its own ModelEntryRE refuses
+ * (agent/internal/modelrelay/store.go: a lower-case row id, then "/", then a model
+ * id), and pc-agentd's reader drops a model id that starts with a "-" or a ":"
+ * (src/accounts.ts, MODEL_ID_PATTERN). A page that accepted either would write an
+ * entry one of the two halves silently ignores, so what a person may add is the
+ * intersection: nothing here is ever a lie about what the walk will do. */
+export const MODEL_ENTRY = /^[a-z0-9][a-z0-9._-]{0,127}\/[A-Za-z0-9._@+~][A-Za-z0-9._:@+~\/-]{0,199}$/;
+
+/** How many models the list may name: the relay's own cap (MaxModelOrder), so a
+ * frame this page refuses is one the relay would refuse too. */
+export const MAX_MODEL_ORDER = 64;
+
+/** One model the person may add: the value the document stores, the words the page
+ * draws, and the row it belongs to. */
+export type ModelChoice = { value: string; label: string; row: string };
+
+/** The models the slice's rows offer, from the relay's GET /v1/providers: a row's
+ * own catalog when the release declares one, and its default model when it does not
+ * (a row with no catalog still serves something, and that something is what a
+ * person's chat would run). THEN the entries the list already holds that no row
+ * offers any more, drawn by their own value: a model a release dropped stays
+ * removable instead of becoming invisible. Duplicates are dropped, and the list is
+ * capped, because this answer becomes a picker on a page. */
+export function modelChoices(providers: any, listed: readonly string[] = []): ModelChoice[] {
+  const out: ModelChoice[] = [];
+  const seen = new Set<string>();
+  const add = (value: string, label: string, row: string) => {
+    if (!MODEL_ENTRY.test(value) || seen.has(value) || out.length >= 200) return;
+    seen.add(value);
+    out.push({ value, label: label === "" ? value : label, row });
+  };
+  const rows: any[] = (Array.isArray(providers?.presets) ? providers.presets : []).concat(Array.isArray(providers?.custom) ? providers.custom : []);
+  for (const row of rows) {
+    if (row === null || typeof row !== "object" || typeof row.id !== "string") continue;
+    const rowLabel = providerName(row.id, label(row.label) || row.id);
+    const catalog: any[] = Array.isArray(row.models) ? row.models : [];
+    if (catalog.length > 0) {
+      for (const model of catalog) {
+        if (model === null || typeof model !== "object" || typeof model.id !== "string") continue;
+        const name = label(model.name) || model.id;
+        add(row.id + "/" + model.id, rowLabel + " \u00b7 " + name, row.id);
+      }
+      continue;
+    }
+    if (typeof row.default_model === "string" && row.default_model !== "") {
+      const name = label(row.default_model_name) || row.default_model;
+      add(row.id + "/" + row.default_model, rowLabel + " \u00b7 " + name, row.id);
+    }
+  }
+  for (const entry of listed) {
+    if (typeof entry === "string") add(entry, entry, entry.slice(0, entry.indexOf("/")));
+  }
+  return out;
+}
+
+/** The page's own name for one entry: the words a choice already carries, else the
+ * entry itself (a model this release no longer offers). */
+export function modelLabel(choices: readonly ModelChoice[], entry: string): string {
+  return choices.find((choice) => choice.value === entry)?.label ?? entry;
+}
+
+/** The person's list and its switch, read from the relay's GET /v1/status, with the
+ * picker's choices beside them. `auto` is OFF unless the document says true: a move
+ * to another model hands the chat to another provider, so it only ever happens
+ * because the person asked. An entry this page cannot read is dropped here, never
+ * guessed, and the cap is the relay's. */
+export function modelWalk(status: any, providers: any = undefined) {
+  const held: any[] = Array.isArray(status?.models?.order) ? status.models.order : [];
+  const order: string[] = [];
+  for (const entry of held) {
+    if (typeof entry !== "string" || !MODEL_ENTRY.test(entry) || order.includes(entry)) continue;
+    order.push(entry);
+    if (order.length >= MAX_MODEL_ORDER) break;
+  }
+  return { models: { order, auto: status?.models?.auto === true }, choices: modelChoices(providers, order) };
+}
+
+/** What the walk's switch says, and what the list under it is called. The sentence
+ * is the owner's own (2026-12-23), word for word: it is the ONE sentence both apps
+ * show, because Pi Roam draws no copy of this screen and links to this one. */
+export const MODEL_WALK_COPY = {
+  title: "Going on to the next model",
+  auto: "When every account for a model is used up, go on with the next model in your list.",
+  autoHint: "Your chat moves on in the order below and says so. It only ever does this because you asked.",
+  listTitle: "Your models, in the order they are tried",
+  empty: "No models yet. Add the models your chat may go on with when one is used up.",
+  pick: "Pick a model",
+  add: "Add",
+  remove: "Remove",
+};
