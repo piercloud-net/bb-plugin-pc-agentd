@@ -19,4 +19,8 @@ declare module "@get-bb/plugin-sdk/app" {
   export const useBbNavigate: any;
   export const useRpc: any;
   export const useSdk: any;
+  export const useComposer: any;
+  export const experimental_useThreadExtensionState: any;
+  export const experimental_CollapsibleStackCard: any;
+  export const Markdown: any;
 }

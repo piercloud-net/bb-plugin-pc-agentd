@@ -329,10 +329,20 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     // change, which is what the chip gates on).
     "export const experimental_usePluginId = () => 'provider-pi-durable';",
     "export const useBbContext = () => ({ projectId: null, threadId: null, experimental_pluginPanel: null });",
+    // The rewind card's three (lane bb-chat-truth): bb's own markdown renderer, the
+    // composer handle the banner sits in, and the thread's extension state it reads.
+    // No thread is open in this harness, so the state is always null and the banner
+    // draws nothing — which is exactly what a pane without a thread must do.
+    "export const Markdown = () => null;",
+    "export const useComposer = () => ({ scope: null });",
+    "export const experimental_useThreadExtensionState = () => null;",
     "",
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
   cpSync(join(pluginDir, "src", "accounts.ts"), join(dir, "accounts.ts"));
+  // The app's own words and readers travel with it: the rewind card's sentence, its two
+  // readers and its validators live in one file (src/rewind.ts), and the app imports it.
+  cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -2758,7 +2768,10 @@ cases.app = async () => {
     // Eleven since the accounts are their own settings section (day/roam-accounts,
     // owner's #501): Pi Roam sends a person to one page by name, so the accounts no
     // longer ride inside the Model key section and register a section of their own.
-    eq("the app registers eleven slots", app.slots.length, 11);
+    // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
+    // more app overlay, mounted once per window and drawing nothing, whose whole work is the
+    // beat that keeps an access on a computer alive while its own tab is open.
+    eq("the app registers twelve slots", app.slots.length, 12);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -4593,9 +4606,12 @@ cases.app = async () => {
   // draws a button (GET window) and makes its two presses (POST node, join and the row's
   // change) through the same prefix. Its one beat is the window card's, with the window's
   // own press road, so the count is the panel's two, the machines page's four and the chip's.
+  // SEVEN SINCE THE WINDOW'S OWN PRESS (lane machine-kind, 2026-12-23, #505): the beat and
+  // the Stop are the door's window op, the same prefix and the same header, so the count is
+  // the panel's two, the machines page's four, the window's one and the chip's.
   const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
-  check("the app's fetch calls are the two panels' same-origin calls and the chip's own read",
-    fetches.length === 6
+  check("the app's fetch calls are the two panels' same-origin calls, the window's own and the chip's read",
+    fetches.length === 7
     && chipRead.length === 1
     && fetches.filter((call) => chipRead.indexOf(call) === -1)
       .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll|node|window)"/.test(call)),
@@ -4605,7 +4621,21 @@ cases.app = async () => {
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
-  check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
+  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN, AND IT NAMES NO WINDOW (lane machine-kind,
+  // 2026-12-23, #505): the tab that opened a window marks it in sessionStorage, which is per
+  // tab and dies with it, so a second tab cannot keep an access alive. Nothing personal is in
+  // it (the machine's uuid, nothing else), and the older surfaces' refusal of every storage
+  // stands for the rest: no localStorage, no indexedDB.
+  check("the app has no local storage beyond the tab's own window marker",
+    !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
+  // WHAT THE MARKER CARRIES, not what the file says about it (plugin-release, 2026-12-23): the
+  // first cut of this check looked for the word "secret" in the whole artifact, so it read the
+  // app's prose as if it were a value and went red over a sentence. The claim is the value: one
+  // write site, and the thing it writes is the machine's uuid and nothing beside it.
+  check("... and the tab's marker is written in one place, and carries the machine's uuid alone",
+    (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
+    && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
+    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*node\)/.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
