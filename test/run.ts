@@ -9421,6 +9421,41 @@ cases.updatesWindowHeld = async () => {
         !/your window|window made/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
       check("the window's line points at nothing that may not be on the page",
         !/above/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+      // ... AND IT NAMES NO PRESS AT ALL (NEW-204-A, user walk run 204, pier, 2026-12-22
+      // 23:23Z). pier's card read "It waits for your approval" below the slice's own story
+      // ("There is nothing to do until a newer version is offered") and the page carried no
+      // approve control: the attempt failed, the gate declined (retry.noretry), and nothing
+      // will try that release again -- so nothing waits for anything. Where the card does
+      // carry the press, the control itself is the instruction (lane page-followups-4's own
+      // ruling one line up): a sentence that promises one from a block that stood down is the
+      // contradiction, and this is the second surface it was read on.
+      check("the window's line promises no press this page may not carry",
+        !/waits for your approval/i.test(UPDATE_COPY.windowHeld), UPDATE_COPY.windowHeld);
+      // ... AND IT IS NOT DRAWN WHILE THE GATE IS STILL RETRYING (NEW-205-A, main 23:51Z off
+      // pier's console: PCCONVERGE-RETRY try=1/6 release=0.3.212004 at 23:47:03Z). "The window
+      // does not try it again" is true of the WINDOW and false to a reader who takes it as
+      // "nobody will": pier's 0.3.212004 record carried retry {try:1,of:6} with no stopped
+      // word, i.e. tries left, while the card said nobody would try it again.
+      const { retryLive } = app.loaded;
+      eq("a retry the gate has granted is live", retryLive({ retry: { try: 1, of: 6 } }) !== null, true);
+      eq("a retry the gate has declined is not", retryLive({ retry: { try: 2, of: 6, stopped: "noretry" } }), null);
+      eq("no retry record is no retry", retryLive({ retry: null }), null);
+      eq("a try past the bound is a record this card does not read", retryLive({ retry: { try: 7, of: 6 } }), null);
+      // ... AND THE PREDICATE ITSELF, in the three states that matter (the mutant that keeps
+      // the line over a live retry is the one this drives).
+      const heldWin = { days: ["mon"], start: "04:00", minutes: 60 };
+      const heldOffer = { kind: "release", version: "0.3.212004" };
+      eq("the held line is drawn over a held release with a window and no retry",
+        app.loaded.windowHeldShown("0.3.212004", heldOffer, heldWin, { retry: { try: 2, of: 6, stopped: "noretry" } }), true);
+      eq("... and stands down while the slice is retrying it",
+        app.loaded.windowHeldShown("0.3.212004", heldOffer, heldWin, { retry: { try: 1, of: 6 } }), false);
+      check("the window's held line stands down while a retry is live",
+        /function windowHeldShown\([^)]*view[^)]*\)[\s\S]{0,400}?retryLive\(view\)/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+      check("and the card names the retry instead", /Trying again \(" \+ t \+ " of " \+ n/.test(String(UPDATE_COPY.windowRetrying)),
+        String(UPDATE_COPY.windowRetrying));
+      eq("the retry line in pier's own numbers", UPDATE_COPY.windowRetrying(1, 6),
+        "Trying again (1 of 6), your chat will pause for a moment.");
+
       check("the offer's held line does not give the attempt to the window either",
         !/your window/i.test(UPDATE_COPY.approveWindowHeld), UPDATE_COPY.approveWindowHeld);
       check("the offer's held line says where the next attempt's approval is",
@@ -9432,7 +9467,7 @@ cases.updatesWindowHeld = async () => {
       // ... AND ONLY WHEN THERE IS A WINDOW TO BLAME (run 57, NEW-57-3): the one predicate,
       // and the sentence it draws.
       check("the window block draws the held sentence beside the saved window",
-        /windowHeldShown\(heldHere, primary, window\)[\s\S]{0,120}?UPDATE_COPY\.windowHeld/.test(source));
+        /windowHeldShown\(heldHere, primary, window, view\)[\s\S]{0,120}?UPDATE_COPY\.windowHeld/.test(source));
       check("the offer is told which release is held",
         /held: heldHere !== "" && heldHere === primary\.version/.test(source));
     } finally {
