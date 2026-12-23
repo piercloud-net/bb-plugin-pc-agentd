@@ -23,6 +23,7 @@ import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
 import { MAX_MODEL_ORDER, MODEL_ENTRY, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
@@ -225,6 +226,16 @@ function declaration() {
     // same menu (bb's models.scope, "host" | "workspace", defaults workspace).
     // No static fallback models: the host's model/list answers the catalog.
     models: { fallback: [], scope: "host" },
+    // ONE ITEM KIND, DECLARED. bb draws a provider's own item only for a kind the
+    // provider declared here ("<pluginId>/<name>"), and the app artifact's
+    // experimental_timelineRenderer names the same string to draw its body. This is
+    // the rewind card (src/rewind.ts): the host artifact emits it where the model
+    // called navigate_tree's rewind, and no state is kept (the entry the rewind
+    // committed is the daemon's; this row is the chat's reading of it).
+    // The KEY is the kind's own name — bb refuses anything but /^[a-z0-9-]+$/ there and
+    // namespaces it with this plugin's id itself, so the item kind the host artifact
+    // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
+    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema } },
     composerActions: [],
   };
 }
@@ -3289,10 +3300,15 @@ const sideChatInput = objectSchema((value: any) => {
 // worker (host.ts) because bb's plugin SDK lives on the server context; it
 // answers {thread} or {refused} and never both.
 //
-// The cap of 24 running agents is checked HERE, not in pc-agentd: only bb knows
+// WHICH AGENTS ARE STILL RUNNING IS READ HERE, not in pc-agentd: only bb knows
 // which children are still running (thread.status), and a rule that had to trust
-// the daemon's bookkeeping instead would be a second truth. 24 is the pi CLI's
-// own limit (subagents.json maxConcurrent) and the person's.
+// the daemon's bookkeeping instead would be a second truth. HOW MANY MAY RUN IS
+// THE PERSON'S OWN SETTING, and this half holds no number of its own: pc-agentd
+// reads subagents.json through the shared loadSettings (the pi CLI's own file, the
+// project's overriding the global one) and sends maxConcurrent with every spawn.
+// PAST THAT NUMBER A SPAWN IS QUEUED, NEVER REFUSED (main's ruling 2026-12-23):
+// the line below is the queue, in bb's plugin store, FIFO per main chat, and the
+// "agents" service starts the head of a line as soon as that chat has a slot.
 /** The frame's own cap on one list answer (pc-agent/1's MAX_AGENT_LIST_ROWS):
  * the daemon decodes at most this many rows, so reading more would be a waste of
  * a bb read and a promise the wire cannot carry. */
@@ -3302,7 +3318,21 @@ const MAX_AGENT_TITLE_CHARS = 300;
 const MAX_AGENT_PROMPT_CHARS = 20000;
 const MAX_AGENT_DESCRIPTION_CHARS = 200;
 const MAX_AGENT_NAME_CHARS = 64;
-const MAX_RUNNING_AGENTS = 24;
+/** The ceiling a settings file may ask for (the shared settings.ts
+ * MAX_CONCURRENT_CEILING, its own sanity bound): a number outside it cannot have
+ * come out of the person's file, so it is not a cap this half would enforce. */
+const MAX_CONCURRENCY_CEILING = 1024;
+/** How often a waiting spawn is offered a free slot. Short enough that nobody
+ * watches a queue, long enough that an idle slice does not read bb's own tree
+ * twice a second. */
+const AGENT_QUEUE_POLL_MS = 2000;
+/** The queue's one row in bb's plugin store; see agentQueueRead. */
+const AGENT_QUEUE_KEY = "agents.queue";
+/** How deep a tree walk goes and how many rows it reads at each level: a chat's
+ * agents are its children and their children, and the bound is what keeps one
+ * broken tree from being a read that never ends. */
+const AGENT_TREE_MAX_DEPTH = 6;
+const AGENT_TREE_PAGE = 200;
 const AGENT_NAME_CHARS = /^[A-Za-z0-9_-]+$/;
 /** A child counts against the cap until its turn is over: pending (spawned, not
  * dispatched yet) and stopping (a stop not yet confirmed) both count, because a
@@ -3312,7 +3342,13 @@ const AGENT_RUNNING_STATUSES = ["pending", "starting", "active", "stopping"];
 const agentOpenInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name"].includes(key)) return "unknown field " + JSON.stringify(key);
+    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name", "maxConcurrent"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  // The cap is the caller's, never this file's: pc-agentd read it from the
+  // person's subagents.json through the shared loadSettings, and a spawn that
+  // named no number would be a spawn with a constant behind it again.
+  if (!Number.isInteger(value.maxConcurrent) || value.maxConcurrent < 1 || value.maxConcurrent > MAX_CONCURRENCY_CEILING) {
+    return "maxConcurrent must be an integer 1.." + MAX_CONCURRENCY_CEILING + ": the person's own cap, sent by the tool that asks";
   }
   for (const key of ["sourceThreadId", "requestId"]) {
     if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
@@ -3330,11 +3366,228 @@ const agentOpenOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   const thread = value.thread;
   const refused = value.refused;
-  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
-  if (thread !== "" && refused !== "") return "an open answers a thread or a refusal, never both";
-  if (thread === "" && refused === "") return "an open answers a thread or a refusal";
+  const queued = value.queued;
+  if (typeof thread !== "string" || typeof refused !== "string" || typeof queued !== "boolean") return "expected {thread, refused, queued}";
+  // A spawn that waited for a slot has no chat yet and is not a refusal: it is
+  // the third answer, and the tool that asked reads it as one.
+  const answers = (thread !== "" ? 1 : 0) + (refused !== "" ? 1 : 0) + (queued === true ? 1 : 0);
+  if (answers !== 1) return "an open answers a thread, a refusal or a queue, exactly one";
   return null;
 });
+
+/** One spawn waiting for a free slot: the request's own fields and nothing
+ * derived from them. root is the MAIN chat the cap is counted per and the line
+ * is kept for, so a nested agent's spawn waits behind its own tree's work rather
+ * than jumping it; cap is the number it was queued under (a person who lowers
+ * the setting does not retroactively squeeze what was already waiting). */
+type AgentQueueEntry = {
+  requestId: string;
+  sourceThreadId: string;
+  root: string;
+  prompt: string;
+  description: string;
+  type: string;
+  name?: string;
+  cap: number;
+  at: number;
+};
+
+/** The queue in bb's own plugin storage, so a bb restart does not forget a spawn
+ * the person was told is waiting. A bb that gives the plugin no store gets the
+ * line in memory instead — the agents still run, and a restart forgets them — the
+ * same shape (and the same one warning) the pi package cards use. */
+let agentQueueMemory: AgentQueueEntry[] = [];
+let agentQueueStoreWarned = false;
+
+function agentQueueKv(bb: any = undefined) {
+  const kv = bb?.storage?.kv;
+  if (kv === undefined || kv === null || typeof kv.get !== "function" || typeof kv.set !== "function") {
+    if (!agentQueueStoreWarned) {
+      agentQueueStoreWarned = true;
+      process.stderr.write("agents: this bb gives the plugin no store, so a spawn queued for a free slot is not remembered across a restart\n");
+    }
+    return null;
+  }
+  return kv;
+}
+
+function agentQueueEntry(row: any = undefined): AgentQueueEntry | null {
+  if (row === null || typeof row !== "object" || Array.isArray(row)) return null;
+  const requestId = String(row.requestId ?? "");
+  const sourceThreadId = String(row.sourceThreadId ?? "");
+  const root = String(row.root ?? "");
+  const prompt = String(row.prompt ?? "");
+  const description = String(row.description ?? "");
+  const type = String(row.type ?? "");
+  const cap = row.cap;
+  const at = row.at;
+  if (requestId === "" || sourceThreadId === "" || root === "" || prompt === "" || description === "" || type === "") return null;
+  if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CONCURRENCY_CEILING) return null;
+  if (typeof at !== "number" || !Number.isFinite(at)) return null;
+  const name = typeof row.name === "string" && row.name !== "" && row.name.length <= MAX_AGENT_NAME_CHARS && AGENT_NAME_CHARS.test(row.name) ? { name: row.name } : {};
+  return { requestId, sourceThreadId, root, prompt, description, type, ...name, cap, at };
+}
+
+async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
+  const kv = agentQueueKv(bb);
+  if (kv === null) return agentQueueMemory.slice();
+  try {
+    const row = await kv.get(AGENT_QUEUE_KEY);
+    const entries = row !== null && typeof row === "object" && Array.isArray(row.entries) ? row.entries : [];
+    // A row that is not the shape this file wrote is dropped, never started: half
+    // a spawn is not a spawn.
+    return entries.map((entry: any) => agentQueueEntry(entry)).filter((entry: AgentQueueEntry | null) => entry !== null) as AgentQueueEntry[];
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: the queue could not be read: " + String(error?.message ?? error) + "\n");
+    return [];
+  }
+}
+
+async function agentQueueWrite(bb: any = undefined, entries: AgentQueueEntry[] = []): Promise<void> {
+  const kv = agentQueueKv(bb);
+  if (kv === null) {
+    agentQueueMemory = entries.slice();
+    return;
+  }
+  try {
+    await kv.set(AGENT_QUEUE_KEY, { v: 1, entries });
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: the queue could not be written: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+/** The main chat of a thread's tree: the top of its parent chain. That is the
+ * chat a cap is counted per and a line is kept for, whichever member of the tree
+ * asked (a nested agent's spawn waits in its tree's line, not in a second one). */
+async function agentMainChat(sdk: any, threadId: string): Promise<string> {
+  let id = threadId;
+  for (let step = 0; step < AGENT_TREE_MAX_DEPTH + 16; step += 1) {
+    let row: any = null;
+    try {
+      row = await sdk.threads.get({ threadId: id });
+    } catch {
+      return id;
+    }
+    const parent = row !== null && typeof row === "object" && typeof row.parentThreadId === "string" ? row.parentThreadId : "";
+    if (parent === "" || parent === id) return id;
+    id = parent;
+  }
+  return id;
+}
+
+/** How many agents run in this chat's tree: its children and THEIR children,
+ * counted by bb's own status word. An idle chat holds no slot — a parent waiting
+ * on its own child has released its place, which is the CLI's rule too. */
+async function agentTreeRunning(sdk: any, root: string): Promise<number> {
+  let running = 0;
+  let level: string[] = [root];
+  for (let depth = 0; depth < AGENT_TREE_MAX_DEPTH && level.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const id of level) {
+      let rows: any = [];
+      try {
+        rows = await sdk.threads.list({ parentThreadId: id, limit: AGENT_TREE_PAGE });
+      } catch {
+        continue;
+      }
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row === null || typeof row !== "object") continue;
+        if (AGENT_RUNNING_STATUSES.includes(String(row.status))) running += 1;
+        if (typeof row.id === "string" && row.id !== "") next.push(row.id);
+      }
+    }
+    level = next;
+  }
+  return running;
+}
+
+/** THE ONE PLACE A CHILD CHAT IS CREATED, so an agent that starts at once and one
+ * that waited for a slot are the same spawn: the parent's project, the parent's
+ * own environment (the same folder), nested under the parent and owned by it, at
+ * "auto" notifications — bb core then wakes the parent with the child's answer,
+ * which is the whole of "the agent reports back". */
+async function spawnAgentThread(sdk: any, request: any = undefined): Promise<string> {
+  const parent = await sdk.threads.get({ threadId: request.sourceThreadId });
+  if (parent === null || typeof parent !== "object" || typeof parent.projectId !== "string" || parent.projectId === "") {
+    throw new Error("bb does not know the chat that asked for this agent");
+  }
+  const title = typeof request.name === "string" && request.name !== "" ? request.name + ": " + request.description : request.description;
+  const environment = typeof parent.environmentId === "string" && parent.environmentId !== ""
+    ? { type: "reuse", environmentId: parent.environmentId }
+    : { type: "project-default" };
+  const thread = await sdk.threads.spawn({
+    projectId: parent.projectId,
+    providerId: "pi-durable",
+    environment,
+    parentThreadId: request.sourceThreadId,
+    lifecycleOwnerThreadId: request.sourceThreadId,
+    parentNotifications: "auto",
+    title,
+    input: [{ type: "text", text: request.prompt }],
+  });
+  if (thread === null || typeof thread !== "object" || typeof thread.id !== "string" || thread.id === "") throw new Error("bb answered no thread");
+  return thread.id;
+}
+
+/** ONE DRAIN PASS. The head of each main chat's line is offered a slot, in the
+ * order the spawns were queued, and a line whose head cannot start does not start
+ * its second entry (FIFO, or the queue overtakes itself). An entry that bb
+ * refuses outright is dropped with a log rather than retried forever: a spawn bb
+ * said no to twice is a spawn bb will say no to again, and a line that never moves
+ * is a line that never moves. */
+async function agentQueueDrain(bb: any = undefined): Promise<void> {
+  const entries = await agentQueueRead(bb);
+  if (entries.length === 0) return;
+  const sdk = pluginSdk(bb);
+  const running = new Map<string, number>();
+  const blocked = new Set<string>();
+  const waiting: AgentQueueEntry[] = [];
+  let dropped = false;
+  for (const entry of entries) {
+    if (blocked.has(entry.root)) {
+      waiting.push(entry);
+      continue;
+    }
+    if (!running.has(entry.root)) running.set(entry.root, await agentTreeRunning(sdk, entry.root));
+    const count = running.get(entry.root) as number;
+    if (count >= entry.cap) {
+      blocked.add(entry.root);
+      waiting.push(entry);
+      continue;
+    }
+    try {
+      const thread = await spawnAgentThread(sdk, entry);
+      running.set(entry.root, count + 1);
+      dropped = true;
+      bb?.log?.info?.("agents: a queued agent started in " + thread + " (" + entry.description + ")");
+    } catch (error: any) {
+      dropped = true;
+      blocked.add(entry.root);
+      bb?.log?.warn?.("agents: a queued agent could not start: " + String(error?.message ?? error));
+    }
+  }
+  if (dropped) await agentQueueWrite(bb, waiting);
+}
+
+/** THE QUEUE'S ENGINE, as a bb background service: a queued spawn must start
+ * without anyone asking again, because the parent was already told it is waiting
+ * and has no second call to make. One pass per AGENT_QUEUE_POLL_MS, and no pass
+ * at all while the line is empty. */
+function agentQueueAtStart(bb: any = undefined): void {
+  if (typeof bb?.background?.service !== "function") return;
+  bb.background.service("agents", {
+    async start(signal: any) {
+      while (signal?.aborted !== true) {
+        try {
+          await agentQueueDrain(bb);
+        } catch (error: any) {
+          if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: a drain pass failed: " + String(error?.message ?? error) + "\n");
+        }
+        await sleepMs(AGENT_QUEUE_POLL_MS, signal);
+      }
+    },
+  });
+}
 
 // ListAgents (lane bb-agents, piece 2): called by this plugin's host artifact only,
 // from the agent.list.request event; the answer is bb's own children, read from
@@ -4949,39 +5202,46 @@ function handlers(bb: any = undefined) {
       if (parent === null || typeof parent !== "object" || typeof parent.projectId !== "string" || parent.projectId === "") {
         throw new Error("bb does not know the chat that asked for this agent");
       }
-      const children = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_RUNNING_AGENTS + 1 });
-      const rows = Array.isArray(children) ? children : [];
-      const running = rows.filter((row: any) => AGENT_RUNNING_STATUSES.includes(String(row?.status)));
-      if (running.length >= MAX_RUNNING_AGENTS) {
-        return { thread: "", refused: "This chat already has " + MAX_RUNNING_AGENTS + " agents running. Wait for one to finish, then ask again." };
-      }
+      const root = await agentMainChat(sdk, input.sourceThreadId);
+      const queue = await agentQueueRead(bb);
+      const line = queue.filter((entry) => entry.root === root);
+      // A name belongs to the chat that gave it: the ones running in THIS chat now
+      // (one level, never the tree) and the ones already waiting here. A name the
+      // queue holds is taken, or two agents would answer to it when both start.
       if (typeof input.name === "string" && input.name !== "") {
-        const taken = running.some((row: any) => typeof row?.title === "string" && row.title.startsWith(input.name + ": "));
-        if (taken) {
-          return { thread: "", refused: "Agent name \"" + input.name + "\" is already used by an agent running in this chat. Pick another name, or wait for that agent to finish." };
+        const children = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: AGENT_TREE_PAGE });
+        const rows = Array.isArray(children) ? children : [];
+        const takenBy = (row: any) =>
+          AGENT_RUNNING_STATUSES.includes(String(row?.status)) &&
+          typeof row?.title === "string" &&
+          row.title.startsWith(input.name + ": ");
+        if (rows.some(takenBy) || line.some((entry) => entry.name === input.name)) {
+          return { thread: "", refused: "Agent name \"" + input.name + "\" is already used by an agent running in this chat. Pick another name, or wait for that agent to finish.", queued: false };
         }
       }
-      const title = typeof input.name === "string" && input.name !== ""
-        ? input.name + ": " + input.description
-        : input.description;
-      // The child works in the parent's own folder: the parent's environment when
-      // bb has provisioned one, else the project's own. (PR 4: an agent in ANOTHER
-      // folder passes an environment of its own here, from the CLI's own rules.)
-      const environment = typeof parent.environmentId === "string" && parent.environmentId !== ""
-        ? { type: "reuse", environmentId: parent.environmentId }
-        : { type: "project-default" };
-      const thread = await sdk.threads.spawn({
-        projectId: parent.projectId,
-        providerId: "pi-durable",
-        environment,
-        parentThreadId: input.sourceThreadId,
-        lifecycleOwnerThreadId: input.sourceThreadId,
-        parentNotifications: "auto",
-        title,
-        input: [{ type: "text", text: input.prompt }],
-      });
-      if (thread === null || typeof thread !== "object" || typeof thread.id !== "string" || thread.id === "") throw new Error("bb answered no thread");
-      return { thread: thread.id, refused: "" };
+      // THE PERSON'S CAP, counted over this chat's whole tree (nested children
+      // included, a waiting parent released). A line that already waits is served
+      // first — the CLI's rule, and without it the FIFO is unfair: a newcomer that
+      // took the slot a waiting agent was queued for has overtaken it.
+      const running = await agentTreeRunning(sdk, root);
+      if (line.length > 0 || running >= input.maxConcurrent) {
+        const entry: AgentQueueEntry = {
+          requestId: input.requestId,
+          sourceThreadId: input.sourceThreadId,
+          root,
+          prompt: input.prompt,
+          description: input.description,
+          type: input.type,
+          ...(typeof input.name === "string" && input.name !== "" ? { name: input.name } : {}),
+          cap: input.maxConcurrent,
+          at: Date.now(),
+        };
+        await agentQueueWrite(bb, [...queue, entry]);
+        bb?.log?.info?.("agents: queued " + entry.requestId + " behind " + line.length + " in " + root + " (" + running + "/" + entry.cap + " running)");
+        return { thread: "", refused: "", queued: true };
+      }
+      const thread = await spawnAgentThread(sdk, input);
+      return { thread, refused: "", queued: false };
     },
     // The Certificates card's only verb: a read of the witness's documents.
     "certificates.status": async () => witnessView(),
@@ -5895,6 +6155,9 @@ export default function plugin(bb: any = undefined) {
   // restart, so at start this half asks the daemon which runs are live and continues
   // those threads the way the page's Continue does (see wakeRunningThreads).
   wakeAtStart(bb);
+  // And the other service: a spawn that waited for a free slot starts itself, one
+  // pass every AGENT_QUEUE_POLL_MS, from the line this half wrote to bb's store.
+  agentQueueAtStart(bb);
   // And the same question, asked when bb announces a failure: a run the daemon kept
   // through it is the run the person still has, and the announcement is when the
   // thread is in `error` for it.

@@ -24,6 +24,13 @@ import { execFile, spawn } from "node:child_process";
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+// The rewind card's one sentence and its two readers (see that file: the words are
+// Pi Roam's, and bb takes them from the one place they live).
+import { REWIND_KIND, rewindAnswer, rewindCall, rewindRefusal, rewindTitle } from "./rewind.ts";
+
+/** The row's own header while the rewind runs and after it lands: bb draws the label,
+ * the glyph and the title (the presentation contract), this plugin draws the body. */
+const REWIND_PRESENTATION = { label: { pending: "Rewinding", completed: "Rewound" }, icon: { glyph: "RotateCcw" } };
 
 const PROTOCOL = "pc-agent/1";
 const MAX_FRAME = 1024 * 1024;
@@ -955,6 +962,26 @@ function closeOpenItem(threadId: any = undefined, status: any = undefined) {
   // never got to say, and for a watch that stopped before the frame.
   for (const [call, kept] of [...(turn.openTools ?? new Map())]) {
     turn.openTools.delete(call);
+    // A rewind's row is this plugin's own extension item, so the close that finishes a
+    // turn which never got its answer has to keep that shape: bb draws a row by the
+    // item it was opened with, and an extension item closed as a tool is a row with no
+    // renderer. The card says the same thing the tool row would have: the result never
+    // reached bb.
+    if (kept.rewind === true) {
+      sendDeltas(threadId, [{
+        kind: "item.close",
+        key: { providerItemId: call },
+        status: status === "completed" ? "interrupted" : status,
+        item: {
+          type: "extension",
+          kind: REWIND_KIND,
+          payload: { ...(kept.payload ?? {}), answer: status === "completed" ? "interrupted; its result never reached bb" : "interrupted" },
+        },
+        presentation: REWIND_PRESENTATION,
+        providerTurnId: turn.turn,
+      }]);
+      continue;
+    }
     sendDeltas(threadId, [{
       kind: "item.close",
       key: { providerItemId: call },
@@ -1575,6 +1602,27 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // The row is open until its close arrives. Remembering it is what lets the
       // turn's own close finish the row when the close never comes (closeOpenItem).
       turn.openTools = turn.openTools ?? new Map();
+      // A REWIND IS THE CHAT'S ONE CARD, NOT A ROW THAT NAMES codemode. Pi Roam draws
+      // the `pc.rewind` entry as a card; bb has no entry renderer, so the call IS the
+      // row here, and it is opened as this plugin's own extension item: bb draws the
+      // header (the card's sentence, once the answer says how much it collapsed) and
+      // the app artifact draws the body (src/rewind.ts, and the renderer in app.ts).
+      // Nothing is lost when this read fails: every other call — including a call whose
+      // own words the emitter cap cut in half — takes the plain row below, exactly as
+      // it did before this card existed.
+      const rewind = rewindCall(event.tool, args);
+      if (rewind !== null) {
+        const payload = { anchor: rewind.name, entry: "", collapsed: 0, restored: false, summary: rewind.summary, answer: "" };
+        turn.openTools.set(String(event.call), { tool: event.tool, title, rewind: true, payload });
+        sendDeltas(threadId, [{
+          kind: "item.open",
+          key: { providerItemId: event.call },
+          item: { type: "extension", kind: REWIND_KIND, payload },
+          presentation: REWIND_PRESENTATION,
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
       turn.openTools.set(String(event.call), { tool: event.tool, title });
       sendDeltas(threadId, [{
         kind: "item.open",
@@ -1605,8 +1653,52 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.completed": {
       if (!turn) return;
+      const opened = turn.openTools?.get(String(event.call)) ?? null;
       turn.openTools?.delete(String(event.call));
       const title = turn.toolTitles?.get(String(event.call)) ?? toolTitle(event.tool);
+      // THE CARD'S HEADER IS THE CALL'S OWN ANSWER. The facts the sentence carries —
+      // the entry the context now starts at and how many entries went — are what Pi
+      // Roam's card takes from the entry's data; here they come from the answer
+      // pc-tenant composed (words.ts, rewoundText), because that answer is the only
+      // thing a rewind puts on the wire. A refused rewind is that same row with the
+      // refusal in it: the person asked for a rewind and did not get one, and the
+      // sentence says why ("would free only ~2.4k tokens").
+      if (opened !== null && opened !== undefined && opened.rewind === true) {
+        const facts = rewindAnswer(event.output);
+        const summary = String(opened.payload?.summary ?? "");
+        const said = facts !== null ? "" : rewindRefusal(event.output);
+        const payload = {
+          anchor: facts !== null && facts.name !== "" ? facts.name : String(opened.payload?.anchor ?? ""),
+          entry: facts !== null ? facts.entry : "",
+          collapsed: facts !== null ? facts.collapsed : 0,
+          restored: facts !== null ? facts.restored : false,
+          summary,
+          answer: said,
+        };
+        // THE CARD ALSO STANDS ABOVE THE COMPOSER, because a finished turn is FOLDED:
+        // bb draws a done turn's work as one "Worked for 54ms" row, so a card that only
+        // lives in the transcript is a card nobody reads. The thread-level state is the
+        // same payload, drawn by the same component (app.ts, RewindBanner); it moves
+        // when the next rewind lands, and bb forgets it with the thread. A refused
+        // rewind sets nothing: the context did not move.
+        if (facts !== null) {
+          sendDeltas(threadId, [{ kind: "extension.state", extensionKind: REWIND_KIND, payload }]);
+        }
+        sendDeltas(threadId, [{
+          kind: "item.close",
+          key: { providerItemId: event.call },
+          status: facts !== null ? "completed" : "failed",
+          item: { type: "extension", kind: REWIND_KIND, payload },
+          presentation: {
+            ...REWIND_PRESENTATION,
+            // A refused rewind's sentence is the answer's own first line, drawn as the
+            // row's headline; bb's own status word carries a failure that said nothing.
+            ...(facts !== null ? { title: rewindTitle(payload.anchor, payload.collapsed) } : (said !== "" ? { title: said } : {})),
+          },
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
       sendDeltas(threadId, [{
         kind: "item.close",
         key: { providerItemId: event.call },
@@ -1628,6 +1720,17 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       const drawn = turn.openTools?.get(String(event.call)) ?? null;
       turn.openTools?.delete(String(event.call));
       const key = { providerItemId: event.call };
+      if (drawn !== null && drawn !== undefined && drawn.rewind === true) {
+        sendDeltas(threadId, [{
+          kind: "item.close",
+          key,
+          status: "interrupted",
+          item: { type: "extension", kind: REWIND_KIND, payload: { ...(drawn.payload ?? {}), answer: "interrupted by a restart; never re-sent" } },
+          presentation: REWIND_PRESENTATION,
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
       const item = drawn === null
         ? { type: "tool", tool: event.tool }
         : { type: "tool", tool: drawn.tool ?? event.tool, ...(drawn.title === undefined ? {} : { title: drawn.title }) };
@@ -4657,6 +4760,10 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     prompt: request.prompt,
     description: request.description,
     type: request.type,
+    // The person's own cap, read by pc-agentd from subagents.json through the
+    // shared loadSettings: the server artifact holds no number of its own, and it
+    // queues the spawn rather than refusing it (main's ruling 2026-12-23).
+    maxConcurrent: request.maxConcurrent,
   };
   if (typeof request.name === "string" && request.name !== "") input.name = request.name;
   const dir = state.tempDir || tmpdir();
@@ -4671,9 +4778,12 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
     // A refusal is an answer, not a throw: it carries the sentence the model acts on.
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused };
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused, queued: false };
+    // And so is a place in the line: no chat exists yet, and the server artifact
+    // starts it when the chat has a free slot. Nothing here waits for that.
+    if (answer.queued === true) return { thread: "", refused: "", queued: true };
     if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
-    return { thread: answer.thread, refused: "" };
+    return { thread: answer.thread, refused: "", queued: false };
   } finally {
     rmSync(inputPath, { force: true });
   }
@@ -4688,6 +4798,7 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     description: String(event.description ?? ""),
     type: String(event.agent_type ?? ""),
     name: typeof event.name === "string" ? event.name : "",
+    maxConcurrent: Number(event.max_concurrent),
   };
   const answer = async (outcome: any, thread: any, message: any) => {
     await state.client.request("agent-spawn-result", {
@@ -4718,6 +4829,13 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     const opened = await openAgent(threadId, request);
     if (opened.refused !== "") {
       await answer("refused", "", opened.refused);
+      return;
+    }
+    if (opened.queued === true) {
+      // The agent waits for a free slot in this chat's own line, and STARTS ITSELF
+      // when one is free: the marker comes off because this request is answered —
+      // the queue, not this bridge, is what remembers it now.
+      await answer("queued", "", "");
       return;
     }
     await answer("started", opened.thread, "");
