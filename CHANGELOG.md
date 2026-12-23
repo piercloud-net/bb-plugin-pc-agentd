@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The three ways the platform read fails are held to making no claim (closes #494)
+
+
 ## [0.2.89] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
