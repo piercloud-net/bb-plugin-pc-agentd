@@ -1800,6 +1800,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "agent.stop.request": {
+      // The agent asked to stop an agent it started (TaskStop). Off this event's
+      // stack, like the spawn: stopping a chat is bb's API, and the delta stream
+      // never waits on it.
+      void handleAgentStopRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent stop: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
     case "agent.list.request": {
       // The agent asked which children this chat has (ListAgents). Off this
       // event's stack, like the spawn: reading bb's tree is bb's API and the
@@ -4900,6 +4909,71 @@ async function handleAgentListRequest(threadId: any = undefined, event: any = un
   } catch (error: any) {
     const message = String((error && error.message) || error);
     await answer("failed", [], "bb could not list the agents under this chat: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- TaskStop (lane bb-agents-3) ----------------------------------------
+//
+// pc-agentd's TaskStop tool commits a request whose `to` is the model's own words;
+// this bridge asks its server artifact to do the stopping, because the things a
+// stop needs are bb's and only bb's: the tree under this chat, the line of spawns
+// still waiting in it, and whether a chat is really running. The answer rides the
+// SAME thread-result op a wake and a message use, with the outcome "stopped".
+//
+// What the outcome means, in the two cases there are: a stopped chat names it and
+// nothing else needs saying; a spawn withdrawn from the line has no chat, so the
+// answer carries the one fact the model cannot see from outside ("it was still
+// waiting for a free place"). A refusal is bb's sentence as it stands.
+
+async function stopAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = { sourceThreadId: threadId, requestId: request.requestId, to: request.to };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-stop-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.stop", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    // A refusal is an answer, not a throw: it carries the sentence the model acts on.
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, message: "" };
+    if (typeof answer.thread === "string" && answer.thread !== "") return { thread: answer.thread, refusal: "", message: "" };
+    if (typeof answer.message === "string" && answer.message !== "") return { thread: "", refusal: "", message: answer.message };
+    throw new Error("bb answered neither a stopped chat nor a refusal");
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentStopRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = { requestId: String(event.requestId ?? ""), to: String(event.to ?? "") };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const stopped = await stopAgent(threadId, request);
+    if (stopped.refusal !== "") {
+      await answer("refused", "", stopped.refusal);
+      return;
+    }
+    await answer("stopped", stopped.thread, stopped.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not stop that agent: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
   }
 }
 
