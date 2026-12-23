@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.85] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+A chat that bb interrupted when the app restarted no longer leaves you with only a retry that cannot work: your agent kept working the whole time, and the chat says so in one line as it reconnects to the run — nothing was lost.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A reconnect that took a live run back says so, once, beside bb's retry row (closes #467)
+
+
 ## [0.2.84] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
