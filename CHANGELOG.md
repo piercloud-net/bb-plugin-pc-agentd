@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - A heading is never left alone, and the card draws the slice's one position (closes #548)
+- A row the slice cannot name says so before the press, connects again from the card, and the old entry goes by itself (closes #551)
 
 
 ## [0.2.95] - 2026-12-23
