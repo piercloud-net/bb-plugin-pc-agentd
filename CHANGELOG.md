@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The three ways the platform read fails are held to making no claim (closes #494)
+- Start a turn in a thread this conversation may reach, and answer with thread-result (closes #497)
 
 
 ## [0.2.89] - 2026-12-23
