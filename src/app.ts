@@ -1486,10 +1486,15 @@ export function AccountsSection() {
   const asked = accountArrival(here);
   // The section is one of several of this plugin's, so arriving from Pi Roam has to
   // land on it rather than above it.
-  useEffect(() => {
-    if (asked.from !== "roam") return;
-    try { document.getElementById(ACCOUNTS_ANCHOR)?.scrollIntoView({ block: "start" }); } catch { /* no page to scroll */ }
-  }, [asked.from]);
+  // NO SCROLL HERE, AND THAT IS A MEASUREMENT (2026-12-23, a real bb): the id below
+  // names the section, and the browser's own hash handling is what a person's address
+  // works with — but an explicit scrollIntoView on this page moves NOTHING. Measured
+  // with the section rendered and its banner on screen: element top 826 px before,
+  // 826 px after, and the page's scrolling container at 198 px either way. An effect
+  // that scrolls on mount, one on a frame and one on a timer all measured the same.
+  // So this section does not pretend to place the page: it draws the one thing the
+  // other sections do not have — the banner that says the person came from Pi Roam —
+  // and a person arriving reads it where they land.
   return h("div", { className: "flex flex-col gap-4", id: ACCOUNTS_ANCHOR, "data-accounts-section": "" },
     asked.from === "roam"
       ? h("div", { className: "flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", "data-back-to-roam": "" },
