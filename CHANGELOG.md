@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.90] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The update surfaces say one thing each, and a read that failed says nothing where a person used to read it. The home card, the Updates card and Settings > Updates draw the same answer about this piercloud's update position — the slice's own move, carried in the release facts — and the three ways the platform's read can fail (a timeout, a 5xx, a body this build cannot read) no longer dress up as "up to date": a failed read makes no claim. There is a page of the owner's own machines, each with what it is, and the one step that adds one. Beneath the pages the bridge gains the two halves of the Agent tool — a spawn that puts one child chat under the chat that asked, woken by bb's own wake, and a list that names bb's own children of that thread in one read — and a timer finally wakes somebody: the send goes through bb's /send route instead of a /messages the daemon never had.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
