@@ -4397,9 +4397,12 @@ cases.app = async () => {
   // draws a button (GET window) and makes its two presses (POST node, join and the row's
   // change) through the same prefix. Its one beat is the window card's, with the window's
   // own press road, so the count is the panel's two, the machines page's four and the chip's.
+  // SEVEN SINCE THE WINDOW'S OWN PRESS (lane machine-kind, 2026-12-23, #505): the beat and
+  // the Stop are the door's window op, the same prefix and the same header, so the count is
+  // the panel's two, the machines page's four, the window's one and the chip's.
   const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
-  check("the app's fetch calls are the two panels' same-origin calls and the chip's own read",
-    fetches.length === 6
+  check("the app's fetch calls are the two panels' same-origin calls, the window's own and the chip's read",
+    fetches.length === 7
     && chipRead.length === 1
     && fetches.filter((call) => chipRead.indexOf(call) === -1)
       .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll|node|window)"/.test(call)),
@@ -4409,7 +4412,17 @@ cases.app = async () => {
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
-  check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
+  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN, AND IT NAMES NO WINDOW (lane machine-kind,
+  // 2026-12-23, #505): the tab that opened a window marks it in sessionStorage, which is per
+  // tab and dies with it, so a second tab cannot keep an access alive. Nothing personal is in
+  // it (the machine's uuid, nothing else), and the older surfaces' refusal of every storage
+  // stands for the rest: no localStorage, no indexedDB.
+  check("the app has no local storage beyond the tab's own window marker",
+    !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
+  check("... and the tab's marker is written in one place, read in two, and never names a secret",
+    (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
+    && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
+    && !/sessionStorage[^\n]*token|secret|key=/i.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).

@@ -8156,6 +8156,200 @@ export function machinesPressable(state: any = undefined) {
   return state !== null && typeof state === "object" && state.steering === "present";
 }
 
+// --- the window on a machine (lane machine-kind, 2026-12-23) -------------------
+//
+// WHY THE PAGE HOLDS A WINDOW AT ALL, AND WHAT IT MAY NEVER DO. An access on a person's
+// own computer lives only while the page that opened it is open: the door opens the grant
+// with the window's own limit, the page says it is still there every 20 s, and one grace
+// after the last beat the access is over. The lease is the page's, never a verb's: a beat
+// cannot open a window, cannot move its end, and cannot exist without one.
+//
+// AND THE BEAT COMES FROM THE TAB THAT OPENED IT (sessionStorage, which is per tab): a
+// second tab of the same page must not be able to keep an access alive that its own
+// person did not open, and neither may any other page of this app. The marker is the
+// tab's own word, it is written on the press that opened the window, and it is cleared
+// when a beat learns the window is gone.
+//
+// A SERVER IS NOT HELD BY ANY PAGE: nothing is marked for one, no beat is sent, and the
+// card says so. Its access ends at its own clock or at a Stop.
+//
+// THIS PAGE NEVER EXTENDS A WINDOW: the only two presses it makes are the door's open (a
+// limit the person chose) and Stop. The end the window's own grant carries is beyond both.
+export const WINDOW_COPY: Record<string, any> = {
+  stop: "Stop now",
+  stopping: "Stopping…",
+  openFor: "Let agents use it for",
+  oneHour: "1 hour",
+  eightHours: "8 hours",
+  opening: "Opening…",
+  oneWindow: "One window at a time. Stop the one that is open to use another machine.",
+  minutes: (count: any) => (count === 1 ? "1 minute left" : String(count) + " minutes left"),
+  under: "less than a minute left",
+  noEnd: "until its limit",
+  holdsComputer: "It also ends when this page closes.",
+  holdsServer: "Closing this page changes nothing.",
+  unknownMachine: "one of your machines",
+};
+
+/** How long the window has left, in whole minutes, from its own end. null when the end
+ * this build can read is not one: a page that cannot read the clock says nothing rather
+ * than a number it made up. */
+export function windowMinutesLeft(doc: any = undefined, nowMs: number = Date.now()) {
+  const doc2 = doc !== null && typeof doc === "object" ? doc : {};
+  const at = typeof doc2.expires === "string" ? Date.parse(doc2.expires) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const left = at - nowMs;
+  if (!Number.isFinite(left)) return null;
+  if (left <= 0) return 0;
+  return Math.max(1, Math.floor(left / 60000));
+}
+
+/** Whether this window is held by the page: only a computer's is. Anything this build
+ * cannot read is NOT held (a server's rule), because the card must never promise an
+ * ending the slice does not make. */
+export function windowHeldByPage(doc: any = undefined) {
+  return doc !== null && typeof doc === "object" && doc.kind === "computer";
+}
+
+/** The one line a person reads about the open window: what it is on, how long is left,
+ * and what else ends it. "" when no window is open. */
+export function windowHeadline(doc: any = undefined, name: any = undefined, nowMs: number = Date.now()) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  if (d.state !== "open") return "";
+  const what = typeof name === "string" && name !== "" ? name : WINDOW_COPY.unknownMachine;
+  const left = windowMinutesLeft(d, nowMs);
+  const when = left === null ? WINDOW_COPY.noEnd : left < 1 ? WINDOW_COPY.under : WINDOW_COPY.minutes(left);
+  return "Agents can use " + what + ": " + when + ".";
+}
+
+/** The sentence under it: what else ends this window, in the kind's own words. */
+export function windowHoldLine(doc: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  return windowHeldByPage(d) ? WINDOW_COPY.holdsComputer : WINDOW_COPY.holdsServer;
+}
+
+/** The row's name for the machine the window names: the uuid the window carries is the
+ * one the rows are keyed by. "" when this page has no such row (a machine removed while
+ * its window is open, or a window opened from another tab before a reload). */
+export function windowMachineName(doc: any = undefined, rows: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  const list = Array.isArray(rows) ? rows : [];
+  const match = list.find((row: any) => row !== null && typeof row === "object" && row.node === d.node);
+  return match !== undefined && typeof match.name === "string" ? match.name : "";
+}
+
+/** The tab's own marker: the uuid of the machine whose window THIS tab opened, or "".
+ * sessionStorage is per tab, so a second tab of this page never inherits it. Every read
+ * and write is guarded: a browser that refuses storage answers no marker rather than
+ * throwing inside a press. */
+export const WINDOW_HOLDER_KEY = "pc.window.holder";
+
+export function holderMark(node: any) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (typeof node === "string" && node !== "") sessionStorage.setItem(WINDOW_HOLDER_KEY, node);
+    else sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+  } catch {
+    // no storage, no marker: the window then ends one grace after the page stops beating,
+    // which is the stricter answer.
+  }
+}
+
+export function holderNode() {
+  try {
+    return typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function holderClear(node: any = undefined) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (node === undefined || sessionStorage.getItem(WINDOW_HOLDER_KEY) === node) {
+      sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+    }
+  } catch {
+    // nothing to clear, or no storage: neither is a window to keep.
+  }
+}
+
+/** The window's own press, for the two things a beat and a Stop say. It is the same
+ * same-origin road as the machines page's posts: the door admits the owner's session and
+ * this header, and answers its own sentence on a refusal. */
+async function windowPress(body: any) {
+  const res = await fetch(ACCESS_BASE + "window", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    // The same shape the machines' own press throws: the verb's sentence, carried by the
+    // door, and the code it refused with, so a caller can tell a refusal a person can act
+    // on from a lost network.
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** How often the tab that opened a window says it is still there. The slice's grace is two
+ * minutes, so this is six beats of slack for one lost one. */
+export const WINDOW_BEAT_MS = 20000;
+
+/** THE TAB THAT OPENED THE WINDOW SAYS IT IS STILL THERE (lane machine-kind). An app
+ * overlay is mounted once per window and outlives every route, which is what a beat is:
+ * the person can go to a chat, and the access their own press opened stays alive because
+ * the tab is still open. It draws nothing at all.
+ *
+ * WHAT ENDS IT: a beat that learns there is no window (the verb refuses with the sentence
+ * a person could act on), or a window that is over. A network that is down is NOT a closed
+ * window: the next beat tries again, and the grace is what covers the gap. */
+export function WindowHolder() {
+  useEffect(() => {
+    let stopped = false;
+    const beat = async () => {
+      const node = holderNode();
+      if (stopped || node === "") return;
+      try {
+        const answer = await windowPress({ mode: "beat" });
+        if (answer !== null && typeof answer === "object" && answer.state === "open") return;
+        // An answer that is not an open window is the window saying it is gone: this tab
+        // stops claiming it.
+        holderClear(node);
+      } catch (error: any) {
+        // A NETWORK THAT IS DOWN IS NOT A CLOSED WINDOW: the next beat tries again, and the
+        // slice's grace is what covers the gap. An answer FROM the door is different: 429 is
+        // the cap (a beat is out of it, so this is not the window's answer) and 404 is a page
+        // this session may not read; both leave the marker. Anything else is the verb saying
+        // there is no window, and the marker goes.
+        if (error !== null && typeof error === "object" && typeof error.status === "number"
+          && error.status !== 429 && error.status !== 404) {
+          holderClear(node);
+        }
+      }
+    };
+    void beat();
+    const id = setInterval(() => { void beat(); }, WINDOW_BEAT_MS);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, []);
+  return null;
+}
+
+
 async function machinesRead() {
   const res = await fetch(ACCESS_BASE + "node", {
     credentials: "same-origin",
@@ -8247,12 +8441,17 @@ function useMachines() {
       window.removeEventListener("focus", onFocus);
     };
   }, [refresh]);
-  const press = useCallback(async (body: any, done: any) => {
+  // ONE PRESS, TWO DOORS' OPS: the machines page writes the cluster's nodes (op "node")
+  // and the window's card opens, stops and (elsewhere) beats one (op "window"). They are
+  // two resources of the same door and must never be sent to each other: a window's open
+  // sent to /node answers "mode" and nothing opens, which is exactly how the first build of
+  // this page's "1 hour" button did nothing at all (found in the sandbox, 2026-12-23).
+  const press = useCallback(async (op: any, body: any, done: any) => {
     if (busy) return null;
     setBusy(true);
     setMessage("");
     try {
-      const answer = await machinesPost(body);
+      const answer = op === "window" ? await windowPress(body) : await machinesPost(body);
       await refresh();
       // A DOOR THAT IS NOT RUNNING ANSWERS ITS OWN WORD AND A 200 (the slice restarts it
       // by itself), so a press has to read it: without this, "Add this machine" while the
@@ -8289,6 +8488,10 @@ export function MachinesPanel() {
   const body = [];
   const muted = (text: any, key: any) => h("p", { key, className: "text-muted-foreground" }, text);
   const pressable = machinesPressable(gate);
+  // THE WINDOW, if one is open: the door's own answer, which the same read that says
+  // whether a button may be drawn also carries. One window at a time, so one card and one
+  // Stop, and no row offers to open a second.
+  const windowDoc = gate !== null && typeof gate === "object" && gate.state === "open" ? gate : null;
   if (state === "loading") {
     body.push(muted(MACHINES_COPY.loading, "loading"));
   } else if (state === "unavailable" || state === "unreadable") {
@@ -8301,6 +8504,23 @@ export function MachinesPanel() {
     }
     if (rows.length === 0) {
       body.push(muted(MACHINES_COPY.empty, "empty"));
+    }
+    // The open window comes before the rows: it is the access an agent is using now, and
+    // the one thing on this page a person may end from here.
+    if (pressable && windowDoc !== null) {
+      body.push(h("div", { key: "window", className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, windowHeadline(windowDoc, windowMachineName(windowDoc, rows))),
+        muted(windowHoldLine(windowDoc), "window-hold"),
+        muted(WINDOW_COPY.oneWindow, "window-one"),
+        h("div", { className: "flex flex-wrap gap-2" },
+          h("button", {
+            type: "button", disabled: busy, className: ACCESS_BUTTON,
+            onClick: () => {
+              // A Stop ends the access now, so this tab stops claiming it: the marker goes
+              // with the window it was written for.
+              void press("window", { mode: "stop" }, () => { holderClear(); });
+            },
+          }, busy ? WINDOW_COPY.stopping : WINDOW_COPY.stop))));
     }
     for (const row of rows) {
       const next = row.machine === "server" ? "computer" : "server";
@@ -8321,7 +8541,7 @@ export function MachinesPanel() {
                     // The confirm closes on the press that LANDED: a refusal's own
                     // sentence (the verb's, or the door's) stays beside the question it
                     // answers, where the person reads it and can press again.
-                    void press({ mode: "machine", node: row.node, machine: next })
+                    void press("node", { mode: "machine", node: row.node, machine: next })
                       .then((answer: any) => { if (answer !== null) setChanging(""); });
                   },
                 }, MACHINES_COPY.change),
@@ -8333,7 +8553,33 @@ export function MachinesPanel() {
               h("button", {
                 type: "button", disabled: busy, className: ACCESS_BUTTON,
                 onClick: () => { setChanging(row.node); },
-              }, row.machine === "server" ? MACHINES_COPY.changeToComputer : MACHINES_COPY.changeToServer))));
+              }, row.machine === "server" ? MACHINES_COPY.changeToComputer : MACHINES_COPY.changeToServer)),
+        // THE WINDOW'S OWN PRESS, on the row it is about: two limits the slice offers
+        // (one hour and its eight-hour ceiling) and nothing else, because the length is
+        // the person's choice and never this page's. No row offers one while a window is
+        // open: the verb refuses a second, so a button here would be a press that cannot
+        // work. A computer's window is marked for THIS tab (the beat's marker); a
+        // server's is not, because no page holds a server's access.
+        pressable && windowDoc === null
+          ? h("div", { className: "flex flex-wrap items-center gap-2" },
+            muted(WINDOW_COPY.openFor, "open-for-" + row.node),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_PRIMARY,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "1h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.oneHour),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_BUTTON,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "8h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.eightHours))
+          : null));
     }
     if (pressable) {
       body.push(h("div", { key: "add", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
@@ -8354,7 +8600,7 @@ export function MachinesPanel() {
         h("button", {
           type: "button", disabled: busy, className: ACCESS_PRIMARY,
           onClick: () => {
-            void press({ mode: "join", machine: kind }, (answer: any) => {
+            void press("node", { mode: "join", machine: kind }, (answer: any) => {
               setLine(typeof answer.line === "string" ? answer.line : "");
             });
           },
@@ -9150,5 +9396,9 @@ export default definePluginApp((app: any) => {
   if (typeof app.slots.experimental_appOverlay === "function") {
     app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
     app.slots.experimental_appOverlay({ id: "accounts-zone", component: ZoneReporter });
+    // The tab that opened a window on a computer says it is still there (lane machine-kind,
+    // 2026-12-23): mounted once per window and outliving every route, which is exactly what
+    // a beat is. It draws nothing, and it beats only where THIS tab wrote the marker.
+    app.slots.experimental_appOverlay({ id: "window-holder", component: WindowHolder });
   }
 });
