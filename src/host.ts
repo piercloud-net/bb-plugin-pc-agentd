@@ -290,6 +290,7 @@ class AgentClient {
   declare onReady: any;
   declare handshaked: any;
   declare handshake: any;
+  declare features: any;
   declare dialing: any;
   declare buffers: any;
   constructor(socketPath: any = undefined) {
@@ -309,6 +310,12 @@ class AgentClient {
     // request that arrives while it is in flight.
     this.handshaked = false;
     this.handshake = null;
+    // What the daemon SAID it can carry: the hello answer's `features`, an
+    // OPTIONAL list a daemon older than the marker does not send. Empty until a
+    // handshake fills it, and emptied again on every new connection — the words
+    // belong to the daemon on the other end, and a daemon that is updated while
+    // this bridge lives must be able to change its answer.
+    this.features = [];
     // The dial while it is in flight: { socket, promise, abandon }. One per
     // client, so requests that arrive together open ONE connection, not one
     // each.
@@ -357,6 +364,16 @@ class AgentClient {
     attempt.promise.then(clear, clear);
     return attempt.promise;
   }
+  // answersAgentSpawnOnThreadResult() is which op THIS connection's daemon said
+  // it answers a spawn on (lane bb-fold). The word is spelled here, not imported
+  // from the daemon: this plugin carries its own copy of protocol/pc-agent-1.json
+  // and its own vocabulary, and the two files are held byte-identical by a test
+  // rather than by a runtime dependency. True means thread-result — the op a wake,
+  // a message and a stop already answer on — and false means the deprecated
+  // agent-spawn-result alias an older daemon still takes.
+  answersAgentSpawnOnThreadResult() {
+    return Array.isArray(this.features) && this.features.includes("agent-spawn-on-thread-result");
+  }
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
@@ -364,6 +381,7 @@ class AgentClient {
     this.socket = socket;
     this.handshaked = false;
     this.handshake = null;
+    this.features = [];
     this.buffers.set(socket, Buffer.alloc(0));
     socket.on("data", (chunk: any) => this.onData(socket, chunk));
     socket.on("error", (cause: any) => this.failConnection(socket, agentUnreachable(cause)));
@@ -377,6 +395,7 @@ class AgentClient {
     this.socket = null;
     this.handshaked = false;
     this.handshake = null;
+    this.features = [];
     this.buffers.delete(socket);
     this.failAll(error);
     if (this.onClose) this.onClose();
@@ -393,6 +412,14 @@ class AgentClient {
       const id = this.nextId++;
       const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then((result: any) => {
         if (result.proto !== 1) throw new Error("pc-agentd does not speak pc-agent/1: hello answered an unexpected proto");
+        // The daemon's own words about what it can carry, read the once it is
+        // said. A daemon that predates the marker answers no list, and that is the
+        // whole point: absent means "an older daemon", so this bridge keeps
+        // answering the deprecated agent-spawn-result alias instead of the fold's
+        // op. Anything that is not a list of strings is treated as absent.
+        this.features = Array.isArray(result.features)
+          ? result.features.filter((word: any) => typeof word === "string")
+          : [];
         this.handshaked = true;
         if (this.onReady) this.onReady();
       });
@@ -4812,8 +4839,10 @@ async function handleThreadSendRequest(threadId: any = undefined, event: any = u
 // pc-agentd's Agent tool commits a request; its event reaches this bridge, which
 // asks the plugin's own server artifact to create the child thread (bb's plugin
 // SDK lives on the server context: threads.get, threads.list, threads.spawn) and
-// answers with agent-spawn-result. Every exit answers, so the tool is never left
-// waiting.
+// answers on thread-result — the op a wake, a message and a stop answer on (lane
+// bb-fold) — or on the deprecated agent-spawn-result alias when the daemon's hello
+// answer advertised no "agent-spawn-on-thread-result". Every exit answers, so the
+// tool is never left waiting.
 //
 // The child is a bb thread of its own, nested under the parent and owned by it,
 // with "auto" notifications: bb core wakes the parent with the child's answer
@@ -4877,7 +4906,13 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     maxConcurrent: Number(event.max_concurrent),
   };
   const answer = async (outcome: any, thread: any, message: any) => {
-    await state.client.request("agent-spawn-result", {
+    // ONE answer helper, two possible ops, and the daemon's own hello answer picks
+    // between them (lane bb-fold): thread-result when it advertised
+    // "agent-spawn-on-thread-result", the deprecated agent-spawn-result alias when
+    // it did not. The five fields are identical in both ops, so nothing else
+    // differs — and the daemon settles the Agent tool's waiter from the request
+    // entry it committed, never from the op.
+    await state.client.request(state.client.answersAgentSpawnOnThreadResult() ? "thread-result" : "agent-spawn-result", {
       conversation: record.conversation,
       requestId: request.requestId,
       outcome,
