@@ -4822,7 +4822,7 @@ const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes noth
 // never stopped. The bridge cannot withhold that row; it can say the one fact
 // beside it, once, on the reconnect that really took a live run back.
 const KEPT_WORKING_CLAIM = "the reconnect that took a live run back says the agent kept working, as a row of the thread, and only about a run the daemon still names as live";
-const WAKE_CLAIM = "a chat the daemon is still running is woken once, and a chat that failed for any other reason is never woken";
+const WAKE_CLAIM = "a chat the daemon is still running is woken by every life of bb, whatever bb calls its status, once per life, and a chat that failed for any other reason is never woken";
 const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
 const TURN_REATTACH_MUTANTS = ([
   [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
@@ -4847,10 +4847,13 @@ const WAKE_MUTANTS = ([
   [WAKE_CLAIM, "a run that ended while bb was down is left interred", "src/server.ts", "    if (!live && !run.moved) continue;", "    if (!live) continue;", "wake"],
   [WAKE_CLAIM, "any failure is woken, whatever cut it (a failed retry, a model error)", "src/server.ts", "    if (!(await cutByOurRestart(bb, threadId))) continue;", "    if (false) continue;", "wake"],
   [WAKE_CLAIM, "the same thread is woken twice in one life of bb", "src/server.ts", "    if (WOKEN_THIS_LIFE.has(threadId)) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "bb's own status is trusted, so a chat it calls active keeps the row it was interrupted with", "src/server.ts", '    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', '    if (thread.status === "active") continue;\n    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', "wake"],
+  [WAKE_CLAIM, "the live arm's mark is the interruption, so a later bb start never re-attaches to the same run", "src/server.ts", "    const mark = live ? null : threadId + \":cut:\" + requestId;", '    const mark = live ? threadId + ":live:" + String(run.turn ?? "") : threadId + ":cut:" + requestId;', "wake"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
+  [REWATCH_CLAIM, "the outage's line is never closed, so its present tense stands over a tool that works again", "src/host.ts", "      if (wasAway) {", "      if (false) {", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
