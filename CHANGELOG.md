@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.99] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An update page prints one position, and it is your piercloud's own. While the slice's account of an update already carries its step ("Step 1 of 78."), the card drew the install executor's operation clock under it as well -- "step 1 since today at 21:58" -- so one page showed a count, a step in words and a bare second clock that named no version and no progress; the clock under a story is a claim about a step the story is not showing, and it is not drawn where there is a story. The guard that decided whether a story already names a step was case-sensitive, and the decider's own sentence capitalises it ("Step 3 of 78."), so the count being printed did not match it; one letter of a Go sentence decided whether the card printed one number or two, and now it does not. A pane that cannot draw itself is not an empty one: /settings/updates once came back as the section's sidebar and not one word of the update, over a piercloud that was installing, and came back whole minutes later. The pane now sits inside a boundary and the sidebar's own chrome outside it, a paint that throws is replaced by what this page last READ -- drawn from the same account the page draws when it works, with the age of that read -- and the tick keeps reading underneath, so the next navigation draws the fresh answer instead of the blank.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
