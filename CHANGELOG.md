@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - The cap is the person's own setting, and past it the spawn waits in bb's own store instead of being refused (closes #520)
 - The window's card, its Stop, and the tab's own 20 s beat (closes #505)
 - Bb draws the card Pi Roam draws, in bb's item and above the composer (closes #517)
+- One switch, in the owner's words, for going on with the next model of the list (closes #522)
 
 
 ## [0.2.90] - 2026-12-23
