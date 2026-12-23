@@ -4954,7 +4954,22 @@ const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the outage's line is never closed, so its present tense stands over a tool that works again", "src/host.ts", "      if (wasAway) {", "      if (false) {", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
+// Lane machine-usable (2026-12-23, pc-tenant #5720): a machine joined before the slice
+// could name it said nothing before the press, and pressing it ended in a refusal that
+// named a root verb. The owner's order is three claims on one row: it says why in his own
+// words before any press, it offers only the two presses that work, and the old row goes by
+// itself once the machine is on a usable row -- with no verb name on the page.
+const MACHINE_USABLE_CLAIM = "an unusable machine says why before the press, in the owner's words, and its row offers only the presses that work";
+const MACHINE_AGAIN_CLAIM = "a machine that connected again drops its old row by itself, on the read that follows the join, with no route invented for it";
+const MACHINE_NO_CLI_CLAIM = "no verb name is on the machines page";
+const MACHINE_USABLE_MUTANTS = ([
+  [MACHINE_USABLE_CLAIM, "the unusable row offers the window press anyway, which is the one that dead-ends", "src/app.ts", '  return machineUsable(row) === "yes";', "  return true;", "machinesUsable"],
+  [MACHINE_USABLE_CLAIM, "the row says nothing before the press", "src/app.ts", '  againSentence: "Connect this machine again to use it",', '  againSentence: "This machine needs attention.",', "machinesUsable"],
+  [MACHINE_NO_CLI_CLAIM, "the row's sentence carries the verb name the owner refused", "src/app.ts", '        usable ? null : muted(MACHINES_COPY.againSentence, "again-" + row.node),', '        usable ? null : muted(MACHINES_COPY.againSentence + " (pc-teleport-node join mints it)", "again-" + row.node),', "machinesUsable"],
+  [MACHINE_AGAIN_CLAIM, "the old row stays after the machine it belongs to is on a usable row", "src/app.ts", '  return list.filter((row: any) => machineUsable(row) === "yes"\n    || !machineIdentity(row).some((key: any) => named.has(key)));', "  return list.slice();", "machinesUsable"],
+  [MACHINE_AGAIN_CLAIM, "only the hostname ties two rows, so a machine whose host id is the same keeps its old entry", "src/app.ts", '  const hostId = typeof doc.host_id === "string" ? doc.host_id.trim() : "";', '  const hostId = "";', "machinesUsable"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
