@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Pier Carlo Cadoppi
-// The two modules a plugin imports but does not carry: bb provides both at build
-// time, so this repository has no dependency to type them from. They are
-// declared here as shallowly as the app uses them: this file keeps the plugin's
-// own code typed, it does not describe bb's surface twice.
+// The three modules a plugin imports but does not carry: bb provides them at build
+// time, so this repository has no dependency to type them from. They are declared
+// here as shallowly as the app uses them: this file keeps the plugin's own code
+// typed, it does not describe bb's surface twice.
 
 declare module "react" {
   export const createElement: any;
   export const useCallback: any;
   export const useEffect: any;
   export const useState: any;
+}
+
+// react-dom, for the one thing this plugin does with it: render the name chip INTO the seat the
+// piercloud's bb draws for it (src/app.ts's SEAT_ATTR), so the page's own row places the chip and
+// the chip's React (its menu, its open state, its cleanup) stays this plugin's.
+declare module "react-dom" {
+  export const createPortal: any;
 }
 
 declare module "@get-bb/plugin-sdk/app" {
