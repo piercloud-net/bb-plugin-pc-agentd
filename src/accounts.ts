@@ -22,8 +22,17 @@ export type Account = {
   kind: "subscription" | "key";
   /** False when the relay can't serve it any more: it needs a new sign-in or key. */
   usable: boolean;
-  /** Epoch ms this account is back, or 0 when it isn't resting. */
+  /** Epoch ms this piercloud tries the account again, or 0 when it isn't resting. */
   until: number;
+  /** WHY it rests, as the harness classified it: "limit", "credit", "signed-out",
+   * "error", or "" when the store that wrote the rest recorded no reason (a slice
+   * older than 2026-12-23). A reason this page has never heard of is "" too. */
+  why: string;
+  /** Epoch ms the PROVIDER named as its reset, or 0 when it named none: THE ONLY
+   * CLOCK a sentence about the account may print. "until" is when this piercloud
+   * tries again, which is ours — on 2026-12-23 two keys out of credit were shown
+   * as "At its limit until 06:25", an hour we invented. */
+  reset: number;
 };
 export type AccountRow = {
   row: string;
@@ -59,6 +68,43 @@ export function accountInUse(row: AccountRow, now: number): string {
 
 /** The place a person changes any of this, as every other sentence names it. */
 export const ACCOUNTS_PLACE = "Settings → Pi (durable) → Model key";
+
+/** The four reasons a rest may carry (protocol/pc-agent-1.json's enum, the
+ * harness's own vocabulary). Anything else on the wire is dropped, never guessed:
+ * a sentence that called an unknown reason "at its limit" would be a false
+ * statement about the person's own account. */
+export const REST_WHY: readonly string[] = ["limit", "credit", "signed-out", "error"];
+
+/** What one RESTING account is, in words: the reason, and a clock only when the
+ * provider named one. This is the same table the account half composes
+ * (pi-fallback-provider's classify.ts restingWords), kept beside the sentences
+ * because every one of them says it — a switch, a resting line, the panel.
+ *
+ *   "out of credit"      — a top-up, never a time (no window opens by itself)
+ *   "at its limit until 17:00" — the provider's own clock
+ *   "at its limit, and the provider named no reset time" — a limit with no clock
+ *   "signed out"         — a new sign-in
+ *   "resting"            — a rest this page was given no reason for
+ */
+export function restCause(account: { why?: string; reset?: number; until?: number }, now: number, zone: string): string {
+  const reset = Number.isFinite(account?.reset) ? Number(account?.reset) : 0;
+  switch (account?.why) {
+    case "credit": return reset > now ? "at its limit" + untilWords(reset, now, zone) : "out of credit";
+    case "signed-out": return "signed out";
+    case "limit": return reset > now ? "at its limit" + untilWords(reset, now, zone) : "at its limit, and the provider named no reset time";
+    case "error": return "stopped with an error from the provider";
+    default: return "resting";
+  }
+}
+
+/** What to do about a row where every account rests: a top-up when any is out of
+ * credit, a sign-in when any is signed out, and the ordinary advice otherwise.
+ * One cause only the person can end gets the sentence that ends it. */
+export function adviceFor(accounts: readonly { why?: string }[]): string {
+  if (accounts.some((account) => account?.why === "credit")) return "Add credit with the provider, or add another account.";
+  if (accounts.some((account) => account?.why === "signed-out")) return "Sign in again in " + ACCOUNTS_PLACE + ".";
+  return "To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
+}
 
 /** An account's name on screen: the nickname, else the email its sign-in gave,
  * else "Account 2". Two accounts can share an email (one plan, two sign-ins):
@@ -138,9 +184,17 @@ export function switchedLine(rows: AccountRow[], event: any, now: number, zone: 
   const all = rows.find((row) => row.accounts.some((entry) => entry.id === event?.to || entry.id === event?.from))?.accounts ?? [];
   const from = all.find((entry) => entry.id === event?.from);
   const other = all.length === 2 || from === undefined ? "the other one" : named(from, all);
-  const why = event?.why === "credit" ? " is out of credit."
+  // THE CLOCK IS THE PROVIDER'S (from.reset), never our own pause (from.until):
+  // a limit the provider timed says when, one it did not says so, and a reason
+  // this page has never heard of names only what it knows.
+  // THE ROW'S CLOCK DESCRIBES THE REST IN FORCE, which is only THIS failure when
+  // the two agree on the reason: an account that once hit a limit and is now out
+  // of credit must not wear the old limit's clock.
+  const reset = from !== undefined && from.why === event?.why ? from.reset : 0;
+  const cause = (rest: any) => " is " + restCause(rest, now, zone) + ".";
+  const why = event?.why === "credit" ? cause({ why: "credit", reset })
     : event?.why === "signed-out" ? " is signed out. Sign in again in " + ACCOUNTS_PLACE + "."
-      : event?.why === "limit" ? " is at its limit" + untilWords(from?.until ?? 0, now, zone) + "."
+      : event?.why === "limit" ? cause({ why: "limit", reset })
         : event?.why === "error" ? " stopped with an error from the provider."
           : " stopped.";
   return "Switched to " + named(all.find((entry) => entry.id === event?.to), all) + ": " + other + why;
@@ -153,14 +207,43 @@ export function restingLine(rows: AccountRow[], event: any, now: number, zone: s
   const all = row?.accounts ?? [];
   const label = row === undefined || row.label === "" ? "" : row.label + " ";
   const resting: any[] = Array.isArray(event?.accounts) ? event.accounts : [];
-  const next = Number.isFinite(event?.next) ? event.next : 0;
-  const now_ = " To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
-  if (resting.length < 2) {
-    return "Your " + label + "account is at its limit" + untilWords(next, now, zone) + "." + now_;
+  // EACH ACCOUNT'S OWN CAUSE (MEASURED ON PIER, 2026-12-23: two Claude API keys
+  // answered 400 "Your credit balance is too low", and this line said "All your
+  // Claude accounts are at its limit. Your api 2 account is back at 06:19." — a
+  // limit nobody stated, and our own hour of pause printed as the account's
+  // reset). The row's own facts are richer than the event's, so they win when the
+  // row is loaded; the event says which accounts rest.
+  // THE EVENT'S OWN REASON WINS (it is the rest this line is about); the row is
+  // read for the PROVIDER'S CLOCK, and only when the two agree on the reason —
+  // a clock that belonged to an older failure is not this failure's.
+  const facts = resting.map((rest: any) => {
+    const account = all.find((entry) => entry.id === rest?.account);
+    const why = typeof rest?.why === "string" && rest.why !== "" ? rest.why : account?.why ?? "";
+    const agreed = account !== undefined && account.why === why;
+    return {
+      account,
+      why,
+      // The event's own clock first (it IS this rest), then the row's when the two
+      // agree on the reason.
+      reset: Number.isFinite(rest?.reset) ? rest.reset : agreed && account.reset > 0 ? account.reset : 0,
+      until: Number.isFinite(rest?.until) ? rest.until : account?.until ?? 0,
+    };
+  });
+  const advice = adviceFor(facts);
+  if (facts.length < 2) {
+    return "Your " + label + "account is " + restCause(facts[0] ?? {}, now, zone) + ". " + advice;
   }
-  const first = all.find((entry) => entry.id === resting.find((rest) => rest?.until === next)?.account);
-  return "All your " + label + "accounts are at their limit. "
-    + (first === undefined ? "The first one" : capital(named(first, all))) + " is " + backWords(next, now, zone) + "." + now_;
+  // ONE CAUSE, SAID ONCE: two accounts at the same limit read as one sentence,
+  // which is what a person wants when both of their keys share a plan.
+  const shared = facts.every((fact) => fact.why === facts[0].why && fact.reset === facts[0].reset);
+  if (shared) {
+    const cause = restCause(facts[0], now, zone).replace("its limit", "their limit");
+    return "All your " + label + "accounts are " + cause + ". " + advice;
+  }
+  const said = facts
+    .map((fact) => (fact.account === undefined ? "one account" : named(fact.account, all)) + " is " + restCause(fact, now, zone))
+    .join("; ");
+  return "All your " + label + "accounts are resting: " + said + ". " + advice;
 }
 
 /** The one closing line when every account failed this turn for a reason no word
@@ -179,6 +262,9 @@ export function exhaustedLine(rows: AccountRow[], event: any, now: number, zone:
         : why === "error" ? "an error from the provider"
           : "stopped";
   const listed = failed.map((entry) => named(all.find((account) => account.id === entry?.account), all) + " (" + word(entry?.why) + ")").join(", ");
+  // A TIME ONLY WHERE A PROVIDER NAMED ONE: the stream's own `next` is the
+  // soonest PROVIDER reset the journal knows (pc-agentd events.ts), never the
+  // harness's own pause (2026-12-23).
   const next = Number.isFinite(event?.next) ? event.next : 0;
   const back = next > now ? " The first one is " + backWords(next, now, zone) + "." : "";
   const now_ = " To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
@@ -265,6 +351,8 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       kind: held.auth === "subscription" ? "subscription" : "key",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
+      why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",
+      reset: Number.isInteger(live?.resting?.reset) ? live.resting.reset : 0,
     });
   }
   for (const row of out) {

@@ -15988,10 +15988,14 @@ function accountsStatus(keys: any[], extra: any = {}) {
 // The words: a name a person recognises, their own clock, never an account id.
 cases.accountWords = async () => {
   const words: any = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
-  const harness = (untils: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
-    accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(untils[id] === undefined ? {} : { resting: { until: untils[id] } }) })) }] });
+  // A rest carries THREE facts (protocol/pc-agent-1.json, 2026-12-23): until (when
+  // this piercloud tries again), why, and reset (the instant the PROVIDER named,
+  // absent when it named none).
+  const harness = (rests: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
+    accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(rests[id] === undefined ? {} : { resting: rests[id] }) })) }] });
+  const AT_LIMIT = { until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE };
   const keys = [heldAccount("anthropic", 1), heldAccount("anthropic-2-work", 2, { nickname: "work" })];
-  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
+  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: AT_LIMIT }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
   eq("one row per provider, its accounts in the person's order",
     rows.map((row: any) => [row.row, row.label, row.managed, row.auto, row.accounts.map((account: any) => account.id)]),
     [["anthropic", "Claude", true, true, ["anthropic", "anthropic-2-work"]]]);
@@ -16026,11 +16030,41 @@ cases.accountWords = async () => {
     !/anthropic-9/.test(words.switchedLine(rows, { ...event, from: "anthropic-9", to: "anthropic-9" }, ACCOUNTS_NOW, ROME)));
 
   const resting = { type: "accounts.resting", line: "e2", base: "anthropic", next: BACK_AT_FIVE,
-    accounts: [{ account: "anthropic", until: BACK_AT_FIVE + 3600000 }, { account: "anthropic-2-work", until: BACK_AT_FIVE }] };
-  eq("when all rest: the first one back, and what to do now", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
-    "All your Claude accounts are at their limit. Your work account is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+    accounts: [{ account: "anthropic", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }, { account: "anthropic-2-work", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }] };
+  eq("when all rest for one cause, it is said once", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are at their limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
   eq("a person with one account reads about one account", words.restingLine(rows, { ...resting, accounts: [resting.accounts[1]] }, ACCOUNTS_NOW, ROME),
     "Your Claude account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
+  // balance is too low", and the page said "All your Claude accounts are at its
+  // limit. Your api 2 account is back at 06:19." — a limit nobody stated and our
+  // own pause printed as the account's reset.
+  const OUT_OF_CREDIT = { account: "anthropic", until: ACCOUNTS_NOW + 5 * 60000, why: "credit" };
+  eq("out of credit says so, with no time, and the top-up that fixes it",
+    words.restingLine(rows, { ...resting, next: undefined, accounts: [OUT_OF_CREDIT, { ...OUT_OF_CREDIT, account: "anthropic-2-work" }] }, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are out of credit. Add credit with the provider, or add another account.");
+  eq("one account out of credit reads the same way",
+    words.restingLine(rows, { ...resting, next: undefined, accounts: [OUT_OF_CREDIT] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is out of credit. Add credit with the provider, or add another account.");
+  eq("causes that differ are each named, never merged into one limit",
+    words.restingLine(rows, { ...resting, accounts: [OUT_OF_CREDIT, { account: "anthropic-2-work", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }] }, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are resting: pier@example.com is out of credit; your work account is at its limit until 17:00. Add credit with the provider, or add another account.");
+  // A row that knows no rest for the account (the panel read before the store was
+  // written): the event's own facts are all there is, and they are enough.
+  const bareRows = words.accountRows(accountsStatus(keys), harness(), { anthropic: "pier@example.com" }, ["anthropic"]);
+  eq("a limit that named no time says so, and invents none",
+    words.restingLine(bareRows, { ...resting, next: undefined, accounts: [{ account: "anthropic", until: ACCOUNTS_NOW + 3600000, why: "limit" }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is at its limit, and the provider named no reset time. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("a rest with no recorded reason is never called a limit",
+    words.restingLine(bareRows, { ...resting, next: undefined, accounts: [{ account: "anthropic", until: ACCOUNTS_NOW + 3600000 }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is resting. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  // The SWITCH line reads the same facts: the provider's clock, never our pause.
+  eq("a switch out of an account out of credit names the reason and no time",
+    words.switchedLine(words.accountRows(accountsStatus(keys), harness({ anthropic: { until: ACCOUNTS_NOW + 5 * 60000, why: "credit" } }), { anthropic: "pier@example.com" }), { ...event, why: "credit" }, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one is out of credit.");
+  eq("a switch after a limit with no time says exactly that",
+    words.switchedLine(words.accountRows(accountsStatus(keys), harness({ anthropic: { until: ACCOUNTS_NOW + 3600000, why: "limit" } }), { anthropic: "pier@example.com" }), event, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one is at its limit, and the provider named no reset time.");
 
   // A failure no reason names (a bad request, a context overflow, a transport
   // error) moves the chat on too: the line says what happened and never that the
@@ -16274,11 +16308,11 @@ cases.accountsPage = async () => {
   const text = (node: any): string => Array.isArray(node) ? node.map(text).join("") : typeof node === "string" ? node
     : node !== null && typeof node === "object" ? text(node.children ?? []) : "";
   try {
-    const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, ...extra });
+    const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, why: "", reset: 0, ...extra });
     const { providerName } = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
     for (const card of loaded.CONNECT_CARDS) if (card.provider !== null) eq("one name per provider: " + card.title, providerName(card.provider), card.title);
     const row = { row: "anthropic", label: "Claude", managed: true, auto: true, login: true, key: true,
-      accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE })] };
+      accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE })] };
     const sent: any[] = [];
     const draw = (props: any = {}) => loaded.AccountsBlock({ row, now: ACCOUNTS_NOW, zone: ROME, busy: false, removing: "", adding: false,
       onSet: (input: any) => sent.push(["set", input]), onAskRemove: (id: any) => sent.push(["ask", id]), onRemove: (id: any) => sent.push(["remove", id]),
@@ -16288,6 +16322,15 @@ cases.accountsPage = async () => {
     check("no account id is on the page", !/anthropic-2|anthropic(?!\w)/.test(said), said);
     check("a resting account shows when it is back", said.includes("At its limit until 17:00."), said);
     check("use it anyway says what may happen", said.includes("Use it anyway") && said.includes("It may be refused until 17:00."), said);
+    // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
+    // balance is too low", and this line read "At its limit until 06:25" — a limit
+    // nobody stated, and our own hour of pause shown as the provider's reset.
+    const credit = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 5 * 60000, why: "credit" })] } }));
+    check("an account out of credit says so, and names no time", credit.includes("Out of credit.") && !credit.includes("At its limit"), credit);
+    const noClock = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 3600000, why: "limit" })] } }));
+    check("a limit that named no time says so", noClock.includes("At its limit, and the provider named no reset time."), noClock);
+    const unreasoned = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 3600000 })] } }));
+    check("a rest with no recorded reason is never called a limit", unreasoned.includes("Resting.") && !unreasoned.includes("At its limit"), unreasoned);
     const press = (name: string, from: any = tree) => {
       const button = elements(from).find((node) => node.type === "button" && (node.props["aria-label"] === name || text(node) === name));
       check("there is a control: " + name, button !== undefined && button.props.disabled !== true);
