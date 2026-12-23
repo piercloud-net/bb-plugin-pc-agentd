@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.87] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An update that stopped is one story, in the console's own words, on every surface. The home card and the plugin's release facts now print the account the console composes — what stopped, the piercloud's own reason, what is kept, that the release was taken back, and what is owed — so a release withdrawn after a failure no longer hides the failure it followed. Settings > Updates prints the same sentences on one line instead of only "runs version X", and where the console cannot be reached it prints the slice's own record in the same three sentences: the page is never silent about an update that stopped, and never says a release stopped that this piercloud did not attempt. Old failures go away when a newer version installs, because the account is the one the slice itself keeps.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
@@ -13,13 +13,6 @@ All notable changes to this project will be documented in this file.
 - A rest carries its reason, and a clock only where the provider named one (closes #476)
 - The card and the release facts print the console's ONE account of an update that stopped, so a withdrawal adds to the failure instead of replacing it (closes #478)
 - Settings > Updates prints that account too, and prints the slice's own account where the console composed none, on any state that carries it (closes #480)
-
-
-## [0.2.87] - 2026-12-23
-
-<!-- USER-EDITABLE SECTION START -->
-An update that stopped is one story, in the console's own words, on every surface. The home card and the plugin's release facts now print the account the console composes — what stopped, the piercloud's own reason, what is kept, that the release was taken back, and what is owed — so a release withdrawn after a failure no longer hides the failure it followed. Settings > Updates prints the same sentences on one line instead of only "runs version X", and where the console cannot be reached it prints the slice's own record in the same three sentences: the page is never silent about an update that stopped, and never says a release stopped that this piercloud did not attempt. Old failures go away when a newer version installs, because the account is the one the slice itself keeps.
-<!-- USER-EDITABLE SECTION END -->
 
 
 ## [0.2.86] - 2026-12-23
