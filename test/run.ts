@@ -2589,7 +2589,10 @@ cases.app = async () => {
     // Eleven since the accounts are their own settings section (day/roam-accounts,
     // owner's #501): Pi Roam sends a person to one page by name, so the accounts no
     // longer ride inside the Model key section and register a section of their own.
-    eq("the app registers eleven slots", app.slots.length, 11);
+    // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
+    // more app overlay, mounted once per window and drawing nothing, whose whole work is the
+    // beat that keeps an access on a computer alive while its own tab is open.
+    eq("the app registers twelve slots", app.slots.length, 12);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
