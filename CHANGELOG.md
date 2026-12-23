@@ -2,14 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.88] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Two answers the update card was misreading, on the card and on Settings > Updates. A withdrawal that named the release this piercloud already runs no longer reads as a silence — and where the plugin's own read has nothing, the answer the slice itself wrote down is drawn with that check's own instant, so "piercloud's own answer about a new release has not come back" no longer stands over an answer the page could print. And the checking word finally ends: an answer, of any kind, stands the asking sentence down, so the card always says when it last checked instead of saying it is still checking above the answer to that very check, and Settings > Updates always names the release the piercloud runs instead of losing that line to it. A settled withdrawal now keeps the page's own clock, so a release the platform publishes over one arrives without anyone reloading by hand.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
+- The card no longer calls an answer it has "nothing came back", and draws the answer the slice itself wrote down where our own read has none (closes #484)
 - An answer ends the checking word, and a settled withdrawal keeps the page's clock (closes #486)
 
 
