@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.91] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+Three surfaces stop saying one thing and drawing another. The updates card's window is a form the machines tab draws itself — its length, its time and its Stop — and the tab keeps its own 20 s beat, so a window another life opened shows up without anyone reloading. A spawn past the person's own cap waits in bb's own store instead of being refused, so the agent that asked reads a queue rather than a wall. And the rewind card is bb's own now, drawn in bb's item and above the composer, instead of the one Pi Roam used to draw for it. The accounts section gains one switch in the owner's own words — when every account for a model is used up, go on with the next model of the list — off unless the person turns it on, with their ordered list beside it, reorderable and drawn from the rows' own catalogs; the write goes to the relay's existing model list, so both halves read the same answer.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The cap is the person's own setting, and past it the spawn waits in bb's own store instead of being refused (closes #520)
+- The window's card, its Stop, and the tab's own 20 s beat (closes #505)
+- Bb draws the card Pi Roam draws, in bb's item and above the composer (closes #517)
+- One switch, in the owner's words, for going on with the next model of the list (closes #522)
+
+
 ## [0.2.90] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
