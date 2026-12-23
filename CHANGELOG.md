@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.90] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+The update surfaces say one thing each, and a read that failed says nothing where a person used to read it. The home card, the Updates card and Settings > Updates draw the same answer about this piercloud's update position — the slice's own move, carried in the release facts — and the three ways the platform's read can fail (a timeout, a 5xx, a body this build cannot read) no longer dress up as "up to date": a failed read makes no claim. There is a page of the owner's own machines, each with what it is, and the one step that adds one. Beneath the pages the bridge gains the two halves of the Agent tool — a spawn that puts one child chat under the chat that asked, woken by bb's own wake, a list that names bb's own children of that thread in one read, and a SendMessage that resolves the address it names before it wakes anyone — and a timer finally wakes somebody: the send goes through bb's /send route instead of a /messages the daemon never had. The accounts are their own settings page, findable by name because Pi Roam sends a person there when a chat runs out of credit, with the way back to that chat — and a sign-in saved in the models section says so out loud, so the accounts page reads again.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The three ways the platform read fails are held to making no claim (closes #494)
+- Start a turn in a thread this conversation may reach, and answer with thread-result (closes #497)
+- The release facts carry the slice's own move (closes #499)
+- The Agent tool's op, and one child chat under the chat that asked (closes #496)
+- The send is bb's /send route, not a /messages that bb does not have (closes #506)
+- The bridge's half of ListAgents, in one read of bb's own tree (closes #509)
+- A page of the owner's own machines, each with what it is, and the add step that asks it once (closes #504)
+- The accounts are their own section, so one page has a name (closes #501)
+- The address a SendMessage names, then the wake that already exists (closes #512)
+
+
 ## [0.2.89] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
