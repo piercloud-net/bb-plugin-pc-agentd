@@ -29,6 +29,7 @@
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
+import { registerAppsFooter } from "./apps.ts";
 import {
   Markdown,
   definePluginApp,
@@ -9854,6 +9855,14 @@ export default definePluginApp((app: any) => {
       banners: [{ id: "rewind", chrome: "bare", component: RewindBanner }],
     });
   }
+  // THE APPS BUTTON (owner, 2026-12-23, decision C: "only bb's official sidebar-footer
+  // button ... no patch of bb's code for the Apps button at all"). bb has the surface this
+  // needs: app.experimental_sidebarFooter.register draws the button in bb's own footer row,
+  // between its Mobile entry and its Report a bug, and opens a panel ABOVE that row - so the
+  // button, its place, its icon size and its popover are bb's, and only the list of apps is
+  // src/apps.ts. It is not a slot under app.slots: bb's facade carries it beside slots, and
+  // it is experimental, so a bb without it draws no Apps button and nothing here invents one.
+  registerAppsFooter(app);
   // The name chip (owner decision 2026-12-21: "A home, B thread, A setup"). An
   // app overlay is the one slot that is mounted once per window and outlives every
   // route, which is exactly what a corner chip is: it draws itself on the home and

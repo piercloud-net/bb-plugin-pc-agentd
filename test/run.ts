@@ -343,6 +343,9 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // The app's own words and readers travel with it: the rewind card's sentence, its two
   // readers and its validators live in one file (src/rewind.ts), and the app imports it.
   cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
+  // The apps list travels the same way: app.ts registers it in bb's own sidebar footer
+  // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
+  cpSync(join(pluginDir, "src", "apps.ts"), join(dir, "apps.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -5031,7 +5034,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
