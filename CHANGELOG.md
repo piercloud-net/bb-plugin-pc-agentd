@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The name is drawn in the row the slice hands it, not in a corner (closes #560)
+
 
 ## [0.2.96] - 2026-12-23
 
