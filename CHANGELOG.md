@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Stop a chat and the agents under it, or withdraw a spawn still waiting in the line (closes #525)
+
+
 ## [0.2.91] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
