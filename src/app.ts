@@ -1157,6 +1157,12 @@ export const ACCOUNTS_COPY = {
   anyway: "Use it anyway",
   add: "+ Add account",
   nickname: "Name (optional), like work",
+  // The arrival from Pi Roam (lane roam-signin, 2026-12-23): the same words Pi Roam's
+  // own entry uses, so a person who followed "Accounts" reads the same word back.
+  backTitle: "You came from Pi Roam",
+  back: "Back to Pi Roam",
+  backHint: "Adding or removing an account here changes what your Pi Roam chats use.",
+  backNowhere: "Your Pi Roam is on another name of this piercloud, so this page cannot link back: open Pi Roam itself and your conversation is where you left it.",
 };
 const ACCOUNT_BUTTON = "min-h-11 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50";
 const ACCOUNT_ARROW = "h-11 w-11 shrink-0 rounded-md border border-border text-base disabled:opacity-30";
@@ -1291,6 +1297,14 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
 
 export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
+  // A credential saved in the models section is an account this list has not read
+  // yet, and Pi Roam's entry lands on this same page: one word between the two.
+  const [said, setSaid] = useState(0);
+  useEffect(() => {
+    const heard = () => setSaid((n: number) => n + 1);
+    window.addEventListener(ACCOUNTS_CHANGED, heard);
+    return () => window.removeEventListener(ACCOUNTS_CHANGED, heard);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   const [adding, setAdding] = useState("");
@@ -1314,7 +1328,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       setBusy(false);
     }
   }, [rpc]);
-  useEffect(() => { void run("accounts.list"); }, [run, reload]);
+  useEffect(() => { void run("accounts.list"); }, [run, reload, said]);
   // An account that is back stops saying it rests without a reload.
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -1439,20 +1453,115 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
-  // A sign-in or key saved above is a new account below, and a removed account is
-  // gone above: each side tells the other to read again.
-  const [saved, setSaved] = useState(0);
-  const [removed, setRemoved] = useState(0);
-  // The Models section is the person's whole model page: what they connect, the
-  // keep-warm switch for each provider that caches prompts (owner ruling
-  // 2026-12-21), and the provider rows of their own (pc-tenant #2815 item 7) —
-  // the same rows an agent can only ASK for, on the card above.
+  // The models section is what a person CONNECTS and the switch for each provider
+  // that caches prompts (owner ruling 2026-12-21), plus the provider rows of their
+  // own (pc-tenant #2815 item 7) — the same rows an agent can only ASK for, on the
+  // card above.
+  //
+  // THE ACCOUNTS ARE THEIR OWN SECTION SINCE 2026-12-23, and the reason is Pi Roam:
+  // a person whose chat ran out of credit is sent to one page, and that page has to
+  // be findable by name. A sign-in saved here is a new account on that page, and bb
+  // mounts the two sections independently, so the save says so out loud and the
+  // accounts section reads again (ACCOUNTS_CHANGED).
   return h("div", { className: "flex flex-col gap-4" },
-    h(ConnectAI, { key: "connect-" + String(removed), inGuide: false, onSaved: () => setSaved((n: number) => n + 1) }),
-    h(AccountsSettings, { reload: saved, onChanged: () => setRemoved((n: number) => n + 1) }),
+    h(ConnectAI, { inGuide: false, onSaved: () => sayAccountsChanged() }),
     h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
+}
+
+/** The accounts section's own page: bb's Settings, under this plugin, under the name
+ * the person was sent to. The address is /settings/plugins/<pluginId>, so Pi Roam's
+ * entry can name it and its own line can send the person here (pc-tenant's
+ * slice_piroam, lane roam-signin).
+ *
+ * THE NAME IN THAT ADDRESS IS THE PLUGIN'S FOLDER, not its id (measured 2026-12-23 in
+ * a real bb: /settings/plugins/pc-agentd answers "This plugin is not installed", and
+ * every sibling settings route is a folder name: provider-acp, provider-codex, ...).
+ *
+ * WHAT A PERSON MAY ARRIVE WITH: `from=roam`, and `return`, the Pi Roam page they
+ * left. The return target is a value out of the address bar, so it is a stranger's
+ * until roamReturnTarget has answered; a refused one is simply not drawn, and the
+ * person still has bb's own way back. Nothing here frames bb: a page the agent's
+ * own zone serves could cover a frame, and the whole point of coming here is that
+ * this page is served from the origin the agent does not serve. */
+export function AccountsSection() {
+  const here = browserHost();
+  const asked = accountArrival(here);
+  // NO SCROLL HERE, AND THAT IS A MEASUREMENT (2026-12-23, a real bb): the id below
+  // names the section, and the browser's own hash handling is what a person's address
+  // works with — but an explicit scrollIntoView on this page moves NOTHING. Measured
+  // with the section rendered and its banner on screen: element top 826 px before,
+  // 826 px after, and the page's scrolling container at 198 px either way. An effect
+  // that scrolls on mount, one on a frame and one on a timer all measured the same.
+  // So this section does not pretend to place the page: it draws the one thing the
+  // other sections do not have — the banner that says the person came from Pi Roam —
+  // and a person arriving reads it where they land.
+  return h("div", { className: "flex flex-col gap-4", id: ACCOUNTS_ANCHOR, "data-accounts-section": "" },
+    asked.from === "roam"
+      ? h("div", { className: "flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", "data-back-to-roam": "" },
+        h("p", { className: "font-medium" }, ACCOUNTS_COPY.backTitle),
+        h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backHint),
+        asked.returnTo === ""
+          ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backNowhere)
+          : h("a", { href: asked.returnTo, className: ACCOUNT_BUTTON + " self-start no-underline" }, ACCOUNTS_COPY.back))
+      : null,
+    h(AccountsSettings, {}),
+  );
+}
+
+/** The id the arriving page scrolls to, and the address's anchor. */
+const ACCOUNTS_ANCHOR = "accounts";
+
+/** This window's own name, for the check below: an address that cannot be read is a
+ * page with no name, which no return target then matches. */
+function browserHost() {
+  try { return window.location.host; } catch { return ""; }
+}
+
+/** The two words Pi Roam's entry asks with, and the return target that survived
+ * them: from=roam, and a page on one of this piercloud's own names. */
+export function accountArrival(here: string) {
+  let from = "", back = "";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    from = params.get("from") ?? "";
+    back = params.get("return") ?? "";
+  } catch { return { from: "", returnTo: "" }; }
+  return { from, returnTo: roamReturnTarget(back, here) };
+}
+
+/** WHERE A RETURN TARGET MAY POINT: a name of this same piercloud, never a site
+ * somebody else chose. The target arrives in the address bar, so it is a stranger's
+ * value; this is the one rule that turns it into a link.
+ *
+ * Two shapes are the slice's own. The page's own name (a sandbox serves both apps
+ * from one 127.0.0.1, and a BYOH machine's two names can be one), and a sibling
+ * name — <label>.<alias>.<domain>, which is how every piercloud names Pi Roam, bb,
+ * the console and the rest: same alias and domain, a different first label. Anything
+ * else — another domain, a scheme that is not http(s), a name with a user in it — is
+ * refused (""), and the caller draws no link rather than a wrong one. */
+export function roamReturnTarget(value: any, here: any) {
+  if (typeof value !== "string" || value === "" || typeof here !== "string" || here === "") return "";
+  let target;
+  try { target = new URL(value); } catch { return ""; }
+  if (target.protocol !== "https:" && target.protocol !== "http:") return "";
+  if (target.username !== "" || target.password !== "") return "";
+  if (target.host === here) return target.toString();
+  const mine = here.split("."), theirs = target.host.split(".");
+  if (mine.length < 3 || theirs.length !== mine.length) return "";
+  if (mine.slice(1).join(".") !== theirs.slice(1).join(".")) return "";
+  if (theirs[0] === "" || theirs[0] === mine[0]) return "";
+  return target.toString();
+}
+
+/** The one signal between this plugin's sections: a credential saved in the models
+ * section is an account the accounts section has not read yet. bb mounts the two
+ * independently and neither owns the other, so the page carries the word. */
+const ACCOUNTS_CHANGED = "pc-accounts-changed";
+
+function sayAccountsChanged() {
+  try { window.dispatchEvent(new Event(ACCOUNTS_CHANGED)); } catch { /* a page with no window hears nothing */ }
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -8321,23 +8430,17 @@ export function WindowHolder() {
     const beat = async () => {
       const node = holderNode();
       if (stopped || node === "") return;
+      let answer;
       try {
-        const answer = await windowPress({ mode: "beat" });
-        if (answer !== null && typeof answer === "object" && answer.state === "open") return;
-        // An answer that is not an open window is the window saying it is gone: this tab
-        // stops claiming it.
-        holderClear(node);
-      } catch (error: any) {
-        // A NETWORK THAT IS DOWN IS NOT A CLOSED WINDOW: the next beat tries again, and the
-        // slice's grace is what covers the gap. An answer FROM the door is different: 429 is
-        // the cap (a beat is out of it, so this is not the window's answer) and 404 is a page
-        // this session may not read; both leave the marker. Anything else is the verb saying
-        // there is no window, and the marker goes.
-        if (error !== null && typeof error === "object" && typeof error.status === "number"
-          && error.status !== 429 && error.status !== 404) {
-          holderClear(node);
-        }
+        answer = await windowPress({ mode: "beat" });
+      } catch {
+        return;
       }
+      if (answer.ok && answer.doc.state === "open") return;
+      // The cap is not this window's answer (a beat is out of it), and a person who is not
+      // the owner is not this tab's business: neither clears the marker.
+      if (answer.status === 429 || answer.status === 404) return;
+      holderClear(node);
     };
     void beat();
     const id = setInterval(() => { void beat(); }, WINDOW_BEAT_MS);
@@ -9366,6 +9469,19 @@ export default definePluginApp((app: any) => {
     title: "Model key",
     description: "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.",
     component: ConnectAISettings,
+  });
+  // THE ACCOUNTS, BY NAME (lane roam-signin, 2026-12-23). One page for both apps: this
+  // one, on bb's origin, which is the origin the agent's zone cannot serve. Pi Roam
+  // opens /settings/plugins/<this plugin>?from=roam&return=<the Pi Roam page> and
+  // draws no accounts UI of its own, so there is not a second copy of this screen and
+  // nothing of it can be covered by a page the agent wrote. The words are bb's own
+  // (ACCOUNTS_COPY). A piercloud whose plugin predates this section keeps the
+  // accounts inside "Model key", which is where they were.
+  app.slots.settingsSection({
+    id: "accounts",
+    title: ACCOUNTS_COPY.title,
+    description: "The AI accounts your chats may use, in the order they are tried. Add one with a sign-in or a key, or remove one.",
+    component: AccountsSection,
   });
   // The same component as the first section of bb's setup guide. bb mounts a
   // plugin's setupGuideSection only where the guide asks for it; the slice's
