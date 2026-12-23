@@ -3315,6 +3315,25 @@ const WHEN_AHEAD_MAX_MS = 24 * 3600 * 1000;
 const WHEN_FIRST_MS = Date.UTC(2026, 0, 1);
 const WHEN_LAST_MS = Date.UTC(2100, 0, 1);
 
+// ONE INSTANT, ONE READING (lane card-clock, user-walk run 250's NEW-250-B, 2026-12-23).
+// A stamp with no zone is UTC, and that is not a guess: every writer on this tree emits
+// RFC3339 UTC -- pc-status/5's apt_last_success, scripts/pc-release-update's iso(),
+// pc-tenant's own UTC().Format(time.RFC3339) -- so a stamp that lost its trailing "Z" on
+// the way here still names those digits in UTC. `Date.parse` reads a zoneless date-time as
+// the READER's zone instead, which turns "2026-12-23T07:45:07" into an hour that never
+// happened for a reader in Europe/Rome and into a different wrong hour for every other
+// reader, one surface at a time. Reading it as UTC is also what keeps an OLDER slice
+// readable: whichever form arrives, the card prints the reader's zone from the one helper
+// below, and no surface has to trust the shape of the bytes to know whose clock they are.
+const WHEN_ZONELESS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+
+export function updateInstant(value: any = undefined) {
+  if (typeof value !== "string") return NaN;
+  const text = value.trim();
+  if (text === "") return NaN;
+  return Date.parse(WHEN_ZONELESS.test(text) ? text.replace(" ", "T") + "Z" : text);
+}
+
 // ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (user-walk run 111, NEW-111-C, test AND tutto,
 // 2026-12-21T13:17Z). The card put three instants on one screen in two formats -- "Updated to 0.3.193
 // today at 13:51" (24-hour, updateNewsWhen), "Checked for a new piercloud version 12/21/2026, 2:18:32
@@ -3325,7 +3344,7 @@ const WHEN_LAST_MS = Date.UTC(2100, 0, 1);
 // it is older), so no two lines of it can read as two accounts of one minute. What is NOT shared is
 // the walls: an instant this page may not print is still refused here, before any naming.
 export function updateWhen(value: any = undefined, now: any = undefined) {
-  const parsed = typeof value === "string" ? Date.parse(value) : NaN;
+  const parsed = updateInstant(value);
   if (!Number.isFinite(parsed)) return "";
   if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
@@ -6788,15 +6807,27 @@ export function updateAnswer(view: any = undefined) {
 
 // restartWhen names an instant the way a person says it: "tonight at 21:00",
 // "tomorrow at 03:00", "Monday at 03:00".
-export function restartWhen(iso: any = undefined) {
-  const at = new Date(typeof iso === "string" ? iso : "");
-  if (Number.isNaN(at.getTime())) return "";
-  const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const today = new Date();
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  if (at.toDateString() === today.toDateString()) return (at.getHours() >= 17 ? "tonight at " : "today at ") + clock;
-  if (at.toDateString() === tomorrow.toDateString()) return (at.getHours() < 6 ? "tonight at " : "tomorrow at ") + clock;
-  return at.toLocaleDateString([], { weekday: "long" }) + " at " + clock;
+//
+// IT SPEAKS THE CARD'S OWN CLOCK (lane card-clock, 2026-12-23). This line is drawn on the
+// restart block one block under the Updates card, and it printed its clock with
+// `toLocaleTimeString([], ...)` -- "09:00 PM" in a US locale -- beside a card whose every
+// other instant is 24-hour ("today at 21:02"), read its stamp with `new Date(text)` so a
+// stamp that lost its zone became the reader's local hour (updateInstant, above), and drew
+// an instant no clock on this tree can vouch for ("4/3/2217") as a weekday. One parse, one
+// clock, one set of day boundaries -- the reader's, the same ones updateNewsWhen uses. What
+// STAYS is the forward-looking wording a scheduled restart needs ("tonight", "tomorrow", the
+// weekday), because the past-tense helper cannot say a time that has not happened yet.
+export function restartWhen(iso: any = undefined, now: any = undefined) {
+  const at = updateInstant(iso);
+  if (!Number.isFinite(at) || at < WHEN_FIRST_MS || at >= WHEN_LAST_MS) return "";
+  const clockNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const when = new Date(at);
+  const days = Math.round((dayStart(at) - dayStart(clockNow)) / 86400_000);
+  const clock = updateClock(when);
+  if (days === 0) return (when.getHours() >= 17 ? "tonight at " : "today at ") + clock;
+  if (days === 1) return (when.getHours() < 6 ? "tonight at " : "tomorrow at ") + clock;
+  if (days > 1 && days < 7) return when.toLocaleDateString([], { weekday: "long" }) + " at " + clock;
+  return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at " + clock;
 }
 
 function capital(text: string) {
