@@ -15358,6 +15358,9 @@ cases.updatesReleaseRoute = async () => {
   process.env.PC_UPDATE_SPOOL = spool;
   const convergeProgress = join(dir, "converge-progress");
   const convergeRunning = join(dir, "converge-running");
+  const movePath = join(dir, "move.json");
+  const moveBefore = process.env.PC_UPDATE_MOVE_FILE;
+  process.env.PC_UPDATE_MOVE_FILE = movePath;
   process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
   process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
   process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
@@ -15404,6 +15407,28 @@ cases.updatesReleaseRoute = async () => {
       && answered.status === 200 && /no-store/.test(String(answered.headers.get("cache-control"))),
       String(answered?.status) + " " + String(answered?.headers?.get?.("cache-control")));
     const facts = JSON.parse(await answered.text());
+    // THE SLICE'S ONE POSITION, REPUBLISHED (NEW-238-A / NEW-240-A): the facts carry the move
+    // exactly as the decider wrote it -- a count, the part in words, or the finished moment --
+    // and carry no key at all where the slice wrote none. A page that drew a step of its own
+    // arithmetic is the defect this ends.
+    eq("... and no move at all where the slice wrote none", facts.move, undefined);
+    writeFileSync(movePath, JSON.stringify({ step: 34, of: 66 }));
+    eq("... a count over the whole update, as the slice decided it",
+      JSON.parse(await (await live.route[2]()).text()).move, { step: 34, of: 66 });
+    writeFileSync(movePath, JSON.stringify({ said: "part 2 of 2" }));
+    eq("... the part in the slice's own words where no total can be stood behind",
+      JSON.parse(await (await live.route[2]()).text()).move, { said: "part 2 of 2" });
+    writeFileSync(movePath, JSON.stringify({ done: "0.3.225", age: "just now" }));
+    eq("... and the install that finished, with the slice's own age",
+      JSON.parse(await (await live.route[2]()).text()).move, { done: "0.3.225", age: "just now" });
+    // A FILE THIS BUILD CANNOT VOUCH FOR IS NO MOVE: a count outside its own bound, a word
+    // that is not a release, an empty string, an empty object.
+    for (const junk of [{ step: 9, of: 3 }, { done: "banana", age: "just now" }, { said: "" }, {}]) {
+      writeFileSync(movePath, JSON.stringify(junk));
+      eq("... " + JSON.stringify(junk) + " is no move",
+        JSON.parse(await (await live.route[2]()).text()).move, undefined);
+    }
+    rmSync(movePath, { force: true });
     // THE SENTENCES A PAGE OF bb's CAN NOW DRAW: which release runs, which one is
     // installing, and the converge's own position. Every one of them is a field the
     // Updates page draws already -- same handler, same view -- and none is a second
