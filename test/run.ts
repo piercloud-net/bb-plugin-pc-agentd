@@ -10676,7 +10676,11 @@ cases.updatesWindowAlone = async () => {
 // any moment. Both pages draw the slice's one move now (pc-tenant's update_move.go) -- a count
 // over the whole install, the slice's words where no total can be stood behind, and NOTHING
 // where it says neither, which is the only answer an older slice gets.
-cases.updatesPosition = async () => {
+//
+// (The name is NOT updatesPosition: that case is the converge's own progress line, and two
+// cases under one key is the second silently replacing the first -- measured here, when this
+// case took that name and two mutants of CONVERGE_PROGRESS_CLAIM survived on CI.)
+cases.updatesOnePosition = async () => {
   const app = await loadAppInTemp("pc-updates-position-");
   try {
     eq("the slice's count is the line, over the whole install", app.loaded.updateMoveLine({ step: 50, of: 78 }), "step 50 of 78");
