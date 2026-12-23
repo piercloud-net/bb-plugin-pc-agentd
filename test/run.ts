@@ -2647,6 +2647,52 @@ cases.app = async () => {
       loaded.storyRunningLine(installingStory, ""), "");
     check("... and the home card draws that line",
       /storyRunningLine\(story,/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+    // A QUESTION TO THE PLATFORM THAT FAILED IS NEVER "UP TO DATE" (main's ruling 2026-12-23):
+    // the three ways a person's page meets a failed read, through the REAL reader, then the
+    // card's own answer. 0.2.83 and 0.2.86 drew "up to date" from platformOffer === "" alone,
+    // so a read that timed out or 5xx'd was drawn exactly like the console's own "there is
+    // nothing for you": test's Updates page said "up to date" over a live 0.3.225 offer.
+    const intentServer = await loadServer();
+    const realFetch = globalThis.fetch;
+    // THE TENANT NAME IS PUT BACK (this blocked four later cases while it leaked): every later
+    // case that calls the real updates.status handler reads PC_TENANT_USER, and a name left here
+    // makes that handler ask the CONSOLE over the network for alias test — which answers a live
+    // 0.3.225 offer, so their documents carried a platform answer they never asked for.
+    const realTenantUser = process.env.PC_TENANT_USER;
+    process.env.PC_TENANT_USER = "test";
+    const readAfter = async (fetchImpl: any) => {
+      globalThis.fetch = fetchImpl;
+      try {
+        return await intentServer.updateIntentFetch("0.3.211");
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    };
+    const timedOut = await readAfter(async () => {
+      const aborted: any = new Error("aborted");
+      aborted.name = "AbortError";
+      throw aborted;
+    });
+    eq("a read that timed out makes no answer", timedOut.state + ":" + timedOut.reason, "unknown:timeout");
+    const fivexx = await readAfter(async () => ({ ok: false, status: 503, text: async () => "" }));
+    eq("a 5xx makes no answer", fivexx.state + ":" + fivexx.reason, "unknown:http");
+    const garbage = await readAfter(async () => ({ ok: true, status: 200, text: async () => "<html>nope</html>" }));
+    eq("a body this build cannot read makes no answer", garbage.state + ":" + garbage.reason, "unknown:not-json");
+    if (realTenantUser === undefined) delete process.env.PC_TENANT_USER;
+    else process.env.PC_TENANT_USER = realTenantUser;
+    for (const platform of [timedOut, fivexx, garbage]) {
+      const view = { state: "up_to_date", running: "0.3.211", offers: [], platform,
+        generated_at: "2026-12-23T09:00:00Z" };
+      eq("the platform did not answer this page", loaded.platformAnswered(view), false);
+      const lines = loaded.updateVersionLines(view).map((line: any) => String(line.text));
+      eq("no up-to-date claim is made over it",
+        lines.some((text: string) => /up to date/i.test(text)), false);
+      check("the card names the release it runs instead",
+        lines.includes(loaded.UPDATE_COPY.running("0.3.211")), String(lines));
+      check("and the check line says what the question did",
+        /did not come back in time|did not answer|came back in a shape this page cannot read/.test(loaded.checkWhyLine(view)),
+        loaded.checkWhyLine(view));
+    }
 
     eq("a document that names no version and waits says the release is current without inventing one",
       loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false, patch: packagesPatch })?.headline,

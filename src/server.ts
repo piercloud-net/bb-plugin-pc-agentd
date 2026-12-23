@@ -2462,8 +2462,14 @@ function updateIntentStamp(at: any) {
 }
 
 /** updateIntentFetch is one read of the console's answer, bounded and total: every way it
- * can fail answers the unknown view, so no rejection reaches the card. */
-async function updateIntentFetch(staged: string = "") {
+ * can fail answers the unknown view, so no rejection reaches the card.
+ *
+ * EXPORTED FOR THE ONE RULE IT CARRIES (main's ruling 2026-12-23): a question to the platform
+ * that failed may never become "your piercloud is up to date". The three failures a person
+ * meets -- a timeout, a 5xx and a body this build cannot read -- are exercised through this
+ * function in test/run.ts, because a view built by hand cannot prove how the reader maps them.
+ */
+export async function updateIntentFetch(staged: string = "") {
   const alias = (typeof process.env.PC_TENANT_USER === "string" ? process.env.PC_TENANT_USER : "").trim();
   if (!TENANT_ALIAS.test(alias)) return updateIntentUnknown("no-alias");
   const controller = new AbortController();
