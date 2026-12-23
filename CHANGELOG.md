@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The home card dates the offer it names and presses only from a live answer (closes #574)
+
 
 ## [0.2.99] - 2026-12-23
 
