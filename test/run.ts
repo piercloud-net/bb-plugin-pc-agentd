@@ -502,7 +502,34 @@ cases.wake = async () => {
     const cut = await wake({ requestId: "wake_7", thread: "thr_own", text: "late", mode: "start", idempotencyKey: "crashy", at: Date.now() });
     eq("a wake cut by a crash is not sent twice", cut.outcome, "failed");
     check("and the answer tells the caller to look before sending again", /may already be in that chat/.test(String(cut.message)));
+    check("and it does not invent a cause it cannot know", !/restarted/.test(String(cut.message)));
+    check("and it says the message was not confirmed either way", /not confirmed either way/.test(String(cut.message)));
     eq("no turn was started for it", sends().length, sentBefore);
+    // THE CLAIM READ WAITS (lane bb-agents-4). The same request handled twice is
+    // real: a bridge start replays each thread from seq 0, and the answer record
+    // exists only after an answer, so a request in flight when the previous bridge
+    // died is handled again. The claim it finds belongs to that other attempt, and
+    // that attempt is the one that writes "sent" — so reading it once and calling
+    // it a failure said "failed" about a message that had just landed. The pid is
+    // what makes the wait affordable: a live owner is waited for, a dead one is not.
+    const liveClaim = join(dataDir, "plugin-requests", "sent-live.json");
+    writeFileSync(liveClaim, JSON.stringify({ state: "claim", at: Date.now(), pid: process.pid, thread: "thr_own" }));
+    const landing = setTimeout(() => writeFileSync(liveClaim, JSON.stringify({ state: "sent", at: Date.now(), thread: "thr_own" })), 150);
+    const started = Date.now();
+    const waited = await wake({ requestId: "wake_10", thread: "thr_own", text: "in flight", mode: "start", idempotencyKey: "live", at: Date.now() });
+    clearTimeout(landing);
+    eq("a claim whose owner is still sending answers what that attempt recorded", waited.outcome, "sent");
+    eq("and names the thread it landed in", waited.thread, "thr_own");
+    check("the answer came after the first attempt's write, not before it", Date.now() - started >= 100);
+    eq("and no second turn was started", sends().length, sentBefore);
+    const deadClaim = join(dataDir, "plugin-requests", "sent-gone.json");
+    writeFileSync(deadClaim, JSON.stringify({ state: "claim", at: Date.now(), pid: 4194304, thread: "thr_own" }));
+    const goneAt = Date.now();
+    const gone = await wake({ requestId: "wake_11", thread: "thr_own", text: "nobody home", mode: "start", idempotencyKey: "gone", at: Date.now() });
+    eq("a claim whose owner is gone is answered at once", gone.outcome, "failed");
+    check("no wait was spent on a process that cannot write", Date.now() - goneAt < 2000);
+    check("and it still says the message was not confirmed", /not confirmed either way/.test(String(gone.message)));
+    eq("no turn was started for it either", sends().length, sentBefore);
 
     // 4. RULE 3: a person's stop wins over a wake that was already queued. The
     // wake's own at is the commit time; a stop at or after it refuses the wake.

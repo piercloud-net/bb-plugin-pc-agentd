@@ -21,7 +21,7 @@ import { connect } from "node:net";
 import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 // The rewind card's one sentence and its two readers (see that file: the words are
@@ -2107,9 +2107,13 @@ function openStream(watch: any = undefined) {
   watch.id = watchId;
   watch.stopped = false;
   state.watches.set(threadId, watch);
+  debugLine("watch " + threadId + ": open " + watchId + " from seq " + watch.lastSeq + " (pid " + process.pid + ")");
   state.client.subscribe(watchId, (frame: any) => {
     if (watch.stopped || watch.id !== watchId) return;
     if (frame.done === true) { stopWatch(threadId); return; }
+    if (typeof frame?.event?.type === "string" && frame.event.type.endsWith(".request")) {
+      debugLine("watch " + threadId + ": " + frame.event.type + " " + String(frame.event.requestId ?? "") + " at seq " + String(frame.seq) + " on watch " + watchId);
+    }
     if (typeof frame.seq === "number" && frame.seq > watch.lastSeq) watch.lastSeq = frame.seq;
     onEvent(threadId, frame);
   });
@@ -4565,6 +4569,44 @@ function threadSendMarker(key: any = undefined) {
   return join(root, "sent-" + safe + ".json");
 }
 
+/** How long a claim read waits for the attempt that wrote it, and how often it
+ * looks. The wait is the difference between an honest answer and a lie: a send
+ * takes ONE bb round trip on this box (tens of milliseconds), and the attempt
+ * writes "sent" before it answers, so anything past a second or so means that
+ * attempt is gone rather than slow. */
+const CLAIM_WAIT_MS = 4000;
+const CLAIM_POLL_MS = 50;
+
+/** True when a process id names a process on this box. Signal 0 checks liveness
+ * and sends nothing; a pid of 0 is the whole process group and is never asked. */
+function alive(pid: any = undefined) {
+  const value = Number(pid ?? 0);
+  if (!Number.isInteger(value) || value <= 0) return false;
+  try {
+    process.kill(value, 0);
+    return true;
+  } catch (error: any) {
+    // EPERM is another user's live process; ESRCH is gone.
+    return String(error?.code ?? "") === "EPERM";
+  }
+}
+
+/** The marker's state once the attempt that claimed it has had its chance: it
+ * turns "sent" the moment the send lands, so this returns "sent" when the message
+ * did land — and the claim when that attempt is gone (a dead pid), or when it is
+ * still running past the bound (then the answer says so instead of guessing). */
+async function waitForClaim(marker: any = undefined, ownerPid: any = undefined) {
+  const read = () => String(readMarker(marker).state ?? "claim");
+  if (!alive(ownerPid)) return read();
+  const deadline = Date.now() + CLAIM_WAIT_MS;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, CLAIM_POLL_MS));
+    const state = read();
+    if (state !== "claim") return state;
+  }
+  return "claim";
+}
+
 function readMarker(path: any = undefined) {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -4670,15 +4712,31 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
   const marker = threadSendMarker(request.idempotencyKey);
   if (marker !== null) {
     if (existsSync(marker)) {
-      if (String(readMarker(marker).state ?? "claim") === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      const recorded = readMarker(marker);
+      const state = String(recorded.state ?? "claim");
+      debugLine("wake " + request.idempotencyKey + ": marker " + state + " (pid " + process.pid + ")");
+      if (state === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      // A CLAIM IS A WAIT, NOT A VERDICT (lane bb-agents-4, measured in the sandbox).
+      // The same request is handled twice for one reason: a bridge start replays
+      // each thread's conversation from seq 0, and the durable "answered" record
+      // exists only AFTER an answer — so a request that was in flight when the
+      // previous bridge died arrives as if it were new, finds the claim its
+      // predecessor wrote, and used to answer "bb was restarted while this wake was
+      // being sent ... failed" while the message had LANDED (the same file turned
+      // "sent" a moment later). So: read it again, and keep reading while the
+      // attempt that claimed it is alive, because that attempt is the one that will
+      // write the outcome. Its pid is in the marker, so an owner that is gone costs
+      // no wait at all.
+      const settled = await waitForClaim(marker, Number(recorded.pid ?? 0));
+      if (settled === "sent") return { outcome: "sent", thread: request.thread, message: "" };
       return {
         outcome: "failed",
         thread: "",
-        message: "bb was restarted while this wake was being sent, so it may already be in that chat. Check there before sending it again.",
+        message: "an earlier attempt at this same send was interrupted before it recorded whether the message landed, so it was not confirmed either way: it may already be in that chat. Check there before sending it again.",
       };
     }
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-    writeFileSync(marker, JSON.stringify({ state: "claim", at: Date.now(), thread: request.thread, mode: request.mode }), { mode: 0o600 });
+    writeFileSync(marker, JSON.stringify({ state: "claim", at: Date.now(), pid: process.pid, thread: request.thread, mode: request.mode }), { mode: 0o600 });
   }
   try {
     // bb's OWN "queue-if-active" REFUSES an active thread (thread-send.ts's
@@ -5032,7 +5090,11 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
     text: String(event.text ?? ""),
   };
   if (request.requestId === "" || request.to === "" || request.text === "") return;
-  if (answered(request.requestId)) return;
+  if (answered(request.requestId)) {
+    debugLine("agent send " + request.requestId + ": already answered, dropped (thread " + threadId + ", pid " + process.pid + ")");
+    return;
+  }
+  debugLine("agent send " + request.requestId + ": arrived (thread " + threadId + ", to " + request.to + ", pid " + process.pid + ")");
   state.pluginRequests.add(request.requestId);
   const answer = async (outcome: any, thread: any, message: any) => {
     await state.client.request("thread-result", {
@@ -6173,6 +6235,18 @@ function answeredRoot() {
 /** True when this request was already answered — by this process or by an
  * earlier one. The daemon's journal dedup makes the RESULT single; this makes
  * the staging, the card and the CLI single too, across a bb restart. */
+/** One debug line, off unless PC_AGENT_DEBUG is set: to stderr, and to
+ * PC_AGENT_DEBUG_FILE when a lane has to read it back (bb spawns this host and
+ * keeps its own log, so a host's stderr is not always where a person can look). */
+function debugLine(message: any = undefined) {
+  if (process.env.PC_AGENT_DEBUG === undefined) return;
+  const line = String(message ?? "") + String.fromCharCode(10);
+  try { process.stderr.write(line); } catch {}
+  const file = process.env.PC_AGENT_DEBUG_FILE;
+  if (file === undefined || file === "") return;
+  try { appendFileSync(file, line); } catch {}
+}
+
 function answered(requestId: any = undefined) {
   if (state.pluginRequests.has(requestId)) return true;
   const root = answeredRoot();
