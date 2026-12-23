@@ -3351,6 +3351,47 @@ const agentListInput = objectSchema((value: any) => {
   return null;
 });
 
+// The address a SendMessage names, resolved to a thread (lane bb-agents, piece 2):
+// called by this plugin's host artifact only, from the agent.send.request event.
+// The model's `to` is NEVER a thread id the bridge trusts: it is a name this chat
+// gave a child, an id or the start of one, or @parent, and this op says which chat
+// that is — or refuses in words the model can act on. bb is the only place the
+// answer exists. (The `session:` arm — another of the person's own chats — comes
+// with its own issue: it is a different rule from "a chat this one started".)
+const agentResolveInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId", "to"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  if (typeof value.to !== "string" || value.to === "" || value.to.length > 256) return "to must be a non-empty string of at most 256 characters";
+  return null;
+});
+
+const agentResolveOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  const thread = value.thread;
+  const refused = value.refused;
+  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
+  if (thread !== "" && refused !== "") return "a resolve answers a thread or a refusal, never both";
+  if (thread === "" && refused === "") return "a resolve answers a thread or a refusal";
+  return null;
+});
+
+/** The name this plugin gave a child, read out of the title it wrote: the spawn
+ * writes "name: description", and only a head that passes the name rules is a name
+ * (a description holding ": " is not one). The daemon reads the same convention
+ * back the same way (pc-agentd's agentlist.ts). */
+function agentNameInTitle(title: any): string {
+  const said = String(title ?? "");
+  const at = said.indexOf(": ");
+  if (at <= 0) return "";
+  const head = said.slice(0, at);
+  return AGENT_NAME_CHARS.test(head) && head.length <= MAX_AGENT_NAME_CHARS ? head : "";
+}
+
 const agentListOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   const threads = value.threads;
@@ -4604,6 +4645,10 @@ const contract = {
   // The children of the thread that asked, for pc-agentd's ListAgents tool: bb's
   // own id, title and status per row, read from its tree and nothing inferred.
   "agent.list": { input: agentListInput, output: agentListOutput },
+  // The address a SendMessage names, resolved against this chat's own tree: a name
+  // it gave a child, an id or the start of one, or @parent. It reads and answers;
+  // sending is the host's (the wake it already has).
+  "agent.resolve": { input: agentResolveInput, output: agentResolveOutput },
   // A helper's chat (design B): called by this plugin's host artifact only, from
   // the helper.open event; the answer is the new child thread's id.
   "helper.open": { input: helperOpenInput, output: helperOpenOutput },
@@ -4820,6 +4865,40 @@ function handlers(bb: any = undefined) {
         .filter((row: any) => row.id !== "")
         .slice(0, MAX_AGENT_LIST_ROWS);
       return { threads };
+    },
+    "agent.resolve": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      const said = String(input.to ?? "").trim();
+      // @parent: the chat that started this one. The one address the CLI spells
+      // rather than naming, and the one a child most often needs.
+      if (said === "@parent") {
+        const own = await sdk.threads.get({ threadId: input.sourceThreadId });
+        const parent = String(own?.parentThreadId ?? "");
+        if (parent === "") return { thread: "", refused: "This chat is the top of its tree, so there is no parent chat to message." };
+        return { thread: parent, refused: "" };
+      }
+      const rows = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_AGENT_LIST_ROWS });
+      const children = (Array.isArray(rows) ? rows : []).filter((row: any) => typeof row?.id === "string" && row.id !== "");
+      // A name this chat gave a child at spawn.
+      const named = children.filter((row: any) => agentNameInTitle(row.title) === said);
+      if (named.length === 1) return { thread: String(named[0].id), refused: "" };
+      if (named.length > 1) {
+        return { thread: "", refused: said + " names more than one agent in this chat (" + named.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use the id." };
+      }
+      // An id, or the start of one.
+      const exact = children.find((row: any) => String(row.id) === said);
+      if (exact !== undefined) return { thread: String(exact.id), refused: "" };
+      const prefixed = children.filter((row: any) => String(row.id).startsWith(said));
+      if (prefixed.length === 1) return { thread: String(prefixed[0].id), refused: "" };
+      if (prefixed.length > 1) {
+        return { thread: "", refused: said + " starts more than one agent's id in this chat (" + prefixed.map((row: any) => String(row.id)).join(", ") + "), so nothing was sent. Use more of the id." };
+      }
+      // The chat that started this one, by its own id: still family, and a child
+      // that needs to answer its parent should be able to name it.
+      const own = await sdk.threads.get({ threadId: input.sourceThreadId });
+      const parent = String(own?.parentThreadId ?? "");
+      if (parent !== "" && (parent === said || parent.startsWith(said))) return { thread: parent, refused: "" };
+      return { thread: "", refused: "This chat has no agent called or starting with \"" + said + "\" and no chat with that id, so nothing was sent. Use a name you gave an agent, its id, or @parent." };
     },
     "agent.spawn": async (input: any) => {
       const sdk = pluginSdk(bb);
