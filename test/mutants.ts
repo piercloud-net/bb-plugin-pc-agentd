@@ -3017,8 +3017,8 @@ const allMutants = [
     claim: RUN57_CLAIM,
     name: "the card blames a window that is not set",
     file: "src/app.ts",
-    from: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {\n  if (window === null || window === undefined || typeof window !== "object") return false;',
-    to: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {',
+    from: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined, view: any = undefined) {\n  // ... AND NOT WHILE THE SLICE IS RETRYING IT BY ITSELF (NEW-205-A): the sentence\'s own\n  // subject is the window, and a reader who takes "does not try it again" as "nobody will" was\n  // told the opposite of what the record holds (retry {try:1,of:6}, no stopped word). Where a\n  // try is live the card says so instead (windowRetrying).\n  if (retryLive(view) !== null) return false;\n  if (window === null || window === undefined || typeof window !== "object") return false;',
+    to: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined, view: any = undefined) {\n  if (retryLive(view) !== null) return false;',
     case: "run57Card",
   },
   {
@@ -4299,8 +4299,8 @@ const allMutants = [
     claim: WINDOW_HOLD_COPY_CLAIM,
     name: "the window's line gives the attempt to the person's window again",
     file: "src/app.ts",
-    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
-    to: '  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again. It waits for your approval.",',
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
+    to: '  windowHeld: "This update is stopped: the attempt your window made did not finish, and the window does not try it again.",',
     case: "updatesWindowHeld",
   },
   {
@@ -4308,8 +4308,28 @@ const allMutants = [
     claim: WINDOW_HOLD_COPY_CLAIM,
     name: "the window's line sends the reader to an approval above that may not be there",
     file: "src/app.ts",
-    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
     to: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. Approve it above and your piercloud tries once more.",',
+    case: "updatesWindowHeld",
+  },
+  {
+    // ... and with the held line drawn over a slice that is retrying the release by itself
+    // (NEW-205-A, pier's 0.3.212004: retry {try:1,of:6}, the gate's own retry at 23:47:03Z).
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line says nobody will try it again while the slice is retrying",
+    file: "src/app.ts",
+    from: '  if (retryLive(view) !== null) return false;',
+    to: '  if (retryLive(view) !== null && window === undefined) return false;',
+    case: "updatesWindowHeld",
+  },
+  {
+    // ... and with a press promised from a page that may carry none (NEW-204-A, user walk run 204,
+    // pier): the shipped clause this lane deleted, put back.
+    claim: WINDOW_HOLD_COPY_CLAIM,
+    name: "the window's line promises an approval the page may not carry",
+    file: "src/app.ts",
+    from: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again.",',
+    to: '  windowHeld: "This update will not install by itself: the attempt did not finish, and the window does not try it again. It waits for your approval.",',
     case: "updatesWindowHeld",
   },
   {
