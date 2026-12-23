@@ -1102,6 +1102,19 @@ function turnStartStepWords() {
     + "It starts on your message as soon as that step ends.";
 }
 
+// keptWorkingWords is the line a reconnecting bridge says when it has taken a run
+// back from the daemon (debugging note 2026-12-23, "bb tells a person to retry a run
+// that never stopped"). bb writes its own row when its host daemon dies --
+// "Thread interrupted because the host daemon disconnected / Please retry the thread
+// to continue" -- and that row is bb's to withhold, not a provider's. What this
+// bridge knows, and bb does not, is that the run never stopped: the daemon was in
+// the middle of a step the whole time, and the chat has just been attached to it
+// again. So the true sentence is said once, next to bb's, and it asks for nothing:
+// there is no retry to press, and pressing one is what bb refuses as competing_turn.
+function keptWorkingWords() {
+  return "Your agent kept working. This chat has reconnected to it; nothing was lost.";
+}
+
 // clearStartGuard() drops the record's two timers. Called by every path that
 // settles the record they were armed on, so neither can outlive its turn.
 function clearStartGuard(turn: any = undefined) {
@@ -1772,7 +1785,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, failedTurnWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -2117,7 +2130,29 @@ async function reattachRuns() {
       // Only a thread that was really taken back is in flight here: a thread this
       // bridge already holds (or a daemon that would not watch) keeps whatever the
       // watch says, and the start bound asks the daemon itself before it speaks.
-      if (adopted) rememberRun(run.threadId, run);
+      if (adopted) {
+        rememberRun(run.threadId, run);
+        // AND THE PERSON IS TOLD THE RUN DID NOT STOP (debugging note 2026-12-23,
+        // "bb tells a person to retry a run that never stopped"). A bb restart during
+        // a run leaves bb's OWN error row above the work that carried on -- "Thread
+        // interrupted because the host daemon disconnected / Please retry the thread
+        // to continue" -- and that row is bb's, not a provider's, so it stays. The
+        // one fact beside it is this bridge's, and it is said here.
+        //
+        // ONCE PER RECONNECT, and this is the shape that makes it so: reattachRuns is
+        // the one-shot (state.reattached) and adopted is true only for a run the
+        // daemon names as live and this process did not already hold. A page load
+        // restarts nothing -- no initialize, no list, no line; a second tab reaches a
+        // thread this bridge already holds, which attachRun refuses; a run that ENDED
+        // or was lost while bb was away is not in the daemon's list, so nothing is
+        // adopted and nothing is claimed -- and no sentence is owed there, because a
+        // run this process never saw is not a fact it has.
+        //
+        // NOT THE MODEL'S, and nothing may make it so: a delta goes to bb's thread and
+        // to nobody else -- no item, no submit, no frame to the daemon -- so it cannot
+        // enter the conversation the harness holds or move the prompt cache around it.
+        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
+      }
     } catch (error) {
       if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String((error as any)?.message ?? error) + "\n");
     }
