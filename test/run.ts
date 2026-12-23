@@ -10824,8 +10824,15 @@ cases.updatesWindowButtonsOneRow = async () => {
       && node.children.includes(save) && node.children.includes(clear));
     check("... in ONE container, so neither sits on a row of its own", row !== undefined);
     const rowClass = String(row?.props?.className ?? "");
-    check("... and that container is a row that wraps at 390, never a stack",
-      /(^|\s)flex-row(\s|$)/.test(rowClass) && /(^|\s)flex-wrap(\s|$)/.test(rowClass)
+    // IT KEEPS ITS OWN WIDTH AND NEVER WRAPS (lane home-stale, user walk 20261223T2257Z, pier's card at
+    // 1280): "wraps at 390" was the claim, and what the wrap did was fire at 1280 -- the pair is the
+    // row's LAST child, so it was given what the four labelled fields left (about one button's width)
+    // and the two buttons stacked one above the other, the pair's top above the fields' labels. Measured
+    // in the sandbox after this claim changed: at 1280 both bottoms sit on the inputs' line (zone field
+    // 378-426, buttons 390-427); at 390 the form is a column and the pair is already under the fields.
+    check("... and that container is one row that keeps its own width and never wraps",
+      /(^|\s)flex-row(\s|$)/.test(rowClass) && !/(^|\s)flex-wrap(\s|$)/.test(rowClass)
+      && /(^|\s)shrink-0(\s|$)/.test(rowClass) && /(^|\s)items-end(\s|$)/.test(rowClass)
       && !/(^|\s)flex-col(\s|$)/.test(rowClass), rowClass);
     const formRow = drawn.find((node: any) => Array.isArray(node.children) && node.children.includes(row));
     const formClass = String(formRow?.props?.className ?? "");
