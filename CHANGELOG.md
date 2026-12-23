@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- An answer ends the checking word, and a settled withdrawal keeps the page's clock (closes #486)
+
 
 ## [0.2.87] - 2026-12-23
 
