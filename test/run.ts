@@ -329,10 +329,20 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     // change, which is what the chip gates on).
     "export const experimental_usePluginId = () => 'provider-pi-durable';",
     "export const useBbContext = () => ({ projectId: null, threadId: null, experimental_pluginPanel: null });",
+    // The rewind card's three (lane bb-chat-truth): bb's own markdown renderer, the
+    // composer handle the banner sits in, and the thread's extension state it reads.
+    // No thread is open in this harness, so the state is always null and the banner
+    // draws nothing — which is exactly what a pane without a thread must do.
+    "export const Markdown = () => null;",
+    "export const useComposer = () => ({ scope: null });",
+    "export const experimental_useThreadExtensionState = () => null;",
     "",
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
   cpSync(join(pluginDir, "src", "accounts.ts"), join(dir, "accounts.ts"));
+  // The app's own words and readers travel with it: the rewind card's sentence, its two
+  // readers and its validators live in one file (src/rewind.ts), and the app imports it.
+  cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -378,7 +388,11 @@ cases.protocol = async () => {
     // environment.* and select are the environment lane's ops in the same copy.
     // accounts is a provider's account order, switch and rests (pc-tenant #4485).
     // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
-    ["abort", "accounts", "adopt", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    // agent-spawn-result is lane bb-agents' answer to the Agent tool's one request
+    // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
+    // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
+    // bb's own children and their states, or the sentence that says why not.
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -388,8 +402,133 @@ cases.protocol = async () => {
   // about: one event type, derived from the committed journal entry.
   eq("the plugin.request event is declared",
     protocol.frames.event.properties.event.oneOf.map((branch: any) => branch.properties.type.const).includes("plugin.request"), true);
+  // THE MODEL WALK IS NOT ON THE HARNESS'S WIRE (owner ruling, 2026-12-23: an agent
+  // must not be able to flip it). The one frame a tool that speaks pc-agent/1 could
+  // reach is `accounts`, and it carries a row, an order, a switch and a wake -- no
+  // models field at all, and the frame refuses a field it does not declare. The only
+  // model-shaped op is `model-catalog`, which is a READ of the rows' catalogs and
+  // writes nothing. So the setting has no wire for an agent's harness to call, which
+  // is the same claim host.ts's own test makes from the plugin's side.
+  const accountsFrame = protocol.frames.request.oneOf.find((v: any) => v?.properties?.op?.const === "accounts");
+  check("the accounts frame carries no model list, and a frame that adds one is refused",
+    accountsFrame !== undefined && !("models" in accountsFrame.properties)
+    && accountsFrame.additionalProperties === false,
+    JSON.stringify(Object.keys(accountsFrame?.properties ?? {})));
   eq("cap", protocol.transport.max_frame_bytes, 1024 * 1024);
   check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
+};
+
+// cases.wake: the thread.send op's rules on the bridge side (main's ruling
+// 2026-12-23). One op starts a turn in another bb thread, and the rules that say
+// who may wake whom live HERE, in the op, because this is the side that knows bb's
+// thread tree and the person's stops.
+cases.wake = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "bb-wake-"));
+  const dataDir = join(dir, "data");
+  mkdirSync(dataDir, { recursive: true });
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = dataDir;
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const wakeFrames = () => agent.state.threadResults ?? [];
+  const sends = () => api.state.sends;
+  let turns = 0;
+  // One wake: a turn in the thread named, carrying the wake the daemon emitted.
+  const wake = async (event: any) => {
+    agent.state.threadSend = event;
+    turns += 1;
+    const before = wakeFrames().length;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-wake-" + String(turns), input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the wake's answer", () => wakeFrames().length > before);
+    agent.state.threadSend = undefined;
+    return wakeFrames()[wakeFrames().length - 1];
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_own", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread/start", () => out.messages.some((m: any) => m.id === 2));
+
+    // 1. THE WAKE ITSELF: a turn in the conversation's OWN thread, marked as coming
+    // from it (senderThreadId), with the daemon's mode passed through.
+    const own = await wake({ requestId: "wake_1", thread: "thr_own", text: "timer fired: check the build", mode: "start", idempotencyKey: "pc-timers:7", at: Date.now() });
+    eq("a wake to its own thread is sent", own.outcome, "sent");
+    eq("the answer names the thread the turn started in", own.thread, "thr_own");
+    eq("one send reached bb", sends().length, 1);
+    eq("the sender is THIS conversation's thread, never an argument", sends()[0].body.senderThreadId, "thr_own");
+    eq("start stays start: a wake never steals a live turn", sends()[0].body.mode, "start");
+    eq("the wake's words are the byte the daemon wrote", sends()[0].body.input, [{ type: "text", text: "timer fired: check the build" }]);
+
+    // 2. A CHILD and a PARENT are family; a stranger is not (rule 1).
+    api.state.threadParents["thr_child"] = "thr_own";
+    api.state.threadParents["thr_parent"] = null;
+    api.state.threadParents["thr_own"] = "thr_parent";
+    api.state.threadStatus["thr_own"] = "idle";
+    api.state.threadStatus["thr_parent"] = "idle";
+    api.state.threadStatus["thr_child"] = "idle";
+    api.state.threadParents["thr_stranger"] = null;
+    api.state.threadStatus["thr_stranger"] = "idle";
+    const child = await wake({ requestId: "wake_2", thread: "thr_child", text: "report", mode: "start", idempotencyKey: "k-child", at: Date.now() });
+    eq("a child is a place this chat may wake", child.outcome, "sent");
+    const parent = await wake({ requestId: "wake_3", thread: "thr_parent", text: "done", mode: "start", idempotencyKey: "k-parent", at: Date.now() });
+    eq("its parent is too", parent.outcome, "sent");
+    const stranger = await wake({ requestId: "wake_4", thread: "thr_stranger", text: "hello", mode: "start", idempotencyKey: "k-stranger", at: Date.now() });
+    eq("a stranger's thread is refused", stranger.outcome, "refused");
+    check("and the refusal names which rule it broke", /not this one, a chat it started, or the chat that started it/.test(String(stranger.message)));
+    eq("nothing was sent to the stranger", sends().length, 3);
+    const missing = await wake({ requestId: "wake_5", thread: "thr_ghost", text: "hello", mode: "start", idempotencyKey: "k-ghost", at: Date.now() });
+    eq("a thread bb does not have is refused, not guessed at", missing.outcome, "refused");
+    check("the refusal names the thread", String(missing.message).includes("thr_ghost"));
+
+    // 3. RULE 2: the idempotency key makes a replay ONE turn, across a restart of
+    // this bridge too: the marker lives in the plugin's own data dir.
+    const sentBefore = sends().length;
+    const replay = await wake({ requestId: "wake_6", thread: "thr_own", text: "timer fired: check the build", mode: "start", idempotencyKey: "pc-timers:7", at: Date.now() });
+    eq("a replayed wake answers sent", replay.outcome, "sent");
+    eq("and starts no second turn", sends().length, sentBefore);
+    // The crash window: the claim was written and the answer never came. The
+    // bridge must not risk a second turn; it says so, plainly.
+    const claimed = join(dataDir, "plugin-requests", "sent-crashy.json");
+    mkdirSync(dirname(claimed), { recursive: true });
+    writeFileSync(claimed, JSON.stringify({ state: "claim", at: Date.now(), thread: "thr_own" }));
+    const cut = await wake({ requestId: "wake_7", thread: "thr_own", text: "late", mode: "start", idempotencyKey: "crashy", at: Date.now() });
+    eq("a wake cut by a crash is not sent twice", cut.outcome, "failed");
+    check("and the answer tells the caller to look before sending again", /may already be in that chat/.test(String(cut.message)));
+    eq("no turn was started for it", sends().length, sentBefore);
+
+    // 4. RULE 3: a person's stop wins over a wake that was already queued. The
+    // wake's own at is the commit time; a stop at or after it refuses the wake.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_own", intent: "interrupt" } }));
+    await waitFor("the stop", () => out.messages.some((m: any) => m.id === 3));
+    const queued = await wake({ requestId: "wake_8", thread: "thr_own", text: "queued before the stop", mode: "start", idempotencyKey: "k-before", at: Date.now() - 60000 });
+    eq("a wake queued before the person's stop is refused", queued.outcome, "refused");
+    check("the refusal says the stop won", /They stopped that chat after this wake was queued/.test(String(queued.message)));
+    eq("and nothing was sent", sends().length, sentBefore);
+    const after = await wake({ requestId: "wake_9", thread: "thr_own", text: "a new request", mode: "start", idempotencyKey: "k-after", at: Date.now() + 1000 });
+    eq("a wake committed after the stop still runs", after.outcome, "sent");
+    eq("one more send", sends().length, sentBefore + 1);
+
+    // 5. THE WIRE: the answer is the schema's thread-result branch, and the wake is
+    // a declared event, never a new op per caller.
+    check("thread-result is a verb of the shared schema", protocol.frames.request.oneOf.some((v: any) => v.properties.op.const === "thread-result"));
+    check("and the wake event is declared", protocol.frames.event.properties.event.oneOf.some((b: any) => b.properties.type.const === "thread.send.request"));
+  } finally {
+    delete process.env.PC_BB_SERVER_URL;
+    // No SWALLOWED deadline and no swallowed close here: this file's own tooth
+    // refuses a catch that answers undefined (cases.pluginRequest's last check
+    // reads these bytes for the spelling), and a close that fails must fail the case.
+    try { await agent.close(); } catch { /* the fake daemon was already closed */ }
+    try { await api.close(); } catch { /* the fake bb API was already closed */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 cases.bridge = async () => {
@@ -510,9 +649,13 @@ cases.turnStart = async () => {
       String(host.turnStartNoticeMs()));
     check("the failure sentence says the number it waited",
       /did not start answering within 60 seconds/.test(host.turnStartWords(undefined)), host.turnStartWords(undefined));
-    check("... and the notice says how long is left, asking for nothing yet",
+    // THE NOTICE STAYS IN THE TRANSCRIPT AFTER THE VERDICT (main's ruling, 2026-12-23, after
+    // Pier's 390 px picture showed it above the give-up line): a countdown would then be a
+    // promise that is already false, so the line names the state and BOTH endings instead.
+    check("... and the notice names the state and both endings, with no countdown to go stale",
       /has not started answering yet/.test(host.turnStartNoticeWords(undefined, undefined))
-      && /If nothing starts in 45 seconds, the send is given up on./.test(host.turnStartNoticeWords(undefined, undefined)),
+      && /It ends either in an answer, here, or in a line that says the send was given up on\./.test(host.turnStartNoticeWords(undefined, undefined))
+      && !/seconds/.test(host.turnStartNoticeWords(undefined, undefined)),
       host.turnStartNoticeWords(undefined, undefined));
     // The bounds the case itself runs under, so a red is about the claim and never
     // about a minute of clock.
@@ -909,6 +1052,12 @@ cases.daemonAway = async () => {
       // The agent comes back and carries the run on: the call the restart cut is
       // settled, the answer is committed, the turn ends.
       agent.revive();
+      // The watch comes back BEFORE the answer is committed, which is the shape main
+      // measured on tutto: a live run, a tool working again, and the away line still
+      // standing over it in the present tense. The close is owed here, and only then
+      // does the run finish.
+      await clock.until("the watch is live again and the outage is closed in words",
+        () => deltasFor(out.messages, threadId).filter((d: any) => d.kind === "provider.warning").length === 2, 30000);
       agent.resume("conv-1", "the rest of the answer");
       await clock.until("the turn's close", () => deltasFor(out.messages, threadId).some((d: any) => d.kind === "turn.boundary"), 30000);
       await clock.settle();
@@ -918,7 +1067,20 @@ cases.daemonAway = async () => {
       eq("the call the restart cut is closed", deltas.filter((d: any) => d.kind === "item.close" && d.key?.providerItemId === "call-1").length, 1);
       eq("the turn ends with the daemon's own ending", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
       eq("... and idle follows it", deltas.slice(deltas.findIndex((d: any) => d.kind === "turn.boundary")).filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
-      eq("one line said the agent was away, not one per attempt", deltas.filter((d: any) => d.kind === "provider.warning").length, 1);
+      // TWO LINES, AND THE SECOND IS THE FIRST'S PAST TENSE (main's ruling 2026-12-23,
+      // after a picture: "paused, not lost" stood over a tool that had been working again
+      // for a minute and a half). The away line is said once, and the watch coming back
+      // closes it -- never while the chat's turn is over, which is the boundary case.
+      const said = deltas.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+      eq("one line said the agent was away, not one per attempt", said.filter((s: any) => s === host.awayWords()).length, 1);
+      eq("... and the watch coming back closes it", said.length, 2);
+      // The number is the bridge's own measure of the outage (this case drives a fake
+      // clock, so the sentence's SHAPE is what is pinned here, never a time the case
+      // made up): whole seconds, past tense, the answer carrying on, no claim of failure.
+      check("... in the past tense, naming how long it was away, and claiming nothing else",
+        /^Your piercloud's agent was away for \d+ seconds? while it restarted\. This answer carried on from where it stopped\.$/.test(said[1]),
+        said[1]);
+      check("... and never the present tense it closes", !/is not running/.test(said[1]), said[1]);
       // The rate, not the count: the fast burst, then no more than one try a
       // second on average — a four-minute outage must not cost four minutes of
       // dialling (six a second is what the fast burst alone would make of it).
@@ -1438,7 +1600,12 @@ const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
  * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
  * root a `projects` can never catch that. */
 function bbLikeBundledSdk(params: any = {}) {
-  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0 };
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0, stops: [],
+    // Lane durable-shared: the server half's wake-up. services maps a bb
+    // background service's name to its start(); events lists the handlers
+    // registered on bb's lifecycle events; retries is what the wake pass asked bb
+    // to continue, in order.
+    services: {}, events: {}, retries: [] };
   const sdk: any = {
     projects: {
       list: async (args: any) => { registered.projectLists += 1; registered.projectListArgs = args; return params.projects ?? []; },
@@ -1446,8 +1613,37 @@ function bbLikeBundledSdk(params: any = {}) {
     },
     hosts: { list: async () => { registered.hostLists += 1; return params.hosts ?? [{ id: "host_1" }]; } },
     threads: {
-      list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
+      // bb's own read, as far as these cases need it: a row is a child of the id in
+      // parentThreadId, and threadIds picks rows by id. The tree walk of lane
+      // bb-agents reads one level at a time, so the fake has to answer the question
+      // it is asked — a fake that returned every row for every level would make a
+      // tree of two chats look like a tree of four.
+      list: async (args: any) => {
+        registered.threadLists.push(args);
+        const rows = params.threads ?? [];
+        // A row that names no parent is a row the case declared for this chat, so it
+        // answers any level; a row that names one answers only its own parent.
+        if (typeof args?.parentThreadId === "string") return rows.filter((row: any) => row?.parentThreadId === undefined || row?.parentThreadId === args.parentThreadId);
+        if (Array.isArray(args?.threadIds)) return rows.filter((row: any) => args.threadIds.includes(row?.id));
+        return rows;
+      },
       spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
+      // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
+      // continue the page's button makes. params.wake.threads keys the DTOs.
+      get: async (args: any) => params.threadsGet?.[args?.threadId] ?? params.wake?.threads?.[args?.threadId] ?? null,
+      events: {
+        list: async (args: any) => ({ events: params.wake?.events?.[args?.threadId] ?? [], maxSeq: 0, tag: "t" }),
+      },
+      retry: async (args: any) => { registered.retries.push({ threadId: args?.threadId, turnRequestId: args?.turnRequestId }); return { ok: true }; },
+      // The stop a TaskStop takes (lane bb-agents-3): bb's own threads.stop, and the
+      // answer its API gives (the thread's status after the stop). A case that wants
+      // a stop to fail sets params.stopFailsFor.
+      stop: async (args: any) => {
+        registered.stops.push(args);
+        const failing = params.stopFailsFor ?? [];
+        if (failing.includes(args?.threadId)) throw new Error("bb would not stop " + String(args?.threadId));
+        return { ok: true, status: "stopping" };
+      },
     },
   };
   const bb: any = {
@@ -1456,6 +1652,12 @@ function bbLikeBundledSdk(params: any = {}) {
     rpc: { register: (contract: any, handlers: any) => { registered.contract = contract; registered.handlers = handlers; } },
     // The control plane, exactly as bb 0.51.1 declares it: no list.
     hosts: { declareSharedPorts: () => {}, ensureSharedPortTunnel: async () => ({ label: "x", baseDomain: "x" }), experimental_client: () => ({}) },
+    // bb.background.service and bb.events.on, as bb 0.51.1 declares them.
+    background: { service: (name: string, body: any) => { registered.services[name] = body.start; }, schedule: () => {} },
+    events: { on: (name: string, handler: any) => { (registered.events[name] ??= []).push(handler); } },
+    // bb's plugin store: a case that needs a mark to survive "a second bb start"
+    // passes the same kv, the way one bb server restarting keeps its storage.
+    ...(params.kv === undefined ? {} : { storage: { kv: params.kv } }),
     sdk: params.noSdk === true ? undefined : sdk,
   };
   if (params.sdkOverrides) Object.assign(sdk, params.sdkOverrides);
@@ -1555,6 +1757,697 @@ cases.sidechat = async () => {
     }
     check("a bb with no host refuses", refused !== null);
     check("and says which fact is missing", /no host to place the folder on/.test(String(refused && refused.message)));
+  }
+};
+
+
+// The Agent tool (lane bb-agents, the pi CLI's subagents extension is the
+// reference): ONE child bb thread, nested under the chat that asked for it, in
+// that chat's own environment, woken by bb itself ("auto"), and a cap whose
+// count comes from bb's truth rather than the daemon's bookkeeping.
+cases.agentSpawn = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+
+  // 1. The child lands in the parent's project and its own environment (the same
+  // folder), nested under the parent and owned by it, and the parent is the one
+  // bb wakes when the child's turn ends.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9", status: "idle" } },
+      threads: [{ id: "thr_old", status: "idle", parentThreadId: "thr_parent" }],
+      spawnedId: "thr_agent",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh and say what it gates.", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4,
+    });
+    eq("the answer is the child's own thread", answer, { thread: "thr_agent", refused: "", queued: false });
+    eq("the children were asked for by parent", { parentThreadId: registered.threadLists[0].parentThreadId, limit: registered.threadLists[0].limit }, { parentThreadId: "thr_parent", limit: 200 });
+    eq("one spawn", registered.spawns.length, 1);
+    const spawn = registered.spawns[0];
+    eq("the agent lands in the parent's project", spawn.projectId, "proj_dino");
+    eq("it runs on this plugin's provider", spawn.providerId, "pi-durable");
+    eq("it works in the parent's own environment, which is the same folder", spawn.environment, { type: "reuse", environmentId: "env_9" });
+    eq("it nests under the parent chat", spawn.parentThreadId, "thr_parent");
+    eq("the parent owns its life: archiving the parent stops the agent", spawn.lifecycleOwnerThreadId, "thr_parent");
+    // The whole of "the agent reports back": bb core notices a child thread's turn
+    // end and wakes the parent with its answer. This plugin builds no reporter.
+    eq("bb's own finish notice is ON for an agent", spawn.parentNotifications, "auto");
+    eq("it is titled with the description", spawn.title, "Read the CI gates");
+    eq("the visible message is the task", spawn.input, [{ type: "text", text: "Read tools/ci.sh and say what it gates." }]);
+    eq("nothing of the machinery rides an agent-only part: the child starts on its task alone", spawn.input.length, 1);
+    eq("the new thread claims no startedOnBehalfOf", spawn.startedOnBehalfOf === undefined, true);
+  }
+
+  // 2. A name is the chat's title, so a running agent's name can be looked for
+  // and refused: two "reviewer"s cannot run in one chat.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: null } },
+      threads: [{ id: "thr_r", status: "active", title: "reviewer: Read the CI gates", parentThreadId: "thr_parent" }],
+      spawnedId: "thr_agent2",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_2", prompt: "again", description: "Read the CI gates", type: "general-purpose", name: "reviewer", maxConcurrent: 4,
+    });
+    check("a name already running in this chat is refused", answer.thread === "" && /already used by an agent running in this chat/.test(answer.refused), JSON.stringify(answer));
+    eq("and nothing was spawned", registered.spawns.length, 0);
+    // No environment yet (a chat whose workspace bb has not provisioned): the
+    // project's own, never a refusal.
+    const unnamed = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_3", prompt: "again", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4,
+    });
+    eq("the project's own environment is the fallback", registered.spawns[0].environment, { type: "project-default" });
+    eq("an unnamed agent is titled with its description", registered.spawns[0].title, "Read the CI gates");
+    eq("and it started", unnamed, { thread: "thr_agent2", refused: "", queued: false });
+  }
+
+  // 3. THE CAP IS THE PERSON'S NUMBER, carried on the request, and past it a spawn
+  // is QUEUED — never refused (main's ruling 2026-12-23). The number is not this
+  // plugin's: the same tree answers differently for a cap of 4 and a cap of 24.
+  // THE SAME TREE, THE PERSON'S TWO NUMBERS: five running agents are under a cap of
+  // 24 and one over a cap of 4. Nothing here holds a constant of its own.
+  {
+    const running = Array.from({ length: 5 }, (_, i) => ({ id: "thr_" + i, status: i % 2 === 0 ? "active" : "starting", parentThreadId: "thr_parent" }));
+    const under = bbLikeBundledSdk({
+      threadsGet: { thr_under: { id: "thr_under", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: running.map((row) => ({ ...row, parentThreadId: "thr_under" })),
+      spawnedId: "thr_agent3",
+    });
+    server.default(under.bb);
+    const under24 = await under.registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_under", requestId: "ag_5", prompt: "another", description: "Another", type: "general-purpose", maxConcurrent: 24,
+    });
+    eq("a cap of 24 starts a spawn at five running", under24, { thread: "thr_agent3", refused: "", queued: false });
+
+    const over = bbLikeBundledSdk({
+      threadsGet: { thr_over: { id: "thr_over", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: running.map((row) => ({ ...row, parentThreadId: "thr_over" })),
+      spawnedId: "thr_agent3b",
+    });
+    server.default(over.bb);
+    const answer = await over.registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_over", requestId: "ag_4", prompt: "one more", description: "One more", type: "general-purpose", maxConcurrent: 4,
+    });
+    eq("past a cap of 4 the same spawn is queued, not refused", answer, { thread: "", refused: "", queued: true });
+    eq("and no chat exists for it yet", over.registered.spawns.length, 0);
+  }
+  {
+    // Finished children hold no place: 24 idle or failed children are not a cap.
+    const finished = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i < 23 ? "idle" : "error", parentThreadId: "thr_done" }));
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_done: { id: "thr_done", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: finished,
+      spawnedId: "thr_agent4",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_done", requestId: "ag_6", prompt: "next", description: "Next", type: "general-purpose", maxConcurrent: 24,
+    });
+    eq("finished children do not hold a place", answer, { thread: "thr_agent4", refused: "", queued: false });
+  }
+  {
+    // A NESTED agent's children count for the same main chat: the tree walk reads
+    // the parent's children and theirs, so four running one level down is four
+    // places taken at the top.
+    const nested = [
+      { id: "thr_child", status: "idle", parentThreadId: "thr_tree" },
+      { id: "thr_g1", status: "active", parentThreadId: "thr_child" },
+      { id: "thr_g2", status: "starting", parentThreadId: "thr_child" },
+    ];
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_tree: { id: "thr_tree", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: nested,
+      spawnedId: "thr_agent5",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_tree", requestId: "ag_7", prompt: "nested", description: "Nested", type: "general-purpose", maxConcurrent: 2,
+    });
+    eq("nested children are counted against the main chat's cap", answer, { thread: "", refused: "", queued: true });
+  }
+
+  // 4. A chat bb does not know is a sentence, never a spawn with no project.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ threadsGet: {} });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_gone", requestId: "ag_8", prompt: "p", description: "d", type: "general-purpose", maxConcurrent: 4 });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("an unknown chat is refused", refused !== null && /does not know the chat that asked/.test(String(refused.message)), String(refused && refused.message));
+    eq("and nothing was spawned", registered.spawns.length, 0);
+  }
+
+  // 5. A bb with no plugin SDK is a sentence, not a TypeError wearing a 500.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ noSdk: true });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_parent", requestId: "ag_9", prompt: "p", description: "d", type: "general-purpose", maxConcurrent: 4 });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no plugin SDK is refused", refused !== null && /does not bind its plugin SDK/.test(String(refused.message)), String(refused && refused.message));
+  }
+};
+
+// THE QUEUE (main's ruling 2026-12-23): past the person's own cap a spawn WAITS in
+// bb's plugin store, FIFO per main chat, and the "agents" service starts the head
+// of the line as soon as the chat has a free place. Nobody is refused, and nobody
+// has to ask again: the parent was already told it is queued.
+cases.agentQueue = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const store = new Map<string, any>();
+  const kv = {
+    get: async (key: any) => store.get(key),
+    set: async (key: any, value: any) => { store.set(key, value); },
+  };
+  // One agent busy in this chat: the place the next spawn has to wait for.
+  const rows: any[] = [{ id: "thr_busy", status: "active", title: "worker: Read the CI gates", parentThreadId: "thr_parent" }];
+  const { bb, registered } = bbLikeBundledSdk({
+    threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+    threads: rows,
+    spawnedId: "thr_waited",
+    kv,
+  });
+  server.default(bb);
+
+  // 1. Past the cap: queued, with no chat, and the line is written to bb's store.
+  const first = await registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q1", prompt: "wait your turn", description: "Wait for a slot", type: "general-purpose", maxConcurrent: 1,
+  });
+  eq("past the cap the spawn is queued, not refused", first, { thread: "", refused: "", queued: true });
+  eq("and no chat was opened", registered.spawns.length, 0);
+  const line = store.get("agents.queue");
+  eq("the line is in bb's own store, one row per spawn", { v: line.v, rows: line.entries.map((entry: any) => ({ requestId: entry.requestId, sourceThreadId: entry.sourceThreadId, root: entry.root, cap: entry.cap, description: entry.description })) },
+    { v: 1, rows: [{ requestId: "ag_q1", sourceThreadId: "thr_parent", root: "thr_parent", cap: 1, description: "Wait for a slot" }] });
+
+  // 2. A LINE THAT ALREADY WAITS IS SERVED FIRST: with every place free, a new
+  // spawn still queues behind it (the CLI's rule — without it the newcomer takes
+  // the slot the waiting agent was queued for).
+  rows.length = 0;
+  const second = await registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q2", prompt: "the next one", description: "Behind the first", type: "general-purpose", maxConcurrent: 4,
+  });
+  eq("a spawn behind a waiting line queues too", second, { thread: "", refused: "", queued: true });
+  eq("and still nothing was opened", registered.spawns.length, 0);
+
+  // 3. The service starts them, head first, without anyone asking again.
+  let stopped = false;
+  const signal = { get aborted() { return stopped; }, addEventListener() {}, removeEventListener() {} };
+  const loop = registered.services["agents"](signal);
+  await waitFor("the queued agents to start", () => registered.spawns.length === 2, 8000);
+  eq("the line is served in the order it was written", registered.spawns.map((spawn: any) => spawn.input[0].text), ["wait your turn", "the next one"]);
+  const waited = registered.spawns[0];
+  eq("a waited-for agent is the same spawn as any other: the parent's project, folder, ownership and notifications", {
+    projectId: waited.projectId, parentThreadId: waited.parentThreadId, lifecycleOwnerThreadId: waited.lifecycleOwnerThreadId, parentNotifications: waited.parentNotifications, environment: waited.environment, title: waited.title,
+  }, { projectId: "proj_dino", parentThreadId: "thr_parent", lifecycleOwnerThreadId: "thr_parent", parentNotifications: "auto", environment: { type: "reuse", environmentId: "env_9" }, title: "Wait for a slot" });
+  await waitFor("the line to empty", () => { const row = store.get("agents.queue"); return row === undefined || !Array.isArray(row.entries) || row.entries.length === 0; }, 8000);
+  stopped = true;
+  await loop;
+
+  // 4. A name the line holds is taken, or two agents answer to it when both start.
+  const again = bbLikeBundledSdk({
+    threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+    threads: [{ id: "thr_busy2", status: "active", parentThreadId: "thr_parent" }],
+    kv,
+  });
+  server.default(again.bb);
+  const named = await again.registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q3", prompt: "first", description: "One", type: "general-purpose", name: "reviewer", maxConcurrent: 1,
+  });
+  eq("the first named spawn queues", named, { thread: "", refused: "", queued: true });
+  const clash = await again.registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q4", prompt: "second", description: "Two", type: "general-purpose", name: "reviewer", maxConcurrent: 1,
+  });
+  check("a name the line already holds is refused", /already used by an agent running in this chat/.test(clash.refused), JSON.stringify(clash));
+  eq("and the second never queued", store.get("agents.queue").entries.filter((entry: any) => entry.requestId === "ag_q4").length, 0);
+};
+
+// The bridge half of the Agent tool: pc-agentd's request event becomes ONE child
+// thread through the plugin's server artifact, and the answer is the op the tool
+// waits on.
+cases.agentSpawnBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agents-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_agent", refused: "" } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    agentSpawn: { conversation: "conv-1", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer", max_concurrent: 4 },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the agent was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.spawn", call.args.includes("agent.spawn"), JSON.stringify(call.args));
+    // AND THE CAP THE SPAWN IS COUNTED UNDER: the person's own number, read by
+    // pc-agentd from their subagents.json and carried here, because this half
+    // holds no number of its own.
+    eq("the op names the chat, the request, the agent and the person's cap", { ...call.input }, {
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4, name: "reviewer",
+    });
+    // THE TOOL MUST NEVER BE LEFT WAITING: the answer is the op, once.
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-spawn-result");
+    eq("one answer, and it carries the started child", { outcome: answers[0].outcome, thread: answers[0].thread, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      // The parent's own conversation: the fake daemon names its first one conv-1,
+      // and the answer goes back to the conversation the request came from.
+      { outcome: "started", thread: "thr_agent", requestId: "ag_1", conversation: "conv-1" });
+
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// AND WHAT A QUEUED SPAWN ANSWERS: no chat to name, no sentence to give, and not a
+// refusal — the tool reads `queued` and returns at once, while the line it joined
+// lives in bb's store (cases.agentQueue proves that line starts by itself).
+cases.agentSpawnQueuedBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agents-q-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "", refused: "", queued: true } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    agentSpawn: { conversation: "conv-1", requestId: "ag_2", prompt: "wait your turn", description: "Wait for a slot", agent_type: "general-purpose", max_concurrent: 1 },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent-q", input: [{ type: "text", text: "go" }], options: {} } }));
+    const call = await (async () => {
+      await waitFor("the agent was asked for in bb", () => cli.calls().some((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc"));
+      return cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    })();
+    eq("the op carries the cap it will be queued under", call.input.maxConcurrent, 1);
+    await waitFor("the queued answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-spawn-result");
+    eq("one answer, queued: no chat, no sentence, and not a refusal", { outcome: answers[0].outcome, thread: answers[0].thread, message: answers[0].message, requestId: answers[0].requestId },
+      { outcome: "queued", thread: "", message: "", requestId: "ag_2" });
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// ListAgents (lane bb-agents, piece 2): the rows are bb's OWN children of the
+// thread that asked, read through the plugin SDK, and nothing is inferred here —
+// the name, the description and the words for a state are the daemon's reading of
+// these three fields (pc-agentd's agentlist.ts).
+cases.agentList = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const { bb, registered } = bbLikeBundledSdk({
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active", parentThreadId: "thr_parent" },
+      { id: "thr_b", title: "Read the docs", status: "idle", parentThreadId: "thr_parent" },
+      // bb answers a row with no id for something this plugin cannot address; it is
+      // dropped rather than listed with an empty id the model could not use.
+      { id: "", title: "forgotten", status: "idle" },
+    ],
+  });
+  server.default(bb);
+  const answer = await registered.handlers["agent.list"]({ sourceThreadId: "thr_parent", requestId: "al_1" });
+  // One read of this chat's own children, and no more: a list is about one level
+  // (the cap's count is the spawn's business, and it walks the tree).
+  eq("the list reads this chat's children", registered.threadLists.at(-1), { parentThreadId: "thr_parent", limit: 50 });
+  eq("a row is bb's own three fields", answer, {
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active" },
+      { id: "thr_b", title: "Read the docs", status: "idle" },
+    ],
+  });
+  // No input the model can name: the contract's own schema refuses an unknown field,
+  // so a caller cannot ask for a filter this op would then have to keep true. (The
+  // schema is the rpc layer's, so it is validated here rather than by calling the
+  // handler with a field the wire would never let through.)
+  eq("an unknown field is refused", registered.contract["agent.list"].input["~standard"].validate({ sourceThreadId: "thr_parent", requestId: "al_2", status: "active" }).issues?.length, 1);
+  eq("... and a missing thread id is too", registered.contract["agent.list"].input["~standard"].validate({ requestId: "al_3" }).issues?.length, 1);
+
+  // The address a SendMessage names (lane bb-agents, piece 2): resolved against
+  // THIS chat's own tree, and the model's words are never trusted as a thread id.
+  // Piece 3 adds the ADDRESSED arm (lane bb-agents-3): main, session:<chat>, and a
+  // bare name the tree did not answer. Every answer says which arm it came from
+  // (`external`), because that is the one thing the wake does differently.
+  {
+    const resolveWith = async (to: string, threads: any[], parent: string | null, gets: any = {}) => {
+      const built = bbLikeBundledSdk({ threads, threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: parent }, ...gets } });
+      server.default(built.bb);
+      return built.registered.handlers["agent.resolve"]({ sourceThreadId: "thr_parent", requestId: "r1", to });
+    };
+    const kids = [
+      { id: "thr_alpha", title: "alpha: Read the CI gates", status: "active" },
+      { id: "thr_beta", title: "beta: Try it", status: "idle" },
+      { id: "thr_named", title: "Read the docs: all of them", status: "idle" },
+      // One of the person's OTHER chats. It names a parent of its own, so it never
+      // answers the tree read (which asks parentThreadId) — only the slice's own
+      // list does, and that is the point of the arm being tested.
+      { id: "thr_lunch", title: "Team lunch", status: "idle", parentThreadId: "thr_other" },
+      // A chat of the person's named exactly what this chat named a child: the
+      // tree answers first, so this row must never win the bare address below.
+      { id: "thr_personalpha", title: "alpha", status: "idle", parentThreadId: "thr_other3" },
+    ];
+    eq("a name this chat gave a child resolves to its thread", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "", external: false });
+    eq("a description that holds ': ' is not a name", (await resolveWith("Read the docs", kids, null)).refused !== "", true);
+    eq("an id resolves exactly", await resolveWith("thr_beta", kids, null), { thread: "thr_beta", refused: "", external: false });
+    eq("the start of an id resolves when it names one child", await resolveWith("thr_al", kids, null), { thread: "thr_alpha", refused: "", external: false });
+    eq("a prefix that names two is refused, and says so", (await resolveWith("thr_", kids, null)).refused.includes("starts more than one agent's id"), true);
+    eq("an unknown name is refused, never guessed", (await resolveWith("gamma", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("@parent is the chat that started this one", await resolveWith("@parent", kids, "thr_top"), { thread: "thr_top", refused: "", external: false });
+    eq("@parent at the top of a tree is refused in plain words", (await resolveWith("@parent", kids, null)).refused.includes("top of its tree"), true);
+    eq("the parent's own id resolves too, so a child can answer its parent", await resolveWith("thr_top", kids, "thr_top"), { thread: "thr_top", refused: "", external: false });
+
+    // main: the top chat of this tree, the CLI's "main session". A chat two levels
+    // up is not one family level, so this arm is answered as ADDRESSED (external).
+    eq("main is the top chat of this tree, and says the tree rule does not narrow it", await resolveWith("main", kids, "thr_top", { thr_top: { id: "thr_top", parentThreadId: null } }), { thread: "thr_top", refused: "", external: true });
+    eq("main at the top of a tree is that chat itself", await resolveWith("main", kids, null), { thread: "thr_parent", refused: "", external: true });
+
+    // session:<chat>: the other arm, forced. Nothing in this tree is looked at, so a
+    // child's name never answers it and a chat's title does.
+    eq("session:<title> reaches another of the person's chats", await resolveWith("session:Team lunch", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    eq("session: is not case-sensitive about its own prefix", await resolveWith("Session:teAm LuNcH", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    eq("session:<id> is a direct read, however many chats there are", await resolveWith("session:thr_far", [], null, { thr_far: { id: "thr_far", title: "Beyond any page" } }), { thread: "thr_far", refused: "", external: true });
+    eq("session: does not look at this tree: a child's name is no chat of the person's", (await resolveWith("session:beta", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("session: with nothing after it is refused", (await resolveWith("session:", kids, null)).refused.includes("needs a chat name or an id"), true);
+    eq("session: << this chat itself is refused", (await resolveWith("session:thr_parent", kids, null)).refused.includes("is this chat itself"), true);
+    eq("session: of a missing chat is refused in plain words", (await resolveWith("session:nowhere", kids, null)).refused.includes("no chat called or starting with"), true);
+    {
+      // Two of the person's chats titled the same thing: refused with both ids,
+      // never picked between — the CLI's own "name one chat" rule.
+      const twins = [...kids,
+        { id: "thr_same1", title: "Build notes", status: "idle", parentThreadId: "thr_other1" },
+        { id: "thr_same2", title: "build notes", status: "idle", parentThreadId: "thr_other2" }];
+      const doubled = await resolveWith("session:Build notes", twins, null);
+      eq("a title two chats share is refused, never picked between", doubled.refused.includes("thr_same1, thr_same2"), true);
+      eq("... and that answer is a refusal, not a chat", doubled.external, false);
+    }
+    // The shared MIN_AGENT_ID_PREFIX: three characters is a guess, four is an
+    // address. Both rows are read, so a prefix rule that forgot its floor would
+    // answer "starts more than one" instead of the plain miss below.
+    eq("a three-character start of an id is not an address, so it names nothing", (await resolveWith("session:thr", kids, null)).refused.includes("no chat called or starting with"), true);
+    eq("... and a longer start that names one chat answers it", await resolveWith("session:thr_lu", kids, null), { thread: "thr_lunch", refused: "", external: true });
+
+    // A BARE name: this tree first, and only a plain miss leaves it. That order is
+    // the CLI's, and it is why a chat of the person's cannot steal a name a child
+    // was given.
+    eq("a bare name the tree did not answer falls through to the person's chats", await resolveWith("Team lunch", kids, null), { thread: "thr_lunch", refused: "", external: true });
+    // The words BOTH arms could answer (a child called "alpha" and a chat of the
+    // person's titled "alpha"): the child wins, always, because the tree is asked
+    // first. Same address, and the answer says which arm it came from.
+    eq("a name this tree gave a child is never stolen by a chat of the person's", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "", external: false });
+    eq("... while session: forces the other arm past it", await resolveWith("session:alpha", kids, null), { thread: "thr_personalpha", refused: "", external: true });
+
+    // A wildcard is not a message: the CLI fans one out over its named agents; in bb
+    // a wake is one chat's turn.
+    eq("a wildcard is refused, and says to call it once per chat", (await resolveWith("*", kids, null)).refused.includes("wildcard is not a message"), true);
+    eq("... whatever it is shaped like", (await resolveWith("voice-*", kids, null)).refused.includes("wildcard is not a message"), true);
+  }
+  await relay.close?.();
+};
+
+// The bridge's half of ListAgents: the event reaches it, it asks its own server
+// artifact, and it answers with the agent-list-result op — once, to the
+// conversation the request came from.
+cases.agentListBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-list-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }] } });
+  const agent = fakeAgentd({ keepWatch: true, agentList: { requestId: "al_1" } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-list", input: [{ type: "text", text: "what is running?" }], options: {} } }));
+    await waitFor("the list was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.list", call.args.includes("agent.list"), JSON.stringify(call.args));
+    eq("the op names the chat that asked", { ...call.input }, { sourceThreadId: "thr_parent", requestId: "al_1" });
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-list-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-list-result");
+    eq("one answer, carrying bb's rows", { outcome: answers[0].outcome, threads: answers[0].threads, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "listed", threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }], requestId: "al_1", conversation: "conv-1" });
+  } finally {
+    out.restore();
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// TaskStop (lane bb-agents-3): the rpc the bridge asks. The things a stop needs are
+// bb's own — the tree under this chat, the line of spawns still waiting in it, and
+// whether a chat is really running — so the case reads bb's stop calls and the
+// sentences the op answers with, never a claim about a registry.
+cases.agentStop = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  // A two-level tree: alpha runs and has an agent of its own, beta is done, and one
+  // spawn (delta) is still waiting in this chat's line.
+  const store = new Map();
+  store.set("agents.queue", { v: 1, entries: [
+    { requestId: "ag_delta", sourceThreadId: "thr_parent", root: "thr_parent", prompt: "wait", description: "wait your turn", type: "general-purpose", name: "delta", cap: 1, at: 1 },
+  ] });
+  const tree = {
+    threads: [
+      { id: "thr_alpha", title: "alpha: Read the CI gates", status: "active", parentThreadId: "thr_parent" },
+      { id: "thr_grand", title: "grand: Check one gate", status: "active", parentThreadId: "thr_alpha" },
+      { id: "thr_beta", title: "beta: Try it", status: "idle", parentThreadId: "thr_parent" },
+    ],
+    threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: null } },
+    kv: { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } },
+  };
+  const built = bbLikeBundledSdk(tree);
+  server.default(built.bb);
+  const stop = (to: string) => built.registered.handlers["agent.stop"]({ sourceThreadId: "thr_parent", requestId: "st_" + to, to });
+
+  // A running agent: it AND its own agent are stopped, deepest list read before the
+  // first stop (the CLI's "its children stop with it").
+  const alpha = await stop("alpha");
+  eq("a running agent is stopped and named", { thread: alpha.thread, refused: alpha.refused, message: alpha.message }, { thread: "thr_alpha", refused: "", message: "" });
+  eq("its own agents are stopped with it, and nothing else", built.registered.stops.map((call: any) => call.threadId), ["thr_alpha", "thr_grand"]);
+  eq("the caller and the rest of the tree are never touched", built.registered.stops.some((call: any) => ["thr_parent", "thr_beta"].includes(call.threadId)), false);
+
+  // A waiting spawn is addressed by the NAME it was given, never by the request id
+  // the queue happens to hold: the model was never told that id, so an address that
+  // only the store knows is not an address.
+  const anon = await stop("ag_delta");
+  eq("the queue's own request id is not an address", [anon.refused !== "", store.get("agents.queue").entries.length], [true, 1]);
+
+  // A spawn still waiting in the line: there is no chat, so the entry is withdrawn
+  // by the NAME it was given and it never starts.
+  const delta = await stop("delta");
+  eq("a waiting spawn is withdrawn, not stopped", { thread: delta.thread, refused: delta.refused, message: delta.message }, { thread: "", refused: "", message: "it was still waiting for a free place" });
+  eq("... and it is gone from the line", store.get("agents.queue").entries.length, 0);
+  eq("... and nothing was stopped in bb for it", built.registered.stops.length, 2);
+
+  // A chat that is already done is not "stopped": bb's own status word says why.
+  const beta = await stop("beta");
+  eq("a finished agent is refused with its status", beta.refused.includes("is not running (status: idle). Nothing was stopped."), true);
+  eq("... and beta's own row was never stopped", built.registered.stops.length, 2);
+
+  // An address nobody has: refused, and the refusal names what CAN be stopped.
+  const ghost = await stop("gamma");
+  eq("an unknown name is refused, never guessed", ghost.refused.includes('no agent called or starting with "gamma"'), true);
+  eq("... and the refusal lists the agents that are running", ghost.refused.includes("Agents you can stop: alpha (thr_alpha)"), true);
+  // A two-character id prefix is not an address: the CLI's four-character rule.
+  const short = await stop("th");
+  eq("a two-character prefix stops nothing", [short.refused !== "", built.registered.stops.length], [true, 2]);
+  // The start of an id is, when it names one agent.
+  const prefixed = await stop("thr_al");
+  eq("four characters of an id resolve", prefixed.thread, "thr_alpha");
+  eq("... and stop that agent again", built.registered.stops.length, 4);
+
+  // bb refusing a stop is a refusal, never a silent success.
+  const failing = bbLikeBundledSdk({ ...tree, stopFailsFor: ["thr_alpha"] });
+  server.default(failing.bb);
+  const refusedStop = await failing.registered.handlers["agent.stop"]({ sourceThreadId: "thr_parent", requestId: "st_fail", to: "alpha" });
+  eq("a bb that will not stop it answers a refusal", [refusedStop.thread, refusedStop.refused.includes("would not stop that agent")], ["", true]);
+  await relay.close?.();
+};
+
+// The bridge's half of TaskStop: the event reaches it, it asks its own server
+// artifact, and it answers with the thread-result op — once, to the conversation
+// the request came from, with the outcome that says a chat was stopped.
+cases.agentStopBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-stop-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_alpha", refused: "", message: "" } });
+  const agent = fakeAgentd({ keepWatch: true, agentStop: { requestId: "st_1", to: "alpha" } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-stop", input: [{ type: "text", text: "stop alpha" }], options: {} } }));
+    await waitFor("the stop was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.stop", call.args.includes("agent.stop"), JSON.stringify(call.args));
+    eq("the op names the chat that asked and the address the model typed", { ...call.input }, { sourceThreadId: "thr_parent", requestId: "st_1", to: "alpha" });
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "thread-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "thread-result");
+    eq("one answer, on the wake's own op, saying a chat was stopped",
+      { outcome: answers[0].outcome, thread: answers[0].thread, message: answers[0].message, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "stopped", thread: "thr_alpha", message: "", requestId: "st_1", conversation: "conv-1" });
+  } finally {
+    // give the runner its stdout back: captureStdout parses every line it catches
+    // as one of the bridge's messages, so a PASS line printed into it throws and a
+    // reader sees neither the word nor the case (measured on the sibling case
+    // agentListBridge, which swallowed its own PASS the same way).
+    out.restore();
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// The bridge's half of SendMessage's ADDRESSED arm (lane bb-agents-3): main and
+// session:<chat> name a chat this one's tree does not hold, so the resolver says
+// external:true and the wake skips ONLY the tree rule. Everything else the wake
+// does — one answer per request, the idempotency marker, bb's own /send as its
+// sender — is unchanged, and the SAME destination twice (external true, then
+// false) is what proves the tree rule is the one thing that moved.
+cases.agentSendBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-send-"));
+  const dataDir = join(dir, "data");
+  mkdirSync(dataDir, { recursive: true });
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = dataDir;
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  const resolvedWith = (external: boolean) => {
+    process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_peer", refused: "", external } });
+  };
+  resolvedWith(true);
+  // thr_own is the top of its own tree; thr_peer is nobody's family — the same
+  // stranger cases.wake refuses, reached this time because the model named it.
+  api.state.threadParents["thr_own"] = null;
+  api.state.threadStatus["thr_own"] = "idle";
+  api.state.threadParents["thr_peer"] = null;
+  api.state.threadStatus["thr_peer"] = "idle";
+  const agent = fakeAgentd({ keepWatch: true });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const results = () => agent.state.frames.filter((f: any) => f.op === "thread-result");
+  let turns = 0;
+  const send = async (event: any) => {
+    agent.state.agentSend = event;
+    turns += 1;
+    const before = results().length;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-send-" + String(turns), input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the message's answer", () => results().length > before);
+    agent.state.agentSend = null;
+    return results()[results().length - 1];
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_own", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("own thread", () => out.messages.some((m: any) => m.id === 2));
+
+    // 0. A turn of the chat's own, so an event has a conversation to land in.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_own", clientRequestId: "turn-plain", input: [{ type: "text", text: "go" }], options: {} } }));
+
+    // 1. AN ADDRESSED CHAT OUTSIDE THE TREE IS WOKEN: the resolver said it was
+    // addressed, and the wake's own send carries it — with this chat as the sender.
+    const peer = await send({ requestId: "msg_1", to: "session:Team lunch", text: "the build is green" });
+    eq("a chat the resolver called addressed is woken", { outcome: peer.outcome, thread: peer.thread, requestId: peer.requestId, conversation: peer.conversation },
+      { outcome: "sent", thread: "thr_peer", requestId: "msg_1", conversation: "conv-1" });
+    const calls = cli.calls().filter((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc");
+    check("the address the model typed is what bb is asked to resolve", calls[0].args.includes("agent.resolve") && calls[0].input.to === "session:Team lunch", JSON.stringify(calls[0]));
+    eq("one turn was started there, and it says the message came from this chat", { id: api.state.sends[0].id, sender: api.state.sends[0].body.senderThreadId, input: api.state.sends[0].body.input },
+      { id: "thr_peer", sender: "thr_own", input: [{ type: "text", text: "the build is green" }] });
+    eq("start stays start: a message never steals a live turn", api.state.sends[0].body.mode, "start");
+
+    // 2. THE SAME DESTINATION WITH THE TREE RULE IN FORCE is refused, and nothing
+    // is sent: external is the only thing that changed, so it is the only thing
+    // that let the message through above.
+    resolvedWith(false);
+    const stranger = await send({ requestId: "msg_2", to: "session:Team lunch", text: "again" });
+    eq("the same chat, resolved as the tree arm, is refused", stranger.outcome, "refused");
+    check("and the refusal is rule 1's own words", /not this one, a chat it started, or the chat that started it/.test(String(stranger.message)));
+    eq("nothing was sent the second time", api.state.sends.length, 1);
+
+    // 3. ONE REQUEST IS ONE MESSAGE, the wake's marker and not a second rule: the
+    // same requestId replayed is not sent twice.
+    resolvedWith(true);
+    const before = results().length;
+    agent.state.agentSend = { requestId: "msg_1", to: "session:Team lunch", text: "the build is green" };
+    turns += 1;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-send-replay", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the replay was seen", () => cli.calls().some((call: any) => call.input?.to === "session:Team lunch"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    eq("a replayed request starts no second turn", api.state.sends.length, 1);
+    eq("and answers nothing a second time", results().length, before);
+  } finally {
+    out.restore();
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    try { await agent.close(); } catch { /* the fake daemon was already closed */ }
+    try { await api.close(); } catch { /* the fake bb API was already closed */ }
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
@@ -1817,7 +2710,9 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    // agent.stop is this lane's (TaskStop); accounts.models came with v0.2.91. Both,
+    // because the pin is the surface and each lane added one door to it.
+    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
@@ -2162,7 +3057,13 @@ cases.app = async () => {
     // route to the home and the settings pages.
     // Ten since the accounts' zone reporter: an overlay that draws nothing and tells
     // the server the person's time zone, for the chat's "until 17:00".
-    eq("the app registers ten slots", app.slots.length, 10);
+    // Eleven since the accounts are their own settings section (day/roam-accounts,
+    // owner's #501): Pi Roam sends a person to one page by name, so the accounts no
+    // longer ride inside the Model key section and register a section of their own.
+    // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
+    // more app overlay, mounted once per window and drawing nothing, whose whole work is the
+    // beat that keeps an access on a computer alive while its own tab is open.
+    eq("the app registers twelve slots", app.slots.length, 12);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -2406,13 +3307,16 @@ cases.app = async () => {
     // ... AND NO RESTART SWITCH UNDER THE WINDOW (owner, 2026-12-18: "I don't
     // think that Apple has this checkbox to restart for updates by itself"). The
     // window is when, and what happens inside it is not a second question.
-    // The only checkbox app.ts draws is the per-provider Keep cache warm
-    // switch in the Model key settings (owner ruling 2026-12-21); the Updates
-    // page's window form still has none.
-    // The second one is the accounts block's switch, in the same settings section.
+    // The checkbox app.ts draws are the Model key settings' per-provider Keep
+    // cache warm switch (owner ruling 2026-12-21), the accounts block's switch
+    // (2026-12-22) and the model walk's switch (2026-12-23, lane model-walk) --
+    // all three in a settings section, and the Updates page's window form still
+    // has none. A fourth is how a restart switch would sneak back in here, so
+    // the count stays a pin: each is a setting a person turns on or off, never a
+    // behaviour the page chooses for them.
     const checkboxes = appSource.match(/type: "checkbox"/g) ?? [];
     check("the Updates page draws no restart checkbox",
-      !appSource.includes("restartToggle") && checkboxes.length === 2
+      !appSource.includes("restartToggle") && checkboxes.length === 3
       && appSource.indexOf('type: "checkbox"') > appSource.indexOf("export function KeepWarmSettings")
       && appSource.lastIndexOf('type: "checkbox"') < appSource.indexOf("function ProviderRows"));
     check("the page still names the restart the window carries",
@@ -2481,8 +3385,11 @@ cases.app = async () => {
     eq("the section's title is the owner's", loaded.PIERCLOUD_COPY.title, "Your piercloud");
     check("the seam another plugin's panel joins is an array", Array.isArray(loaded.PIERCLOUD_EXTRA_PANELS));
     // the access lane (#1427) is the seam's first tenant: the Access row,
-    // pushed from its own block in this file, with the home line beside it.
-    eq("the seam carries the Access row", loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access"]);
+    // pushed from its own block in this file, with the home line beside it. The
+    // machines page (lane machine-kind, 2026-12-23) is the second, after it: a person
+    // reads "what may reach my piercloud" then "which of my machines its agents work on".
+    eq("the seam carries the Access row and then the Machines row",
+      loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access", "machines"]);
     check("the Access row has a page component",
       typeof loaded.PIERCLOUD_EXTRA_PANELS[0].render === "function");
     check("the Access row has a home line",
@@ -2556,6 +3463,103 @@ cases.app = async () => {
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false,
         patch: { ...packagesPatch, pending: 0, pending_security: 0 } })?.headline,
       "Everything is up to date. Version 0.3.64.");
+    // AN UNKNOWN COUNT IS NOT A ZERO COUNT (main's ruling 2026-12-23, off user walk runs
+    // 231/232/235; tenant test). pc-status/5's patch.pending and patch.pending_security are
+    // null when the slice cannot tell, and this answer went on to "Everything is up to date.
+    // Version X." over it -- the same unknown-printed-as-zero the console's packages line had.
+    // The card's own word for it is patchUnknown, and the line is the release's.
+    const unknownPatch = { ...packagesPatch, pending: null, pending_security: null };
+    const unknownAnswer = loaded.updateAnswer({ state: "up_to_date", running: "0.3.211", offers: [], restart_owed: false, patch: unknownPatch });
+    eq("an unknown package count is never answered with 'everything'",
+      /up to date/i.test(String(unknownAnswer?.headline)), false);
+    eq("... the pill says the release it runs instead",
+      String(unknownAnswer?.headline), "Your piercloud runs version 0.3.211, the current release.");
+    eq("... and the count's own sentence is the card's", String(unknownAnswer?.detail), loaded.UPDATE_COPY.patchUnknown);
+    eq("one count missing is one count unknown",
+      /up to date/i.test(String(loaded.updateAnswer({ state: "up_to_date", running: "0.3.211", offers: [], restart_owed: false,
+        patch: { ...packagesPatch, pending: 0, pending_security: null } })?.headline)), false);
+    eq("a document with no patch facts at all keeps the sentence it always had",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date. Version 0.3.64.");
+    // THE HOME CARD'S STORY MAY NOT CALL THE MACHINE UP TO DATE OVER ITS OWN PACKAGES
+    // (main's ruling 2026-12-23). test's home read "Your piercloud is up to date / Your
+    // piercloud runs version 0.3.211." while its own Updates card read "1 security update is
+    // waiting" and "39 other updates are waiting". The story is the RELEASE's account; the
+    // card now falls back to its own answer, which is the same reader the card uses.
+    const currentStory = { state: "up_to_date", headline: "Your piercloud is up to date", sentences: ["Your piercloud runs version 0.3.211."], action: null };
+    eq("an up-to-date story over waiting packages is not drawn",
+      loaded.homeStoryShown(currentStory, { ...packagesPatch, pending: 40, pending_security: 1 }), null);
+    eq("... nor over counts the document does not carry",
+      loaded.homeStoryShown(currentStory, unknownPatch), null);
+    eq("... and a quiet, known pair keeps the story",
+      loaded.homeStoryShown(currentStory, { ...packagesPatch, pending: 0, pending_security: 0 }), currentStory);
+    eq("... as does a document with no package facts to contradict it",
+      loaded.homeStoryShown(currentStory, undefined), currentStory);
+    const installingStory = { state: "applying", headline: "Installing 0.3.225",
+      sentences: ["Started 3 minutes ago.", "Your last update took 7 minutes."], action: null };
+    eq("a story that is not the up-to-date one is never dropped",
+      loaded.homeStoryShown(installingStory, { ...packagesPatch, pending: 40, pending_security: 1 }), installingStory);
+    check("... and the home card draws it through that function",
+      /homeStoryShown\(updateStory\(view\)/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+    // THE HOME NAMES THE RELEASE IT RUNS WHILE AN UPDATE IS IN FLIGHT (user walk run 234,
+    // NEW-234-B, tenant tutto): its home read "Installing 0.3.225" and four sentences, and no
+    // "runs version" line, while the card one click away read "Your piercloud runs version
+    // 0.3.224. Installing 0.3.225: step 29 of 36."
+    eq("an installing story that names no running release gets the card's sentence",
+      loaded.storyRunningLine(installingStory, "0.3.224"), "Your piercloud runs version 0.3.224.");
+    eq("... a story that already names it gets nothing",
+      loaded.storyRunningLine({ ...installingStory, sentences: ["Your piercloud runs version 0.3.224.", "Installing 0.3.225."] }, "0.3.224"), "");
+    eq("... and a document that names no release gets nothing",
+      loaded.storyRunningLine(installingStory, ""), "");
+    check("... and the home card draws that line",
+      /storyRunningLine\(story,/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+    // A QUESTION TO THE PLATFORM THAT FAILED IS NEVER "UP TO DATE" (main's ruling 2026-12-23):
+    // the three ways a person's page meets a failed read, through the REAL reader, then the
+    // card's own answer. 0.2.83 and 0.2.86 drew "up to date" from platformOffer === "" alone,
+    // so a read that timed out or 5xx'd was drawn exactly like the console's own "there is
+    // nothing for you": test's Updates page said "up to date" over a live 0.3.225 offer.
+    const intentServer = await loadServer();
+    const realFetch = globalThis.fetch;
+    // THE TENANT NAME IS PUT BACK (this blocked four later cases while it leaked): every later
+    // case that calls the real updates.status handler reads PC_TENANT_USER, and a name left here
+    // makes that handler ask the CONSOLE over the network for alias test — which answers a live
+    // 0.3.225 offer, so their documents carried a platform answer they never asked for.
+    const realTenantUser = process.env.PC_TENANT_USER;
+    process.env.PC_TENANT_USER = "test";
+    const readAfter = async (fetchImpl: any) => {
+      globalThis.fetch = fetchImpl;
+      try {
+        return await intentServer.updateIntentFetch("0.3.211");
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    };
+    const timedOut = await readAfter(async () => {
+      const aborted: any = new Error("aborted");
+      aborted.name = "AbortError";
+      throw aborted;
+    });
+    eq("a read that timed out makes no answer", timedOut.state + ":" + timedOut.reason, "unknown:timeout");
+    const fivexx = await readAfter(async () => ({ ok: false, status: 503, text: async () => "" }));
+    eq("a 5xx makes no answer", fivexx.state + ":" + fivexx.reason, "unknown:http");
+    const garbage = await readAfter(async () => ({ ok: true, status: 200, text: async () => "<html>nope</html>" }));
+    eq("a body this build cannot read makes no answer", garbage.state + ":" + garbage.reason, "unknown:not-json");
+    if (realTenantUser === undefined) delete process.env.PC_TENANT_USER;
+    else process.env.PC_TENANT_USER = realTenantUser;
+    for (const platform of [timedOut, fivexx, garbage]) {
+      const view = { state: "up_to_date", running: "0.3.211", offers: [], platform,
+        generated_at: "2026-12-23T09:00:00Z" };
+      eq("the platform did not answer this page", loaded.platformAnswered(view), false);
+      const lines = loaded.updateVersionLines(view).map((line: any) => String(line.text));
+      eq("no up-to-date claim is made over it",
+        lines.some((text: string) => /up to date/i.test(text)), false);
+      check("the card names the release it runs instead",
+        lines.includes(loaded.UPDATE_COPY.running("0.3.211")), String(lines));
+      check("and the check line says what the question did",
+        /did not come back in time|did not answer|came back in a shape this page cannot read/.test(loaded.checkWhyLine(view)),
+        loaded.checkWhyLine(view));
+    }
+
     eq("a document that names no version and waits says the release is current without inventing one",
       loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false, patch: packagesPatch })?.headline,
       "Your piercloud runs the current release.");
@@ -3202,7 +4206,7 @@ cases.app = async () => {
     "Checked " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... a check with something unread is about the run, not the readings",
     loaded.certCheckedLine("2026-12-20T06:51:21Z", 1, true),
-    "The check ran at " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
+    "The check ran " + loaded.when("2026-12-20T06:51:21Z") + ". Anyone with these names can see the records above.");
   eq("... and a document with no instant says the time is not known",
     loaded.certCheckedLine("", 1, true),
     "The check ran, but the time of that run is not known. Anyone with these names can see the records above.");
@@ -3532,7 +4536,7 @@ cases.app = async () => {
     [agentDown.reading, agentDown.failure], [true, "agent"]);
   eq("the agent's sentence is plain, and says what the person can do",
     loaded.UPDATE_COPY.agentNotRunning,
-    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.");
+    "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
   eq("a gone socket keeps the tick, so the card clears by itself when it is back",
     loaded.updateMoving(agentDown), 5000);
   const unnamed = loaded.updatesAfterRead({ view: installing, known: installing, reading: false }, null,
@@ -3704,6 +4708,39 @@ cases.app = async () => {
   // up-to-date sentence already names the version, so the plain "runs version"
   // line above it said the same thing twice.
   const upToDate = newsView({ updated: null });
+  // A CARD ALWAYS SHOWS THE VERSION THAT IS RUNNING, AND WHEN IT CANNOT READ IT, IT SAYS SO (main,
+  // 2026-12-23; user walk run 216's NEW-216-C: tutto's /settings/updates painted its "Your piercloud"
+  // pane with every block present and "Your piercloud runs version 0.3.217." absent, 1 load in 4).
+  // The line comes from the document's running, and the pane paints whatever document the read
+  // returned -- a record caught mid-rewrite that still parses, a document an older tool wrote.
+  const noRunning = { ...upToDate } as any;
+  delete noRunning.running;
+  eq("a document that names no running release draws no release line",
+    loaded.updateVersionLines(noRunning, justAfter).length, 0);
+  eq("... so the pane draws it from the last document it could vouch for",
+    loaded.updateVersionLines(loaded.versionView(noRunning, upToDate), justAfter).map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
+  eq("... this paint's own facts still win over that document's",
+    loaded.versionView({ ...noRunning, state: "staged" }, upToDate).state, "staged");
+  eq("... and the release it names is still the one that runs",
+    loaded.versionView({ ...noRunning, state: "staged" }, upToDate).running, "0.3.147001");
+  eq("a document that names the release is drawn as it is",
+    loaded.versionView(upToDate, { running: "0.3.100", state: "unreadable" }), upToDate);
+  eq("with nothing to vouch for, the card says it cannot read the version",
+    loaded.versionUnreadable(noRunning, null), true);
+  eq("... and says nothing of the sort when either document names it",
+    [loaded.versionUnreadable(noRunning, upToDate), loaded.versionUnreadable(upToDate, null)],
+    [false, false]);
+  check("... and the sentence says what the page does about it, never a reload",
+    /reads again by itself/.test(loaded.UPDATE_COPY.versionUnreadable)
+    && !/reload|refresh/i.test(loaded.UPDATE_COPY.versionUnreadable), loaded.UPDATE_COPY.versionUnreadable);
+  // A HELPER NOBODY CALLS IS NOT A FIX: the pane's release line is drawn from versionView, and the
+  // one sentence about a release nobody can read is drawn in both arms (the story arm and the plain).
+  const releasePaneSource = readFileSync(join(repoRoot, "src", "app.ts"), "utf8");
+  check("the pane draws its release line from versionView",
+    /updateVersionLines\(versionView\(view, read\.known\)/.test(releasePaneSource));
+  check("the pane says it cannot read the version in both arms",
+    (releasePaneSource.match(/versionUnreadable\(view, read\.known\)/g) || []).length >= 2);
   eq("the release the piercloud runs is said once",
     loaded.updateVersionLines(upToDate, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
@@ -3801,6 +4838,28 @@ cases.app = async () => {
     [loaded.releaseCheckLine(null), loaded.releaseCheckLine(undefined)], ["", ""]);
   eq("an instant no clock can vouch for is not printed as a check",
     loaded.releaseCheckLine({ ...upToDate, generated_at: "2217-04-03T07:05:30Z" }), "");
+  // A PAGE OPEN ASKS FOR THE CHECK, AND SAYS SO WHILE IT WAITS (main's rule 4, 2026-12-23;
+  // server.ts's updateCheckAsk). The card draws the asking sentence while the ask is pending,
+  // re-reads once a second, and falls back to the dated line the moment the ask stops being
+  // pending -- and that moment is the SLICE's own ten-second bound, never a clock in this file.
+  // ... AND AN ANSWER ENDS THE WORD (user walk 229, NEW-229-A, 2026-12-23, tutto): the asking
+  // sentence used to REPLACE the dated line, and on the measured card it replaced it over the answer
+  // that check had given ("Checking for a new piercloud version…" one line above "Version 0.3.223 was
+  // withdrawn…", five settled reads over twelve minutes, never the dated line). A page with a dated
+  // check draws it; the word is for a page with nothing else to say.
+  eq("a page that has a dated check draws it, whatever the ask is doing",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: true }),
+    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+  eq("... and the dated line comes back the moment it is not pending",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: false }),
+    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+  eq("... while a view that carries no date at all still says a check is being made",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: "", checking: true }),
+    "Checking for a new piercloud version…");
+  eq("a pending check is read once a second",
+    loaded.updateMoving({ view: { checking: true }, known: null, reading: false }), 1000);
+  eq("... and a settled card with no ask keeps its no-tick",
+    loaded.updateMoving({ view: { ...upToDate, checking: false }, known: null, reading: false }), 0);
 
   // THE UPDATER'S LOG LINE IS NOT A SENTENCE ABOUT THE PIERCLOUD (the same
   // report, defect 3): "restarting to finish the update" sat under the restart
@@ -3837,28 +4896,60 @@ cases.app = async () => {
   // console's name off the slice's enrolled record). Same origin, behind bb's session,
   // and the app names no URL of its own for it: whoamiEndpoint builds it from the plugin
   // id bb handed the component, so the count stays a pin a reader can hold.
+  // SIX SINCE THE MACHINES PAGE (lane machine-kind, 2026-12-23, pc-tenant #5487): the
+  // page reads the cluster's machines (GET node), reads the door's gate answer before it
+  // draws a button (GET window) and makes its two presses (POST node, join and the row's
+  // change) through the same prefix. Its one beat is the window card's, with the window's
+  // own press road, so the count is the panel's two, the machines page's four and the chip's.
+  // SEVEN SINCE THE WINDOW'S OWN PRESS (lane machine-kind, 2026-12-23, #505): the beat and
+  // the Stop are the door's window op, the same prefix and the same header, so the count is
+  // the panel's two, the machines page's four, the window's one and the chip's.
   const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
-  check("the app's fetch calls are the admin-access panel's two and the chip's own read",
-    fetches.length === 3
+  check("the app's fetch calls are the two panels' same-origin calls, the window's own and the chip's read",
+    fetches.length === 7
     && chipRead.length === 1
     && fetches.filter((call) => chipRead.indexOf(call) === -1)
-      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
+      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll|node|window)"/.test(call)),
     fetches.join(" | "));
   check("... and the chip's read is this plugin's own http namespace",
     source.includes('"/api/v1/plugins/" + String(pluginId) + "/http/whoami"'));
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
-  check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
+  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN, AND IT NAMES NO WINDOW (lane machine-kind,
+  // 2026-12-23, #505): the tab that opened a window marks it in sessionStorage, which is per
+  // tab and dies with it, so a second tab cannot keep an access alive. Nothing personal is in
+  // it (the machine's uuid, nothing else), and the older surfaces' refusal of every storage
+  // stands for the rest: no localStorage, no indexedDB.
+  check("the app has no local storage beyond the tab's own window marker",
+    !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
+  // WHAT THE MARKER CARRIES, not what the file says about it (plugin-release, 2026-12-23): the
+  // first cut of this check looked for the word "secret" in the whole artifact, so it read the
+  // app's prose as if it were a value and went red over a sentence. The claim is the value: one
+  // write site, and the thing it writes is the machine's uuid and nothing beside it.
+  check("... and the tab's marker is written in one place, and carries the machine's uuid alone",
+    (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
+    && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
+    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*node\)/.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
   // Nineteen since the accounts block (pc-tenant #4485).
-  eq("the app calls only the nineteen pinned rpc methods",
+  eq("the app calls only the twenty pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("accounts.list"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+  // AN AGENT CANNOT TURN THE WALK ON (owner ruling, 2026-12-23). The write is this
+  // plugin's own settings page and nothing else: host.ts is the artifact the
+  // agent's harness loads, and it names neither the verb nor the relay's. There is
+  // no bb tool, no plugin tool and no http route of this side for it either -- the
+  // contract's one writer is `accounts.models`, an rpc only a page calls.
+  const hostSource = readFileSync(join(pluginDir, "src", "host.ts"), "utf8");
+  check("the model walk is not reachable from the agent's own artifact",
+    !/accounts\.models/.test(hostSource) && !/v1\/models/.test(hostSource));
+  check("... and this side registers no tool that could write it",
+    !/\.tools?\.register|registerTool|tool\(/.test(readFileSync(join(pluginDir, "src", "server.ts"), "utf8")));
   // The copy rule (V10): no em dash in any string literal of either artifact.
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
@@ -4951,6 +6042,14 @@ function fakeBbApi(logPath: any = undefined) {
     // Every model route raise this bb received, in order, with the facts the
     // bridge sent it: the case reads what the owner would have been shown.
     modelRouteRaises: [] as any[],
+    // The thread tree this fake bb has (main's ruling 2026-12-23, the wake op):
+    // parentThreadId per thread id, the status of each, and every message the
+    // bridge asked bb to start a turn with. A thread absent from parents AND
+    // status is one bb does not have (a 404), which is how a wake to a stranger
+    // is refused rather than guessed at.
+    threadParents: {} as Record<string, any>,
+    threadStatus: {} as Record<string, any>,
+    sends: [] as any[],
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -5004,6 +6103,33 @@ function fakeBbApi(logPath: any = undefined) {
       // case writes <hold>/<id>.answer). Without this route every card read "an
       // approved install answers installed: got declined", because the generic
       // {ok:true} below carries no decision.
+      // THE WAKE'S TWO ROUTES (main's ruling 2026-12-23): the thread row the
+      // bridge reads to place a destination in the family (its own thread, a
+      // child, its parent), and the send that starts the turn.
+      // THE SEND IS /send (measured 2026-12-23 against the pinned bb
+      // 0.51.1-nightly.48446888482.1: /messages is 404 there), so the route the
+      // fake answers is bb's real one and a bridge that goes back to /messages
+      // falls through to this fake's own 404 and FAILS the case below.
+      const threadRoute = typeof req.url === "string" ? /^\/api\/v1\/threads\/([^/]+)(\/(?:messages|send))?$/.exec(req.url) : null;
+      if (threadRoute !== null) {
+        const id = decodeURIComponent(threadRoute[1]);
+        if (req.method === "GET" && threadRoute[2] === undefined) {
+          if (state.threadParents[id] === undefined && state.threadStatus[id] === undefined) {
+            res.writeHead(404, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "not_found", message: "no such thread" } }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ thread: { id, parentThreadId: state.threadParents[id] ?? null, status: state.threadStatus[id] ?? "idle" } }));
+          return;
+        }
+        if (req.method === "POST" && threadRoute[2] === "/send") {
+          state.sends.push({ id, body });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, delivery: "sent", messageSequence: 1 }));
+          return;
+        }
+      }
       const rpcRoute = req.method === "POST" && typeof req.url === "string"
         ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
         : null;
@@ -7008,9 +8134,13 @@ cases.updatesRestart = async () => {
       const chainAt = Date.now() - 3600_000;
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "unknown", from_version: "0.3.106" });
       const unproved = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): this document's console read did not answer (platform.state "unknown"), so
+      // #454's rule lands here too -- "the current release" is a claim about the whole piercloud and
+      // a read that did not happen has not earned it. What the chain arm owns is the sentence that says
+      // what runs, and that is what is left: the claim is #454's to withhold, the chain's failure is this arm's.
       eq("a chain the slice could not prove leaves the card saying what runs",
         chainApp.loaded.updateVersionLines(unproved, chainAt).map((line: any) => line.text),
-        ["Your piercloud runs version 0.3.107, the current release. Operating system packages are a separate thing."]);
+        ["Your piercloud runs version 0.3.107."]);
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
       const proved = await registered.handlers["updates.status"]({});
       check("a proved chain says the update, with the release it came from",
@@ -7212,12 +8342,19 @@ cases.updatesRestart = async () => {
       // this case is about IS the restart that finished the update, and the card says so in the act's
       // words instead of the news' "Updated to …" — same fact, same instant, the sentence names what
       // happened. That is the line Pier's own laptop slice had no version of at all on 2026-12-22.
-      eq("the card says the update happened, first, before the version it runs", lines, [
+      // UNION (0.3.213, #454's rule over this case's shape): this document's console read did not
+      // answer, so the current-release sentence underneath is withheld and the restart's own sentence
+      // is the card: it is the one line that names the release, which is the "named once" claim this
+      // case makes. The row under this one shows the sentence returning with the console's answer.
+      eq("the card says the update happened, first, and names the release once", lines, [
         "Restarted to finish version 0.3.147001 today at "
           + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
           + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
-        "Operating system packages are a separate thing.",
       ]);
+      eq("... and with the console's own answer the version line comes back under it",
+        restartApp.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, restartedMs)
+          .map((line: any) => line.text).length, 2);
       eq("... and the updater's log line is no longer the card's last sentence",
         restartApp.loaded.updateLastLine(view), "");
     } finally {
@@ -7391,9 +8528,15 @@ cases.updatesFellBack = async () => {
       // that this case is about the arm and not about a document nobody read.
       const without = app.loaded.updateAnswer({ ...view, fell_back: null, boot_chain: null, restart_owed: false,
         state: "up_to_date", offers: [] });
-      check("... while the same document with no fallback is today's wrong answer",
-        /current release/.test(String(without?.headline))
-        || without?.headline === app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
+      // UNION (0.3.213, #454): the same document with no fallback record is still the card the walk
+      // measured, and the console read behind it did not answer -- so what it must NOT say is "the
+      // current release" or "Everything is up to date". It says the release it runs; the fallback arm
+      // above is then proven by the sentence it adds, not by the false green it replaced.
+      check("... while the same document with no fallback draws the bare release line and no fallback sentence",
+        /runs version 0\.3\.175008/.test(String(without?.headline))
+        && !/went back to/.test(String(without?.headline))
+        && !/current release/.test(String(without?.headline))
+        && without?.headline !== app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"), without?.headline);
       // A RESTART OWED FOR THE RELEASE THAT DID NOT TAKE IS NOT THIS CARD'S NEXT STEP, and
       // neither is its boot chain: both would act on a move the piercloud went back from.
       eq("an owed restart is not the next step over a fallback", app.loaded.updateNextStep(view), "");
@@ -7546,21 +8689,41 @@ cases.updatesFellBack = async () => {
         restart_owed: false, fell_back: null,
         boot_chain: { version: "0.3.178009", outcome: "awaiting-consent", detail: "" } });
       view = await registered.handlers["updates.status"]({});
+      // UNION (0.3.213): drawn WITH the console's own answer ("current"), so the guard this row is
+      // about -- the chain waiting for a passkey -- is the only thing withholding the sentence. With
+      // the read unanswered instead, #454 withholds it anyway and this row would prove nothing about
+      // the chain (its mutant survived exactly that way).
       eq("over a chain waiting for a passkey the card says what runs, and not that it is current",
-        app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        app.loaded.updateVersionLines({ ...view,
+          platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } }, now)
+          .map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.running("0.3.178009")]);
-      // ... AND THE ORDINARY DOCUMENT KEEPS TODAY'S SENTENCE: the claim is narrowed, not deleted.
+      // ... AND AN ORDINARY DOCUMENT SAYS WHAT RUNS WHILE THE CONSOLE HAS NOT ANSWERED (#454,
+      // 0.3.213's union): "the current release" is the console's fact to give, this handler's read
+      // of it did not come back, so the claim is withheld here -- not deleted, which is the row
+      // beneath this one.
       doc({ running: { version: "0.3.175008" }, state: "up_to_date", staged: null, boot: null,
         restart_owed: false, fell_back: null, boot_chain: null });
       view = await registered.handlers["updates.status"]({});
-      eq("an ordinary up-to-date document keeps today's sentence",
+      eq("an ordinary up-to-date document says what runs while the console has not answered",
         app.loaded.updateVersionLines(view, now).map((line: any) => line.text),
+        [app.loaded.UPDATE_COPY.running("0.3.175008")]);
+      // ... AND THE CLAIM COMES BACK WITH THE CONSOLE'S OWN ANSWER: the same document, with the
+      // answer the console gives when there is nothing to offer.
+      const answered = { ...view, platform: { state: "current", from: "", to: "", offer: "",
+        reason: "", attempt: null } };
+      eq("the current-release sentence is drawn again when the console answers",
+        app.loaded.updateVersionLines(answered, now).map((line: any) => line.text),
         [app.loaded.UPDATE_COPY.upToDate("0.3.175008")]);
-      // A SLICE WITH NO FALLBACK ANSWERS EXACTLY AS IT DID: the arm is added, not moved.
+      // A SLICE WITH NO FALLBACK ANSWERS THE SAME WAY: the arm is added, not moved.
       doc({ fell_back: null, staged: null, boot: null, boot_chain: null, restart_owed: false });
       view = await registered.handlers["updates.status"]({});
-      eq("a slice that never fell back is up to date, as before",
-        app.loaded.updateAnswer(view)?.headline, app.loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008"));
+      eq("a slice that never fell back draws the same release line",
+        app.loaded.updateAnswer(view)?.headline, app.loaded.UPDATE_COPY.running("0.3.175008"));
+      check("... and the up-to-date pill needs that console answer too",
+        /^Everything is up to date\. Version 0\.3\.175008\.$/.test(
+          String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline)),
+        String(app.loaded.updateAnswer({ ...view, platform: answered.platform })?.headline));
       // ... AND NO ARM OF ANY SURFACE PRINTS TWO VERSIONS (v0.2.51's own document, kept
       // because it was the measurement: 39 operating-system packages waiting behind a
       // security feed that is up to date, state up_to_date, no offer, no restart, no
@@ -8500,7 +9663,7 @@ cases.agentGone = async () => {
     await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
     const answer = out.messages.find((m: any) => m.id === 1);
     eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.");
+      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
     // The same failure as the card reads it: the CLASS, never the words.
@@ -8950,7 +10113,10 @@ cases.platformCard = async () => {
   const quiet = loaded.updateAnswer(view({ state: "current", from: "0.3.170", to: "0.3.170", offer: "" }));
   eq("a console with nothing to offer keeps the card's line", quiet.headline, "Everything is up to date. Version 0.3.170.");
   const silent = loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" }));
-  eq("a console that did not answer keeps the card's line", silent.headline, "Everything is up to date. Version 0.3.170.");
+  // UNION (0.3.213, #454 over #452-era copy): a read that did not happen is no answer. The card keeps
+  // its own line -- the release it runs -- and claims neither "up to date" nor "the current release".
+  eq("a console that did not answer keeps the card's own line, and claims no current release",
+    silent.headline, "Your piercloud runs version 0.3.170.");
   // ON A MACHINE OF THE PERSON'S OWN the offer is still said and the console's door is not
   // drawn: the console never offers that machine a release (pc-tenant #3418).
   const own = loaded.updateAnswer({ ...offered, own_machine: true });
@@ -9131,9 +10297,11 @@ cases.platformUpdating = async () => {
     loaded.platformUpdating(view({ state: "updating", from: "0.3.175", to: "not-a-version", offer: "" })), null);
   eq("an unknown state is no move",
     loaded.platformUpdating(view({ state: "unknown", from: "0.3.175", to: "0.3.182", offer: "" })), null);
+  // UNION (0.3.213): the same rule as platformCard's -- "unknown" is a read that did not happen,
+  // so the card draws the release it runs and neither of the two claims about being current.
   eq("a console that did not answer leaves the card's own line",
     loaded.updateAnswer(view({ state: "unknown", from: "", to: "", offer: "" })).headline,
-    "Everything is up to date. Version 0.3.175.");
+    "Your piercloud runs version 0.3.175.");
 };
 
 // cases.paneRouting: the section draws the ROW a sub path names, and a page of its
@@ -9212,6 +10380,9 @@ cases.paneRouting = async () => {
       [["Updates", "/plugins/provider-pi-durable/piercloud/updates"],
        ["Certificates and names", "/plugins/provider-pi-durable/piercloud/certificates"],
        ["Access", "/plugins/provider-pi-durable/piercloud/access"],
+       // The machines of the owner's that agents may use (lane machine-kind, 2026-12-23):
+       // the seam's second row, right after Access. pc-prefix-ok: the route's own segment.
+       ["Machines", "/plugins/provider-pi-durable/piercloud/machines"],
        ["Security records", "/plugins/provider-pi-durable/piercloud/records"],
        ["Sites", "/plugins/provider-pi-durable/piercloud/sites"]]);
     // The address is the router's text: only a plain segment is quoted back, so a
@@ -11119,8 +12290,13 @@ cases.keepWarm = async () => {
     const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
     const names = elements(settings.component()).map((node: any) => typeof node.type === "function" ? node.type.name : "");
+    // The accounts left this section on 2026-12-23 (day/roam-accounts): they have
+    // their own settings page, so Model key draws what a person connects, the
+    // keep-warm switch, and the rows of their own — and never the accounts.
     eq("the settings page draws it after ConnectAI and before the tenant's own providers",
-      names.filter((name: string) => name !== ""), ["ConnectAI", "AccountsSettings", "KeepWarmSettings", "ProviderRows"]);
+      names.filter((name: string) => name !== ""), ["ConnectAI", "KeepWarmSettings", "ProviderRows"]);
+    check("the Model key section draws no accounts block, which has its own page",
+      !names.includes("AccountsSettings"), names.join(","));
 
     capture.rpcCalls.length = 0;
     capture.rpcAnswer = { ok: true, provider: "radius", warm: true };
@@ -11150,6 +12326,107 @@ cases.keepWarm = async () => {
 // the tenant approves. The console's endpoint is public and answers two release names, so
 // this case stands one up on loopback: the read, the bound and every refusal are measured
 // rather than assumed.
+// cases.updatesUnanswered (lane offer-early, 2026-12-22): A READ THAT DID NOT HAPPEN IS NOT AN
+// ANSWER. Measured on tutto and test at 22:41-22:44Z (user-walk run 202, NEW-202-A) while
+// 0.3.212 was offered by the console from 22:40:51Z: the console's own card said "Version 0.3.212
+// is ready for your approval" and the slice's card, Settings -> Updates and progress all said
+// "runs 0.3.211 / up to date". This reader's console read is bounded at 2 s and answers "unknown"
+// when it fails (updateIntentUnknown), and every "up to date"/"the current release" sentence was
+// drawn from platformOffer === "" alone -- so a read that FAILED was drawn exactly like the
+// console's own "there is nothing for you". Two facts are asserted here:
+//   1. the claim: with no answer in hand, no surface says "the current release" (it says what it
+//      runs, and the check line says the platform has not come back);
+//   2. the clock: a failed read is retried within seconds, not at the thirty-second TTL of an
+//      answer, and a later failure never re-dates the last answer the card is drawing.
+cases.updatesUnanswered = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-unanswered-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  let fail = true;
+  let asks = 0;
+  const intent = createHttpServer((req, res) => {
+    asks += 1;
+    void req.resume();
+    if (fail) { res.writeHead(500, { "content-type": "application/json" }); res.end("{\"error\":\"no\"}"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ state: "available", from: "0.3.170", to: "0.3.175", generation: 6 }));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
+  }));
+  // ONE MODULE FOR EVERY READ: the point of the second half is the cache, and loadServer's own
+  // random query would give each call a fresh one.
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const read = () => registered.handlers["updates.status"]({});
+  try {
+    const unasked = await read();
+    eq("a console that did not answer is no answer, not an empty one", unasked.platform.state, "unknown");
+    eq("... and the card dates no check it did not make", unasked.checked_at, "");
+    const app = await loadAppInTemp("pc-unanswered-");
+    const lines = app.loaded.updateVersionLines(unasked).map((line: any) => line.text).join(" ");
+    check("no surface calls a piercloud current over a read that did not happen",
+      !/the current release|up to date|Everything is up to date/i.test(lines), lines);
+    check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
+    const why = app.loaded.checkWhyLine(unasked);
+    check("... and the check line says the platform did not answer",
+      /did not answer|has not come back|could not be/i.test(String(why)), why);
+    // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
+    fail = false;
+    const started = Date.now();
+    let answered = false;
+    while (Date.now() - started < 8_000) {
+      const again = await read();
+      if (again.platform.to === "0.3.175") { answered = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    check("a failed read is retried within seconds, not at the answer's TTL",
+      answered && asks >= 2, "answered=" + answered + " asks=" + asks);
+    // ... AND A FAILURE AFTER AN ANSWER NEVER RE-DATES IT: the card keeps drawing the last time
+    // it KNEW, which is the fact main asked for (2026-12-22).
+    const good = await read();
+    check("the answer carries the check's own instant", good.checked_at !== "", String(good.checked_at));
+    const answeredAt = good.checked_at;
+    fail = true;
+    const stale = await read();
+    eq("... and a later failure leaves that instant standing", stale.checked_at, answeredAt);
+    const staleLines = app.loaded.updateVersionLines(stale).map((line: any) => line.text).join(" ");
+    check("... with no current-release claim over it either",
+      !/the current release|up to date|Everything is up to date/i.test(staleLines), staleLines);
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      const name = { status: "PC_UPDATE_STATUS_FILE", spool: "PC_UPDATE_SPOOL", url: "PC_UPDATE_INTENT_URL",
+        alias: "PC_TENANT_USER", failed: "PC_CONVERGE_FAILED_FILE", reason: "PC_CONVERGE_REASON_FILE",
+        stopped: "PC_CONVERGE_STOPPED_FILE" }[key] as string;
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    await new Promise<void>((done) => intent.close(() => done()));
+  }
+};
+
 cases.updatesPlatform = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-platform-"));
   const statusPath = join(dir, "update-status.json");
@@ -11405,6 +12682,19 @@ cases.updatesPlatform = async () => {
         eq("a withdrawal that names no release is no claim",
           [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
       }
+      // THE ACCOUNT ON A STATE THAT IS NOT A WITHDRAWAL (console-offer, 2026-12-23): a release
+      // that stopped on THIS slice while a NEWER one is on offer is answered state=available with
+      // the same story list, because there IS something to do (approve the next one) and the
+      // failure must not vanish from the page for the good news beside it. The list was read on
+      // the withdrawn state only, so that answer's account was composed by the console and then
+      // DROPPED here -- the card drew the offer and said nothing about the failure.
+      const offeredWithAccount = { state: "available", from: "0.3.220", to: "0.3.222",
+        story: ["The update to version 0.3.221 stopped.", "The fault is in version 0.3.221."] };
+      answer = offeredWithAccount;
+      const offeredRead = await read();
+      eq("an account that comes with an offer is read, not dropped", offeredRead.platform.story,
+        offeredWithAccount.story);
+      eq("... and the answer is still an offer", offeredRead.platform.offer, "0.3.222");
       // The next arm is the undialled 404 again: this block answered 200 and the case's own
       // fixture is a refusing console, so the status goes back with it.
       status = 404;
@@ -11415,6 +12705,46 @@ cases.updatesPlatform = async () => {
     answer = "<html>not found</html>";
     eq("a 404 that is not the console's refusal claims nothing",
       [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
+    // ... AND WHERE OUR OWN READ HAS NOTHING, THE ANSWER THE SLICE ITSELF WROTE DOWN IS STILL AN
+    // ANSWER (user walk 227-A, 2026-12-23, second sighting): tutto's card at 07:21Z said
+    // "piercloud's own answer about a new release has not come back" while the slice's own record
+    // held console_offer.answer = withdrawn at 07:21:16Z. The updater asks the console's one public
+    // read hourly and on every boot and tap, and writes the answer into update-status.json
+    // (pc-tenant's update_console_offer.go); a card that ignores it reports its own plumbing as news
+    // about the piercloud. The stored answer is drawn WITH ITS OWN instant, never with ours.
+    status = 500;
+    answer = "<html>the console is down</html>";
+    doc("up_to_date", "0.3.222", { console_offer: { answer: "withdrawn", version: "0.3.221",
+      checked_at: "2026-12-23T07:21:16Z" } });
+    const fromDocument = await read();
+    // The stored answer NAMES 0.3.221 while this slice runs 0.3.222, so the one decision above
+    // still applies -- a withdrawal at or below what runs is not an offer -- but it applies to an
+    // ANSWER, so the card learns the fact instead of hearing that nothing came back.
+    eq("the slice's own stored answer stands where our read did not answer",
+      [fromDocument.platform.state, fromDocument.platform.reason], ["unknown", "runs-offered"]);
+    eq("... and the check line is dated by the slice's own check, not by our failed read",
+      fromDocument.checked_at, "2026-12-23T07:21:16Z");
+    // A BLOCK THIS BUILD CANNOT VOUCH FOR IS NO BLOCK: the keys and the words are closed, so an
+    // unknown key or an unknown answer leaves the card saying what it said before.
+    doc("up_to_date", "0.3.222", { console_offer: { answer: "withdrawn", version: "0.3.221",
+      checked_at: "2026-12-23T07:21:16Z", stored_by: "a build that is not this one" } });
+    eq("a stored answer with a key this build does not write is no answer",
+      (await read()).platform.state, "unknown");
+    // THE MEASURED VIEW OF 227-A. The console's own read for tutto at 07:44Z answered
+    // {"state":"withdrawn","from":"0.3.222","to":"0.3.223","running":"0.3.222"} -- so the console
+    // DOES answer, and the page's "has not come back" was about an answer this build refused to
+    // draw: a withdrawal of a release at or below the one the piercloud runs is not an offer, which
+    // is right, but it left the reason EMPTY -- the word reserved for a console that said nothing --
+    // and the card said nothing came back. tutti's record at 07:21Z held exactly that shape
+    // (console_offer.answer = withdrawn, 0.3.221, while the slice ran 0.3.222).
+    status = 200;
+    answer = { state: "withdrawn", from: "0.3.222", to: "0.3.221", running: "0.3.222" };
+    doc("up_to_date", "0.3.222");
+    const olderWithdrawal = await read();
+    eq("an answer that names a release this piercloud already runs keeps its own reason",
+      [olderWithdrawal.platform.state, olderWithdrawal.platform.reason], ["unknown", "runs-offered"]);
+    eq("... and the card says that fact instead of claiming nothing came back",
+      app.loaded.unaskedWhy(olderWithdrawal), "named the release this piercloud already runs");
     status = 200;
     answer = { state: "available", from: "0.3.170", to: "0.3.175" };
   } finally {
@@ -11713,9 +13043,23 @@ cases.updatesInstallLine = async () => {
     loaded.updateVersionLines({ ...installing, state: "applying", converge_running: null,
       applying: "0.3.183", phase: "installing" }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
-  eq("... while a document with no run in flight still says it is the current release",
+  // UNION (0.3.213, #454): this document's console read did not answer either, so with nothing
+  // installing it still says what runs and does not claim to be the current release. The old
+  // expectation here was the false green #454 was written to remove.
+  // UNION (0.3.213): drawn WITH the console's answer, so the converge guard is the only thing
+  // withholding the sentence -- otherwise #454's gate withholds it and this arm proves nothing.
+  eq("... and a converge running withholds the sentence even when the console answered",
+    loaded.updateVersionLines({ ...installing, platform: { state: "current", from: "", to: "",
+      offer: "", reason: "", attempt: null } }, Date.parse("2026-12-20T22:22:30Z"))
+      .map((line: any) => line.text), ["Your piercloud runs version 0.3.175."]);
+  eq("... while with no run in flight and no console answer it says what runs, not that it is current",
     loaded.updateVersionLines({ ...installing, converge_running: null }, Date.parse("2026-12-20T22:22:30Z"))
       .map((line: any) => line.text),
+    ["Your piercloud runs version 0.3.175."]);
+  eq("... and the current-release sentence needs the console's own answer",
+    loaded.updateVersionLines({ ...installing, converge_running: null,
+      platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null } },
+      Date.parse("2026-12-20T22:22:30Z")).map((line: any) => line.text),
     [loaded.UPDATE_COPY.upToDate("0.3.175")]);
 
   // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (NEW-63-2's second half).
@@ -13358,6 +14702,95 @@ cases.updatesOneRecord = async () => {
 // this page draws is the 24-hour "today at HH:MM" a person says out loud, which is the style the
 // update news already used (updateNewsWhen), and no sentence on the card can then read as a second,
 // differently-formatted account of the same minute.
+cases.updatesDayForm = async () => {
+  const app = await loadAppInTemp("pc-updates-day-form-");
+  // THE DAY ITSELF IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+  // 2026-12-22; NEW-155-B). An instant older than yesterday was printed with the browser's
+  // own numeric date, so pier's card read "The last service restart for updates ran on
+  // 12/20/2026 at 04:00" -- a day and a month no reader can tell apart (12 December or 20
+  // December? the same sentence names different days in two houses) -- on the one card whose
+  // every other instant is said out loud ("today at 21:02", "yesterday at 21:02"). The month
+  // is named now and the clock keeps the card's ONE 24-hour style (updatesOneClock), so the
+  // claim is the FORM of that arm and the sentences that ride it: the restart line, the
+  // check the card dates, and the news. The wall is pinned because every assertion here is
+  // about a day two days back.
+  const olderDay = Date.parse("2026-12-20T03:00:52Z");
+  const olderNow = Date.parse("2026-12-22T21:00:00Z");
+  const realNow = Date.now;
+  Date.now = () => olderNow;
+  try {
+    const words = app.loaded.updateNewsWhen(olderDay, olderNow);
+    const date = new Date(olderDay);
+    const clock = String(date.getHours()).padStart(2, "0") + ":"
+      + String(date.getMinutes()).padStart(2, "0");
+    eq("a day older than yesterday is named by its month",
+      words, "on " + date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+        + " at " + clock);
+    check("... and never as a numeric date a person has to guess at",
+      !/[0-9]\s*\/\s*[0-9]/.test(words), words);
+    eq("... on the card's own restart sentence, which is where pier reads it",
+      app.loaded.UPDATE_COPY.patchRestart("services", app.loaded.updateWhen(date.toISOString(), olderNow)),
+      "The last restart in your update window was " + words + ".");
+    eq("... and on the check the card dates",
+      app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
+        generated_at: date.toISOString() }, olderNow),
+      "Checked for a new piercloud version " + words + " (2 days ago).");
+  } finally {
+    Date.now = realNow;
+  }
+};
+
+cases.recordRowsOneClock = async () => {
+  const app = await loadAppInTemp("pc-record-rows-one-clock-");
+  // THE OTHER INSTANTS THIS PLUGIN PRINTS (main's ruling on the walk's carried item, 2026-12-22):
+  // the card's one style reached the card and stopped. The platform's record rows — the seen
+  // list, the certificates block's two "checked" lines, the source's own retry, the ledger's
+  // "last recorded" and the access card's last sign-in — still printed the browser's locale
+  // string, "12/20/2026, 4:00:52 AM", which is the same numeric day in two orders and, in the
+  // retry sentence, says AM/PM on the one card whose every other instant is 24-hour. One style,
+  // one helper, and the walls as well: an instant before the tree's epoch or at 2100 and later
+  // is not a reading any clock here can vouch for, and these rows printed pier's wrapped-clock
+  // "4/3/2217, 9:05:30 AM" wherever the card itself refused it.
+  //
+  // The wall is pinned, so every call below reads one instant: `when` and `updateWhen` default
+  // to Date.now().
+  const now = Date.parse("2026-12-20T09:05:00Z");
+  const stamp = "2026-12-20T06:51:21Z";
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    eq("a record row's instant is the card's own form",
+      app.loaded.when(stamp), app.loaded.updateWhen(stamp, now));
+    check("... and never the browser's numeric day",
+      !/[0-9]\s*\/\s*[0-9]/.test(app.loaded.when(stamp)), app.loaded.when(stamp));
+    eq("... on the seen rows",
+      app.loaded.seenRowLine({ at: stamp, path: "/e", ip: "203.0.113.7" }),
+      app.loaded.when(stamp) + " · /e · 203.0.113.7");
+    eq("... on the check that read everything",
+      app.loaded.certCheckedLine(stamp, 0, true),
+      "Checked " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... and on the one that did not, whose sentence adds no 'at' of its own",
+      app.loaded.certCheckedLine(stamp, 1, true),
+      "The check ran " + app.loaded.when(stamp) + ". Anyone with these names can see the records above.");
+    eq("... on the last sign-in of the account's own passkeys",
+      app.loaded.ACCESS_COPY.inBody(2, app.loaded.when(stamp)),
+      "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
+    eq("... and on the wait a source named",
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
+      "crtsh: rate-limited. It is read again after " + app.loaded.when(stamp) + ".");
+    eq("... and on the two clauses whose instant sits beside a label",
+      [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
+      ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
+    eq("an instant no clock on this tree can vouch for prints nothing at all",
+      app.loaded.when("2217-04-03T07:05:30Z"), "");
+    eq("... and takes its label with it, so no sentence is left with a colon and no time",
+      [app.loaded.firstSeenSentence("2217-04-03T07:05:30Z"),
+        app.loaded.ledgerRecordedClause("2217-04-03T07:05:30Z")], ["", ""]);
+  } finally {
+    Date.now = realNow;
+  }
+};
+
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
   // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
@@ -14104,10 +15537,11 @@ cases.connectReadBound = async () => {
     // whose read is bounded at thirty seconds is a page this bound cannot save.
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
-    // The page's two reads, and the accounts block's two of the same status.
+    // The page's two reads, the accounts block's two of the same status, and the
+    // model walk's two (the list it shows and the rows it offers).
     eq("the settings reads carry a read's bound, not a write's",
       [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
-      [4, []]);
+      [6, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -14173,6 +15607,18 @@ cases.checkWhy = async () => {
       !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
     eq("... a reason this build does not know says only that nothing came back",
       loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
+    // TWO REASONS THE CARD READ AS "NOTHING CAME BACK" AND THAT WERE NOT THAT (user walk 227-A,
+    // 2026-12-23, second sighting, tutto 07:21Z): "throttled" is THIS reader declining to ask again
+    // inside its retry floor -- a read not made, not a question left hanging -- and "runs-offered" is
+    // an answer that names the release the piercloud already runs, which is a fact about the release
+    // and not a silence. Both fell through the map below to the one sentence reserved for a console
+    // that said nothing.
+    eq("... a read this page did not make again says so, and is not a silence",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "throttled" } }),
+      "was not asked again yet");
+    eq("... and an answer that named the release this piercloud runs says that",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "runs-offered" } }),
+      "named the release this piercloud already runs");
     eq("... and the console saying its executor could not be asked is its own clause",
       loaded.unaskedWhy({ platform: { state: "unavailable", reason: "" } }),
       "could not be read: piercloud's own executor could not be asked");
@@ -14466,6 +15912,103 @@ cases.settingsFirstPaint = async () => {
 // route that answers it: the facts the Updates page already draws, on the plugin
 // HTTP namespace, behind a session, published from THIS handler and no second
 // read of the document.
+// THE ONE ACCOUNT OF AN UPDATE THAT STOPPED (pc-control #3204, main's ruling 2026-12-23; user walk
+// runs 225 and 226, NEW-225-A and NEW-226-A). The console composes it, because only the console
+// holds both facts -- the slice's own signed attempt and the withdraw row -- and every surface here
+// prints THOSE BYTES. What is pinned:
+//
+//   * the card prints the list where the console composed one, so a withdrawal ADDS to the failure
+//     instead of replacing it (tutto's card said "Version 0.3.221 was withdrawn..." and nothing
+//     about the update that had stopped);
+//   * the account is absent, not empty, for a console that composed nothing, so every page that
+//     does not know the word draws what it drew before;
+//   * the Settings > Updates projection carries it unchanged (the pane prints it verbatim), and
+//   * the card still composes its own sentences where the console said nothing: this reads one
+//     field and never replaces the fallback every older console needs.
+cases.updateStoryOneAccount = async () => {
+  const app = (await loadAppInTemp("pc-story-one-account-")).loaded;
+  const story = [
+    "The update to version 0.3.221 stopped.",
+    "The update to version 0.3.221 did not finish.",
+    "The fault is in version 0.3.221, not in your piercloud: the AI model connection could not be set up.",
+    "Your piercloud keeps version 0.3.220.",
+    "Version 0.3.221 was withdrawn, so nothing offers it again.",
+    "Nothing for you to do: the next version arrives by itself.",
+  ];
+  const attempt = { version: "0.3.221", outcome: "failed" };
+  const consoleWithStory = {
+    running: "0.3.220", state: "failed", offers: [], last_result: attempt,
+    platform: { state: "withdrawn", to: "0.3.221",
+      said: "Version 0.3.221 was withdrawn, so there is nothing to approve.", story },
+  };
+  const consoleWithout = {
+    running: "0.3.220", state: "failed", offers: [], last_result: attempt,
+    platform: { state: "withdrawn", to: "0.3.221",
+      said: "Version 0.3.221 was withdrawn, so there is nothing to approve." },
+  };
+  eq("the console's account is read whole, in its own order", app.platformStory(consoleWithStory), story);
+  eq("... and it is absent where the console composed none", app.platformStory(consoleWithout), null);
+  eq("... and absent for a view with no console answer at all", app.platformStory({ running: "0.3.220" }), null);
+
+  // THE CARD: the failure first, the withdrawal after it -- never the withdrawal alone.
+  const withStory = app.updateAnswer(consoleWithStory);
+  eq("the card's headline is the update that stopped, not the withdrawal", withStory?.headline, story[0]);
+  const detail = String(withStory?.detail || "");
+  for (const said of [story[1], story[2], story[3], story[4], story[5]]) {
+    check("the card carries the console's sentence: " + said, detail.includes(said), detail);
+  }
+  check("... and it says nothing about approving a release nobody offers",
+    !/ready for your approval/i.test(String(withStory?.headline) + " " + detail), detail);
+  // AND WHERE THE CONSOLE SAID NOTHING, THE CARD IS THE CARD IT WAS BEFORE (the withdrawal sentence
+  // it composes itself, plus the version it keeps): an older console must not lose its page.
+  const withoutStory = app.updateAnswer(consoleWithout);
+  check("a console with no account still gets the withdrawal sentence",
+    /withdrawn/i.test(String(withoutStory?.headline || "")), String(withoutStory?.headline));
+
+  // THE PANE'S PROJECTION carries the list unchanged and OMITS it when there is none: the field is
+  // what pc-tenant's pcReleaseSentence prints, and "absent" is how that page knows to say what it
+  // says today.
+  const server = await loadServer(undefined);
+  const published = server.updateReleaseFacts(consoleWithStory);
+  eq("the projection carries the console's account unchanged", published.story, story);
+  eq("... and omits it where there is none", server.updateReleaseFacts(consoleWithout).story, undefined);
+
+  // OFFLINE: THE SLICE'S OWN ACCOUNT, WHERE THE CONSOLE COMPOSED NONE (main, 2026-12-23). The
+  // console's read is bounded at 2 s and answers "unknown" when it fails, and the console is the
+  // only holder of the withdrawn line -- so the pane was silent about a stopped update exactly
+  // when the console could not be reached, while the card beside it drew the slice's own record.
+  // The slice's decider story is the ONE such account the card already draws (app.ts updateStory),
+  // so the projection publishes its first THREE sentences -- what stopped, why, what is kept -- and
+  // never a withdrawal line, which only the console can compose. The pane then prints these
+  // without knowing which of the two composers spoke.
+  const ownStory = {
+    state: "failed", version: "0.3.221",
+    headline: "The update to version 0.3.221 did not finish.",
+    sentences: [
+      "The fault is in version 0.3.221, not in your piercloud: the AI model connection could not be set up.",
+      "Your piercloud keeps version 0.3.220.",
+      "Nothing for you to do: the next version arrives by itself.",
+    ],
+    action: null,
+  };
+  const offline = { running: "0.3.220", state: "failed", offers: [], last_result: attempt, story: ownStory };
+  eq("offline, the projection prints the slice's own three sentences",
+    server.updateReleaseFacts(offline).story,
+    [ownStory.headline, ownStory.sentences[0], ownStory.sentences[1]]);
+  eq("... and the console's account wins where the console composed one",
+    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, story);
+  eq("... and a slice with no story of its own stays silent, as every page before this one read it",
+    server.updateReleaseFacts({ running: "0.3.220", state: "up_to_date", story: null }).story, undefined);
+  // THE OLD FAILURE DISAPPEARS WHEN A NEWER VERSION INSTALLS: the decider composes the new story
+  // over the old one (that is its own lifecycle, and the card has drawn it since 2026-12-21), and
+  // the projection simply prints what is there now.
+  const installedSince = { running: "0.3.222", state: "up_to_date", offers: [], last_result: null,
+    story: { state: "up_to_date", headline: "Your piercloud is running version 0.3.222.", sentences: [], action: null } };
+  eq("... and a later install's own story replaces the failure it followed",
+    server.updateReleaseFacts(installedSince).story,
+    ["Your piercloud is running version 0.3.222."]);
+};
+
 cases.updatesReleaseRoute = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-release-route-"));
   const statusPath = join(dir, "update-status.json");
@@ -14479,6 +16022,9 @@ cases.updatesReleaseRoute = async () => {
   process.env.PC_UPDATE_SPOOL = spool;
   const convergeProgress = join(dir, "converge-progress");
   const convergeRunning = join(dir, "converge-running");
+  const movePath = join(dir, "move.json");
+  const moveBefore = process.env.PC_UPDATE_MOVE_FILE;
+  process.env.PC_UPDATE_MOVE_FILE = movePath;
   process.env.PC_CONVERGE_PROGRESS_FILE = convergeProgress;
   process.env.PC_CONVERGE_RUNNING_FILE = convergeRunning;
   process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
@@ -14487,6 +16033,7 @@ cases.updatesReleaseRoute = async () => {
   delete process.env.PC_UPDATE_INTENT_URL;
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const startedAt = Date.now() - 120_000;
+  let appDir = "";
   // ONE LOAD, ONE bb: the route is registered on the object bb hands the plugin,
   // and the case keeps what it was registered as.
   const load = async (withHttp: any = true) => {
@@ -14524,12 +16071,40 @@ cases.updatesReleaseRoute = async () => {
       && answered.status === 200 && /no-store/.test(String(answered.headers.get("cache-control"))),
       String(answered?.status) + " " + String(answered?.headers?.get?.("cache-control")));
     const facts = JSON.parse(await answered.text());
+    // THE SLICE'S ONE POSITION, REPUBLISHED (NEW-238-A / NEW-240-A): the facts carry the move
+    // exactly as the decider wrote it -- a count, the part in words, or the finished moment --
+    // and carry no key at all where the slice wrote none. A page that drew a step of its own
+    // arithmetic is the defect this ends.
+    eq("... and no move at all where the slice wrote none", facts.move, undefined);
+    writeFileSync(movePath, JSON.stringify({ step: 34, of: 66 }));
+    eq("... a count over the whole update, as the slice decided it",
+      JSON.parse(await (await live.route[2]()).text()).move, { step: 34, of: 66 });
+    writeFileSync(movePath, JSON.stringify({ said: "part 2 of 2" }));
+    eq("... the part in the slice's own words where no total can be stood behind",
+      JSON.parse(await (await live.route[2]()).text()).move, { said: "part 2 of 2" });
+    writeFileSync(movePath, JSON.stringify({ done: "0.3.225", age: "just now" }));
+    eq("... and the install that finished, with the slice's own age",
+      JSON.parse(await (await live.route[2]()).text()).move, { done: "0.3.225", age: "just now" });
+    // A FILE THIS BUILD CANNOT VOUCH FOR IS NO MOVE: a count outside its own bound, a word
+    // that is not a release, an empty string, an empty object.
+    for (const junk of [{ step: 9, of: 3 }, { done: "banana", age: "just now" }, { said: "" }, {}]) {
+      writeFileSync(movePath, JSON.stringify(junk));
+      eq("... " + JSON.stringify(junk) + " is no move",
+        JSON.parse(await (await live.route[2]()).text()).move, undefined);
+    }
+    rmSync(movePath, { force: true });
     // THE SENTENCES A PAGE OF bb's CAN NOW DRAW: which release runs, which one is
     // installing, and the converge's own position. Every one of them is a field the
     // Updates page draws already -- same handler, same view -- and none is a second
     // reading of the document.
+    // ... AND THE RELEASE IT HOLDS IS NOT "WAITING" WHILE IT INSTALLS: "applying" names it,
+    // and a page that drew both would say two things about one minute.
+    // ... AND WHETHER THIS PAGE'S OWN OPEN ASKED FOR A CHECK (server.ts's updateCheckAsk,
+    // 2026-12-23): false while a release is being applied, because the run that is moving the
+    // slice writes the document both surfaces read and a second start is a no-op by design.
     eq("the facts are the release that runs, the install in flight and its step",
-      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6 });
+      facts, { running: "0.3.194", state: "applying", checking: false, applying: "0.3.195",
+        step: 2, of: 6, staged: "", ended: "" });
     // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
     // are one view. A page that asked both would read two numbers only if this plugin
     // had two readers, which is exactly what the route must not be.
@@ -14544,14 +16119,106 @@ cases.updatesReleaseRoute = async () => {
     rmSync(convergeRunning, { force: true });
     live = await load(true);
     const settled = JSON.parse(await (await live.route[2]()).text());
-    eq("a settled slice publishes the release it runs and no step",
-      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0 });
+    eq("a settled slice publishes the release it runs, no held release and no step",
+      settled, { running: "0.3.195", state: "up_to_date", checking: false, applying: "",
+        step: 0, of: 0, staged: "", ended: "" });
     // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
     // document's own, so text that is not a release never reaches a page as one.
     document({ running: { version: "banana" }, state: "partly" });
     live = await load(true);
     const unreadable = JSON.parse(await (await live.route[2]()).text());
     eq("a release word that is not a version is published as nothing", [unreadable.running, unreadable.state], ["", ""]);
+    // THE TWO FACTS A PAGE OF bb's COULD NOT NAME BEFORE (main's item, 2026-12-22): which
+    // release this piercloud HOLDS and is waiting to install, and how its last try ENDED.
+    // Both are facts the Updates card draws, both are read from the field the card reads
+    // them from, and neither is a second reading of the document.
+    //
+    // THE SHAPE THE ITEM IS ABOUT (pc-tenant #4828, pier's own 18:01Z document): a release
+    // staged and verified above the one that runs, and the attempt before it failed.
+    const appLoad = await loadAppInTemp("pc-updates-release-facts-");
+    appDir = appLoad.dir;
+    const app = appLoad.loaded;
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.195", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: { action: "apply", version: "0.3.194", at: stamp(Date.now() - 3_600_000),
+        outcome: "failed", detail: "0.3.194 was not installed" },
+    });
+    live = await load(true);
+    const held = JSON.parse(await (await live.route[2]()).text());
+    const heldCard = await live.registered.handlers["updates.status"]({});
+    eq("a slice holding a release publishes the one it is waiting to install",
+      [held.running, held.state, held.staged, held.ended],
+      ["0.3.194", "staged", "0.3.195", "did not finish"]);
+    // ... AND IT IS THE CARD'S OWN READING, NOT A SECOND ONE: primaryOffer is the one offer
+    // the card draws for the one release it is about (a boot-image before a release), and it
+    // reads view.offers -- the field this projection reads too.
+    eq("... the offer the card's own answer names",
+      held.staged, app.primaryOffer(heldCard)?.version ?? "");
+    // THE ENDING, IN THE CARD'S WORD FOR EACH OUTCOME THE DOCUMENT RECORDS. The words are
+    // asserted and so is the card's own sentence carrying each of them, so the projection
+    // cannot drift from the copy it is quoting.
+    const endings = {
+      applied: live.module.updateReleaseFacts({ last_result: { outcome: "applied", version: "0.3.195" } }).ended,
+      failed: live.module.updateReleaseFacts({ last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      interrupted: live.module.updateReleaseFacts({ last_result: { outcome: "interrupted", version: "0.3.195" } }).ended,
+    };
+    eq("the ending is the card's own word for each outcome it draws",
+      endings, { applied: "installed", failed: "did not finish", interrupted: "was interrupted" });
+    check("... each the word the card's own sentence prints for it",
+      app.UPDATE_COPY.lastApplied("0.3.195", "today at 14:47").includes(endings.applied)
+      && app.UPDATE_COPY.failed("0.3.194", "0.3.194").includes(endings.failed)
+      && app.UPDATE_COPY.interrupted("0.3.195", "", "0.3.194").includes(endings.interrupted),
+      JSON.stringify(endings));
+    // THE FOUR SILENCES: no record at all, a RESTART's record (a restart is not how an
+    // install attempt ended), a word this build's view does not carry, and a run under way --
+    // where the card itself puts that record under Details and draws "Installing" instead.
+    eq("no record, a restart, a word this build does not carry and a run under way publish no ending",
+      [
+        live.module.updateReleaseFacts({}).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "restarted", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ last_result: { outcome: "exploded", version: "0.3.195" } }).ended,
+        live.module.updateReleaseFacts({ state: "applying",
+          last_result: { outcome: "failed", version: "0.3.194" } }).ended,
+      ],
+      ["", "", "", ""]);
+    // A CONVERGE THE CONVERGE'S OWN RECORD NAMES, WHICH THE STATE WORD HAS NOT CAUGHT UP
+    // WITH, IS STILL A RUN UNDER WAY (the card's own sliceInstallRunning: its offer block is
+    // stood down and its line is "Installing <what runs>"): nothing is published as waiting.
+    writeFileSync(convergeRunning, "release=0.3.194 started=" + stamp(startedAt) + "\n");
+    live = await load(true);
+    const lagging = JSON.parse(await (await live.route[2]()).text());
+    eq("a converge record the state word has not caught up with publishes no waiting release",
+      [lagging.state, lagging.staged], ["staged", ""]);
+    rmSync(convergeRunning, { force: true });
+    // THE HELD RELEASE IS READ ONCE, FROM THE CARD'S OWN LIST, AND ONLY AS A RELEASE: a
+    // boot-image offer outranks a release (primaryOffer's order, because the chain move is
+    // the one offer the card draws), and a word the build cannot stand behind is no release.
+    eq("the held release is the card's one offer, a boot-image before a release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "0.3.196" },
+        { kind: "boot-image", version: "0.3.197" }] }).staged, "0.3.197");
+    eq("a release word that is not a version is no held release",
+      live.module.updateReleaseFacts({ offers: [{ kind: "release", version: "banana" }] }).staged, "");
+    // ... AND A RELEASE THE SLICE TOOK BACK IS NOT WAITING FOR A PRESS: the one reader that
+    // drops it from the card's list is the handler's (NEW-68-A), so a page reading this
+    // projection reads the list the card reads -- nothing here re-adds it.
+    document({
+      state: "staged",
+      running: { version: "0.3.194" },
+      staged: { version: "0.3.199", severity: "medium", security: false, summary: "An update.",
+        arrived_at: stamp(Date.now() - 600_000) },
+      attempt: null,
+      last_result: null,
+      withdrawn: { version: "0.3.199", said: "Version 0.3.199 was taken back.",
+        at: stamp(Date.now() - 600_000) },
+    });
+    live = await load(true);
+    const takenBack = JSON.parse(await (await live.route[2]()).text());
+    eq("a release the slice took back is not published as waiting to install",
+      [takenBack.running, takenBack.staged], ["0.3.194", ""]);
     // A bb WITHOUT THE SURFACE IS NOT AN ERROR (the pin this ships before): no route
     // is offered, nothing throws, and the page keeps what it drew.
     live = await load(false);
@@ -14566,6 +16233,7 @@ cases.updatesReleaseRoute = async () => {
     if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
     rmSync(dir, { recursive: true, force: true });
+    if (appDir !== "") rmSync(appDir, { recursive: true, force: true });
   }
 };
 
@@ -15605,10 +17273,14 @@ function accountsStatus(keys: any[], extra: any = {}) {
 // The words: a name a person recognises, their own clock, never an account id.
 cases.accountWords = async () => {
   const words: any = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
-  const harness = (untils: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
-    accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(untils[id] === undefined ? {} : { resting: { until: untils[id] } }) })) }] });
+  // A rest carries THREE facts (protocol/pc-agent-1.json, 2026-12-23): until (when
+  // this piercloud tries again), why, and reset (the instant the PROVIDER named,
+  // absent when it named none).
+  const harness = (rests: any = {}) => ({ rows: [{ row: "anthropic", order: ["anthropic", "anthropic-2-work"], auto: true,
+    accounts: ["anthropic", "anthropic-2-work"].map((id) => ({ id, servable: true, ...(rests[id] === undefined ? {} : { resting: rests[id] }) })) }] });
+  const AT_LIMIT = { until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE };
   const keys = [heldAccount("anthropic", 1), heldAccount("anthropic-2-work", 2, { nickname: "work" })];
-  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: BACK_AT_FIVE }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
+  const rows = words.accountRows(accountsStatus(keys), harness({ anthropic: AT_LIMIT }), { anthropic: "pier@example.com", "anthropic-2-work": "pier@work.example" }, ["anthropic"]);
   eq("one row per provider, its accounts in the person's order",
     rows.map((row: any) => [row.row, row.label, row.managed, row.auto, row.accounts.map((account: any) => account.id)]),
     [["anthropic", "Claude", true, true, ["anthropic", "anthropic-2-work"]]]);
@@ -15643,11 +17315,41 @@ cases.accountWords = async () => {
     !/anthropic-9/.test(words.switchedLine(rows, { ...event, from: "anthropic-9", to: "anthropic-9" }, ACCOUNTS_NOW, ROME)));
 
   const resting = { type: "accounts.resting", line: "e2", base: "anthropic", next: BACK_AT_FIVE,
-    accounts: [{ account: "anthropic", until: BACK_AT_FIVE + 3600000 }, { account: "anthropic-2-work", until: BACK_AT_FIVE }] };
-  eq("when all rest: the first one back, and what to do now", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
-    "All your Claude accounts are at their limit. Your work account is back at 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+    accounts: [{ account: "anthropic", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }, { account: "anthropic-2-work", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }] };
+  eq("when all rest for one cause, it is said once", words.restingLine(rows, resting, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are at their limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
   eq("a person with one account reads about one account", words.restingLine(rows, { ...resting, accounts: [resting.accounts[1]] }, ACCOUNTS_NOW, ROME),
     "Your Claude account is at its limit until 17:00. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
+  // balance is too low", and the page said "All your Claude accounts are at its
+  // limit. Your api 2 account is back at 06:19." — a limit nobody stated and our
+  // own pause printed as the account's reset.
+  const OUT_OF_CREDIT = { account: "anthropic", until: ACCOUNTS_NOW + 5 * 60000, why: "credit" };
+  eq("out of credit says so, with no time, and the top-up that fixes it",
+    words.restingLine(rows, { ...resting, next: undefined, accounts: [OUT_OF_CREDIT, { ...OUT_OF_CREDIT, account: "anthropic-2-work" }] }, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are out of credit. Add credit with the provider, or add another account.");
+  eq("one account out of credit reads the same way",
+    words.restingLine(rows, { ...resting, next: undefined, accounts: [OUT_OF_CREDIT] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is out of credit. Add credit with the provider, or add another account.");
+  eq("causes that differ are each named, never merged into one limit",
+    words.restingLine(rows, { ...resting, accounts: [OUT_OF_CREDIT, { account: "anthropic-2-work", until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE }] }, ACCOUNTS_NOW, ROME),
+    "All your Claude accounts are resting: pier@example.com is out of credit; your work account is at its limit until 17:00. Add credit with the provider, or add another account.");
+  // A row that knows no rest for the account (the panel read before the store was
+  // written): the event's own facts are all there is, and they are enough.
+  const bareRows = words.accountRows(accountsStatus(keys), harness(), { anthropic: "pier@example.com" }, ["anthropic"]);
+  eq("a limit that named no time says so, and invents none",
+    words.restingLine(bareRows, { ...resting, next: undefined, accounts: [{ account: "anthropic", until: ACCOUNTS_NOW + 3600000, why: "limit" }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is at its limit, and the provider named no reset time. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  eq("a rest with no recorded reason is never called a limit",
+    words.restingLine(bareRows, { ...resting, next: undefined, accounts: [{ account: "anthropic", until: ACCOUNTS_NOW + 3600000 }] }, ACCOUNTS_NOW, ROME),
+    "Your Claude account is resting. To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
+  // The SWITCH line reads the same facts: the provider's clock, never our pause.
+  eq("a switch out of an account out of credit names the reason and no time",
+    words.switchedLine(words.accountRows(accountsStatus(keys), harness({ anthropic: { until: ACCOUNTS_NOW + 5 * 60000, why: "credit" } }), { anthropic: "pier@example.com" }), { ...event, why: "credit" }, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one is out of credit.");
+  eq("a switch after a limit with no time says exactly that",
+    words.switchedLine(words.accountRows(accountsStatus(keys), harness({ anthropic: { until: ACCOUNTS_NOW + 3600000, why: "limit" } }), { anthropic: "pier@example.com" }), event, ACCOUNTS_NOW, ROME),
+    "Switched to your work account: the other one is at its limit, and the provider named no reset time.");
 
   // A failure no reason names (a bad request, a context overflow, a transport
   // error) moves the chat on too: the line says what happened and never that the
@@ -15672,15 +17374,47 @@ cases.accountWords = async () => {
     words.exhaustedLine(rows, { ...exhausted, next: undefined, accounts: [{ account: "anthropic", why: "network" }] }, ACCOUNTS_NOW, ROME),
     "Your Claude account failed this turn: pier@example.com (stopped). To go on now, pick another model or add an account in Settings → Pi (durable) → Model key.");
 
-  eq("today is a time, this week a weekday, later a date",
+  // A day RIDES WITH the time, never in front of it: "until 17:00 on Thu" and "back at 17:00 on Thu"
+  // are what a person reads, and "back at Thu 00:33" is not English. The day is there because the
+  // clock alone would read backwards (a time before midnight, arriving after it).
+  eq("today is a clock, this week a day and a clock, later a date and a clock",
     [BACK_AT_FIVE, BACK_AT_FIVE + 2 * 86400000, BACK_AT_FIVE + 12 * 86400000].map((at) => words.clockWords(at, ACCOUNTS_NOW, ROME)),
-    ["17:00", "Thu 17:00", "3 Jan, 17:00"]);
+    ["17:00", "17:00 on Thu", "17:00 on 3 Jan"]);
+  // The boundary the run's own wall clock used to decide this (2026-12-22, the 00:33 red): 23:30 in
+  // Rome and a time one hour later is the NEXT day there, so the day has to be named -- and the
+  // sentence that carries it is still a sentence.
+  const LATE = Date.UTC(2026, 11, 22, 22, 30, 0);            // 23:30 on Tue in Rome
+  const AFTER_MIDNIGHT = Date.UTC(2026, 11, 22, 23, 30, 0);  // 00:30 on Wed there
+  eq("a time that crosses the person's midnight names the next day", words.clockWords(AFTER_MIDNIGHT, LATE, ROME), "00:30 on Wed");
+  check("... and the sentence it rides in stays one",
+    words.exhaustedLine(rows, { ...exhausted, next: AFTER_MIDNIGHT }, LATE, ROME).includes("The first one is back at 00:30 on Wed."),
+    words.exhaustedLine(rows, { ...exhausted, next: AFTER_MIDNIGHT }, LATE, ROME));
   eq("a time is rounded up, never early", words.clockWords(BACK_AT_FIVE + 20000, ACCOUNTS_NOW, ROME), "17:01");
   eq("a typed name becomes one the relay takes", ["Work", " Pier's Plan ", "Università", "!!!"].map(words.nicknameFrom), ["work", "pier-s-plan", "universita", ""]);
   eq("one step up, one step down, and no step past an end",
     [words.movedOrder(["a", "b", "c"], "b", -1), words.movedOrder(["a", "b", "c"], "b", 1), words.movedOrder(["a", "b", "c"], "a", -1)],
     [["b", "a", "c"], ["a", "c", "b"], ["a", "b", "c"]]);
   eq("an unknown zone is no zone", [words.knownZone("Mars/Olympus"), words.knownZone("x\ny"), words.knownZone(ROME)], ["", "", ROME]);
+
+  // THE MODEL WALK (lane model-walk, pc-tenant #68's other half): the switch's one
+  // sentence is the owner's, word for word, because BOTH apps show this page -- Pi
+  // Roam draws no copy of it (pc-tenant's plugins/pc-accounts links here). A reword
+  // here is a change to what Pi Roam's person reads, so it is pinned.
+  eq("the walk's switch says what it does, in the owner's words", words.MODEL_WALK_COPY.auto,
+    "When every account for a model is used up, go on with the next model in your list.");
+  eq("the walk is OFF unless the document says true, and an entry the halves cannot read is dropped",
+    [words.modelWalk({ models: { order: ["anthropic/claude-sonnet-4-5", "nope", 2, "anthropic/claude-sonnet-4-5"], auto: "yes" } }).models,
+      words.modelWalk({}).models, words.modelWalk({ models: { order: ["anthropic/claude-sonnet-4-5"], auto: true } }).models],
+    [{ order: ["anthropic/claude-sonnet-4-5"], auto: false }, { order: [], auto: false }, { order: ["anthropic/claude-sonnet-4-5"], auto: true }]);
+  // The picker: the rows' own catalogs, a row's default model when the release
+  // declares none, and an entry the release dropped kept so it can be removed.
+  eq("the picker names the slice's own models and keeps a dropped one removable",
+    words.modelChoices({ presets: [
+      { id: "anthropic", label: "Anthropic", models: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }, { id: "bad id", name: "nope" }] },
+      { id: "openai-codex", label: "OpenAI Codex", default_model: "gpt-5", default_model_name: "GPT-5" },
+      { id: "gone", label: "Gone", models: [] },
+    ] }, ["anthropic/claude-3-last-year"]).map((choice: any) => [choice.value, choice.label]),
+    [["anthropic/claude-sonnet-4-5", "Claude \u00b7 Claude Sonnet 4.5"], ["openai-codex/gpt-5", "ChatGPT \u00b7 GPT-5"], ["anthropic/claude-3-last-year", "anthropic/claude-3-last-year"]]);
 };
 
 // The server half: which socket each change goes to, and what is remembered.
@@ -15691,6 +17425,11 @@ cases.accounts = async () => {
   const relay = fakeAdminRelay({
     status: accountsStatus([heldAccount("anthropic", 1), heldAccount("anthropic-2", 2)]),
     loginAdds: heldAccount("anthropic-3-work", 3, { nickname: "" }),
+    // The rows' catalogs, the shape GET /v1/providers carries (rowJSON marshals the
+    // row, models and all): the walk's picker is built from them and nothing else.
+    providerCatalogs: {
+      anthropic: [{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }, { id: "claude-opus-4-5", name: "Claude Opus 4.5" }],
+    },
   });
   const until = Date.now() + 3600000;
   const agent = fakeAgentd({ accountRows: [{ row: "anthropic", order: ["anthropic-2", "anthropic"], auto: true,
@@ -15714,6 +17453,41 @@ cases.accounts = async () => {
     eq("the list is in the harness's order, with who rests", listed.rows[0].accounts.map((account: any) => [account.id, account.until]),
       [["anthropic-2", 0], ["anthropic", until]]);
     eq("the relay's one named sign-in is remembered by account", store.get("accounts:emails"), { anthropic: "pier@example.com" });
+
+    // THE MODEL WALK (lane model-walk): the list and its switch live in the relay's
+    // keys document -- the one document both halves read, since
+    // pc-model-relay accounts-json renders /etc/pi/accounts.json from it -- and the
+    // page is the only writer. OFF and empty is the state every slice is in.
+    const walk = await handlers["accounts.models"]({});
+    eq("the walk is off and empty until the person asks for it", [walk.models.auto, walk.models.order], [false, []]);
+    check("the picker offers the slice's own models, named, and its rows' defaults",
+      walk.choices.some((choice: any) => choice.value === "anthropic/claude-sonnet-4-5" && choice.label === "Claude \u00b7 Claude Sonnet 4.5")
+      && walk.choices.some((choice: any) => choice.value === "mistral/deepseek-v4-1-flash-1017"),
+      JSON.stringify(walk.choices.map((choice: any) => choice.value)));
+    const wrote = await handlers["accounts.models"]({ order: ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"], auto: true });
+    eq("the list and its switch reach the relay's own verb, in one write", JSON.parse(relay.state.modelWrites.at(-1).body),
+      { order: ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"], auto: true });
+    eq("... and the page reads back exactly what the relay stored", [wrote.models.auto, wrote.models.order],
+      [true, ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"]]);
+    const offAgain = await handlers["accounts.models"]({ auto: false });
+    eq("the switch alone is a write of its own, and the list stays", [offAgain.models.auto, offAgain.models.order],
+      [false, ["anthropic/claude-sonnet-4-5", "mistral/deepseek-v4-1-flash-1017"]]);
+    const dropped = await handlers["accounts.models"]({ order: ["anthropic/claude-3-last-year"] });
+    check("an entry the release no longer offers stays listed, by its own value",
+      dropped.choices.some((choice: any) => choice.value === "anthropic/claude-3-last-year" && choice.label === "anthropic/claude-3-last-year"),
+      JSON.stringify(dropped.choices.map((choice: any) => choice.value)));
+    await handlers["accounts.models"]({ order: ["anthropic/claude-sonnet-4-5"] });
+    check("a model the halves cannot read is refused before it is a request",
+      refused("accounts.models", { order: ["claude-sonnet-4-5"] })
+      && refused("accounts.models", { order: ["anthropic/-bad"] })
+      && refused("accounts.models", { order: ["Anthropic/Claude"] })
+      && refused("accounts.models", { auto: "yes" })
+      && refused("accounts.models", { order: [], extra: 1 })
+      && !refused("accounts.models", { order: [] })
+      && !refused("accounts.models", {}),
+      JSON.stringify(relay.state.modelWrites.map((write: any) => write.body)));
+    check("the walk never rides on the harness's accounts op",
+      !agent.state.frames.some((frame: any) => JSON.stringify(frame).includes("claude-sonnet")), JSON.stringify(agent.state.frames));
 
     const before = relay.state.requests.length;
     await handlers["accounts.set"]({ row: "anthropic", order: ["anthropic", "anthropic-2"] });
@@ -15767,10 +17541,13 @@ cases.accounts = async () => {
     // a time on their own clock.
     const spent = await handlers["accounts.line"]({ type: "accounts.exhausted", line: "e", base: "anthropic",
       accounts: [{ account: "anthropic-2", why: "limit" }, { account: "anthropic-3-work", why: "error" }], next: until });
-    // The time is the person's own clock, and this handler reads the real one, so
-    // the sentence is held by its shape, not by an hour that drifts.
+    // This handler reads the real clock, and the time it prints is the person's own: what is pinned
+    // here is the WORDS, not an hour that drifts with the run -- "at" takes a clock, so when the day
+    // is there it comes after the clock ("back at 00:33 on Wed"), and a bare "back at Wed 00:33",
+    // which this case used to read as a bare clock, is the shape that put it red (2026-12-22: it went
+    // red for one hour a day, whenever now+1h crossed midnight in the person's zone).
     check("the closing line names every account and its own reason",
-      new RegExp("^Every Claude account failed this turn: pier@example\\.com \\(2\\) \\(at its limit\\), pier@example\\.com \\(3\\) \\(an error from the provider\\)\\. The first one is back at \\d\\d:\\d\\d\\. To go on now").test(spent.text), spent.text);
+      new RegExp("^Every Claude account failed this turn: pier@example\\.com \\(2\\) \\(at its limit\\), pier@example\\.com \\(3\\) \\(an error from the provider\\)\\. The first one is back at \\d\\d:\\d\\d(?: on (?:[A-Z][a-z]{2}|\\d{1,2} [A-Z][a-z]{2}))?\\. To go on now").test(spent.text), spent.text);
     const empty = await handlers["accounts.line"]({ type: "accounts.exhausted", base: "anthropic" });
     check("... and one naming no account never draws a dangling colon",
       /^(Your|Every) Claude account failed this turn\. To go on now/.test(empty.text), empty.text);
@@ -15876,11 +17653,11 @@ cases.accountsPage = async () => {
   const text = (node: any): string => Array.isArray(node) ? node.map(text).join("") : typeof node === "string" ? node
     : node !== null && typeof node === "object" ? text(node.children ?? []) : "";
   try {
-    const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, ...extra });
+    const account = (id: string, number: number, extra: any = {}) => ({ id, number, nickname: "", email: "", kind: "subscription", usable: true, until: 0, why: "", reset: 0, ...extra });
     const { providerName } = await import(pathToFileURL(join(pluginDir, "src", "accounts.ts")).href);
     for (const card of loaded.CONNECT_CARDS) if (card.provider !== null) eq("one name per provider: " + card.title, providerName(card.provider), card.title);
     const row = { row: "anthropic", label: "Claude", managed: true, auto: true, login: true, key: true,
-      accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE })] };
+      accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: BACK_AT_FIVE, why: "limit", reset: BACK_AT_FIVE })] };
     const sent: any[] = [];
     const draw = (props: any = {}) => loaded.AccountsBlock({ row, now: ACCOUNTS_NOW, zone: ROME, busy: false, removing: "", adding: false,
       onSet: (input: any) => sent.push(["set", input]), onAskRemove: (id: any) => sent.push(["ask", id]), onRemove: (id: any) => sent.push(["remove", id]),
@@ -15890,6 +17667,15 @@ cases.accountsPage = async () => {
     check("no account id is on the page", !/anthropic-2|anthropic(?!\w)/.test(said), said);
     check("a resting account shows when it is back", said.includes("At its limit until 17:00."), said);
     check("use it anyway says what may happen", said.includes("Use it anyway") && said.includes("It may be refused until 17:00."), said);
+    // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
+    // balance is too low", and this line read "At its limit until 06:25" — a limit
+    // nobody stated, and our own hour of pause shown as the provider's reset.
+    const credit = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 5 * 60000, why: "credit" })] } }));
+    check("an account out of credit says so, and names no time", credit.includes("Out of credit.") && !credit.includes("At its limit"), credit);
+    const noClock = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 3600000, why: "limit" })] } }));
+    check("a limit that named no time says so", noClock.includes("At its limit, and the provider named no reset time."), noClock);
+    const unreasoned = text(draw({ row: { ...row, accounts: [account("anthropic-2-work", 2, { nickname: "work" }), account("anthropic", 1, { until: ACCOUNTS_NOW + 3600000 })] } }));
+    check("a rest with no recorded reason is never called a limit", unreasoned.includes("Resting.") && !unreasoned.includes("At its limit"), unreasoned);
     const press = (name: string, from: any = tree) => {
       const button = elements(from).find((node) => node.type === "button" && (node.props["aria-label"] === name || text(node) === name));
       check("there is a control: " + name, button !== undefined && button.props.disabled !== true);
@@ -16010,8 +17796,14 @@ cases.restartSentence = async () => {
       // no "Updated to" line on the card because updateNews needs the finished-update record with
       // chain "confirmed". The restart's own record says what happened, in the reader's words.
       const restartedAt = "2026-12-22T15:01:39Z";
+      // THE PLATFORM'S ANSWER IS ON THE VIEW (lane offer-early, 2026-12-22): a view is what
+      // updates.status returns, and the handler ALWAYS carries the console's answer -- here "current",
+      // which is what a piercloud that is up to date and whose console answered gets. Without it the
+      // view is a document-only shape, and the card no longer claims "up to date" over one
+      // (app.ts's updateVersionLines, NEW-202-A).
       const pier = { state: "up_to_date", running: "0.3.207001", offers: [], restart_owed: false,
         updated: null, patch: null,
+        platform: { state: "current", from: "", to: "", offer: "", reason: "", attempt: null },
         last_result: { action: "restart", version: "0.3.207001", at: restartedAt, outcome: "restarted",
           detail: "the restart finished and this piercloud runs 0.3.207001" } };
       const when = app.loaded.updateNewsWhen(Date.parse(restartedAt), Date.parse("2026-12-22T16:10:00Z"));
@@ -16063,6 +17855,1099 @@ cases.restartSentence = async () => {
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.reattach: A BB RESTART IS NOT THE END OF THE TURN (2026-12-22, pier's
+// own slice, thread thr_tpihdcactt). His agent's turn was inside a bash tool that
+// polls a url for minutes when the host hotpatch restarted bb. bb interred the
+// thread ("Thread interrupted because the host daemon disconnected"), the person's
+// Continue was then queued behind the run that had never stopped in pc-agentd, and
+// it died on the bridge's own start bound sixty seconds later. The run and its
+// tool were there the whole time: only the thread had been let go of.
+//
+// The claim: the NEXT life of this plugin takes the thread back on that run, with
+// no click and no second prompt. The tool call the restart cut is drawn, the
+// answer the other life never saw lands in the same turn, and the turn closes with
+// the daemon's own ending -- one side effect, one turn, nothing re-sent.
+cases.reattach = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-reattach-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that dies: bb goes away with a turn inside a tool call.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_rt", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_rt", clientRequestId: "turn-cut", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the call the restart will cut", () => deltasFor(out1.messages, "thr_rt").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      // A bb restart takes the plugin host with it, socket and all. What it
+      // leaves behind is a daemon that never stopped running, and NOTHING of this
+      // process's own: the run is pi-durable's, and the daemon is what knows it
+      // (lane durable-shared).
+      firstBridge.onClose();
+    }
+    eq("the dying life left no record of the run behind it",
+      readdirSync(dir).filter((name: string) => /live-runs|runs\.json/.test(name)), []);
+
+    // --- the new life: bb is back and its first word is initialize.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.open"), 4000);
+      const drawn = deltasFor(out.messages, "thr_rt");
+      check("the run was ASKED FOR, not remembered: the new life called list",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("the turn the daemon is still running is opened for the thread",
+        drawn.filter((d: any) => d.kind === "turn.open").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("the call the restart cut is drawn in it",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+      eq("... and the thread is not told to retry anything", drawn.filter((d: any) => d.kind === "turn.boundary"), []);
+      // The run ends where it always was going to end, in the daemon.
+      agent.resume("conv-1", "the rest of the answer");
+      await waitFor("the close", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.boundary"), 4000);
+      const ended = deltasFor(out.messages, "thr_rt");
+      eq("the answer the other life never saw is drawn in the same turn",
+        ended.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the rest of the answer"]);
+      eq("the turn closes with the daemon's own ending",
+        ended.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+      eq("... and the thread stops working",
+        ended.slice(ended.findIndex((d: any) => d.kind === "turn.boundary"))
+          .filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
+      eq("one turn, one tool, one answer: nothing was re-sent",
+        [ended.filter((d: any) => d.kind === "turn.open").length,
+          agent.state.frames.filter((f: any) => f.op === "submit").length,
+          ended.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length],
+        [1, 1, 1]);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      // The daemon's own word once the run is over: a third life would read this
+      // and take nothing back, because there is nothing left to take back.
+      eq("the daemon no longer names the run that ended",
+        listResult(agent.state).conversations.filter((row: any) => row.running),
+        []);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.keptWorking: THE LINE THAT SAYS THE RUN NEVER STOPPED (2026-12-23, the
+// debugging note "bb tells a person to retry a run that never stopped"). When bb
+// restarts mid-run it writes its OWN row -- "Thread interrupted because the host
+// daemon disconnected / Please retry the thread to continue" -- and bb is not ours
+// to patch. The truth it leaves out is one line, and this bridge is the only party
+// that knows it: the run was still live in the daemon, and this chat has just taken
+// it back. So, on the reconnect that really adopted a run, one provider.warning says
+// so; and where that sentence would be a lie -- a page load with nothing to take
+// back, a second tab, a run that ended while bb was away -- nothing is said.
+//
+// The line is a page row and never a turn's text: it enters no item, submits
+// nothing, and so cannot reach the model or move its prompt cache. That is the
+// assertion "nothing was submitted on its behalf" below, read off the daemon's own
+// frames.
+cases.keptWorking = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-kept-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that dies: bb goes away with a turn inside a tool call.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_kw", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_kw", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the call the restart will cut", () => deltasFor(out1.messages, "thr_kw").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+
+    // --- the new life takes the run back, and says the one thing bb's row leaves out.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+      const drawn = deltasFor(out.messages, "thr_kw");
+      eq("the reconnect says the agent kept working",
+        drawn.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+        [second.keptWorkingWords()]);
+      eq("... once", drawn.filter((d: any) => d.kind === "provider.warning").length, 1);
+      // The row is the thread's, not a turn's: it names no turn, so bb files it
+      // beside the error it answers instead of inside the run it is about.
+      eq("... as a row of the thread, not of a turn",
+        drawn.filter((d: any) => d.kind === "provider.warning").map((d: any) => [d.vouchedTurn, d.providerTurnId]), [[undefined, undefined]]);
+      check("... in the words that say nothing was lost, and name no retry",
+        /kept working/i.test(second.keptWorkingWords()) && /nothing was lost/i.test(second.keptWorkingWords()) && !/retry/i.test(second.keptWorkingWords()),
+        second.keptWorkingWords());
+      // bb asks initialize again -- a reload of the provider host, a second
+      // initialize in one life -- and the person is not told twice.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      eq("... and a second initialize in the same life says nothing more",
+        deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
+      // ONE LIFE, ONE LINE, WHATEVER bb STARTED: a second bridge in the same life of bb
+      // (the wake's retry starts one, the page opening the thread starts another) takes
+      // the same run back and must not say it again.
+      const sibling = await loadHost(agent.socketPath);
+      const siblingOut = captureStdout();
+      try {
+        sibling.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+        sibling.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        await waitFor("the sibling took the run back",
+          () => deltasFor(siblingOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+        eq("a second bridge in the same life of bb does not say it again",
+          deltasFor(siblingOut.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning"), []);
+      } finally {
+        siblingOut.restore();
+        sibling.experimental_providerBridge.onClose();
+      }
+      // ... and a NEW life of bb is a new reconnection: the mark names the life (this
+      // process's parent, the host daemon), so another life's mark does not silence it.
+      const marks = JSON.parse(readFileSync(join(dir, "kept-working.json"), "utf8"));
+      writeFileSync(join(dir, "kept-working.json"), JSON.stringify({ marks: marks.marks.map((row: any) => ({ ...row, life: "another-life" })) }));
+      const later = await loadHost(agent.socketPath);
+      const laterOut = captureStdout();
+      try {
+        later.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+        later.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        await waitFor("a later life took the run back",
+          () => deltasFor(laterOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+        eq("a later life of bb says it again: that is what a reconnection is",
+          deltasFor(laterOut.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+          [second.keptWorkingWords()]);
+      } finally {
+        laterOut.restore();
+        later.experimental_providerBridge.onClose();
+      }
+
+      // NOTHING WAS SUBMITTED FOR IT: the line went to the page and nowhere else.
+      eq("the line never reached the model: no submit was made on its behalf",
+        agent.state.frames.filter((f: any) => f.op === "submit").map((f: any) => f.requestId), ["turn-live"]);
+      // The run ends where it always was going to end, in the daemon.
+      agent.resume("conv-1", "the rest of the answer");
+      await waitFor("the close", () => deltasFor(out.messages, "thr_kw").some((d: any) => d.kind === "turn.boundary"), 4000);
+      eq("... and the answer is drawn in the same turn, with no second line",
+        deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+
+    // --- and when the run ENDED while bb was away, nothing claims it kept working.
+    // A fourth life, on the same daemon, with the store's own word: idle.
+    const third = await loadHost(agent.socketPath);
+    const quiet = third.experimental_providerBridge;
+    const out3 = captureStdout();
+    try {
+      quiet.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      quiet.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      eq("a run that is over is not adopted, and nothing is said about it",
+        deltasFor(out3.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning" || d.kind === "turn.open"), []);
+      check("... the daemon really was asked, and answered idle",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 2,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+    } finally {
+      out3.restore();
+      quiet.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.startQueued: A MESSAGE QUEUED BEHIND A LIVE STEP IS WORKING, NOT A WEDGE
+// (2026-12-22). The start bound exists to catch a submit the harness accepted and
+// will never start; a run the daemon is in the middle of is the opposite, and the
+// attempt that fired the sentence at pier told him to restart a healthy
+// piercloud. The claim: while that run is in flight the thread is told what is
+// true (the previous step is still going), nothing is closed and nothing is
+// failed; only when the run has ended and the message still has not begun does
+// the bound speak, and then it asks for a resend and never for a restart.
+cases.startQueued = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-queued-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, exactly as cases.reattach leaves it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_q", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_q").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "turn.open"), 4000);
+      // The person's message, taken by the daemon and queued behind that run. The
+      // fake's noTurnStart is the daemon half of it: accepted, nothing starts.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_q", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the queued line", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_q");
+      // TWO lines, and they are two different claims: the reconnect says the run
+      // this chat took back never stopped (cases.keptWorking), and this one -- the
+      // subject here -- names the step that is still going under the message the
+      // daemon has queued behind it.
+      const said = waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+      eq("the line names the step that is still going",
+        said, [second.keptWorkingWords(), second.turnStartStepWords()]);
+      eq("... once, not once per expiry",
+        said.filter((s: any) => s === second.turnStartStepWords()).length, 1);
+      eq("... and nothing is failed while the run is live",
+        waited.filter((d: any) => d.kind === "turn.boundary" && /(did not start|took your message)/.test(String(d.error?.message ?? ""))), []);
+      // The run ends. Now the message really is stranded, and the bound speaks.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_q")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+      const words = deltasFor(out.messages, "thr_q").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("the verdict is the bound's own sentence", words, [second.turnStartWords(150)]);
+      check("... and it asks for a resend, never for a restart", /send your message again\./i.test(words[0]) && !/restart/i.test(words[0]), words[0]);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.queuedNoRecord: A RUN THIS PROCESS HAS NO ENTRY FOR IS STILL THE DAEMON'S
+// RUN. The start bound must not speak about work it never saw begin, so before it
+// would fail a submit it ASKS the daemon (list -> running). The state is reachable in
+// production: the watch on the thread did not open (a daemon restarting between list
+// and watch), or another process started the run. Here the second life gets no
+// initialize at all, so it has no entry and no adopted turn — only the daemon's word
+// stands between the person's message and a sentence nobody can act on.
+cases.queuedNoRecord = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-norecord-"));
+  process.env.PC_TURN_START_NOTICE_MS = "200";
+  process.env.PC_TURN_START_TIMEOUT_MS = "300";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // The run in flight, and the life that dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_nr").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      // No initialize: nothing is taken back, so this process holds no entry for
+      // the run the daemon is in the middle of.
+      agent.state.noTurnStart = true;
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_nr", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_nr", clientRequestId: "turn-queued", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the line", () => deltasFor(out.messages, "thr_nr").some((d: any) => d.kind === "provider.warning"), 4000);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const waited = deltasFor(out.messages, "thr_nr");
+      eq("the line names the previous step, from the daemon's own answer",
+        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary).slice(-1),
+        [second.turnStartStepWords()]);
+      eq("... and nothing was failed over a run that is really going",
+        waited.filter((d: any) => d.kind === "turn.boundary"), []);
+      check("the bound asked the daemon instead of guessing",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      // The run ends: now the bound may speak, and it says the same sentence as
+      // every other stranded submit.
+      agent.resume("conv-1", "the answer");
+      await waitFor("the honest verdict", () => deltasFor(out.messages, "thr_nr")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.oldDaemon: AN OLDER DAEMON CHANGES NOTHING (lane durable-shared). A daemon
+// that does not name running/turn/turnSeq cannot say which run is live, so the
+// bridge must behave exactly as it did before it could ask: nothing is taken back,
+// no thread is closed or drawn twice, and the start bound keeps its own sentence.
+// This is the compatibility arm of the change — the one a release rides on.
+cases.oldDaemon = async () => {
+  const beforeNotice = process.env.PC_TURN_START_NOTICE_MS;
+  const beforeTimeout = process.env.PC_TURN_START_TIMEOUT_MS;
+  const dir = mkdtempSync(join(tmpdir(), "pc-olddaemon-"));
+  process.env.PC_TURN_START_NOTICE_MS = "80";
+  process.env.PC_TURN_START_TIMEOUT_MS = "150";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"], oldList: true });
+  await agent.listen();
+  try {
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_old").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      check("the daemon was asked", agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+      eq("... and nothing was taken back on an answer that names no run",
+        deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.open"), []);
+      // Today's behaviour, kept: a message the daemon takes and never starts is
+      // still bounded, and the sentence is the honest one.
+      agent.state.noTurnStart = true;
+      // The thread's own start, as bb sends it before a turn on a thread this
+      // process does not hold: it binds the thread to the conversation again.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_old", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_old", clientRequestId: "turn-stuck", input: [{ type: "text", text: "and then?" }], options: {} } }));
+      await waitFor("the verdict", () => deltasFor(out.messages, "thr_old")
+        .some((d: any) => d.kind === "turn.boundary" && /took your message/.test(String(d.error?.message ?? ""))), 6000)
+        .catch((error: any) => {
+          throw new Error(error.message + " after " + JSON.stringify(deltasFor(out.messages, "thr_old").map((d: any) => [d.kind, d.error?.message?.slice(0, 40)])) + " frames " + JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+        });
+      const words = deltasFor(out.messages, "thr_old").filter((d: any) => d.kind === "turn.boundary"
+        && /took your message/.test(String(d.error?.message ?? ""))).map((d: any) => d.error.message);
+      eq("... the same sentence an older daemon always got", words, [second.turnStartWords(150)]);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    for (const [name, value] of [["PC_TURN_START_NOTICE_MS", beforeNotice], ["PC_TURN_START_TIMEOUT_MS", beforeTimeout]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.replayFinished: A RUN THAT ENDED WHILE BB WAS DOWN PUTS ITS ANSWER IN THE
+// CHAT (lane durable-shared, the half main asked for). The daemon's list names the
+// newest turn even after it ended (pc-tenant PR #4955, commit f0351f934), so a
+// duplicate submit — what bb's Continue and its own restart-resume send — no longer
+// watches from the newest seq (which would show nothing at all) but from one frame
+// before the turn's own start: the replay draws the call that ran meanwhile, its
+// settlement and the answer, and the turn closes on the daemon's own ending.
+cases.replayFinished = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-replay-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that starts the turn and dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    let turnStartSeq = 0;
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_fin").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+      const started = agent.state.emitted.find((frame: any) => frame.event?.type === "turn.started");
+      turnStartSeq = started.seq;
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    // --- the run ends with nobody attached: the daemon commits the rest.
+    agent.resume("conv-1", "the answer nobody saw");
+
+    // --- bb is back and sends its own retry of that turn, which the daemon already
+    // took: a duplicate. The list names the turn it belongs to and where it started.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_fin", lastSeq: agent.state.conversations.get("conv-1").lastSeq, running: false, turn: "turn-0", turnSeq: turnStartSeq },
+    ];
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_fin", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out.messages.some((m: any) => m.id === 2));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_fin", clientRequestId: "turn-fin", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the answer", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage" && d.item.text === "the answer nobody saw"), 8000);
+      await waitFor("the close", () => deltasFor(out.messages, "thr_fin").some((d: any) => d.kind === "turn.boundary"), 8000);
+      const drawn = deltasFor(out.messages, "thr_fin");
+      eq("the turn bb asked about was the daemon's own, not a new one",
+        agent.state.frames.filter((f: any) => f.op === "submit").length, 2);
+      eq("the answer the chat never saw is drawn once",
+        drawn.filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the answer nobody saw"]);
+      eq("... in the turn the daemon ran it in",
+        drawn.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.providerTurnId), ["turn-0"]);
+      eq("... and with the call that ran meanwhile, replayed and not re-run",
+        drawn.filter((d: any) => d.kind === "item.open" && d.item?.type === "tool").length, 1);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.wake: A CHAT THE DAEMON IS STILL RUNNING IS WOKEN, AND NO OTHER CHAT EVER
+// IS (lane durable-shared). bb plans no resume for a SERVER restart
+// (planRestartResumes runs inside "if (replacedSession && !sameDaemonInstance)",
+// apps/server/src/internal/session-owner-side-effects.ts:117-136), so the interred
+// thread is woken here, by the server half, with the same call the page's Continue
+// makes (bb.sdk.threads.retry). The condition is the DAEMON'S answer, never bb's
+// failure record: only a thread whose conversation has a run live in pc-agentd is
+// retried, so a model error, a rate limit or a person's stop is never woken.
+const WAKE_SIGNAL: any = { aborted: false, addEventListener: () => {}, removeEventListener: () => {} };
+
+/** Runs the server half's wake service to its end, as bb does at start: the service
+ * waits for the daemon, asks once, and resolves. Returns when it has. */
+async function runWake(registered: any) {
+  const start = registered.services.wake;
+  if (typeof start !== "function") throw new Error("the plugin registered no wake service");
+  await start(WAKE_SIGNAL);
+}
+
+cases.wake = async () => {
+  const beforeTries = process.env.PC_WAKE_TRIES;
+  const beforeRetry = process.env.PC_WAKE_RETRY_MS;
+  process.env.PC_WAKE_TRIES = "3";
+  process.env.PC_WAKE_RETRY_MS = "40";
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  const before = process.env.PC_AGENT_SOCKET;
+  process.env.PC_AGENT_SOCKET = agent.socketPath;
+  const server = await loadServer(undefined);
+  try {
+    // --- a thread the daemon is still running, whose turn bb interred: woken once.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
+      { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
+      { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+      { conversation: "conv-4", thread: "thr_done", lastSeq: 23, running: false, turn: "turn-4", turnSeq: 11 },
+      { conversation: "conv-5", thread: "thr_err", lastSeq: 9, running: false, turn: "turn-5", turnSeq: 4 },
+    ];
+    const kv = { held: new Map(), async get(key: string) { return this.held.get(key); }, async set(key: string, value: any) { this.held.set(key, value); } };
+    const cut = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          // bb's own record of the cut, which both arms require: the newest
+          // turn/completed is "interrupted" and a host-daemon-restarted follows it.
+          thr_cut: [
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 5, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+          // The busy thread's interruption, but bb is already working again.
+          thr_busy: [
+            { seq: 6, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 4, type: "turn/completed", data: { status: "interrupted" } },
+            { seq: 3, type: "turn/started", data: {} },
+          ],
+        },
+        threads: {
+          thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", inputAccepted: true, retryQueued: true } },
+          thr_other: { id: "thr_other", status: "error", failedTurn: { turnRequestId: "creq_other" } },
+          thr_busy: { id: "thr_busy", status: "active", failedTurn: { turnRequestId: "creq_busy" } },
+        },
+      },
+    });
+    server.default(cut.bb);
+    await runWake(cut.registered);
+    eq("the daemon was asked which runs are live", agent.state.frames.filter((f: any) => f.op === "list").length >= 1, true);
+    // BOTH LIVE THREADS, AND THAT IS THE FIX OF 2026-12-23: thr_busy is a thread bb
+    // calls "active" whose newest turn a daemon restart cut while the daemon still runs
+    // it. bb sends a provider `initialize` only when it starts a turn, so nothing else
+    // ever made that bridge re-attach: the page sat at "Turn failed / Continue" over a
+    // working tool, and a second restart drew nothing at all. bb's status is not the
+    // question; bb's own interruption plus the daemon's live run are.
+    eq("the live threads whose turn a daemon restart cut are woken, each on its own failed turn",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }, { threadId: "thr_busy", turnRequestId: "creq_busy" }]);
+    // A LATER bb START IS A NEW PROCESS: the module is loaded again (so the in-memory
+    // latch is gone) and, for a run the daemon is still in, the wake asks again -- that
+    // is what a reconnection is, and the stored mark is NOT what stands between this
+    // thread and its second wake (measured 04:27Z: the first life's mark silenced the
+    // second restart, and the page went dead over a working tool).
+    const secondLife = await loadServer(undefined);
+    const secondPass = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_cut: [
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted" } },
+            { seq: 5, type: "turn/started", data: {} },
+          ],
+        },
+        threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_cut", retryQueued: true } } },
+      },
+    });
+    secondLife.default(secondPass.bb);
+    await runWake(secondPass.registered);
+    eq("the live run is woken again by a later bb start, because that life has not attached either",
+      secondPass.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
+    // ONE WAKE PER THREAD PER bb START, on top of the mark: a second pass in the same
+    // process whose interruption key differs (the daemon now names another live turn)
+    // must not wake the thread again. The latch is the only thing that stops it.
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 9, running: true, turn: "turn-1", turnSeq: 6 },
+    ];
+    await runWake(cut.registered);
+    eq("a second pass in the same life of bb wakes nothing",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }, { threadId: "thr_busy", turnRequestId: "creq_busy" }]);
+    agent.state.daemonList = [
+      { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
+      { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
+      { conversation: "conv-3", thread: "thr_busy", lastSeq: 2, running: true, turn: "turn-3", turnSeq: 1 },
+      { conversation: "conv-4", thread: "thr_done", lastSeq: 23, running: false, turn: "turn-4", turnSeq: 11 },
+      { conversation: "conv-5", thread: "thr_err", lastSeq: 9, running: false, turn: "turn-5", turnSeq: 4 },
+    ];
+
+    // --- (b) THE RUN ENDED WHILE bb WAS DOWN: the daemon names the turn but is not
+    // running it, bb's own event says a daemon restart cut it, and the journal moved
+    // past that turn's start. That chat is woken too — this is durable-tutto's chat 1.
+    const finished = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_done: [
+            { seq: 22, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 19, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 11, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+        },
+        threads: { thr_done: { id: "thr_done", status: "error", failedTurn: { turnRequestId: "creq_done", inputAccepted: true, retryQueued: false } } },
+      },
+    });
+    server.default(finished.bb);
+    await runWake(finished.registered);
+    eq("a run that ENDED while bb was down is woken from bb's own interruption event",
+      finished.registered.retries, [{ threadId: "thr_done", turnRequestId: "creq_done" }]);
+    // THE CUT ARM KEEPS ITS STORED MARK: a run that ENDED while bb was down is woken
+    // once for its interruption, and a later bb start does not wake it again. That is
+    // the loop guard #463 asked for, and it is only the live arm that is per life.
+    const cutAgain = await loadServer(undefined);
+    const cutPass = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_done: [
+            { seq: 22, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 19, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 11, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+        },
+        threads: { thr_done: { id: "thr_done", status: "error", failedTurn: { turnRequestId: "creq_done", retryQueued: false } } },
+      },
+    });
+    cutAgain.default(cutPass.bb);
+    await runWake(cutPass.registered);
+    eq("a cut already woken is not woken again by a later bb start", cutPass.registered.retries, []);
+
+
+    // THE LOOP THIS FIX CLOSES (measured in a sandbox: fifteen retries in ten seconds).
+    // The same thread, one wake later: the daemon still says a run is live, but bb's
+    // newest turn/completed is now a FAILED retry, not an interruption — so the wake
+    // must not fire again, whatever the daemon says.
+    const afterWake = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_cut: [
+            { seq: 30, type: "turn/completed", data: { status: "failed", error: "model_error" } },
+            { seq: 22, type: "turn/started", data: { providerThreadId: "2" } },
+            { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 8, type: "turn/completed", data: { status: "interrupted" } },
+          ],
+        },
+        threads: { thr_cut: { id: "thr_cut", status: "error", failedTurn: { turnRequestId: "creq_retry_2" } } },
+      },
+    });
+    server.default(afterWake.bb);
+    await runWake(afterWake.registered);
+    eq("a wake that ended in a failed retry is never woken again", afterWake.registered.retries, []);
+
+    // Same shape, but the turn was cut by something else (a model error fails with
+    // no host-daemon-restarted reason): never woken.
+    const modelError = bbLikeBundledSdk({
+      wake: {
+        events: { thr_err: [{ seq: 9, type: "turn/completed", data: { status: "failed", error: "model_error" } }] },
+        threads: { thr_err: { id: "thr_err", status: "error", failedTurn: { turnRequestId: "creq_err" } } },
+      },
+    });
+    server.default(modelError.bb);
+    await runWake(modelError.registered);
+    eq("a model error is never woken, however finished the thread looks", modelError.registered.retries, []);
+
+    // --- a daemon that cannot answer (still starting, or older than the answer
+    // shape) wakes nothing, and says so by doing nothing at all.
+    agent.state.daemonList = undefined;
+    agent.state.down = true;
+    const silent = bbLikeBundledSdk({ wake: { threads: { thr_x: { id: "thr_x", status: "error", failedTurn: { turnRequestId: "creq_x" } } } } });
+    server.default(silent.bb);
+    const started = Date.now();
+    await runWake(silent.registered);
+    eq("no answer from the daemon wakes nothing", silent.registered.retries, []);
+    check("... and the service gives up rather than hanging bb's start", Date.now() - started < 30000, String(Date.now() - started));
+    // The dials it made: every attempt is one connection the daemon refused, and the
+    // bound is PC_WAKE_TRIES (3 for this case), never an unbounded loop.
+    check("... after the bounded number of questions it was given",
+      agent.state.refused >= 3 && agent.state.refused <= 3, String(agent.state.refused));
+  } finally {
+    agent.state.down = false;
+    if (before === undefined) delete process.env.PC_AGENT_SOCKET;
+    else process.env.PC_AGENT_SOCKET = before;
+    for (const [name, value] of [["PC_WAKE_TRIES", beforeTries], ["PC_WAKE_RETRY_MS", beforeRetry]] as any) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await agent.close();
+  }
+};
+
+// ---------------------------------------------------------------- the ask on a page open ----
+//
+// A PAGE OPEN ASKS FOR THE CHECK (pc-tenant's check-on-open, 2026-12-23; user walk RUN 217,
+// family 202-A/151-A, seventeen runs in a row and pc-tenant issue #5099). test's console card
+// offered 0.3.219 at 03:48Z while test's own card -- checked at 03:45Z -- said "Your piercloud
+// is up to date" and named a check ninety minutes away. The document under the card was OLD,
+// not wrong: pc-release-update's timer runs hourly, and opening a page is not one of the three
+// things (a boot, a tap, the hour) that make it run.
+//
+// Every check below is red before this: nothing in this plugin ever wrote a "check" request, so
+// a page open was invisible to the slice and the card could only date a check it had not asked
+// for.
+cases.checkOnOpen = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-on-open-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    const ask = join(spool, "check.json");
+
+    // 1. AN OLD DOCUMENT IS ASKED FOR, ONCE, WITH THE ONE CLOSED WORD.
+    eq("a page open asks this piercloud for its check",
+      server.updateCheckAsk({ generated_at: stamp(Date.now() - 3 * 3600_000) }), true);
+    eq("... and the ask is the one closed request word, and nothing else",
+      JSON.parse(readFileSync(ask, "utf8")), { v: 1, action: "check" });
+
+    // 2. A SECOND OPEN IS THE SAME ASK: exclusive create is the whole concurrency story, and
+    //    the page reading it is still told a check is on its way.
+    eq("a second open in the same second writes no second ask", server.updateCheckAsk({}), true);
+    eq("... so the spool holds one file, which is what the path unit fires on",
+      readdirSync(spool).filter((name) => name.endsWith(".json")), ["check.json"]);
+
+    // 3. THE "CHECKING" SENTENCE IS BOUNDED BY THE SLICE'S OWN CLOCK, NOT BY A PAGE'S: an ask
+    //    still in the spool after UPDATE_CHECK_BOUND_MS stops being drawn as pending (the run
+    //    will read it on its next start, and a page never withdraws an ask).
+    const waited = new Date(Date.now() - (server.UPDATE_CHECK_BOUND_MS + 1000));
+    utimesSync(ask, waited, waited);
+    eq("an ask that has waited past the bound is no longer checking", server.updateCheckAsk({}), false);
+    eq("... and the ask itself is still there for the updater", existsSync(ask), true);
+
+    // 4. A DOCUMENT WRITTEN INSIDE THE MINUTE IS ALREADY THE ANSWER: no ask, no file.
+    rmSync(ask);
+    eq("a document newer than a minute is not asked for again",
+      server.updateCheckAsk({ generated_at: stamp(Date.now() - 20_000) }), false);
+    eq("... and nothing was written for it", existsSync(ask), false);
+
+    // 5. THE FACTS A PAGE OF bb's DRAWS CARRY THE WORD (pc-tenant's /settings/updates line reads
+    //    this projection, so the page of bb's and this card cannot answer the check two ways).
+    eq("the release facts carry a pending check", server.updateReleaseFacts({ checking: true }).checking, true);
+    eq("... and a view that is not checking says so", server.updateReleaseFacts({}).checking, false);
+    eq("... and a document that carries no such fact is not one", server.updateReleaseFacts({ state: "up_to_date" }).checking, false);
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.checkEndsOnAnswer: THE CHECKING WORD OUTLIVED ITS OWN ANSWER (user walk 229, NEW-229-A,
+// 2026-12-23, tutto 07:43-07:55Z; pictures shots/20261223T0743Z/tutto-30-card.png and
+// tutto-13-updates.png).
+//
+// THE MEASUREMENT. tutto runs 0.3.222; the console's public intent read answers
+// {"state":"withdrawn","from":"0.3.222","to":"0.3.223","running":"0.3.222"}. Five settled reads of
+// the plugin's piercloud panel over about twelve minutes (aria-busy 0, text byte-identical) each
+// carried:
+//
+//   Your piercloud runs version 0.3.222.
+//   Checking for a new piercloud version...
+//   Version 0.3.223 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.222.
+//
+// -- the page saying it was still checking ONE LINE ABOVE the answer to that check, and never the line
+// every other slice draws instead ("Checked for a new piercloud version today at 08:46."). On
+// /settings/updates the same word REPLACED "Your piercloud runs version 0.3.222.", so the one page
+// named for updates named no release at all (pc-tenant's pcReleaseFill writes the checking word into
+// the same paragraph the version sentence goes in, and it keys on updateReleaseFacts().checking).
+//
+// THE STATE, NOT THE SENTENCE. server.ts's page-open ask (updateCheckAsk) is paced by the DOCUMENT's
+// generated_at, which a run that answers a check and finds no new fact never moves: so every read of
+// the card asked again, every ask was drawn as "checking", and the word had no end at all -- neither
+// on the slice that would not write, nor over an answer the card was already printing. The rows below
+// are every branch that HAS an answer, each one a shape the card has been measured in.
+cases.checkEndsOnAnswer = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-ends-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const checkFile = join(spool, "check.json");
+  let answer: any = { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" };
+  let status = 200;
+  const intent = createHttpServer((req: any, res: any) => {
+    void req.resume();
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(typeof answer === "string" ? answer : JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // AN OLD DOCUMENT IN EVERY ANSWERED ROW: the whole fault was a page whose check answered while the
+  // document under it had not been rewritten since, which is what made the ask repeat.
+  const document = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(Date.now() - 20 * 60_000),
+    running: { version: "0.3.222" }, ...extra,
+  }));
+  // ONE FRESH MODULE PER ROW (loadServer's random query), because the ask is a fact of the process
+  // that made it: a row must not inherit the ask of the row above it.
+  const load = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return { server, handler: registered.handlers["updates.status"] };
+  };
+  const app = (await loadAppInTemp("pc-check-ends-app-")).loaded;
+  try {
+    // EVERY ROW: what the console answered, the document under it, and what the page may say.
+    // "dated" is the line the card draws instead of the word; "checking" is the one shape where
+    // there is nothing else to draw and the word is still the truth.
+    const rows: any[] = [
+      {
+        name: "the measured one: a withdrawal, an answer, and a document no run had rewritten",
+        doc: {},
+        console: { status: 200, body: { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" } },
+        said: "dated",
+      },
+      {
+        name: "a failed attempt, and a console that did not answer either",
+        doc: { state: "failed", staged: { version: "0.3.223", arrived_at: stamp(Date.now() - 3 * 3600_000) },
+          last_result: { action: "apply", version: "0.3.223", at: stamp(Date.now() - 2 * 3600_000),
+            outcome: "failed", detail: "0.3.223 was not installed" } },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "dated",
+      },
+      {
+        name: "an offer the person can take",
+        doc: {},
+        console: { status: 200, body: { state: "available", from: "0.3.222", to: "0.3.225", signed_by: "piercloud" } },
+        said: "dated",
+      },
+      {
+        name: "the current release",
+        doc: {},
+        console: { status: 200, body: { state: "current", from: "0.3.222", to: "0.3.222", running: "0.3.222" } },
+        said: "dated",
+      },
+      {
+        name: "a read that did not answer (http), and a document that still dates its own check",
+        doc: {},
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "dated",
+      },
+      {
+        name: "a read this page did not make again (throttled), over the answer the slice wrote down",
+        doc: { console_offer: { answer: "withdrawn", version: "0.3.223",
+          checked_at: stamp(Date.now() - 90_000) } },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        reads: 2,
+        said: "dated",
+      },
+      {
+        name: "a machine of the person's own, which the console offers nothing",
+        doc: { own_machine: true },
+        console: { status: 200, body: { state: "unavailable", error: "own machine" } },
+        said: "dated",
+      },
+      {
+        name: "and the one shape that must still say it: nothing to draw at all",
+        doc: { generated_at: "", state: "never_checked" },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "checking",
+      },
+    ];
+    for (const row of rows) {
+      answer = row.console.body;
+      status = row.console.status;
+      document(row.doc);
+      rmSync(checkFile, { force: true });
+      const { server, handler } = await load();
+      let view: any = null;
+      for (let read = 0; read < (row.reads ?? 1); read += 1) view = await handler();
+      const drawn = app.releaseCheckDrawn(view);
+      const facts = server.updateReleaseFacts(view);
+      if (row.said === "checking") {
+        eq(row.name + ": the word stands only where the page has nothing else to say",
+          [view.checking, drawn], [true, app.UPDATE_COPY.checking]);
+      } else {
+        eq(row.name + ": an answer ends the checking state", view.checking, false);
+        // ONE LINE, AND IT IS THE DATED CHECK -- never the asking word over an answer the page is
+        // printing one line lower, which is what made tutto's card read as stuck.
+        eq(row.name + ": the card draws the dated check, not the asking word", drawn, app.releaseCheckLine(view));
+        check(row.name + ": ... and that line dates a check",
+          drawn !== "" && drawn !== app.UPDATE_COPY.checking, JSON.stringify(drawn));
+      }
+      // /settings/updates DRAWS THE VERSION SENTENCE IN THE SAME PARAGRAPH as the checking word
+      // (pc-tenant's pcReleaseFill), so this field is that sentence's survival: false here, and the
+      // page names the release it runs.
+      eq(row.name + ": the release facts carry the same answer",
+        [facts.checking, facts.running], [row.said === "checking", "0.3.222"]);
+      check(row.name + ": ... and the card still names the release it runs",
+        app.updateVersionLines(view, Date.now()).length > 0,
+        JSON.stringify(app.updateVersionLines(view, Date.now())));
+      // THE ASK ITSELF IS UNCHANGED: the page still asks (pc-tenant #5099's check-on-open), so this
+      // fix ended the word and not the look.
+      if (row.said !== "checking") {
+        eq(row.name + ": ... and the page still asked the slice for a check", existsSync(checkFile), true);
+      }
+    }
+
+    // ... AND THE STATE ENDS WHERE THE SLICE NEVER WRITES A NEWER DOCUMENT, which is the loop tutto's
+    // card sat in: the run consumed the ask, the run found no new fact and did not rewrite the
+    // document, so the read after it asked again -- and the page, reading once a second while it is
+    // "checking", asked the slice once a second for twelve minutes. The ask is paced by the process
+    // that made it (updateCheckAsk's own memory), so one page cannot spend a slice's asks.
+    const { handler: asker } = await load();
+    document({ generated_at: "", state: "never_checked" });
+    answer = "<html>the console is down</html>";
+    status = 500;
+    rmSync(checkFile, { force: true });
+    const firstAsked = await asker();
+    eq("a page with nothing to draw says it is checking, and asks", firstAsked.checking, true);
+    eq("... and the ask is in the spool", existsSync(checkFile), true);
+    rmSync(checkFile);
+    const askedAgain = await asker();
+    eq("... the read after it does not say it again", askedAgain.checking, false);
+    eq("... nor spend a second ask on a slice that has not written since", existsSync(checkFile), false);
+  } finally {
+    await new Promise<void>((done) => intent.close(() => done()));
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.checkAfterWithdrawal: A WITHDRAWAL A PAGE IS DRAWING STILL HAS A CLOCK (user walk 231,
+// 2026-12-23, tutto; main 08:06Z). The console published 0.3.224 at 08:03:54Z while a page was open
+// on the withdrawal of 0.3.223, and the card named 0.3.224 nowhere. Two questions, and this case
+// answers both with a fixture instead of a person reloading by hand:
+//
+//   1. does the page read again while a withdrawal stands? It has to: a withdrawal is the one settled
+//      answer the PLATFORM can replace while a page is open (it published a release over it). The
+//      card's own clock is app.ts's updateMoving, and a settled withdrawal used to have none -- the
+//      twelve-minute poll the walk measured was the stuck "checking" word, not a rule.
+//   2. does the newer answer reach the card? Yes: the next reads carry an available 0.3.224, and the
+//      card draws the offer with the check dated, and no withdrawal sentence anywhere.
+//
+// THE WALL IS FROZEN at the walk's own instants (cases.updatesCheckStamp's clock), and ONE server
+// module serves every load, because the plugin's server half outlives every page.
+cases.checkAfterWithdrawal = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-after-withdrawal-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // THE CONSOLE AT 07:55Z AND AT 08:04Z: the withdrawal the card was drawing, then the release it
+  // published over it (main's measurement: 0.3.224 published at 08:03:54Z).
+  let answer: any = { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" };
+  const asks: string[] = [];
+  const intent = createHttpServer((req: any, res: any) => {
+    void req.resume();
+    asks.push(String(req.url || ""));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // tutto's document on the morning of the walk: 0.3.222 running, its own last run at 07:00:04Z (the
+  // hourly tick, before the withdrawal), and the withdrawn 0.3.223 as the release it let go.
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: "2026-12-23T07:00:04Z",
+    running: { version: "0.3.222" },
+    withdrawn: { version: "0.3.223", running: "0.3.222",
+      said: "Version 0.3.223 was withdrawn, so there is nothing to approve.", at: "2026-12-23T07:43:00Z" },
+  }) + "\n");
+  const realNow = Date.now;
+  const wall = (iso: any) => { Date.now = () => Date.parse(iso); };
+  const app = (await loadAppInTemp("pc-check-after-withdrawal-app-")).loaded;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const load = async () => registered.handlers["updates.status"]({});
+    const settle = () => new Promise<void>((done) => setTimeout(done, 60));
+    // 07:55Z, THE CARD THE WALK READ: the withdrawal, drawn with its own dated check, and the page
+    // still reading -- one minute, the pace every settled answer the platform can move keeps.
+    wall("2026-12-23T07:55:00Z");
+    const withdrawn = await load();
+    eq("the withdrawal is drawn, and the check line above it is the dated one",
+      [withdrawn.platform.state, app.releaseCheckDrawn(withdrawn) === app.UPDATE_COPY.checking],
+      ["withdrawn", false]);
+    check("... the dated check is a check",
+      app.releaseCheckLine(withdrawn) !== "", JSON.stringify(app.releaseCheckLine(withdrawn)));
+    const said = app.consoleWithdrawnSays(withdrawn);
+    check("... and the withdrawal sentence below it names the release it let go, and the one kept",
+      /0\.3\.223/.test(said) && /0\.3\.222/.test(said), JSON.stringify(said));
+    // THE CLOCK. Without one this page names the release the platform publishes next only after a
+    // person reloads by hand, which is the half of walk 231 that is not wording.
+    eq("... and a settled withdrawal keeps the page's own clock",
+      app.updateMoving({ view: withdrawn, known: withdrawn, reading: false }), app.UPDATE_DOOR_POLL_MS);
+    // 08:04Z, AND THE PLATFORM PUBLISHED 0.3.224 AT 08:03:54Z: the page's next ticks carry it. One
+    // tick starts the read (a tick inside the console answer's own five-second floor draws what the
+    // page holds), so the card names the new release on the tick after, with no reload.
+    answer = { state: "available", from: "0.3.222", to: "0.3.224", running: "0.3.222", signed_by: "piercloud" };
+    wall("2026-12-23T08:04:00Z");
+    await load();
+    await settle();
+    wall("2026-12-23T08:05:00Z");
+    const lifted = await load();
+    eq("the release the platform published over the withdrawal is named",
+      [lifted.platform.state, app.platformOffer(lifted)], ["available", "0.3.224"]);
+    eq("... with no withdrawal sentence left over it", app.consoleWithdrawnSays(lifted), "");
+    eq("... and the check line is still the dated one, never the asking word",
+      [lifted.checking, app.releaseCheckDrawn(lifted) === app.UPDATE_COPY.checking], [false, false]);
+    // /settings/updates DRAWS THE VERSION SENTENCE FROM THESE FACTS: a checking word here would
+    // replace it, which is what walk 229 measured.
+    eq("... and the page of bb's draws the release it runs",
+      [server.updateReleaseFacts(lifted).checking, server.updateReleaseFacts(lifted).running], [false, "0.3.222"]);
+  } finally {
+    Date.now = realNow;
+    await new Promise<void>((done) => intent.close(() => done()));
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     rmSync(dir, { recursive: true, force: true });
   }
 };

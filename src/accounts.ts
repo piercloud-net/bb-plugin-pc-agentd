@@ -22,8 +22,17 @@ export type Account = {
   kind: "subscription" | "key";
   /** False when the relay can't serve it any more: it needs a new sign-in or key. */
   usable: boolean;
-  /** Epoch ms this account is back, or 0 when it isn't resting. */
+  /** Epoch ms this piercloud tries the account again, or 0 when it isn't resting. */
   until: number;
+  /** WHY it rests, as the harness classified it: "limit", "credit", "signed-out",
+   * "error", or "" when the store that wrote the rest recorded no reason (a slice
+   * older than 2026-12-23). A reason this page has never heard of is "" too. */
+  why: string;
+  /** Epoch ms the PROVIDER named as its reset, or 0 when it named none: THE ONLY
+   * CLOCK a sentence about the account may print. "until" is when this piercloud
+   * tries again, which is ours — on 2026-12-23 two keys out of credit were shown
+   * as "At its limit until 06:25", an hour we invented. */
+  reset: number;
 };
 export type AccountRow = {
   row: string;
@@ -60,6 +69,43 @@ export function accountInUse(row: AccountRow, now: number): string {
 /** The place a person changes any of this, as every other sentence names it. */
 export const ACCOUNTS_PLACE = "Settings → Pi (durable) → Model key";
 
+/** The four reasons a rest may carry (protocol/pc-agent-1.json's enum, the
+ * harness's own vocabulary). Anything else on the wire is dropped, never guessed:
+ * a sentence that called an unknown reason "at its limit" would be a false
+ * statement about the person's own account. */
+export const REST_WHY: readonly string[] = ["limit", "credit", "signed-out", "error"];
+
+/** What one RESTING account is, in words: the reason, and a clock only when the
+ * provider named one. This is the same table the account half composes
+ * (pi-fallback-provider's classify.ts restingWords), kept beside the sentences
+ * because every one of them says it — a switch, a resting line, the panel.
+ *
+ *   "out of credit"      — a top-up, never a time (no window opens by itself)
+ *   "at its limit until 17:00" — the provider's own clock
+ *   "at its limit, and the provider named no reset time" — a limit with no clock
+ *   "signed out"         — a new sign-in
+ *   "resting"            — a rest this page was given no reason for
+ */
+export function restCause(account: { why?: string; reset?: number; until?: number }, now: number, zone: string): string {
+  const reset = Number.isFinite(account?.reset) ? Number(account?.reset) : 0;
+  switch (account?.why) {
+    case "credit": return reset > now ? "at its limit" + untilWords(reset, now, zone) : "out of credit";
+    case "signed-out": return "signed out";
+    case "limit": return reset > now ? "at its limit" + untilWords(reset, now, zone) : "at its limit, and the provider named no reset time";
+    case "error": return "stopped with an error from the provider";
+    default: return "resting";
+  }
+}
+
+/** What to do about a row where every account rests: a top-up when any is out of
+ * credit, a sign-in when any is signed out, and the ordinary advice otherwise.
+ * One cause only the person can end gets the sentence that ends it. */
+export function adviceFor(accounts: readonly { why?: string }[]): string {
+  if (accounts.some((account) => account?.why === "credit")) return "Add credit with the provider, or add another account.";
+  if (accounts.some((account) => account?.why === "signed-out")) return "Sign in again in " + ACCOUNTS_PLACE + ".";
+  return "To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
+}
+
 /** An account's name on screen: the nickname, else the email its sign-in gave,
  * else "Account 2". Two accounts can share an email (one plan, two sign-ins):
  * the number then tells them apart. */
@@ -93,7 +139,9 @@ export function knownZone(zone: unknown): string {
   }
 }
 
-/** The person's clock: "17:00" today, "Thu 17:00" this week, "3 Jan, 17:00" later. */
+/** The person's clock: "17:00" today, "17:00 on Thu" this week, "17:00 on 3 Jan" later. The
+ * day rides AFTER the clock because every sentence puts a preposition in front of this word -- "back
+ * at 17:00", "at its limit until 17:00" -- and "back at Thu 00:33" is not a thing a person says. */
 export function clockWords(at: number, now: number, zone: string): string {
   const parts = (options: Intl.DateTimeFormatOptions, ms: number) =>
     new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...options }).format(ms);
@@ -102,8 +150,8 @@ export function clockWords(at: number, now: number, zone: string): string {
   const clock = parts({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, back);
   const day: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit" };
   if (parts(day, back) === parts(day, now)) return clock;
-  if (back - now < 6 * 86400000) return parts({ weekday: "short" }, back) + " " + clock;
-  return parts({ day: "numeric", month: "short" }, back) + ", " + clock;
+  if (back - now < 6 * 86400000) return clock + " on " + parts({ weekday: "short" }, back);
+  return clock + " on " + parts({ day: "numeric", month: "short" }, back);
 }
 
 function relativeWords(at: number, now: number): string {
@@ -136,9 +184,17 @@ export function switchedLine(rows: AccountRow[], event: any, now: number, zone: 
   const all = rows.find((row) => row.accounts.some((entry) => entry.id === event?.to || entry.id === event?.from))?.accounts ?? [];
   const from = all.find((entry) => entry.id === event?.from);
   const other = all.length === 2 || from === undefined ? "the other one" : named(from, all);
-  const why = event?.why === "credit" ? " is out of credit."
+  // THE CLOCK IS THE PROVIDER'S (from.reset), never our own pause (from.until):
+  // a limit the provider timed says when, one it did not says so, and a reason
+  // this page has never heard of names only what it knows.
+  // THE ROW'S CLOCK DESCRIBES THE REST IN FORCE, which is only THIS failure when
+  // the two agree on the reason: an account that once hit a limit and is now out
+  // of credit must not wear the old limit's clock.
+  const reset = from !== undefined && from.why === event?.why ? from.reset : 0;
+  const cause = (rest: any) => " is " + restCause(rest, now, zone) + ".";
+  const why = event?.why === "credit" ? cause({ why: "credit", reset })
     : event?.why === "signed-out" ? " is signed out. Sign in again in " + ACCOUNTS_PLACE + "."
-      : event?.why === "limit" ? " is at its limit" + untilWords(from?.until ?? 0, now, zone) + "."
+      : event?.why === "limit" ? cause({ why: "limit", reset })
         : event?.why === "error" ? " stopped with an error from the provider."
           : " stopped.";
   return "Switched to " + named(all.find((entry) => entry.id === event?.to), all) + ": " + other + why;
@@ -151,14 +207,43 @@ export function restingLine(rows: AccountRow[], event: any, now: number, zone: s
   const all = row?.accounts ?? [];
   const label = row === undefined || row.label === "" ? "" : row.label + " ";
   const resting: any[] = Array.isArray(event?.accounts) ? event.accounts : [];
-  const next = Number.isFinite(event?.next) ? event.next : 0;
-  const now_ = " To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
-  if (resting.length < 2) {
-    return "Your " + label + "account is at its limit" + untilWords(next, now, zone) + "." + now_;
+  // EACH ACCOUNT'S OWN CAUSE (MEASURED ON PIER, 2026-12-23: two Claude API keys
+  // answered 400 "Your credit balance is too low", and this line said "All your
+  // Claude accounts are at its limit. Your api 2 account is back at 06:19." — a
+  // limit nobody stated, and our own hour of pause printed as the account's
+  // reset). The row's own facts are richer than the event's, so they win when the
+  // row is loaded; the event says which accounts rest.
+  // THE EVENT'S OWN REASON WINS (it is the rest this line is about); the row is
+  // read for the PROVIDER'S CLOCK, and only when the two agree on the reason —
+  // a clock that belonged to an older failure is not this failure's.
+  const facts = resting.map((rest: any) => {
+    const account = all.find((entry) => entry.id === rest?.account);
+    const why = typeof rest?.why === "string" && rest.why !== "" ? rest.why : account?.why ?? "";
+    const agreed = account !== undefined && account.why === why;
+    return {
+      account,
+      why,
+      // The event's own clock first (it IS this rest), then the row's when the two
+      // agree on the reason.
+      reset: Number.isFinite(rest?.reset) ? rest.reset : agreed && account.reset > 0 ? account.reset : 0,
+      until: Number.isFinite(rest?.until) ? rest.until : account?.until ?? 0,
+    };
+  });
+  const advice = adviceFor(facts);
+  if (facts.length < 2) {
+    return "Your " + label + "account is " + restCause(facts[0] ?? {}, now, zone) + ". " + advice;
   }
-  const first = all.find((entry) => entry.id === resting.find((rest) => rest?.until === next)?.account);
-  return "All your " + label + "accounts are at their limit. "
-    + (first === undefined ? "The first one" : capital(named(first, all))) + " is " + backWords(next, now, zone) + "." + now_;
+  // ONE CAUSE, SAID ONCE: two accounts at the same limit read as one sentence,
+  // which is what a person wants when both of their keys share a plan.
+  const shared = facts.every((fact) => fact.why === facts[0].why && fact.reset === facts[0].reset);
+  if (shared) {
+    const cause = restCause(facts[0], now, zone).replace("its limit", "their limit");
+    return "All your " + label + "accounts are " + cause + ". " + advice;
+  }
+  const said = facts
+    .map((fact) => (fact.account === undefined ? "one account" : named(fact.account, all)) + " is " + restCause(fact, now, zone))
+    .join("; ");
+  return "All your " + label + "accounts are resting: " + said + ". " + advice;
 }
 
 /** The one closing line when every account failed this turn for a reason no word
@@ -177,6 +262,9 @@ export function exhaustedLine(rows: AccountRow[], event: any, now: number, zone:
         : why === "error" ? "an error from the provider"
           : "stopped";
   const listed = failed.map((entry) => named(all.find((account) => account.id === entry?.account), all) + " (" + word(entry?.why) + ")").join(", ");
+  // A TIME ONLY WHERE A PROVIDER NAMED ONE: the stream's own `next` is the
+  // soonest PROVIDER reset the journal knows (pc-agentd events.ts), never the
+  // harness's own pause (2026-12-23).
   const next = Number.isFinite(event?.next) ? event.next : 0;
   const back = next > now ? " The first one is " + backWords(next, now, zone) + "." : "";
   const now_ = " To go on now, pick another model or add an account in " + ACCOUNTS_PLACE + ".";
@@ -263,6 +351,8 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       kind: held.auth === "subscription" ? "subscription" : "key",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
+      why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",
+      reset: Number.isInteger(live?.resting?.reset) ? live.resting.reset : 0,
     });
   }
   for (const row of out) {
@@ -273,3 +363,107 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
   }
   return out;
 }
+
+// --- the model walk: the list a chat may go on with ------------------------
+//
+// When EVERY account of a model's row is used up, the harness (pi-fallback-provider's
+// durable half) may hand the conversation to the NEXT model of the person's list, in
+// the person's order. The list and its switch are ONE document for both apps and for
+// the pi CLI: the relay's keys document, which `pc-model-relay accounts-json` renders
+// into /etc/pi/accounts.json (the slice's copy pc-agentd reads, and the zone's copy Pi
+// Roam's half reads). This module holds the words and the two pure readings of that
+// document, so the page and the server cannot spell the list two ways.
+
+/** One entry of the list, as the relay spells it: "<row>/<model-id>".
+ *
+ * THE GRAMMAR IS THE NARROWEST OF THE TWO RULES ALREADY ON THE SLICE, copied
+ * deliberately: the relay refuses what its own ModelEntryRE refuses
+ * (agent/internal/modelrelay/store.go: a lower-case row id, then "/", then a model
+ * id), and pc-agentd's reader drops a model id that starts with a "-" or a ":"
+ * (src/accounts.ts, MODEL_ID_PATTERN). A page that accepted either would write an
+ * entry one of the two halves silently ignores, so what a person may add is the
+ * intersection: nothing here is ever a lie about what the walk will do. */
+export const MODEL_ENTRY = /^[a-z0-9][a-z0-9._-]{0,127}\/[A-Za-z0-9._@+~][A-Za-z0-9._:@+~\/-]{0,199}$/;
+
+/** How many models the list may name: the relay's own cap (MaxModelOrder), so a
+ * frame this page refuses is one the relay would refuse too. */
+export const MAX_MODEL_ORDER = 64;
+
+/** One model the person may add: the value the document stores, the words the page
+ * draws, and the row it belongs to. */
+export type ModelChoice = { value: string; label: string; row: string };
+
+/** The models the slice's rows offer, from the relay's GET /v1/providers: a row's
+ * own catalog when the release declares one, and its default model when it does not
+ * (a row with no catalog still serves something, and that something is what a
+ * person's chat would run). THEN the entries the list already holds that no row
+ * offers any more, drawn by their own value: a model a release dropped stays
+ * removable instead of becoming invisible. Duplicates are dropped, and the list is
+ * capped, because this answer becomes a picker on a page. */
+export function modelChoices(providers: any, listed: readonly string[] = []): ModelChoice[] {
+  const out: ModelChoice[] = [];
+  const seen = new Set<string>();
+  const add = (value: string, label: string, row: string) => {
+    if (!MODEL_ENTRY.test(value) || seen.has(value) || out.length >= 200) return;
+    seen.add(value);
+    out.push({ value, label: label === "" ? value : label, row });
+  };
+  const rows: any[] = (Array.isArray(providers?.presets) ? providers.presets : []).concat(Array.isArray(providers?.custom) ? providers.custom : []);
+  for (const row of rows) {
+    if (row === null || typeof row !== "object" || typeof row.id !== "string") continue;
+    const rowLabel = providerName(row.id, label(row.label) || row.id);
+    const catalog: any[] = Array.isArray(row.models) ? row.models : [];
+    if (catalog.length > 0) {
+      for (const model of catalog) {
+        if (model === null || typeof model !== "object" || typeof model.id !== "string") continue;
+        const name = label(model.name) || model.id;
+        add(row.id + "/" + model.id, rowLabel + " \u00b7 " + name, row.id);
+      }
+      continue;
+    }
+    if (typeof row.default_model === "string" && row.default_model !== "") {
+      const name = label(row.default_model_name) || row.default_model;
+      add(row.id + "/" + row.default_model, rowLabel + " \u00b7 " + name, row.id);
+    }
+  }
+  for (const entry of listed) {
+    if (typeof entry === "string") add(entry, entry, entry.slice(0, entry.indexOf("/")));
+  }
+  return out;
+}
+
+/** The page's own name for one entry: the words a choice already carries, else the
+ * entry itself (a model this release no longer offers). */
+export function modelLabel(choices: readonly ModelChoice[], entry: string): string {
+  return choices.find((choice) => choice.value === entry)?.label ?? entry;
+}
+
+/** The person's list and its switch, read from the relay's GET /v1/status, with the
+ * picker's choices beside them. `auto` is OFF unless the document says true: a move
+ * to another model hands the chat to another provider, so it only ever happens
+ * because the person asked. An entry this page cannot read is dropped here, never
+ * guessed, and the cap is the relay's. */
+export function modelWalk(status: any, providers: any = undefined) {
+  const held: any[] = Array.isArray(status?.models?.order) ? status.models.order : [];
+  const order: string[] = [];
+  for (const entry of held) {
+    if (typeof entry !== "string" || !MODEL_ENTRY.test(entry) || order.includes(entry)) continue;
+    order.push(entry);
+    if (order.length >= MAX_MODEL_ORDER) break;
+  }
+  return { models: { order, auto: status?.models?.auto === true }, choices: modelChoices(providers, order) };
+}
+
+/** What the walk's switch says, and what the list under it is called. The sentence
+ * is the owner's own (2026-12-23), word for word: it is the ONE sentence both apps
+ * show, because Pi Roam draws no copy of this screen and links to this one. */
+export const MODEL_WALK_COPY = {
+  title: "Going on to the next model",
+  auto: "When every account for a model is used up, go on with the next model in your list.",
+  autoHint: "Your chat moves on in the order below and says so. It only ever does this because you asked.",
+  listTitle: "Your models, in the order they are tried",
+  empty: "No models yet. Add the models your chat may go on with when one is used up.",
+  pick: "Pick a model",
+  add: "Add",
+  remove: "Remove",
+};

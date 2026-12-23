@@ -30,13 +30,17 @@
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
 import {
+  Markdown,
   definePluginApp,
   experimental_usePluginId,
+  experimental_useThreadExtensionState,
   useBbContext,
   useBbNavigate,
+  useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, untilWords } from "./accounts.ts";
+import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -1157,6 +1161,12 @@ export const ACCOUNTS_COPY = {
   anyway: "Use it anyway",
   add: "+ Add account",
   nickname: "Name (optional), like work",
+  // The arrival from Pi Roam (lane roam-signin, 2026-12-23): the same words Pi Roam's
+  // own entry uses, so a person who followed "Accounts" reads the same word back.
+  backTitle: "You came from Pi Roam",
+  back: "Back to Pi Roam",
+  backHint: "Adding or removing an account here changes what your Pi Roam chats use.",
+  backNowhere: "Your Pi Roam is on another name of this piercloud, so this page cannot link back: open Pi Roam itself and your conversation is where you left it.",
 };
 const ACCOUNT_BUTTON = "min-h-11 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50";
 const ACCOUNT_ARROW = "h-11 w-11 shrink-0 rounded-md border border-border text-base disabled:opacity-30";
@@ -1169,7 +1179,12 @@ function browserZone() {
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
   if (account.usable !== true) return account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey;
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
-  return account.until > now ? kind + ". At its limit" + untilWords(account.until, now, zone) + "." : kind;
+  if (!(account.until > now)) return kind;
+  // THE REASON, AND A CLOCK ONLY WHEN THE PROVIDER NAMED ONE (2026-12-23): this
+  // line said "At its limit until 06:25" for two Claude keys out of credit, which
+  // sent the person to a settings page for a bill only a top-up can pay.
+  const cause = restCause(account, now, zone);
+  return kind + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
 }
 
 /** Add one account to a row: a name if they want one, then the same sign-in or key
@@ -1284,8 +1299,89 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
   );
 }
 
+
+/** The model walk: ONE switch and ONE ordered list, drawn in the accounts section
+ * because that is the page Pi Roam links to — one screen for both apps, and the
+ * list one document for both halves (accounts.ts says where).
+ *
+ * OFF unless the person turns it on: every read here comes from the relay's own
+ * answer, and the relay stores `auto` false until asked. Nothing is drawn from a
+ * guess: the picker's models are the rows' own catalogs, and an entry the release
+ * dropped stays listed so a person can still remove it. */
+export function ModelWalk({ busy = false }: any = undefined) {
+  const [models, setModels] = useState({ order: [] as string[], auto: false });
+  const [choices, setChoices] = useState([] as any[]);
+  const [pick, setPick] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const rpc = useRpc();
+  const run = useCallback(async (input: any = undefined) => {
+    setLoading(true);
+    setError("");
+    try {
+      const answer: any = await rpc.call("accounts.models", input ?? {});
+      setModels({
+        order: Array.isArray(answer?.models?.order) ? answer.models.order : [],
+        auto: answer?.models?.auto === true,
+      });
+      setChoices(Array.isArray(answer?.choices) ? answer.choices : []);
+    } catch (next: any) {
+      setError(next instanceof Error ? next.message : String(next));
+    } finally {
+      setLoading(false);
+    }
+  }, [rpc]);
+  useEffect(() => { void run(); }, [run]);
+  const working = busy || loading;
+  const offered = choices.filter((choice: any) => !models.order.includes(choice.value));
+  const pickValue = pick !== "" && offered.some((choice: any) => choice.value === pick) ? pick : "";
+  return h("div", { className: "flex flex-col gap-3 border-t border-border pt-3", "data-model-walk": "" },
+    h("p", { className: "font-medium" }, MODEL_WALK_COPY.title),
+    h("label", { className: "flex min-h-11 items-start gap-3" },
+      h("input", { type: "checkbox", role: "switch", checked: models.auto, disabled: working, "data-models-auto": "",
+        onChange: (event: any) => { void run({ auto: event.target.checked === true }); }, className: "mt-1 h-5 w-5 shrink-0" }),
+      h("span", { className: "min-w-0" },
+        h("span", { className: "font-medium" }, MODEL_WALK_COPY.auto),
+        h("span", { className: "block text-xs text-muted-foreground" }, MODEL_WALK_COPY.autoHint))),
+    models.order.length === 0
+      ? h("p", { className: "text-xs text-muted-foreground" }, MODEL_WALK_COPY.empty)
+      : h("div", { className: "flex flex-col gap-2" },
+        h("p", { className: "text-xs text-muted-foreground" }, MODEL_WALK_COPY.listTitle),
+        h("ol", { className: "flex flex-col gap-2" }, models.order.map((entry: string, index: number) => {
+          const name = modelLabel(choices, entry);
+          return h("li", { key: entry, className: "flex flex-wrap items-center gap-2 rounded-md border border-border p-3", "data-model-place": String(index + 1) },
+            h("p", { className: "min-w-0 flex-1 basis-32 break-words", "data-model-entry": entry }, name),
+            h("button", { key: "up", type: "button", disabled: working || index === 0, "aria-label": "Move " + name + " up",
+              onClick: () => { void run({ order: movedOrder(models.order, entry, -1) }); }, className: ACCOUNT_ARROW }, "\u2191"),
+            h("button", { key: "down", type: "button", disabled: working || index === models.order.length - 1, "aria-label": "Move " + name + " down",
+              onClick: () => { void run({ order: movedOrder(models.order, entry, 1) }); }, className: ACCOUNT_ARROW }, "\u2193"),
+            h("button", { type: "button", disabled: working, "aria-label": "Remove " + name,
+              onClick: () => { void run({ order: models.order.filter((other: string) => other !== entry) }); },
+              className: "min-h-11 rounded-md px-2 py-2 text-sm text-muted-foreground" }, MODEL_WALK_COPY.remove));
+        }))),
+    h("div", { className: "flex flex-wrap items-center gap-2" },
+      h("select", {
+        value: pickValue, disabled: working || offered.length === 0, "aria-label": MODEL_WALK_COPY.pick, "data-models-pick": "",
+        onChange: (event: any) => setPick(event.target.value),
+        className: "min-h-11 min-w-0 flex-1 basis-40 rounded-md border border-border bg-surface-raised px-3 py-2 text-sm text-foreground",
+      },
+        h("option", { value: "" }, MODEL_WALK_COPY.pick),
+        offered.map((choice: any) => h("option", { key: choice.value, value: choice.value }, choice.label))),
+      h("button", { type: "button", disabled: working || pickValue === "", "data-models-add": "",
+        onClick: () => { void run({ order: [...models.order, pickValue] }).then(() => setPick("")); }, className: ACCOUNT_BUTTON }, MODEL_WALK_COPY.add)),
+    error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error));
+}
+
 export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
+  // A credential saved in the models section is an account this list has not read
+  // yet, and Pi Roam's entry lands on this same page: one word between the two.
+  const [said, setSaid] = useState(0);
+  useEffect(() => {
+    const heard = () => setSaid((n: number) => n + 1);
+    window.addEventListener(ACCOUNTS_CHANGED, heard);
+    return () => window.removeEventListener(ACCOUNTS_CHANGED, heard);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   const [adding, setAdding] = useState("");
@@ -1309,7 +1405,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       setBusy(false);
     }
   }, [rpc]);
-  useEffect(() => { void run("accounts.list"); }, [run, reload]);
+  useEffect(() => { void run("accounts.list"); }, [run, reload, said]);
   // An account that is back stops saying it rests without a reload.
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -1327,6 +1423,10 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       onAdd: setAdding,
       onAdded: () => { setAdding(""); setRenewing(""); void run("accounts.list").then(changed); },
     })),
+    // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
+    // go on with when a model's accounts are spent, and the person sent here because
+    // an account ran out is the one who needs it (both apps link to this page).
+    h(ModelWalk, { busy }),
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
@@ -1434,20 +1534,115 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
-  // A sign-in or key saved above is a new account below, and a removed account is
-  // gone above: each side tells the other to read again.
-  const [saved, setSaved] = useState(0);
-  const [removed, setRemoved] = useState(0);
-  // The Models section is the person's whole model page: what they connect, the
-  // keep-warm switch for each provider that caches prompts (owner ruling
-  // 2026-12-21), and the provider rows of their own (pc-tenant #2815 item 7) —
-  // the same rows an agent can only ASK for, on the card above.
+  // The models section is what a person CONNECTS and the switch for each provider
+  // that caches prompts (owner ruling 2026-12-21), plus the provider rows of their
+  // own (pc-tenant #2815 item 7) — the same rows an agent can only ASK for, on the
+  // card above.
+  //
+  // THE ACCOUNTS ARE THEIR OWN SECTION SINCE 2026-12-23, and the reason is Pi Roam:
+  // a person whose chat ran out of credit is sent to one page, and that page has to
+  // be findable by name. A sign-in saved here is a new account on that page, and bb
+  // mounts the two sections independently, so the save says so out loud and the
+  // accounts section reads again (ACCOUNTS_CHANGED).
   return h("div", { className: "flex flex-col gap-4" },
-    h(ConnectAI, { key: "connect-" + String(removed), inGuide: false, onSaved: () => setSaved((n: number) => n + 1) }),
-    h(AccountsSettings, { reload: saved, onChanged: () => setRemoved((n: number) => n + 1) }),
+    h(ConnectAI, { inGuide: false, onSaved: () => sayAccountsChanged() }),
     h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
+}
+
+/** The accounts section's own page: bb's Settings, under this plugin, under the name
+ * the person was sent to. The address is /settings/plugins/<pluginId>, so Pi Roam's
+ * entry can name it and its own line can send the person here (pc-tenant's
+ * slice_piroam, lane roam-signin).
+ *
+ * THE NAME IN THAT ADDRESS IS THE PLUGIN'S FOLDER, not its id (measured 2026-12-23 in
+ * a real bb: /settings/plugins/pc-agentd answers "This plugin is not installed", and
+ * every sibling settings route is a folder name: provider-acp, provider-codex, ...).
+ *
+ * WHAT A PERSON MAY ARRIVE WITH: `from=roam`, and `return`, the Pi Roam page they
+ * left. The return target is a value out of the address bar, so it is a stranger's
+ * until roamReturnTarget has answered; a refused one is simply not drawn, and the
+ * person still has bb's own way back. Nothing here frames bb: a page the agent's
+ * own zone serves could cover a frame, and the whole point of coming here is that
+ * this page is served from the origin the agent does not serve. */
+export function AccountsSection() {
+  const here = browserHost();
+  const asked = accountArrival(here);
+  // NO SCROLL HERE, AND THAT IS A MEASUREMENT (2026-12-23, a real bb): the id below
+  // names the section, and the browser's own hash handling is what a person's address
+  // works with — but an explicit scrollIntoView on this page moves NOTHING. Measured
+  // with the section rendered and its banner on screen: element top 826 px before,
+  // 826 px after, and the page's scrolling container at 198 px either way. An effect
+  // that scrolls on mount, one on a frame and one on a timer all measured the same.
+  // So this section does not pretend to place the page: it draws the one thing the
+  // other sections do not have — the banner that says the person came from Pi Roam —
+  // and a person arriving reads it where they land.
+  return h("div", { className: "flex flex-col gap-4", id: ACCOUNTS_ANCHOR, "data-accounts-section": "" },
+    asked.from === "roam"
+      ? h("div", { className: "flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", "data-back-to-roam": "" },
+        h("p", { className: "font-medium" }, ACCOUNTS_COPY.backTitle),
+        h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backHint),
+        asked.returnTo === ""
+          ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backNowhere)
+          : h("a", { href: asked.returnTo, className: ACCOUNT_BUTTON + " self-start no-underline" }, ACCOUNTS_COPY.back))
+      : null,
+    h(AccountsSettings, {}),
+  );
+}
+
+/** The id the arriving page scrolls to, and the address's anchor. */
+const ACCOUNTS_ANCHOR = "accounts";
+
+/** This window's own name, for the check below: an address that cannot be read is a
+ * page with no name, which no return target then matches. */
+function browserHost() {
+  try { return window.location.host; } catch { return ""; }
+}
+
+/** The two words Pi Roam's entry asks with, and the return target that survived
+ * them: from=roam, and a page on one of this piercloud's own names. */
+export function accountArrival(here: string) {
+  let from = "", back = "";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    from = params.get("from") ?? "";
+    back = params.get("return") ?? "";
+  } catch { return { from: "", returnTo: "" }; }
+  return { from, returnTo: roamReturnTarget(back, here) };
+}
+
+/** WHERE A RETURN TARGET MAY POINT: a name of this same piercloud, never a site
+ * somebody else chose. The target arrives in the address bar, so it is a stranger's
+ * value; this is the one rule that turns it into a link.
+ *
+ * Two shapes are the slice's own. The page's own name (a sandbox serves both apps
+ * from one 127.0.0.1, and a BYOH machine's two names can be one), and a sibling
+ * name — <label>.<alias>.<domain>, which is how every piercloud names Pi Roam, bb,
+ * the console and the rest: same alias and domain, a different first label. Anything
+ * else — another domain, a scheme that is not http(s), a name with a user in it — is
+ * refused (""), and the caller draws no link rather than a wrong one. */
+export function roamReturnTarget(value: any, here: any) {
+  if (typeof value !== "string" || value === "" || typeof here !== "string" || here === "") return "";
+  let target;
+  try { target = new URL(value); } catch { return ""; }
+  if (target.protocol !== "https:" && target.protocol !== "http:") return "";
+  if (target.username !== "" || target.password !== "") return "";
+  if (target.host === here) return target.toString();
+  const mine = here.split("."), theirs = target.host.split(".");
+  if (mine.length < 3 || theirs.length !== mine.length) return "";
+  if (mine.slice(1).join(".") !== theirs.slice(1).join(".")) return "";
+  if (theirs[0] === "" || theirs[0] === mine[0]) return "";
+  return target.toString();
+}
+
+/** The one signal between this plugin's sections: a credential saved in the models
+ * section is an account the accounts section has not read yet. bb mounts the two
+ * independently and neither owns the other, so the page carries the word. */
+const ACCOUNTS_CHANGED = "pc-accounts-changed";
+
+function sayAccountsChanged() {
+  try { window.dispatchEvent(new Event(ACCOUNTS_CHANGED)); } catch { /* a page with no window hears nothing */ }
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -1852,7 +2047,10 @@ export function caaLabel(node: any = undefined) {
 export const CERT_COPY: Record<string, any> = {
   unreadTitle: "What the last check could not read",
   unreadLead: "Nothing in this list needs doing: the check reads it again the next time it runs.",
-  checkedUnread: "The check ran at ",
+  // ... AND ITS INSTANT CARRIES ITS OWN DAY: "at " in front of a stamp that opens with one read
+  // "The check ran at today at 07:51", the doubled preposition the page's read line was fixed for
+  // on 2026-12-21. The stamp says when; the sentence says what happened.
+  checkedUnread: "The check ran ",
   checkedUnreadUnknown: "The check ran, but the time of that run is not known",
   checkedRead: "Checked ",
   checkedReadUnknown: "Checked at an unknown time",
@@ -1912,6 +2110,23 @@ export function sourceReason(source: any = undefined) {
   return state === "blind" ? "no read has succeeded recently" : "the last read did not finish";
 }
 
+// firstSeenSentence is a finding's own line, and its instant is SAID ONLY WITH ITS LABEL
+// (2026-12-22, the record-rows sweep): when() answers "" for an instant no clock on this tree can
+// vouch for (pier's guest clock wrapped into 2217 and its card printed the year), so a guard on
+// the FIELD alone left "First seen " with nothing after it. The label goes with the instant or it
+// does not go.
+export function firstSeenSentence(firstSeen: any = undefined) {
+  const at = when(firstSeen);
+  return at === "" ? "" : "First seen " + at;
+}
+
+// ledgerRecordedClause is the same rule for the ledger's own instant: the clause is a fragment
+// that opens with a comma, so an instant that cannot be said leaves nothing behind.
+export function ledgerRecordedClause(lastAt: any = undefined) {
+  const at = when(lastAt);
+  return at === "" ? "" : ", last recorded " + at;
+}
+
 // sourcesLines replaces "Watching: certspotter delayed, crtsh delayed", which
 // told a tenant neither what was wrong nor whether anything was: no log could be
 // read means a new certificate would not show yet, and each source says why.
@@ -1951,10 +2166,20 @@ export function sourcesLines(sources: any[] = []) {
 }
 
 export function when(value: any = undefined) {
-  if (typeof value !== "string" || value === "") return "";
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) return "";
-  return new Date(parsed).toLocaleString();
+  // THE RECORD ROWS SPEAK THE CARD'S ONE STYLE (main's ruling on the walk's carried item,
+  // 2026-12-22). This helper dates every instant the plugin prints from a platform record: the
+  // seen rows, the certificates block's two "checked" lines, a source's own retry, the ledger's
+  // "last recorded" and the access card's "last used". It printed `toLocaleString()` — the
+  // browser's numeric day with a 12-hour clock, "12/20/2026, 4:00:52 AM": the same day in two
+  // orders, on the cards whose every other instant is "today at 21:02". It is `updateWhen` now,
+  // which is one style for the whole plugin and one home for it.
+  //
+  // The walls ride along, and that is the second half of the fix rather than a side effect: an
+  // instant before this tree's epoch or at 2100 and later is not a reading any clock here can
+  // vouch for, and an instant more than a day ahead of the reader's clock is a wrong clock, not a
+  // future one. The card has refused both since pier's guest clock wrapped into 2217 and its card
+  // printed "Last run 4/3/2217, 9:05:30 AM"; these rows printed the same string beside it.
+  return updateWhen(value);
 }
 
 // THE PAGE DRAWS BEFORE IT READS (user-walk 2026-12-20, Y1: on tutto the card's
@@ -2140,7 +2365,7 @@ function CertificatesSection() {
               h("p", { className: "font-medium" }, FINDING_SENTENCE[finding.class] || FINDING_SENTENCE["ledger-gap"]),
               finding.detail !== "" ? h("p", { className: "text-muted-foreground" }, finding.detail) : null,
               h("p", { className: "text-muted-foreground" },
-                (finding.first_seen !== "" ? "First seen " + when(finding.first_seen) : "") +
+                firstSeenSentence(finding.first_seen) +
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
@@ -2172,7 +2397,7 @@ function CertificatesSection() {
         h("p", { className: "text-muted-foreground" },
           status.ledger.readable
             ? status.ledger.entries + " certificate" + (status.ledger.entries === 1 ? "" : "s") +
-              " requested by this piercloud" + (status.ledger.last_at !== "" ? ", last recorded " + when(status.ledger.last_at) : "") + "."
+              " requested by this piercloud" + ledgerRecordedClause(status.ledger.last_at) + "."
             : "We cannot show the certificates your piercloud asked for right now. Reload this page in a minute."),
         subscribe !== null
           ? h("p", null, h("a", { href: subscribe.url, className: "underline", rel: "noreferrer", target: "_blank" },
@@ -2267,8 +2492,16 @@ export const UPDATE_COPY: Record<string, any> = {
   // about the thing that was missing). The one class this build can name is
   // readFailure's, and this is what it says: the agent is not running, and what
   // the person can do about it.
-  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.",
+  // THE SAME RULE AS THE CHAT'S COPY (2026-12-23): this sentence is drawn as text by the
+  // card's own lines (updatesLead / updatesReadingLine -> bb's surface), so the restart is
+  // named in words and the console's address is not pasted into it.
+  agentNotRunning: "Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
   neverChecked: "Your piercloud has not checked for updates yet. New versions show up here.",
+  // THE ONE STATE THE VERSION LINE WENT MISSING IN, SAID OUT LOUD (main, 2026-12-23; user walk run 216's
+  // NEW-216-C). A card that draws every other block and no release line leaves the reader to notice an
+  // absence; this sentence is the honest one, and it says what the page does about it instead of asking
+  // for a reload (the rule every other line on this pane follows).
+  versionUnreadable: "This page cannot read which version your piercloud runs right now. It reads again by itself in a minute.",
   // ... AND NEVER AN INSTRUCTION TO RELOAD (owner ruling, restated after user-walk run 50 on
   // tutto, 2026-12-20): the card reads by itself every minute, so telling a person to
   // reload is advice that does nothing and blames them for a page that is already reading.
@@ -2919,6 +3152,12 @@ export const UPDATE_COPY: Record<string, any> = {
   // nothing.
   releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
     + (age === "" ? "" : " (" + age + ")") + ".",
+  // A CHECK THIS PAGE OPEN ASKED FOR, STILL PENDING (main's rule 4, 2026-12-23; see
+  // server.ts's updateCheckAsk). It replaces the dated line for at most ten seconds, then the
+  // dated line comes back -- which is why this sentence promises nothing beyond the ask and
+  // names no release: "Checking…" is a fact about a question asked, and "up to date" is a
+  // claim the answer makes.
+  checking: "Checking for a new piercloud version…",
   // ... AND WHY THAT IS NOT A LIVE LOOK, where it is not (user-walk run 115, NEW-115-C, pier,
   // 2026-12-21). pier's card read "Checked for a new piercloud version 12/21/2026, 3:02:20 PM
   // (38 minutes ago)" in run 115 and "(17 minutes ago)" in run 114 -- one instant, two runs --
@@ -3127,6 +3366,16 @@ function dayStart(ms: any) {
 
 // updateNewsWhen names the instant the way a person says it: "today at 21:02",
 // "yesterday at 21:02", and the day itself once it is older than that.
+//
+// THE DAY IS NAMED, NOT NUMBERED (user-walk, carried item on pier's card, 2026-12-22;
+// NEW-155-B). The third arm printed the browser's own numeric date -- pier's card read
+// "The last service restart for updates ran on 12/20/2026 at 04:00" -- and a numeric date
+// in that order is ambiguous by construction: the same sentence names 12 December in one
+// house and 20 December in another, on the card whose OTHER two arms already say their day
+// out loud ("today", "yesterday"). Every instant this arm draws rides it: the release
+// check, the news line and the restart line, so one fix and no second alphabet. The clock
+// is the card's own (updateClock, 24-hour, reader's zone): the locale picks the ORDER of
+// the day, the month and the year, and never whether the reader can tell them apart.
 export function updateNewsWhen(at: any, now: any = Date.now()) {
   const when = new Date(at);
   if (!Number.isFinite(when.getTime())) return "";
@@ -3134,7 +3383,8 @@ export function updateNewsWhen(at: any, now: any = Date.now()) {
   const clock = updateClock(when);
   if (days === 0) return "today at " + clock;
   if (days === 1) return "yesterday at " + clock;
-  return "on " + when.toLocaleDateString() + " at " + clock;
+  return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+    + " at " + clock;
 }
 
 export function updateNews(view: any = undefined, now: any = Date.now()) {
@@ -3239,6 +3489,43 @@ export function restartNews(view: any = undefined, now: any = Date.now()) {
 // draw both UPDATE_COPY.running and UPDATE_COPY.upToDate for an up-to-date
 // piercloud with no offer, so "Your piercloud runs version 0.3.147001." was
 // printed twice (the same report).
+// runningOf is the release a document says it runs, or "" (the one read of that field, so every
+// helper below asks it the same way).
+export function runningOf(view: any = undefined) {
+  return view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
+    ? view.running : "";
+}
+
+// versionView is the document the RELEASE LINE is drawn from, and it exists because that line is the
+// one thing this card could lose in silence (main's ruling, 2026-12-23; user walk run 216's NEW-216-C:
+// tutto's /settings/updates painted its "Your piercloud" pane with every block present and "Your
+// piercloud runs version 0.3.217." absent, on 1 load in 4).
+//
+// THE CARD ALWAYS SHOWS THE VERSION THAT IS RUNNING, AND WHEN IT CANNOT READ IT, IT SAYS SO. The line
+// comes from the document's running, and the pane paints whatever document the read returned: a record
+// caught mid-rewrite that still parses, a document an older tool wrote, one the platform could not
+// fill. Every other block renders from facts that paint carries, so the loss is exactly the version
+// line -- and the reader's one question of this card is what their piercloud runs.
+//
+// So this paint's document is used where it names the release; otherwise the LAST document this pane
+// could vouch for names it (the same one the rewritten arm already draws), with this paint's own facts
+// winning everywhere else; and where neither names it, versionUnreadable says so rather than dropping
+// the line.
+export function versionView(view: any = undefined, known: any = undefined) {
+  if (runningOf(view) !== "") return view;
+  const last = runningOf(known);
+  if (last === "") return view;
+  const current = view !== null && view !== undefined && typeof view === "object" ? view : {};
+  return { ...known, ...current, running: last };
+}
+
+// versionUnreadable answers whether NEITHER document this pane holds names the release: the one state
+// in which the card must say it cannot read the version rather than draw the rest and leave the reader
+// to notice what is missing.
+export function versionUnreadable(view: any = undefined, known: any = undefined) {
+  return runningOf(view) === "" && runningOf(known) === "";
+}
+
 export function updateVersionLines(view: any = undefined, now: any = Date.now()) {
   if (updateStory(view) !== null) return [];
   const lines = [];
@@ -3252,8 +3539,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   const news = updateNews(view, now);
   if (restarted !== null) lines.push(restarted);
   else if (news !== null) lines.push(news);
-  const running = view !== null && view !== undefined && typeof view === "object" && typeof view.running === "string"
-    ? view.running : "";
+  const running = runningOf(view);
   if (running === "") return lines;
   const offers = Array.isArray(view.offers) ? view.offers : [];
   // THE SAME RELEASE FACT, AND THE PLATFORM'S OFFER STANDS AGAINST IT (run 29, V1): an
@@ -3298,7 +3584,23 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // nothing replaces it: an up-to-date document says the current release, a fallback says
   // what did not take (updateFellBackLine) and stands aside, and every other state says
   // what runs.
+  // ... AND NEITHER IS A READ THAT DID NOT HAPPEN (lane offer-early, 2026-12-22; user-walk run 202,
+  // NEW-202-A). Measured on tutto and test at 22:41-22:44Z while the console was already offering
+  // 0.3.212 ("Version 0.3.212 is ready for your approval", from 22:40:51Z): both cards, Settings ->
+  // Updates and progress read "runs 0.3.211 / up to date". This reader's console read is bounded at
+  // 2 s and answers "unknown" when it fails, and the claim below was drawn from
+  // platformOffer === "" ALONE -- so a read that FAILED was drawn exactly like the console's own
+  // "there is nothing for you". "the current release" and "up to date" are claims about the whole
+  // piercloud; a page that has not heard from the console has not earned them, and the check line
+  // beside this one (checkWhyLine) already says which way the read went.
+  // ... AND THE GATE IS THE HOSTED ARM'S ALONE: a piercloud on a machine of the person's own is
+  // not offered the platform's release at all (pc-tenant #3418), so its document IS the reader of
+  // truth and "up to date" there is a fact about its own chain, never a claim about a console read
+  // that was never made (view.own_machine, the same word checkWhyLine branches on). A view with no
+  // platform member is the document-only shape (platformPresent says why this is unreachable in
+  // production), and it keeps the sentences it always had.
   const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""
+    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)
     && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack && !runEnded
     && !chainWaiting
     ? (namedByNews ? UPDATE_COPY.upToDateNews : UPDATE_COPY.upToDate(running))
@@ -3336,6 +3638,28 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
       ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+}
+
+// releaseCheckDrawn is the line the card draws for the check itself, and the order of the two facts
+// is the rule: releaseCheckLine's dated fact wherever the page has one, and the pending ask
+// (UPDATE_COPY.checking, for at most UPDATE_CHECK_BOUND_MS -- the bound is server.ts's, so no clock
+// in this file can keep "Checking…" on the page) only where it has nothing else to say about the
+// check (main's rule 4, 2026-12-23; the order is user walk 229's, NEW-229-A).
+export function releaseCheckDrawn(view: any = undefined, now: any = Date.now()) {
+  // A PAGE THAT HAS A DATED CHECK DRAWS IT, WHATEVER THE ASK IS DOING (user walk 229, NEW-229-A,
+  // 2026-12-23, tutto, 5 settled reads over ~12 min). The asking word stood over the answer it was
+  // asking about: the card read "Checking for a new piercloud version…" one line above "Version
+  // 0.3.223 was withdrawn, so there is nothing to approve…" and never printed the dated line at all,
+  // so the page never said when it last checked. "Checking…" is what a page says when it has nothing
+  // else to say about the check; an answer is that something. server.ts draws the same line in the
+  // same state (updateCheckAnswered), and this is the half that cannot be lost in a bundle whose
+  // reader is older than the state it was handed.
+  const dated = releaseCheckLine(view, now);
+  if (dated !== "") return dated;
+  if (view !== null && view !== undefined && typeof view === "object" && view.checking === true) {
+    return UPDATE_COPY.checking;
+  }
+  return "";
 }
 
 // checkWhyLine is ONE sentence saying why the check line above is not a live look at the
@@ -3387,6 +3711,17 @@ export function unaskedWhy(view: any = undefined) {
   if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
     || reason === "release") return "came back in a shape this page cannot read";
   if (reason === "no-alias") return "cannot be asked from this piercloud's name";
+  // A ANSWER THAT NAMED AN OLDER RELEASE IS NOT A SILENCE (user walk 227-A, 2026-12-23, second
+  // sighting, tutto 07:21Z): server.ts refused to draw a withdrawal of a release at or below the one
+  // this piercloud runs -- correctly, that is not an offer -- and left the reason empty, so the card
+  // said "piercloud's own answer about a new release has not come back" about an answer it had. The
+  // sentence says the fact now, and it is a fact about the release, not about our plumbing.
+  if (reason === "runs-offered") return "named the release this piercloud already runs";
+  // ... AND A READ THIS PAGE DID NOT MAKE AGAIN IS NOT A SILENCE EITHER: the reader keeps a retry
+  // floor after a failed check, so a page opened inside it gets no new answer. The last answer it
+  // has is drawn beside this line with its own instant (server.ts's own-document arm); this clause
+  // is only for the case where there is none.
+  if (reason === "throttled") return "was not asked again yet";
   return "has not come back";
 }
 
@@ -3939,6 +4274,14 @@ function UpdatesSection() {
   // missing AND while it is one this build could not vouch for.
   const windowReadable = windowFormReadable(haveDoc ? view : null);
   const windowFormOff = busy || !windowReadable;
+  // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
+  // main 2026-12-23). While an install runs, this card drew the window's form under its own
+  // "installing now" story, and with no window set it also read "No window is set, so the next
+  // update waits for your approval" three lines under an update that was installing at that
+  // minute: a schedule nobody set, offered over a release nobody scheduled. The next update is
+  // a question for after this one lands, so neither the form nor that sentence is drawn while
+  // one installs; the window's own facts (what is set, what it restarts) stay where they are.
+  const windowInstalling = updateInFlight(view);
   // THE WINDOW'S OWN BLOCK, BUILT ONCE: the page that is still waiting and the page that has
   // read the document draw the same form, and a second copy is the copy that drifts.
   const windowBlock = h("div", { className: "flex flex-col gap-2" },
@@ -3950,6 +4293,9 @@ function UpdatesSection() {
       const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
+        // ... and not while one installs (windowInstalling): "the next update waits for your
+        // approval" is true and is not this minute's answer.
+        if (windowInstalling) return null;
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
           (saved ? UPDATE_COPY.windowPendingClear : ""));
       }
@@ -3977,7 +4323,7 @@ function UpdatesSection() {
     h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
     // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn, NEW-88-A): a disabled form still
     // shows this component's defaults, and a first option is a guess, not a setting.
-    windowFormDrawn(view, haveDoc) ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+    windowFormDrawn(view, haveDoc) && !windowInstalling ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
       h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
         h("select", {
           value: day,
@@ -4108,11 +4454,16 @@ function UpdatesSection() {
       reading
         ? h("p", { className: "text-muted-foreground" }, updatesReadingLine(read))
         : null,
-      releaseCheckLine(view) === "" ? null
-        : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+      releaseCheckDrawn(view) === "" ? null
+        : h("p", { className: "text-muted-foreground" }, releaseCheckDrawn(view)),
       checkWhyLine(view) === "" ? null
         : h("p", { className: "text-muted-foreground" }, checkWhyLine(view)),
       h(UpdateStoryBlock, { story, action: storyAction, busy, onTap: tap }),
+      // ... AND THE ONE THING THE STORY MAY NOT CARRY: a card whose documents name no release says so
+      // instead of leaving the reader to find the absence (main, 2026-12-23).
+      versionUnreadable(view, read.known)
+        ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
+        : null,
       cardStepLine(view) === "" ? null
         : h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)),
       h(PatchLines, { patch: view.patch, inFlight, window }),
@@ -4140,7 +4491,10 @@ function UpdatesSection() {
     // (updateVersionLines): the plain "runs version" line and the up-to-date
     // sentence said the same thing twice (owner report 2026-12-18, on the same
     // page as the update nobody could see).
-    updateVersionLines(view, drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
+    // THE RELEASE LINE IS DRAWN FROM THE DOCUMENT THAT NAMES IT, OR FROM THE ONE LAST VOUCHED FOR, AND
+    // THE PANE SAYS SO WHEN NEITHER DOES (versionView / versionUnreadable, main 2026-12-23): a paint
+    // whose own document lost the field used to drop exactly this line.
+    updateVersionLines(versionView(view, read.known), drawnAt).map((line: any) => h("div", { key: line.text, className: "flex flex-col gap-1" },
       h("p", { className: line.at === "" ? "text-muted-foreground" : "font-medium",
         title: line.at === "" ? undefined : line.at }, line.text),
       line.summary === "" ? null : h("p", { className: "text-muted-foreground" }, line.summary))),
@@ -4148,8 +4502,11 @@ function UpdatesSection() {
     // looking, and when it last did (releaseCheckLine). It sits with the release lines
     // because it is about this piercloud's release, where the apt line sits under
     // "Security updates" because it is about the system patches.
-    releaseCheckLine(view) === "" ? null
-      : h("p", { className: "text-muted-foreground" }, releaseCheckLine(view)),
+    versionUnreadable(view, read.known)
+      ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
+      : null,
+    releaseCheckDrawn(view) === "" ? null
+      : h("p", { className: "text-muted-foreground" }, releaseCheckDrawn(view)),
     // ... AND, UNDER IT, WHICH CHECK THAT IS, where it is not a live look (NEW-115-C): one
     // sentence, the second half of the same fact, drawn only where checkWhyLine has one.
     checkWhyLine(view) === "" ? null
@@ -4452,6 +4809,20 @@ export function patchWaitingLines(patch: any = undefined) {
     lines.push(UPDATE_COPY.patchWaiting(pending - security, false, patch.unattended));
   }
   return lines;
+}
+
+// patchCountsKnown: both of the slice's own package counts arrived as numbers.
+//
+// THE CONTRACT'S NULL IS "CANNOT TELL", NEVER A ZERO (pc-tenant's patch.go: pending and
+// pending_security are null when the slice's apt state could not be read, when the clock that
+// stamped it could not be vouched for, or on a machine whose updates arrive as releases). Every
+// surface in this build that calls a piercloud up to date asks this first: the card's own line
+// says "cannot check" over a document with no counts (patchLines), and from main's ruling
+// 2026-12-23 the home's two sentences do too -- one reader decides the counts, and "up to date"
+// is a statement about them.
+export function patchCountsKnown(patch: any = undefined) {
+  return patch !== null && typeof patch === "object"
+    && Number.isInteger(patch.pending) && Number.isInteger(patch.pending_security);
 }
 
 // patchLines is the sentences PatchLines draws, as sentences: the words are the
@@ -5095,6 +5466,17 @@ export function platformOffer(view: any = undefined) {
 // three states that are about an offer (available, current, updating). "unavailable" is the
 // executor that could not be asked, and "unknown" is a read that did not happen -- neither is
 // an answer about a release, and the card makes no claim from either.
+// platformPresent is "this view carries the console's answer at all", which is a different question
+// from platformAnswered's "did that answer name a release". updates.status ALWAYS sets the member --
+// updatePlatformOnScreen answers even for a read that failed (state "unknown") -- so a view without
+// it never came from this plugin's handler: it is a document-only shape (the card's own fixtures,
+// and a caller that draws a document with no console read). Such a view keeps the sentences it
+// always had; the gate below is about an answer that was ASKED FOR and did not come back.
+export function platformPresent(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return false;
+  return view.platform !== null && view.platform !== undefined && typeof view.platform === "object";
+}
+
 export function platformAnswered(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return false;
   const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
@@ -5130,6 +5512,29 @@ export function platformWithdrawal(view: any = undefined) {
   const version = RELEASE_RE.test(String(platform.to)) ? String(platform.to) : "";
   if (version === "") return null;
   return { version, said: typeof platform.said === "string" ? platform.said : "" };
+}
+
+// platformStory is the CONSOLE'S ONE ACCOUNT of an update that stopped, or null where it composed
+// none (pc-control #3204, main's ruling 2026-12-23; the field is server.ts's updateIntentView, read
+// there in this build's own bounds).
+//
+// A WITHDRAWAL ADDS TO THE FAILURE, IT NEVER REPLACES IT (user walk run 226, NEW-226-A). tutto's
+// home and card said, minutes after the console withdrew 0.3.221, "Version 0.3.221 was withdrawn,
+// so there is nothing to approve. Your piercloud keeps version 0.3.220." — and the failure the same
+// surfaces had carried a minute earlier was gone. Once the console withholds a release on its own
+// proving slice's failure that is the NORMAL state after every failure, so a surface that draws only
+// the withdrawal hides the failure by doing the right thing.
+//
+// The list is already ordered and already worded: what stopped, the piercloud's own reason verbatim,
+// what is kept, that it was taken back, and what is owed. Every arm below prints it and adds
+// nothing; the sentences are the console's, and this file composes none of them.
+export function platformStory(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return null;
+  const platform = view.platform !== null && typeof view.platform === "object" ? view.platform : null;
+  const story = platform !== null && Array.isArray(platform.story) ? platform.story : null;
+  if (story === null) return null;
+  const said = story.filter((one: any) => typeof one === "string" && one !== "");
+  return said.length === 0 ? null : said;
 }
 
 // noOfferSays is the one sentence a card draws where the console says it has nothing to offer
@@ -5873,6 +6278,58 @@ export function updateStory(view: any = undefined) {
   };
 }
 
+// homeStoryShown: the decider's story when THIS card may draw it, or null where it may not.
+//
+// THE STORY MAY NOT CALL A PIERCLOUD UP TO DATE OVER PACKAGES IT DID NOT COUNT (main's ruling
+// 2026-12-23; user walk runs 231, 232 and 235, tenant test). The decider's story is the
+// RELEASE's account, and its up-to-date headline is true of the release; on the home card it is
+// the only sentence between the card's title and its one link, so a person reads it as the
+// answer about the machine. test's home said "Your piercloud is up to date / Your piercloud runs
+// version 0.3.211." in the same minutes its own Updates card read "1 security update is waiting"
+// and "39 other updates are waiting", and its console read 0 and 0 from a 72-minute-old
+// publication. Three surfaces, three answers, one machine.
+//
+// WHICH SENTENCE REPLACES IT IS THIS CARD'S OWN ANSWER, never a second copy here: the answer
+// names the release and then the counts' words (patchWaitingLines) or "cannot check"
+// (patchUnknown), from the same document the card reads. That is the one reader.
+//
+// A STORY THAT IS NOT THE UP-TO-DATE ONE IS NEVER DROPPED: an install in flight, a failure, a
+// retry, a restart and a fallback are each the newer business, and each of them already says
+// what it is about.
+// pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+export function homeStoryShown(story: any = null, patch: any = undefined) {
+  if (story === null || typeof story !== "object") return null;
+  if (story.state !== "up_to_date") return story;
+  // No package facts in the document at all: this build has nothing to contradict the claim
+  // with, and it does not invent one (the card's own Security updates block keeps its word for
+  // a tool that predates the facts).
+  if (patch === null || typeof patch !== "object") return story;
+  return patchCountsKnown(patch) && patchWaitingLines(patch).length === 0 ? story : null;
+}
+
+// storyRunningLine: the release the piercloud runs, said by the card when the story does not.
+//
+// THE CARD NAMED NO VERSION WHILE AN UPDATE INSTALLED (user walk run 234, NEW-234-B, tenant
+// tutto): its home read "Installing 0.3.225 / Started 3 minutes ago. / Your last update took 7
+// minutes. / Your piercloud keeps working while it installs; it pauses only to restart." and no
+// "runs version" line at all, while the card one click away read "Your piercloud runs version
+// 0.3.224. Installing 0.3.225: step 29 of 36." The fact exists in the document (view.running,
+// the release the updater says it booted) and nowhere on the page the person opens.
+//
+// IT IS THE CARD'S SENTENCE, OUTSIDE THE STORY BLOCK: the story's words are the slice's own and
+// are drawn verbatim; this is the one fact the story left out, so it is said under the block and
+// in the card's own words. A story that already names the version gets nothing, and a document
+// that names none gets nothing (V9: no surface invents a version).
+export function storyRunningLine(story: any = null, running: any = "") {
+  if (story === null || typeof story !== "object") return "";
+  const version = typeof running === "string" && RELEASE_RE.test(running) ? running : "";
+  if (version === "") return "";
+  const sentences = Array.isArray(story.sentences) ? story.sentences : [];
+  const said = [typeof story.headline === "string" ? story.headline : "", ...sentences].join(" ");
+  if (said.indexOf(version) >= 0) return "";
+  return UPDATE_COPY.running(version);
+}
+
 // storyCardAction maps the decider's one action onto this card's transport: a chain
 // consent, a slice install and a hosted restart's passkey approval (kind "approve",
 // NEW-135-A) are the piercloud's own approval page (the card cannot mint the passkey
@@ -5927,6 +6384,15 @@ export function updateAnswer(view: any = undefined) {
     && (releasedWithdrawn(view, platformOffer(view))
       || (primary !== null && releasedWithdrawn(view, primary.version))
       || releasedWithdrawn(view, attempted))) {
+    // ... AND THE CONSOLE'S ONE ACCOUNT WINS WHERE IT COMPOSED ONE (pc-control #3204, main's
+    // ruling 2026-12-23): the withdrawal adds its sentences to the failure's instead of standing
+    // in their place. First sentence as the headline, the rest as the section under it, in the
+    // console's order and in its own words (NEW-226-A: tutto's card replaced the failure with
+    // "Version 0.3.221 was withdrawn..." and said nothing about the update that had stopped).
+    const story = platformStory(view);
+    if (story !== null) {
+      return { headline: story[0], detail: story.slice(1).join(" "), action: null };
+    }
     return { headline: withdrawn.said, action: null };
   }
   // THE CONSOLE'S OWN WITHDRAWAL ANSWER OUTRANKS A STALE FAILURE OR OFFER (NEW-132-A/B,
@@ -5936,6 +6402,12 @@ export function updateAnswer(view: any = undefined) {
   // what it keeps; the same rule the door draws.
   const consoleWithdrawn = consoleWithdrawnSays(view);
   if (consoleWithdrawn !== "" && view.own_machine !== true) {
+    // THE SAME RULE AS THE ARM ABOVE, for the console's answer about a release this document did
+    // not attempt: where the console composed the account, this card prints its sentences.
+    const story = platformStory(view);
+    if (story !== null) {
+      return { headline: story[0], detail: story.slice(1).join(" "), action: null };
+    }
     return { headline: consoleWithdrawn, action: null };
   }
   // THE RUN THAT WAS GOING TO INSTALL IT HAS ENDED AND APPLIED NOTHING (NEW-81-B), and home
@@ -6266,6 +6738,19 @@ export function updateAnswer(view: any = undefined) {
       action: null,
     };
   }
+  // ... AND A DOCUMENT WHOSE COUNTS DID NOT ARRIVE IS NOT A MACHINE WITH NOTHING WAITING
+  // (main's ruling 2026-12-23, off user walk runs 231/232/235). patch.pending and
+  // patch.pending_security are null when the slice cannot tell, and this arm went on to
+  // "Everything is up to date. Version X." over it -- an unknown count printed as a zero, the
+  // same sentence the console drew and the same one the card never draws (its own line is
+  // patchUnknown). A document that carries no patch object at all keeps the sentence it always
+  // had: this build has no count to contradict, and inventing "cannot check" for a tool that
+  // predates the facts would be a claim of its own.
+  // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+  if (view.patch !== null && typeof view.patch === "object" && !patchCountsKnown(view.patch)) {
+    return { headline: running === "" ? PIERCLOUD_COPY.homeCurrentRelease : UPDATE_COPY.currentRelease(running),
+      detail: UPDATE_COPY.patchUnknown, action: null };
+  }
   // ... AND NEVER "UP TO DATE" OVER A DOCUMENT THIS BUILD COULD NOT VOUCH FOR: the sentence
   // names the half that did not read and says what the page does about it (it reads again
   // by itself -- never "reload", owner ruling 2026-12-20).
@@ -6283,6 +6768,15 @@ export function updateAnswer(view: any = undefined) {
   // this card's own words, once nothing above it has anything newer to say (the second
   // version that sentence used to make room for is deleted: owner ruling 2026-12-21
   // 02:16Z, "The card shows ONE version. booted stays only as a fault detector").
+  // ... AND "EVERYTHING IS UP TO DATE" OVER A READ THAT DID NOT HAPPEN IS THE SAME FALSE GREEN
+  // (lane offer-early, 2026-12-22): the pill is drawn from the document alone when the console
+  // answered nothing, so on a hosted piercloud whose bounded read failed it claimed more than any
+  // reader had. It names the release it runs instead, and the check line under it says the
+  // console did not answer. A document that names no release keeps the sentence it always had
+  // (there is no version to claim anything about).
+  if (!platformAnswered(view) && platformPresent(view) && view.own_machine !== true && running !== "") {
+    return { headline: UPDATE_COPY.running(running), action: null };
+  }
   return { headline: PIERCLOUD_COPY.homeUpToDate(running), action: null };
 }
 
@@ -6672,6 +7166,12 @@ export function updateMoving(state: any = undefined) {
   const read = state !== null && state !== undefined && typeof state === "object" ? state : {};
   const tick = (drawn: any) => {
     if (drawn === null || drawn === undefined || typeof drawn !== "object") return 0;
+    // A CHECK THIS PAGE ASKED FOR IS ONE SECOND FROM ITS ANSWER (main's rule 4, 2026-12-23;
+    // server.ts's updateCheckAsk): the card re-reads once a second while the ask is pending, and
+    // the ask stops being pending by the slice's own clock -- ten seconds at most, or the moment
+    // the updater's run consumes it and writes the answer -- so this pace cannot outlive the
+    // sentence it is waiting for.
+    if (drawn.checking === true) return 1000;
     if (updateStory(drawn) !== null) return UPDATE_DOOR_POLL_MS;
     if (drawn.restart !== null && drawn.restart !== undefined) return 2000;
     if (drawn.state === "applying" || updateWaitingNow(drawn)) return APPLY_POLL_MS;
@@ -6691,6 +7191,16 @@ export function updateMoving(state: any = undefined) {
     // answer is the host's and moves when the host does -- a cut lands, a generation moves,
     // an offer is withdrawn -- and a card drawing one that the host no longer makes is the
     // same lie a withdrawn stage was (S1). One pace for one question.
+    //
+    // ... AND A WITHDRAWAL IS THE SAME FACT THE OTHER WAY ROUND (user walk 231, 2026-12-23, tutto;
+    // main 08:06Z). The console published 0.3.224 at 08:03:54Z while a page was open on the
+    // withdrawal of 0.3.223, and the card named 0.3.224 nowhere: a settled withdrawal had no clock
+    // of its own at all (the twelve-minute poll the walk before it measured was the stuck "checking"
+    // word, not a rule), so the answer that lifts a withdrawal reached a person only if they reloaded
+    // by hand. The platform is what takes a release back and what publishes the next one, so a drawer
+    // of its withdrawal reads at the offer's own pace -- and the page-open ask keeps its own minute
+    // beside it (server.ts's updateCheckAsk), so the slice's document freshens with it.
+    if (platformWithdrawal(drawn) !== null) return UPDATE_DOOR_POLL_MS;
     return primaryOffer(drawn) !== null || platformOffer(drawn) !== "" ? UPDATE_DOOR_POLL_MS : 0;
   };
   // A read that FAILED is retried at that same interval even when nothing has
@@ -7277,7 +7787,15 @@ function PiercloudHome() {
   const answer = updateAnswer(view);
   // THE DECIDER'S STORY IS THE WHOLE UPDATE-STATE ACCOUNT WHEN PRESENT (main's ruling
   // 2026-12-21): headline and sentences verbatim, at most one action, no local state arm.
-  const story = updateStory(view);
+  // ... UNLESS IT CALLS THE MACHINE UP TO DATE OVER PACKAGES IT DID NOT COUNT (main's ruling
+  // 2026-12-23): homeStoryShown answers null there and this card draws its own answer -- the
+  // release it runs, then the counts' words -- which is the same reader the Updates card uses.
+  const story = homeStoryShown(updateStory(view), view !== null && typeof view === "object" ? view.patch : undefined);
+  // ... AND THE RELEASE IT RUNS IS ON THIS PAGE WHATEVER STORY IT DRAWS (user walk run 234,
+  // NEW-234-B): the installing story names the version arriving and never the one running, and
+  // that fact lives in the document. It is drawn under the block, in this card's own words,
+  // only where the story left it out.
+  const storyRunning = storyRunningLine(story, view !== null && typeof view === "object" ? view.running : "");
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
@@ -7322,6 +7840,7 @@ function PiercloudHome() {
     story === null ? null : h(UpdateStoryBlock, {
       story, action: answer !== null ? answer.action : null, busy, onTap: tap,
     }),
+    storyRunning === "" ? null : h("p", { className: "text-muted-foreground" }, storyRunning),
     story !== null && cardStepLine(view) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)) : null,
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
@@ -7797,6 +8316,542 @@ export function AdminAccessPanel() {
   return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
 }
 
+// --- the machines your agents may use (lane machine-kind, 2026-12-23) ----------
+//
+// WHY THIS PAGE IS A CALLER AND HOLDS NOTHING. A machine of the owner's joins the
+// tenant's own Teleport, and the ONE process that may add one, remove one or say what
+// one is, is the door (slice_teleport's pc-teleport-door): it admits the Pocket ID
+// identity that equals the enrolled alias and a same-origin request, and it passes a
+// uuid and one of two words to a verb that owns every literal. pc-agentd has no op
+// that could — the catalog NAMES a machine, it never mints, approves or describes one
+// — so this page keeps that boundary by being two HTTP calls and no state of its own.
+//
+// WHAT DECIDES HOW LONG AN ACCESS LASTS is the person, once, in the add step: "my
+// computer" (the access lives only while this page is open, and at the time limit) or
+// "a server" (closing the page changes nothing). Nothing the machine says about itself
+// answers it — a machine's labels are its own claim — and no agent may: the slice
+// stores the kind, on the owner's own press.
+//
+// AND NOTHING IS PRESSABLE BEFORE THE RULES THAT JUDGE A COMMAND ON THAT MACHINE ARE
+// INSTALLED (pi-steering's component, decision 2026-12-23): the panel draws its words
+// and no button at all, which is what "ships closed" means on a slice without them.
+export const MACHINES_COPY: Record<string, any> = {
+  loading: "Reading your machines…",
+  unreadable: "We cannot show your machines right now. Reload this page in a minute.",
+  doorDown: "Your piercloud's access door is not running right now. It starts again by itself.",
+  failed: "That did not work. Try again in a minute.",
+  slowDown: "That was a moment too soon. Tap again in a few seconds.",
+  closedHeadline: "Machines wait for the rules",
+  closedBody: "The rules that judge what an agent runs on your own computer are not installed on this piercloud yet, so nothing here can be pressed. This page works the day they are.",
+  empty: "No machine of yours is here yet.",
+  addHeadline: "Add a machine",
+  chooseHeadline: "Is it your computer, or a server?",
+  computer: "My computer",
+  computerWhy: "Agents can use it only while this page is open, and until the time limit you set runs out.",
+  server: "A server",
+  serverWhy: "Closing this page changes nothing. It ends at the time limit, or when you press Stop.",
+  add: "Add this machine",
+  adding: "Getting the line ready…",
+  lineHeadline: "Run this on that machine. It works once, for ten minutes.",
+  lineBody: "Nothing is reachable until the machine appears below.",
+  kindComputer: "your computer",
+  kindServer: "a server",
+  changeToComputer: "Change it to my computer",
+  changeToServer: "Change it to a server",
+  changeComputerWarn: "A computer's access ends when this page closes, and two minutes after. Change it?",
+  changeServerWarn: "A server keeps its access after this page closes, until the time limit or a Stop. Change it?",
+  change: "Change it",
+  cancel: "Cancel",
+};
+
+/** What a machine is, in the words a row uses. Anything this build does not know is a
+ * computer: the stricter of the two, which is the answer every reader of the record
+ * gives — a word no build wrote must never widen an access. */
+export function machineKindWord(kind: any) {
+  return kind === "server" ? MACHINES_COPY.kindServer : MACHINES_COPY.kindComputer;
+}
+
+/** The consequence, in one line. The add step's choice carries it and so does the row,
+ * so a person never has to remember which one they picked. */
+export function machineKindWhy(kind: any) {
+  return kind === "server" ? MACHINES_COPY.serverWhy : MACHINES_COPY.computerWhy;
+}
+
+/** A machine's row as one line: the name it registered and what it is. The name is what
+ * the machine says about itself, so it is display only; a row with no name falls back
+ * to the id the cluster made, never to a guess. */
+export function machineRowLine(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const name = typeof doc.name === "string" && doc.name !== "" && doc.name !== "-"
+    ? doc.name
+    : (typeof doc.node === "string" ? doc.node : "");
+  // A colon, not a dash: the copy rule (V10) bans an em dash in a string literal, and this
+  // line is the one this page draws most.
+  return name + ": " + machineKindWord(doc.machine);
+}
+
+/** Whether this page may draw a button at all: the door's own answer about the
+ * pi-steering component, and nothing else. A door that could not be read, or a slice
+ * whose component is absent, is a page of words. */
+export function machinesPressable(state: any = undefined) {
+  return state !== null && typeof state === "object" && state.steering === "present";
+}
+
+// --- the window on a machine (lane machine-kind, 2026-12-23) -------------------
+//
+// WHY THE PAGE HOLDS A WINDOW AT ALL, AND WHAT IT MAY NEVER DO. An access on a person's
+// own computer lives only while the page that opened it is open: the door opens the grant
+// with the window's own limit, the page says it is still there every 20 s, and one grace
+// after the last beat the access is over. The lease is the page's, never a verb's: a beat
+// cannot open a window, cannot move its end, and cannot exist without one.
+//
+// AND THE BEAT COMES FROM THE TAB THAT OPENED IT (sessionStorage, which is per tab): a
+// second tab of the same page must not be able to keep an access alive that its own
+// person did not open, and neither may any other page of this app. The marker is the
+// tab's own word, it is written on the press that opened the window, and it is cleared
+// when a beat learns the window is gone.
+//
+// A SERVER IS NOT HELD BY ANY PAGE: nothing is marked for one, no beat is sent, and the
+// card says so. Its access ends at its own clock or at a Stop.
+//
+// THIS PAGE NEVER EXTENDS A WINDOW: the only two presses it makes are the door's open (a
+// limit the person chose) and Stop. The end the window's own grant carries is beyond both.
+export const WINDOW_COPY: Record<string, any> = {
+  stop: "Stop now",
+  stopping: "Stopping…",
+  openFor: "Let agents use it for",
+  oneHour: "1 hour",
+  eightHours: "8 hours",
+  opening: "Opening…",
+  oneWindow: "One window at a time. Stop the one that is open to use another machine.",
+  minutes: (count: any) => (count === 1 ? "1 minute left" : String(count) + " minutes left"),
+  under: "less than a minute left",
+  noEnd: "until its limit",
+  holdsComputer: "It also ends when this page closes.",
+  holdsServer: "Closing this page changes nothing.",
+  unknownMachine: "one of your machines",
+};
+
+/** How long the window has left, in whole minutes, from its own end. null when the end
+ * this build can read is not one: a page that cannot read the clock says nothing rather
+ * than a number it made up. */
+export function windowMinutesLeft(doc: any = undefined, nowMs: number = Date.now()) {
+  const doc2 = doc !== null && typeof doc === "object" ? doc : {};
+  const at = typeof doc2.expires === "string" ? Date.parse(doc2.expires) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const left = at - nowMs;
+  if (!Number.isFinite(left)) return null;
+  if (left <= 0) return 0;
+  return Math.max(1, Math.floor(left / 60000));
+}
+
+/** Whether this window is held by the page: only a computer's is. Anything this build
+ * cannot read is NOT held (a server's rule), because the card must never promise an
+ * ending the slice does not make. */
+export function windowHeldByPage(doc: any = undefined) {
+  return doc !== null && typeof doc === "object" && doc.kind === "computer";
+}
+
+/** The one line a person reads about the open window: what it is on, how long is left,
+ * and what else ends it. "" when no window is open. */
+export function windowHeadline(doc: any = undefined, name: any = undefined, nowMs: number = Date.now()) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  if (d.state !== "open") return "";
+  const what = typeof name === "string" && name !== "" ? name : WINDOW_COPY.unknownMachine;
+  const left = windowMinutesLeft(d, nowMs);
+  const when = left === null ? WINDOW_COPY.noEnd : left < 1 ? WINDOW_COPY.under : WINDOW_COPY.minutes(left);
+  return "Agents can use " + what + ": " + when + ".";
+}
+
+/** The sentence under it: what else ends this window, in the kind's own words. */
+export function windowHoldLine(doc: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  return windowHeldByPage(d) ? WINDOW_COPY.holdsComputer : WINDOW_COPY.holdsServer;
+}
+
+/** The row's name for the machine the window names: the uuid the window carries is the
+ * one the rows are keyed by. "" when this page has no such row (a machine removed while
+ * its window is open, or a window opened from another tab before a reload). */
+export function windowMachineName(doc: any = undefined, rows: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  const list = Array.isArray(rows) ? rows : [];
+  const match = list.find((row: any) => row !== null && typeof row === "object" && row.node === d.node);
+  return match !== undefined && typeof match.name === "string" ? match.name : "";
+}
+
+/** The tab's own marker: the uuid of the machine whose window THIS tab opened, or "".
+ * sessionStorage is per tab, so a second tab of this page never inherits it. Every read
+ * and write is guarded: a browser that refuses storage answers no marker rather than
+ * throwing inside a press. */
+export const WINDOW_HOLDER_KEY = "pc.window.holder";
+
+export function holderMark(node: any) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (typeof node === "string" && node !== "") sessionStorage.setItem(WINDOW_HOLDER_KEY, node);
+    else sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+  } catch {
+    // no storage, no marker: the window then ends one grace after the page stops beating,
+    // which is the stricter answer.
+  }
+}
+
+export function holderNode() {
+  try {
+    return typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function holderClear(node: any = undefined) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (node === undefined || sessionStorage.getItem(WINDOW_HOLDER_KEY) === node) {
+      sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+    }
+  } catch {
+    // nothing to clear, or no storage: neither is a window to keep.
+  }
+}
+
+/** The window's own press, for the two things a beat and a Stop say. It is the same
+ * same-origin road as the machines page's posts: the door admits the owner's session and
+ * this header, and answers its own sentence on a refusal. */
+async function windowPress(body: any) {
+  const res = await fetch(ACCESS_BASE + "window", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    // The same shape the machines' own press throws: the verb's sentence, carried by the
+    // door, and the code it refused with, so a caller can tell a refusal a person can act
+    // on from a lost network.
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** How often the tab that opened a window says it is still there. The slice's grace is two
+ * minutes, so this is six beats of slack for one lost one. */
+export const WINDOW_BEAT_MS = 20000;
+
+/** THE TAB THAT OPENED THE WINDOW SAYS IT IS STILL THERE (lane machine-kind). An app
+ * overlay is mounted once per window and outlives every route, which is what a beat is:
+ * the person can go to a chat, and the access their own press opened stays alive because
+ * the tab is still open. It draws nothing at all.
+ *
+ * WHAT ENDS IT: a beat that learns there is no window (the verb refuses with the sentence
+ * a person could act on), or a window that is over. A network that is down is NOT a closed
+ * window: the next beat tries again, and the grace is what covers the gap. */
+export function WindowHolder() {
+  useEffect(() => {
+    let stopped = false;
+    const beat = async () => {
+      const node = holderNode();
+      if (stopped || node === "") return;
+      let answer;
+      try {
+        answer = await windowPress({ mode: "beat" });
+      } catch {
+        return;
+      }
+      if (answer.ok && answer.doc.state === "open") return;
+      // The cap is not this window's answer (a beat is out of it), and a person who is not
+      // the owner is not this tab's business: neither clears the marker.
+      if (answer.status === 429 || answer.status === 404) return;
+      holderClear(node);
+    };
+    void beat();
+    const id = setInterval(() => { void beat(); }, WINDOW_BEAT_MS);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, []);
+  return null;
+}
+
+
+async function machinesRead() {
+  const res = await fetch(ACCESS_BASE + "node", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (res.status === 404) return { state: "hidden" };
+  if (!res.ok) return { state: "unavailable" };
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (doc === null || typeof doc !== "object") return { state: "unreadable" };
+  const rows = Array.isArray(doc.machines)
+    ? doc.machines.filter((row: any) => row !== null && typeof row === "object" && typeof row.node === "string" && row.node !== "")
+    : [];
+  return { state: typeof doc.state === "string" ? doc.state : "unreadable", machines: rows };
+}
+
+async function machinesGate() {
+  // The window's own answer, read for the one field this page needs before a button:
+  // whether the rules that judge a command on a machine are installed here.
+  const res = await fetch(ACCESS_BASE + "window", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (!res.ok) return { steering: "" };
+  try {
+    const doc = await res.json();
+    return doc !== null && typeof doc === "object" ? doc : { steering: "" };
+  } catch {
+    return { steering: "" };
+  }
+}
+
+async function machinesPost(body: any) {
+  const res = await fetch(ACCESS_BASE + "node", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    // The verb's own sentence, when the door carried one: every refusal it makes is
+    // one a person can act on, and a generic failure would hide what it said.
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** The page's state: the machines the cluster knows, the door's gate answer, and the
+ * one press in flight. One read on mount, one every half minute, and one when the tab
+ * comes back into focus — the same rule the access card follows, for the same reason:
+ * a machine joins in another window, and a page must be able to say when it did. */
+function useMachines() {
+  const [view, setView] = useState(null);
+  const [gate, setGate] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const refresh = useCallback(async () => {
+    try {
+      const [nodes, door] = await Promise.all([machinesRead(), machinesGate()]);
+      setView(nodes);
+      setGate(door);
+    } catch {
+      setView({ state: "unavailable" });
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const id = setInterval(() => { void refresh(); }, 30000);
+    const onFocus = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+  // ONE PRESS, TWO DOORS' OPS: the machines page writes the cluster's nodes (op "node")
+  // and the window's card opens, stops and (elsewhere) beats one (op "window"). They are
+  // two resources of the same door and must never be sent to each other: a window's open
+  // sent to /node answers "mode" and nothing opens, which is exactly how the first build of
+  // this page's "1 hour" button did nothing at all (found in the sandbox, 2026-12-23).
+  const press = useCallback(async (op: any, body: any, done: any) => {
+    if (busy) return null;
+    setBusy(true);
+    setMessage("");
+    try {
+      const answer = op === "window" ? await windowPress(body) : await machinesPost(body);
+      await refresh();
+      // A DOOR THAT IS NOT RUNNING ANSWERS ITS OWN WORD AND A 200 (the slice restarts it
+      // by itself), so a press has to read it: without this, "Add this machine" while the
+      // door was down put the page back to the state before the press and said nothing at
+      // all, which reads as a button that does not work.
+      if (answer !== null && typeof answer === "object" && answer.state === "door_down") {
+        setMessage(MACHINES_COPY.doorDown);
+        return null;
+      }
+      return done === undefined ? answer : done(answer);
+    } catch (error: any) {
+      setMessage(error !== null && typeof error === "object" && typeof error.why === "string" && error.why !== ""
+        ? error.why
+        : error !== null && typeof error === "object" && error.status === 429
+          ? MACHINES_COPY.slowDown
+          : MACHINES_COPY.failed);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refresh]);
+  return { view, gate, busy, message, press, refresh };
+}
+
+export function MachinesPanel() {
+  const { view, gate, busy, message, press } = useMachines();
+  const [kind, setKind] = useState("computer");
+  const [line, setLine] = useState("");
+  // The row whose change is being confirmed, by the uuid a machine is named by. One
+  // press opens it and one closes it: nothing is changed by a tap that could mean two.
+  const [changing, setChanging] = useState("");
+  const state = view === null ? "loading" : view.state;
+  if (state === "hidden") return null;
+  const body = [];
+  const muted = (text: any, key: any) => h("p", { key, className: "text-muted-foreground" }, text);
+  const pressable = machinesPressable(gate);
+  // THE WINDOW, if one is open: the door's own answer, which the same read that says
+  // whether a button may be drawn also carries. One window at a time, so one card and one
+  // Stop, and no row offers to open a second.
+  const windowDoc = gate !== null && typeof gate === "object" && gate.state === "open" ? gate : null;
+  if (state === "loading") {
+    body.push(muted(MACHINES_COPY.loading, "loading"));
+  } else if (state === "unavailable" || state === "unreadable") {
+    body.push(muted(MACHINES_COPY.unreadable, "unreadable"));
+  } else {
+    const rows = Array.isArray(view.machines) ? view.machines : [];
+    if (!pressable) {
+      body.push(h("p", { key: "closed-h", className: "font-medium" }, MACHINES_COPY.closedHeadline));
+      body.push(muted(MACHINES_COPY.closedBody, "closed-b"));
+    }
+    if (rows.length === 0) {
+      body.push(muted(MACHINES_COPY.empty, "empty"));
+    }
+    // The open window comes before the rows: it is the access an agent is using now, and
+    // the one thing on this page a person may end from here.
+    if (pressable && windowDoc !== null) {
+      body.push(h("div", { key: "window", className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, windowHeadline(windowDoc, windowMachineName(windowDoc, rows))),
+        muted(windowHoldLine(windowDoc), "window-hold"),
+        muted(WINDOW_COPY.oneWindow, "window-one"),
+        h("div", { className: "flex flex-wrap gap-2" },
+          h("button", {
+            type: "button", disabled: busy, className: ACCESS_BUTTON,
+            onClick: () => {
+              // A Stop ends the access now, so this tab stops claiming it: the marker goes
+              // with the window it was written for.
+              void press("window", { mode: "stop" }, () => { holderClear(); });
+            },
+          }, busy ? WINDOW_COPY.stopping : WINDOW_COPY.stop))));
+    }
+    for (const row of rows) {
+      const next = row.machine === "server" ? "computer" : "server";
+      body.push(h("div", { key: "row-" + row.node, className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, machineRowLine(row)),
+        muted(machineKindWhy(row.machine), "why-" + row.node),
+        pressable === false
+          ? null
+          : changing === row.node
+            // The change is confirmed where it is read: what it does to the access, and
+            // the two presses that end it.
+            ? h("div", { className: "flex flex-col gap-1" },
+              muted(next === "server" ? MACHINES_COPY.changeServerWarn : MACHINES_COPY.changeComputerWarn, "warn-" + row.node),
+              h("div", { className: "flex flex-wrap gap-2" },
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_PRIMARY,
+                  onClick: () => {
+                    // The confirm closes on the press that LANDED: a refusal's own
+                    // sentence (the verb's, or the door's) stays beside the question it
+                    // answers, where the person reads it and can press again.
+                    void press("node", { mode: "machine", node: row.node, machine: next })
+                      .then((answer: any) => { if (answer !== null) setChanging(""); });
+                  },
+                }, MACHINES_COPY.change),
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_BUTTON,
+                  onClick: () => { setChanging(""); },
+                }, MACHINES_COPY.cancel)))
+            : h("div", { className: "flex flex-wrap gap-2" },
+              h("button", {
+                type: "button", disabled: busy, className: ACCESS_BUTTON,
+                onClick: () => { setChanging(row.node); },
+              }, row.machine === "server" ? MACHINES_COPY.changeToComputer : MACHINES_COPY.changeToServer)),
+        // THE WINDOW'S OWN PRESS, on the row it is about: two limits the slice offers
+        // (one hour and its eight-hour ceiling) and nothing else, because the length is
+        // the person's choice and never this page's. No row offers one while a window is
+        // open: the verb refuses a second, so a button here would be a press that cannot
+        // work. A computer's window is marked for THIS tab (the beat's marker); a
+        // server's is not, because no page holds a server's access.
+        pressable && windowDoc === null
+          ? h("div", { className: "flex flex-wrap items-center gap-2" },
+            muted(WINDOW_COPY.openFor, "open-for-" + row.node),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_PRIMARY,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "1h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.oneHour),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_BUTTON,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "8h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.eightHours))
+          : null));
+    }
+    if (pressable) {
+      body.push(h("div", { key: "add", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, MACHINES_COPY.addHeadline),
+        h("p", null, MACHINES_COPY.chooseHeadline),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "computer", checked: kind === "computer",
+            disabled: busy, onChange: () => setKind("computer"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.computer),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.computerWhy))),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "server", checked: kind === "server",
+            disabled: busy, onChange: () => setKind("server"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.server),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.serverWhy))),
+        h("button", {
+          type: "button", disabled: busy, className: ACCESS_PRIMARY,
+          onClick: () => {
+            void press("node", { mode: "join", machine: kind }, (answer: any) => {
+              setLine(typeof answer.line === "string" ? answer.line : "");
+            });
+          },
+        }, busy ? MACHINES_COPY.adding : MACHINES_COPY.add)));
+      if (line !== "") {
+        body.push(h("div", { key: "line", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+          h("p", { className: "font-medium" }, MACHINES_COPY.lineHeadline),
+          muted(MACHINES_COPY.lineBody, "line-body"),
+          h(CopyLine, { text: line })));
+      }
+    }
+  }
+  if (message !== "") body.push(muted(message, "msg"));
+  return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
+}
+
 // tenant-teleport-enroll's panel joins the section through the seam above
 // (the access lane, #1427): the Access row sits where the owner's order puts
 // it, between Certificates and names and Security records, and its home line
@@ -7809,6 +8864,17 @@ PIERCLOUD_EXTRA_PANELS.push({
   description: PIERCLOUD_COPY.accessDescription,
   render: AdminAccessPanel,
   homeLine: AdminAccessHomeLine,
+});
+
+// The machines of the owner's that agents may use (lane machine-kind, 2026-12-23): its
+// own row, right after Access, and its own address, so Pi Roam can open it by name the
+// way it opens Accounts. pc-prefix-ok: PIERCLOUD_EXTRA_PANELS and PIERCLOUD_COPY are
+// this file's existing names.
+PIERCLOUD_EXTRA_PANELS.push({
+  id: "machines",
+  title: "Machines",
+  description: "Your own computers and servers that agents may work on, and how long they may.",
+  render: MachinesPanel,
 });
 
 // --- pi's three choices for the branch a fork leaves (#17) ----------------
@@ -8510,6 +9576,84 @@ export function NameChip(props: any = undefined) {
   );
 }
 
+// The rewind card (src/rewind.ts is the words and the two readers; this is the
+// drawing). bb draws the row's HEADER itself — the label, the glyph and the sentence
+// that names the anchor and how much it collapsed — and a timeline renderer is the
+// body under it. That split is bb's own: "the row header (label, glyph, tint,
+// headline) stays host-rendered".
+//
+// WHY THERE IS A BODY. Pi Roam's card is a title and the summary the agent continues
+// from ("…into the summary below"). A row that promises a summary and shows nothing
+// under it would be the same defect this card is here to close, so the body is that
+// summary — the model's own continuation, which reaches this app in the item's payload
+// — and, only when the call's own words did not survive the frame cap (or the rewind
+// was refused), the answer the tool gave, which pc-tenant composed verbatim.
+//
+// bb's row already collapses and expands, so there is no "Show more" of this plugin's:
+// the row's own disclosure is the control Pi Roam's card spells out as a button.
+// THE SAME CARD ABOVE THE COMPOSER. bb folds a finished turn's work into one
+// "Worked for 54ms" row (measured: a rewind's row is one of them), so a card that lives
+// only in the transcript is a card nobody reads until they expand that row. The thread's
+// own state carries the same payload, and this draws it above the composer — the place
+// bb's own Plan-mode card sits — collapsed, saying where the agent's context now starts.
+// Same sentence, same summary, same renderer as the timeline row: not a second drawing.
+function RewindBanner() {
+  const composer = useComposer();
+  const scope = composer && composer.scope ? composer.scope : null;
+  const [open, setOpen] = useState(false);
+  if (scope === null || scope.kind !== "thread") return null;
+  const state = experimental_useThreadExtensionState(scope.threadId, REWIND_NAME);
+  const data = state !== null && typeof state === "object" ? state : null;
+  if (data === null || typeof data.anchor !== "string" || data.anchor === "") return null;
+  const collapsed = typeof data.collapsed === "number" ? data.collapsed : 0;
+  const body = rewindBody(data);
+  // THE RING IS THE KEYBOARD'S. bb's own card focuses its toggle on a pointer press too,
+  // which leaves a heavy white ring on something the person just read; this header takes
+  // focus-visible only, so a mouse or a tap leaves no trace and Tab still shows it.
+  return h("div", { className: "mx-3 mb-2 overflow-hidden rounded-md border border-border" },
+    h("button", {
+      type: "button",
+      "aria-expanded": open,
+      onClick: () => setOpen(!open),
+      className: "flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    },
+      // Only the sentence: a label here read "Rewound  Rewound to pre-work", the word
+      // twice (owner, 2026-12-23). The transcript row keeps bb's own label; this header
+      // is the sentence and nothing else.
+      h("span", { className: "min-w-0 truncate" }, rewindTitle(data.anchor, collapsed)),
+    ),
+    open && body !== null ? h("div", { className: "border-t border-border px-3 py-1" }, body) : null,
+  );
+}
+
+// rewindBody is the card's text, drawn by both surfaces: the summary the agent
+// continues from, or — when the call's own words did not survive the frame cap — the
+// answer the tool gave, which pc-tenant composed. null when there is nothing to say.
+function rewindBody(data: any) {
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const answer = typeof data.answer === "string" ? data.answer : "";
+  const body = summary !== "" ? summary : answer;
+  if (body === "") return null;
+  // bb's own renderer: "same typography, spacing and code styling as timeline messages".
+  // The summary is markdown (## Goal, ### Done, lists) because the tool asks the model to
+  // write it that way, and a person reads it far more often than a timeline message.
+  return h(Markdown, { content: body, className: "text-sm" });
+}
+
+function RewindCard({ payload, presentation }: any = undefined) {
+  const data = payload || {};
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const answer = typeof data.answer === "string" ? data.answer : "";
+  const title = presentation && typeof presentation.title === "string" ? presentation.title : "";
+  // The row already says the answer when the answer IS the headline (a refused rewind),
+  // so it is not printed twice.
+  const body = summary !== "" ? summary : answer !== "" && answer !== title ? answer : "";
+  if (body === "") return null;
+  // Markdown, not pre-wrapped text: the summary carries headings and lists, and this is
+  // the same renderer the banner uses (one card, two places).
+  return h("div", { className: "px-1 pb-1" }, h(Markdown, { content: body, className: "text-sm" }));
+}
+
 export default definePluginApp((app: any) => {
   // The section: one destination in bb's own navigation (New thread, Search
   // threads, Plugins, and every plugin's navPanel), the rows in its sidebar, and
@@ -8536,6 +9680,19 @@ export default definePluginApp((app: any) => {
     description: "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.",
     component: ConnectAISettings,
   });
+  // THE ACCOUNTS, BY NAME (lane roam-signin, 2026-12-23). One page for both apps: this
+  // one, on bb's origin, which is the origin the agent's zone cannot serve. Pi Roam
+  // opens /settings/plugins/<this plugin>?from=roam&return=<the Pi Roam page> and
+  // draws no accounts UI of its own, so there is not a second copy of this screen and
+  // nothing of it can be covered by a page the agent wrote. The words are bb's own
+  // (ACCOUNTS_COPY). A piercloud whose plugin predates this section keeps the
+  // accounts inside "Model key", which is where they were.
+  app.slots.settingsSection({
+    id: "accounts",
+    title: ACCOUNTS_COPY.title,
+    description: "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.",
+    component: AccountsSection,
+  });
   // The same component as the first section of bb's setup guide. bb mounts a
   // plugin's setupGuideSection only where the guide asks for it; the slice's
   // onboarding patch asks for this plugin's in the Agent step
@@ -8556,6 +9713,23 @@ export default definePluginApp((app: any) => {
   // artifact's MODEL_ROUTE_RENDERER. The person's own rows are edited in the
   // Model settings section, which renders the same summary this card does.
   app.slots.pendingInteraction({ id: "model-route", component: ModelRouteCard });
+  // The rewind card. The kind is the one the server artifact declares in
+  // `bb.providers.register({ extensionKinds })` and the host artifact emits an item
+  // of (src/rewind.ts, REWIND_KIND): one string, three artifacts, which is what bb
+  // matches a renderer to an item by. A bb without this slot's name draws the item's
+  // declarative base instead, so an older bb never has a blank row.
+  if (typeof app.slots.experimental_timelineRenderer === "function") {
+    app.slots.experimental_timelineRenderer({ kind: REWIND_KIND, component: RewindCard });
+  }
+  // And the same card where a folded turn cannot hide it: the context row above the
+  // composer (RewindBanner). A bb without a composer slot draws only the row.
+  if (app.composer && typeof app.composer.customize === "function") {
+    app.composer.customize({
+      id: "rewind",
+      scopes: ["thread"],
+      banners: [{ id: "rewind", chrome: "bare", component: RewindBanner }],
+    });
+  }
   // The name chip (owner decision 2026-12-21: "A home, B thread, A setup"). An
   // app overlay is the one slot that is mounted once per window and outlives every
   // route, which is exactly what a corner chip is: it draws itself on the home and
@@ -8565,5 +9739,9 @@ export default definePluginApp((app: any) => {
   if (typeof app.slots.experimental_appOverlay === "function") {
     app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
     app.slots.experimental_appOverlay({ id: "accounts-zone", component: ZoneReporter });
+    // The tab that opened a window on a computer says it is still there (lane machine-kind,
+    // 2026-12-23): mounted once per window and outliving every route, which is exactly what
+    // a beat is. It draws nothing, and it beats only where THIS tab wrote the marker.
+    app.slots.experimental_appOverlay({ id: "window-holder", component: WindowHolder });
   }
 });

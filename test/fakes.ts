@@ -68,22 +68,48 @@ export function tempSocketDir(prefix: any = undefined) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
-// The two daemon answers the plugin never asks for: hello and list are the
-// operator's verbs, so nothing in the bridge exercises them. The fake and the
-// suite share these builders, and the suite validates them against
-// protocol/pc-agent-1.json's declared results, so the shapes are pinned
-// without a hand-written copy of them in the test.
+// hello is the operator's verb the bridge never asks. list IS asked now (lane
+// durable-shared): a restarted bridge asks the daemon which runs are live instead of
+// keeping a record of its own, so list carries running, turn and turnSeq — the
+// daemon's own answer, derived here from the frames the fake committed, the way
+// pc-agentd derives them from pi-durable's journal and its pi.live document. The
+// fake and the suite share these builders, and the suite validates them against
+// protocol/pc-agent-1.json's declared results, so the shapes are pinned without a
+// hand-written copy of them in the test.
 export function helloResult(state: any = undefined) {
   return { proto: 1, harness: "fake", conversations: state.conversations.size };
 }
 
 export function listResult(state: any = undefined) {
   return {
-    conversations: [...state.conversations.entries()].map(([conversation, record]) => ({
-      conversation,
-      thread: record.thread,
-      lastSeq: record.lastSeq,
-    })),
+    conversations: [...state.conversations.entries()].map(([conversation, record]) => {
+      // oldList: a daemon older than lane durable-shared, whose list carries the
+      // three fields this bridge can re-attach from and nothing more.
+      if (state?.oldList === true) {
+        return { conversation, thread: record.thread, lastSeq: record.lastSeq };
+      }
+      // running: the conversation's own state frame, which is what pc-agentd's
+      // pi.live document says (a run present while busy, gone when idle).
+      const states = (record.events ?? []).filter((frame: any) => frame.event?.type === "state");
+      const running = states.length > 0 && states[states.length - 1].event.state === "running";
+      // The live turn's seq: the newest turn.started, exactly the daemon's rule.
+      let turn: string | undefined;
+      let turnSeq: number | undefined;
+      for (let index = (record.events ?? []).length - 1; index >= 0; index -= 1) {
+        const frame = record.events[index];
+        if (frame.event?.type !== "turn.started") continue;
+        turn = frame.event.turn;
+        turnSeq = frame.seq;
+        break;
+      }
+      return {
+        conversation,
+        thread: record.thread,
+        lastSeq: record.lastSeq,
+        running,
+        ...(running ? { turn, turnSeq } : {}),
+      };
+    }),
   };
 }
 
@@ -230,6 +256,9 @@ export function fakeAgentd(options: any = {}) {
     // A submit accepted and never started, switchable per turn so one case can
     // hold a turn that never begins and then let the next one run.
     noTurnStart: options.noTurnStart === true,
+    // A daemon older than lane durable-shared: list answers conversation/thread/
+    // lastSeq alone, so "which run is live" has no answer on the wire.
+    oldList: options.oldList === true,
     frames: [],
     emitted: [],
     // The respond frames the bridge wrote, in order, and the requestIds already
@@ -269,6 +298,22 @@ export function fakeAgentd(options: any = {}) {
     // own. The announced conversation runs a turn of its own at once, which is
     // what a chat opened a moment later replays from seq 0.
     helperOpen: options.helperOpen ?? null,
+    // The child agent this turn asked for (the Agent tool, lane bb-agents):
+    // pc-agentd writes agent.spawn.request on the chat's own watch and the bridge
+    // answers with the agent-spawn-result op. A list emits that many, for the one
+    // turn that asks twice (a spawn and then one past the cap).
+    agentSpawn: options.agentSpawn ?? null,
+    // The list this turn asked for (the ListAgents tool, lane bb-agents): the
+    // bridge answers with the agent-list-result op.
+    agentList: options.agentList ?? null,
+    // The stop this turn asked for (the TaskStop tool, lane bb-agents-3): the
+    // bridge answers with the thread-result op, outcome stopped.
+    agentStop: options.agentStop ?? null,
+    // The message this turn sent (the SendMessage tool, lane bb-agents piece 2;
+    // its ADDRESSED arm — main and session:<chat> — lane bb-agents-3): pc-agentd
+    // writes agent.send.request on the chat's own watch, the bridge resolves the
+    // address and answers with the thread-result op, exactly as a wake does.
+    agentSend: options.agentSend ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -428,6 +473,10 @@ export function fakeAgentd(options: any = {}) {
     // The row the agent asked the owner to add or edit (lane classifier-models):
     // the event the bridge dry-runs, cards and answers with model-route-result.
     if (state.modelRouteRequest) emit(conversation, { type: "model.route-request", turn: turnId, ...state.modelRouteRequest });
+    // The wake the agent's send_to_thread — or the timers half's own task —
+    // committed (main's ruling 2026-12-23): the event the bridge starts a turn
+    // for and answers with thread-result. A case sets it per turn.
+    if (state.threadSend) emit(conversation, { type: "thread.send.request", turn: turnId, ...state.threadSend });
     // A helper's report to this chat (lane subagents, design B): the engine places it
     // as an input here, so it opens a turn of its own in which this event lands.
     if (state.subagentReport) emit(conversation, { type: "subagent.report", turn: turnId, ...state.subagentReport });
@@ -436,6 +485,18 @@ export function fakeAgentd(options: any = {}) {
     // its own, so the announced conversation gets its own turn — the steps a chat
     // opened a moment later replays from seq 0. helperHold keeps that turn open
     // (a helper still working when its chat opens).
+    for (const spawn of Array.isArray(state.agentSpawn) ? state.agentSpawn : state.agentSpawn ? [state.agentSpawn] : []) {
+      emit(conversation, { type: "agent.spawn.request", turn: turnId, ...spawn });
+    }
+    if (state.agentList) {
+      emit(conversation, { type: "agent.list.request", turn: turnId, ...state.agentList });
+    }
+    if (state.agentStop) {
+      emit(conversation, { type: "agent.stop.request", turn: turnId, ...state.agentStop });
+    }
+    if (state.agentSend) {
+      emit(conversation, { type: "agent.send.request", turn: turnId, ...state.agentSend });
+    }
     if (state.helperOpen) {
       const announced = state.helperOpen;
       const helper = String(announced.conversation);
@@ -563,7 +624,9 @@ export function fakeAgentd(options: any = {}) {
         return reply(socket, id, options.proto === undefined
           ? helloResult(state)
           : { proto: options.proto, harness: "fake", conversations: 0 });
-      case "list": return reply(socket, id, listResult(state));
+      // daemonList: the exact answer a case wants, for the server half's wake pass
+      // (lane durable-shared), which asks about threads this fake never created.
+      case "list": return reply(socket, id, Array.isArray(state.daemonList) ? { conversations: state.daemonList } : listResult(state));
       // The accounts op (pc-tenant #4485): absent options.accountRows is a daemon
       // that predates it.
       case "accounts": {
@@ -737,6 +800,20 @@ export function fakeAgentd(options: any = {}) {
           if (state.packages.length >= waiter.count) waiter.resolve();
           else state.packageWaiters.push(waiter);
         }
+        return reply(socket, id, { accepted: true, duplicate: false });
+      }
+      // The wake's answer (main's ruling 2026-12-23): the same dedup as
+      // respond, on its own op. A second answer for one requestId is
+      // duplicate=true and changes nothing.
+      case "thread-result": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        state.threadResults = state.threadResults ?? [];
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        state.threadAnswered = state.threadAnswered ?? new Set();
+        if (state.threadAnswered.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.threadAnswered.add(key);
+        state.threadResults.push(frame);
         return reply(socket, id, { accepted: true, duplicate: false });
       }
       // The model route answer (lane classifier-models): the same dedup as
@@ -982,6 +1059,11 @@ export function fakeAdminRelay(options: any = {}) {
     // absent meaning the relay's own default (on), and each attempt's bytes.
     keepWarm: options.keepWarm ?? {},
     warmWrites: [],
+    // The person's model walk (lane model-walk): what the relay's keys document
+    // holds, and every write the plugin attempted, in order, with the exact bytes.
+    modelOrder: options.modelOrder,
+    modelAuto: options.modelAuto === true,
+    modelWrites: [],
   };
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
@@ -1023,8 +1105,29 @@ export function fakeAdminRelay(options: any = {}) {
         if (state.status !== null) state.status.keys = (state.status.keys ?? []).filter((held: any) => held.provider !== id);
         return send(200, { deleted: true, provider: id });
       }
+      // The person's ordered model list and its switch: the relay stores it in the
+      // same keys document as the account order and refuses an entry that is not
+      // "<row>/<model-id>" BY NAME (store.go SetModels, and the verb's own words).
+      if (req.method === "PUT" && req.url === "/v1/models") {
+        let ask: any = null;
+        try { ask = JSON.parse(body); } catch { ask = null; }
+        state.modelWrites.push({ path: req.url, body, ask });
+        const list = Array.isArray(ask?.order) ? ask.order : (state.modelOrder ?? []);
+        const bad = list.find((entry: any) => typeof entry !== "string"
+          || !/^[a-z0-9][a-z0-9._-]{0,127}\/[A-Za-z0-9._:@+~-][A-Za-z0-9._:@+~\/-]{0,199}$/.test(entry));
+        if (bad !== undefined) {
+          state.refusals += 1;
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: \"" + String(bad) + "\" is not a model of this slice: write <row>/<model-id>" } });
+        }
+        state.modelOrder = list;
+        if (typeof ask?.auto === "boolean") state.modelAuto = ask.auto;
+        state.kvVersion += 1;
+        return send(200, { order: state.modelOrder, auto: state.modelAuto === true, kv_version: state.kvVersion });
+      }
       if (req.method === "GET" && req.url === "/v1/status") {
         const row = PRESET_ROWS.find((entry) => entry.id === state.provider);
+        const walk = state.modelOrder === undefined ? undefined : { order: state.modelOrder, auto: state.modelAuto === true };
+        if (walk !== undefined && state.status !== null) state.status = { ...state.status, models: walk };
         return send(200, state.status ?? {
           provider: state.key !== null ? state.provider : "",
           upstream: state.key !== null && row ? row.upstream : "",
@@ -1037,6 +1140,7 @@ export function fakeAdminRelay(options: any = {}) {
           // A field the relay does not have today: the plugin's status view is
           // an allowlist, so even a future field named "key" never reaches bb.
           key: "leak-value",
+          ...(walk === undefined ? {} : { models: walk }),
         });
       }
       if (req.method === "GET" && req.url === "/v1/providers") {
@@ -1045,8 +1149,11 @@ export function fakeAdminRelay(options: any = {}) {
         const withWarm = (row: any) => row !== null && typeof row === "object" && !Array.isArray(row) && state.keepWarm[row.id] !== undefined
           ? { ...row, keep_warm: state.keepWarm[row.id] === true }
           : row;
+        const withModels = (row: any) => options.providerCatalogs?.[row.id] === undefined || row === null || typeof row !== "object" || Array.isArray(row)
+          ? row
+          : { ...row, models: options.providerCatalogs[row.id] };
         return send(200, {
-          presets: PRESET_ROWS.map(withWarm),
+          presets: PRESET_ROWS.map(withWarm).map(withModels),
           custom: state.custom.map(withWarm),
           rows_version: state.rowsVersion,
           logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"],

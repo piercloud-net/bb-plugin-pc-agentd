@@ -2,6 +2,113 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.91] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+Three surfaces stop saying one thing and drawing another. The updates card's window is a form the machines tab draws itself — its length, its time and its Stop — and the tab keeps its own 20 s beat, so a window another life opened shows up without anyone reloading. A spawn past the person's own cap waits in bb's own store instead of being refused, so the agent that asked reads a queue rather than a wall. And the rewind card is bb's own now, drawn in bb's item and above the composer, instead of the one Pi Roam used to draw for it. The accounts section gains one switch in the owner's own words — when every account for a model is used up, go on with the next model of the list — off unless the person turns it on, with their ordered list beside it, reorderable and drawn from the rows' own catalogs; the write goes to the relay's existing model list, so both halves read the same answer.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The cap is the person's own setting, and past it the spawn waits in bb's own store instead of being refused (closes #520)
+- The window's card, its Stop, and the tab's own 20 s beat (closes #505)
+- Bb draws the card Pi Roam draws, in bb's item and above the composer (closes #517)
+- One switch, in the owner's words, for going on with the next model of the list (closes #522)
+
+
+## [0.2.90] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+The update surfaces say one thing each, and a read that failed says nothing where a person used to read it. The home card, the Updates card and Settings > Updates draw the same answer about this piercloud's update position — the slice's own move, carried in the release facts — and the three ways the platform's read can fail (a timeout, a 5xx, a body this build cannot read) no longer dress up as "up to date": a failed read makes no claim. There is a page of the owner's own machines, each with what it is, and the one step that adds one. Beneath the pages the bridge gains the two halves of the Agent tool — a spawn that puts one child chat under the chat that asked, woken by bb's own wake, a list that names bb's own children of that thread in one read, and a SendMessage that resolves the address it names before it wakes anyone — and a timer finally wakes somebody: the send goes through bb's /send route instead of a /messages the daemon never had. The accounts are their own settings page, findable by name because Pi Roam sends a person there when a chat runs out of credit, with the way back to that chat — and a sign-in saved in the models section says so out loud, so the accounts page reads again.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The three ways the platform read fails are held to making no claim (closes #494)
+- Start a turn in a thread this conversation may reach, and answer with thread-result (closes #497)
+- The release facts carry the slice's own move (closes #499)
+- The Agent tool's op, and one child chat under the chat that asked (closes #496)
+- The send is bb's /send route, not a /messages that bb does not have (closes #506)
+- The bridge's half of ListAgents, in one read of bb's own tree (closes #509)
+- A page of the owner's own machines, each with what it is, and the add step that asks it once (closes #504)
+- The accounts are their own section, so one page has a name (closes #501)
+- The address a SendMessage names, then the wake that already exists (closes #512)
+
+
+## [0.2.89] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+The home card now says what the Updates card says. Where this piercloud's own counts say packages are waiting, or say it cannot tell, the home no longer draws the release's "up to date" sentence over them: it names the release it runs and then the counts' own words, from the same document the Updates card reads. A document that carries no counts is never called up to date, in either place. And while an update installs, the home names the release the piercloud still runs, under the story that names the one arriving.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The card carries the package counts and names the release it runs (closes #490)
+
+
+## [0.2.88] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+Two answers the update card was misreading, on the card and on Settings > Updates. A withdrawal that named the release this piercloud already runs no longer reads as a silence — and where the plugin's own read has nothing, the answer the slice itself wrote down is drawn with that check's own instant, so "piercloud's own answer about a new release has not come back" no longer stands over an answer the page could print. And the checking word finally ends: an answer, of any kind, stands the asking sentence down, so the card always says when it last checked instead of saying it is still checking above the answer to that very check, and Settings > Updates always names the release the piercloud runs instead of losing that line to it. A settled withdrawal now keeps the page's own clock, so a release the platform publishes over one arrives without anyone reloading by hand.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The card no longer calls an answer it has "nothing came back", and draws the answer the slice itself wrote down where our own read has none (closes #484)
+- An answer ends the checking word, and a settled withdrawal keeps the page's clock (closes #486)
+
+
+## [0.2.87] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+An update that stopped is one story, in the console's own words, on every surface. The home card and the plugin's release facts now print the account the console composes — what stopped, the piercloud's own reason, what is kept, that the release was taken back, and what is owed — so a release withdrawn after a failure no longer hides the failure it followed. Settings > Updates prints the same sentences on one line instead of only "runs version X", and where the console cannot be reached it prints the slice's own record in the same three sentences: the page is never silent about an update that stopped, and never says a release stopped that this piercloud did not attempt. Old failures go away when a newer version installs, because the account is the one the slice itself keeps.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A rest carries its reason, and a clock only where the provider named one (closes #476)
+- The card and the release facts print the console's ONE account of an update that stopped, so a withdrawal adds to the failure instead of replacing it (closes #478)
+- Settings > Updates prints that account too, and prints the slice's own account where the console composed none, on any state that carries it (closes #480)
+
+
+## [0.2.86] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+A chat whose run survived a bb restart no longer sits dead over a working agent: at every start bb is asked which runs the piercloud is still going, and each of those chats is picked back up — whatever bb calls the thread's status, once per bb life, and never for a run that failed for any other reason. The line that says nothing was lost is said once, even when bb holds two bridges of one chat, and "paused, not lost" finally gets its past tense when the agent is back.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A run that kept working wakes its own page, says the line once per life, and the outage gets a past tense (closes #473)
+
+
+## [0.2.85] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+A chat that bb interrupted when the app restarted no longer leaves you with only a retry that cannot work: your agent kept working the whole time, and the chat says so in one line as it reconnects to the run — nothing was lost.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A reconnect that took a live run back says so, once, beside bb's retry row (closes #467)
+
+
+## [0.2.84] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+Your card no longer calls a piercloud current when it has not heard from the console: where the console's answer does not come back, it says the release you run and nothing about being up to date, so a slice can no longer read "up to date" in the same minute its console offers a release. A chat that is open when the agent restarts picks the run back up from your piercloud's own daemon instead of guessing from this process's memory: a chat the daemon is still running is woken at bb's start, a run that ended while bb was down puts its answer in the chat, and an older daemon that cannot name the running turn simply changes nothing. The line that appears while a send has not started stops promising a countdown it cannot keep, and the advice to restart finally says where: your piercloud page in the console. Every instant this plugin prints is in one style, so one sentence cannot date the same fact two ways, and the Updates page of bb can now name what your piercloud is waiting to install and how the last try ended. And the wake itself can never loop: it is gated on the piercloud's own interruption event, so a retry that fails is never woken again, and no message is failed for having waited behind a run. Account sentences read the way a person says them: "your limit resets at 17:00 on Thu".
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The day rides with the clock, so the sentences read, and the closing line's case no longer turns on the run's own midnight (closes #455)
+- A wake cannot loop - bb's own interruption event gates both arms (closes #451)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* V0.2.84 - the release whose card stops calling an unanswered console up to date (closes #453)
+
+
 ## [0.2.83] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->

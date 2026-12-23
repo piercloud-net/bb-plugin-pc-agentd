@@ -37,7 +37,39 @@ the two cannot drift silently.
 | \`respond\` | answer an approval the daemon raised (its plugin-request path) |
 | \`pi-package-result\` | answer a pi package request (t875): whether the exact version was installed, declined, refused or failed, and the registry integrity the card showed (empty when nothing was resolved) |
 | \`model-route-result\` | answer a model route request (lane classifier-models, 2026-12-18): the owner approved or declined one add or edit of a `custom-*` provider row — `added`, `updated`, `declined`, `refused` or `failed` — with the row id, its host and the model table's version after the write (0 when nothing was written). The row itself is committed by the agent's `model_route` tool, dry-run and carded by bb, and written only on the owner's tap |
+| \`agent.resolve\` (rpc) | the SendMessage half this bridge asks: which chat the model's \`to\` names, answered as \`{thread, refused, external}\` and never both a thread and a refusal. The **tree arm** (\`external: false\`) is the chat's own children — by the name this plugin wrote for the child, an exact id, or the start of one — the chat that started it (\`@parent\`, or its id), and \`@parent\` at the top of a tree is refused in words. The **addressed arm** (\`external: true\`) is a chat named outright: \`main\` (the top of this tree, however deep), \`session:<chat>\` (another of this slice's chats: exact id first, then a whole title case-insensitively, then the start of an id of at least four characters — none found and several found both refuse in words), and a bare address the tree did not answer, because the tree is asked first and only a plain miss leaves it. \`@parent\`, \`main\` and a wildcard never leave the tree, and a wildcard is refused (a wake is one chat's turn). \`external\` is the ONE thing the wake does differently: it skips the tree rule and nothing else |
+| \`agent.stop\` (rpc) | the TaskStop half this bridge asks: it reads the chat's own tree at every depth, matches the address the model typed — a name this plugin gave a child, an exact id, or the start of an id (four characters or more) — and calls bb's \`sdk.threads.stop\` on that chat and on the agents under it, exactly as the person's own Stop does. A spawn still waiting in this chat's line has no chat to stop, so the entry is withdrawn by the NAME it was given and never starts. Answers \`{thread}\` (a chat was stopped), \`{message}\` (a wait was withdrawn) or \`{refused}\`: a chat that is already done is refused with bb's own status word, never reported as stopped |
+| \`agent-list-result\` | answer one \`agent.list.request\` (the \`ListAgents\` tool in a bb chat, lane bb-agents): \`listed\` carries the children bb itself holds under this conversation's thread — each row is the child's thread id, the title this plugin wrote for it, and bb's own status word — and \`failed\` carries one sentence saying why the list could not be read. A list is never answered from memory: a stale "still running" is what makes a parent poll |
+| \`agent-spawn-result\` | answer one \`agent.spawn.request\` (the \`Agent\` tool in a bb chat, lane bb-agents): \`started\` names the child bb thread the agent runs in; \`queued\` says the spawn is WAITING for a free slot in its main chat's line and no chat exists yet — the plugin's \`agents\` service starts it when a place frees, so the tool returns at once; \`refused\` and \`failed\` carry one sentence the model can act on — a name already running there, a bb that would not open the chat. The cap is the person's own \`subagents.json\` \`maxConcurrent\`, carried on the request (\`max_concurrent\`) and read by pc-agentd through the shared \`loadSettings\`: past it a spawn is QUEUED, FIFO per main chat, nested children counted, never refused. The child is a thread of its own, nested under the parent and owned by it, and bb core wakes the parent with the child's answer when its turn ends: nothing waits for the work |
 | \`list\` / \`site-result\` | the read verbs: what the daemon knows, and the sites registry's answer |
+| \`thread-result\` | the bridge's answer to one \`thread.*\` request — a wake (\`thread.send.request\`), a message between agents (\`agent.send.request\`) and a stop (\`agent.stop.request\`): \`sent\` names the thread whose new turn was started, \`stopped\` names the chat a stop took (empty when what was stopped had no chat yet: a spawn withdrawn from the line), \`refused\`/\`failed\` carry one sentence. Deduplicated by \`requestId\` |
+
+### Wakes: \`thread.send\` in, \`thread-result\` out
+
+A **wake** is "start a turn in another bb thread". pc-agentd commits it as a \`pc.thread-send-request\`
+journal entry, its \`thread.send.request\` event reaches this bridge, and the bridge asks bb's own API to
+start the turn. Four things are true of it, and all four are the OP's rules rather than a caller's:
+
+- **The sender is never a field.** It is the conversation the event came out of — the watch it arrived on
+  — so no model can name another chat as the origin. bb resolves the \`senderThreadId\` the bridge sets
+  into initiator \`agent\`, which is how the receiving chat draws it as coming from that conversation.
+- **Who may wake whom**: the destination must be this conversation's own thread, one of its children, or
+  its parent. Anything else is \`refused\` with one plain sentence. An ADDRESSED destination is the
+  exception, and it is the address's rather than the sender's: \`main\` and \`session:<chat>\` name a chat
+  outright, so the resolver answers \`external: true\` and the tree rule is skipped. It is the only rule
+  that moves — the person's stop, the idempotency marker and bb's own send are still the wake's.
+- **One turn per wake**: the \`idempotencyKey\` is the wake's stable id. A replay after a crash or a restart
+  that finds the wake already sent answers \`sent\` and starts nothing; one whose send was cut mid-flight
+  answers \`failed\` and says to look before sending again — never a second turn.
+- **A person's stop wins**: a stop recorded for the destination at or after the wake's commit refuses it,
+  so a wake queued before the stop never starts.
+
+\`mode\` is \`start\` (only an idle thread) or \`queue-if-active\` (behind the turn it is running; bb spells
+that \`auto\`, because bb's own \`queue-if-active\` means *refuse* when active). Nothing here is a steer.
+A wake from a timer says so in its own text — bb has no initiator field for it — with the pi CLI's words,
+which come from one shared source (pc-tenant's \`pc-timers/words.ts\`).
+
+
 
 ### Shared spaces: the `space` field (lane member-frame)
 

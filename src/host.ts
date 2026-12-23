@@ -24,6 +24,13 @@ import { execFile, spawn } from "node:child_process";
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+// The rewind card's one sentence and its two readers (see that file: the words are
+// Pi Roam's, and bb takes them from the one place they live).
+import { REWIND_KIND, rewindAnswer, rewindCall, rewindRefusal, rewindTitle } from "./rewind.ts";
+
+/** The row's own header while the rewind runs and after it lands: bb draws the label,
+ * the glyph and the title (the presentation contract), this plugin draws the body. */
+const REWIND_PRESENTATION = { label: { pending: "Rewinding", completed: "Rewound" }, icon: { glyph: "RotateCcw" } };
 
 const PROTOCOL = "pc-agent/1";
 const MAX_FRAME = 1024 * 1024;
@@ -57,7 +64,13 @@ const REQUEST_TIMEOUT_MS = 5000;
 // and `code` is the class a reader can RECOGNISE rather than guess at
 // ("agent-unreachable", beside AgentTimeout's "agent-timeout").
 const AGENT_COPY: Record<string, any> = {
-  notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud.",
+  // WHERE THE RESTART IS, IN WORDS, BECAUSE THIS SENTENCE CANNOT CARRY A LINK (2026-12-23):
+  // it reaches bb's error surface as a plain string, and that row draws its text in a <pre>
+  // (bb apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx, TimelineSystemDetailBlock),
+  // so a markdown or bare URL would arrive as characters. The console's own name for the page
+  // is "your piercloud page" (pc-control, templates/console_repair.html: "open your piercloud
+  // page and press Restart"), and its Restart card is /your-pc#your-pc-restart.
+  notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
 };
 
 function agentUnreachable(cause: any = undefined) {
@@ -120,6 +133,13 @@ const FIELD_CAPS: Record<string, any> = {
   abort: { conversation: MAX_ID_CHARS },
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
   "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
+  // The answer to one thread.send.request (main's ruling 2026-12-23): sent names
+  // the destination whose new turn was started; thread is empty otherwise, and
+  // message is the bridge's one sentence for a refusal or a failure.
+  "thread-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, thread: MAX_ID_CHARS, message: 1024 },
+  // The answer to one agent.spawn.request (the Agent tool, lane bb-agents): the
+  // child bb thread's id when it started, the bridge's sentence otherwise.
+  "agent-spawn-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
   "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
   // The answer to a pi package request (t875). Every string here is a field of
   // the schema's pi-package-result branch; version and integrity are empty on a
@@ -137,7 +157,7 @@ const FIELD_CAPS: Record<string, any> = {
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "thread-result": ["thread", "message"], "agent-spawn-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -518,6 +538,15 @@ const state: any = {
   // text and replaying it as turns is what the owner saw ("it unblocked now and
   // continued to send all the 'continue'", #1739).
   watches: new Map(), // threadId -> the thread's one watch (see watchRecord)
+  // THE RUNS THE DAEMON HAS OPEN, by thread: what its own list named at start and
+  // what the watch then showed begin and end, kept in memory and nowhere else. The
+  // run is pi-durable's (pc-agentd's pi.live document is the truth), so this map is
+  // a copy of the last answer, never a claim that outlives its run: a file would
+  // outlive it, which is why there is none (lane durable-shared).
+  running: new Map(),
+  // The re-attach is a one-shot (see reattachRuns): initialize may come twice, the
+  // daemon is asked once.
+  reattached: false,
   // The plugin requests this process has already answered. A re-watch replays
   // the daemon's committed view, so the same plugin.request can arrive twice;
   // the daemon's own dedup makes the second answer harmless, and this keeps the
@@ -933,6 +962,26 @@ function closeOpenItem(threadId: any = undefined, status: any = undefined) {
   // never got to say, and for a watch that stopped before the frame.
   for (const [call, kept] of [...(turn.openTools ?? new Map())]) {
     turn.openTools.delete(call);
+    // A rewind's row is this plugin's own extension item, so the close that finishes a
+    // turn which never got its answer has to keep that shape: bb draws a row by the
+    // item it was opened with, and an extension item closed as a tool is a row with no
+    // renderer. The card says the same thing the tool row would have: the result never
+    // reached bb.
+    if (kept.rewind === true) {
+      sendDeltas(threadId, [{
+        kind: "item.close",
+        key: { providerItemId: call },
+        status: status === "completed" ? "interrupted" : status,
+        item: {
+          type: "extension",
+          kind: REWIND_KIND,
+          payload: { ...(kept.payload ?? {}), answer: status === "completed" ? "interrupted; its result never reached bb" : "interrupted" },
+        },
+        presentation: REWIND_PRESENTATION,
+        providerTurnId: turn.turn,
+      }]);
+      continue;
+    }
     sendDeltas(threadId, [{
       kind: "item.close",
       key: { providerItemId: call },
@@ -1035,27 +1084,113 @@ function turnStartTimeoutMs() {
 // for the suite's own short bounds.
 function durationWords(ms: any = undefined) {
   const value = positiveMs(ms, DEFAULT_TURN_START_TIMEOUT_MS);
-  return value % 1000 === 0 ? String(value / 1000) + " seconds" : String(value) + " milliseconds";
+  if (value % 1000 !== 0) return String(value) + " milliseconds";
+  const seconds = value / 1000;
+  return String(seconds) + (seconds === 1 ? " second" : " seconds");
 }
 
 // turnStartNoticeWords is the line a turn that has not begun yet shows, while it
 // still may: what is true (the message was taken, nothing has started), how long
 // is left, and nothing to do yet. It fails nothing.
 function turnStartNoticeWords(noticeMs: any = undefined, timeoutMs: any = undefined) {
-  const left = Math.max(0, positiveMs(timeoutMs, turnStartTimeoutMs()) - positiveMs(noticeMs, turnStartNoticeMs()));
+  // NO COUNTDOWN, AND THE BOUNDS ARE STILL PASSED (2026-12-23, main's ruling after Pier's
+  // 390 px picture): this line STAYS in the transcript above the verdict, so "if nothing
+  // starts in 45 seconds" went on promising a future that the line beneath it had already
+  // spent -- two rows contradicting each other. What is true in both states is the state
+  // (the message was taken, nothing has started) and the two endings, one of which is the
+  // verdict. Neither argument is read any more: the callers still pass their clocks, and
+  // turnStartWords is the sentence that names the bound, because it can only be drawn once
+  // the bound has run out.
+  void noticeMs; void timeoutMs;
   return "Your piercloud's agent has your message and has not started answering yet. "
-    + "If nothing starts in " + durationWords(left) + ", the send is given up on.";
+    + "It ends either in an answer, here, or in a line that says the send was given up on.";
 }
 
 // turnStartWords is the sentence a turn that never began shows: what happened
 // (the message was taken, nothing started), how long was waited, and the one move
 // that helps. The number is read from the same bound the guard used, so the
 // sentence can never outlive the timeout it names.
+//
+// NOTHING IS SAID ABOUT RESTARTING, because nothing in this state is about the
+// piercloud (pier's slice, 2026-12-22): the sentence used to end "... if this
+// keeps happening, restart your piercloud", and the state it fired in was a
+// message the daemon had taken and queued behind a step of the run still in
+// flight -- a healthy piercloud that a restart cannot help, told to the person who
+// then restarted it. A restart is named only where it is the remedy: the agent
+// being away has its own line (awayWords), which says the answer is paused and
+// what will bring it back.
 function turnStartWords(timeoutMs: any = undefined) {
   return "Your piercloud's agent took your message but did not start answering within "
     + durationWords(positiveMs(timeoutMs, turnStartTimeoutMs())) + ". "
-    + "Send your message again; if this keeps happening, restart your piercloud.";
+    + "Send your message again.";
 }
+
+// turnStartStepWords is the line for the OTHER silence, and it is not a failure:
+// the harness took the message while a step of the run it was already in was
+// still going (a bash tool polling for up to a minute on pier's slice), so the
+// daemon placed the input at that run's next boundary and nothing has been
+// committed for it yet. A live run is the opposite of a wedge -- the guard exists
+// to catch a submit nothing will ever start -- so this line says what is true
+// (the previous step is still going), that nothing was lost, and what happens
+// next, and it closes nothing.
+function turnStartStepWords() {
+  return "Your piercloud's agent is still finishing the previous step, so it has not started on your message yet. "
+    + "It starts on your message as soon as that step ends.";
+}
+
+// keptWorkingWords is the line a reconnecting bridge says when it has taken a run
+// back from the daemon (debugging note 2026-12-23, "bb tells a person to retry a run
+// that never stopped"). bb writes its own row when its host daemon dies --
+// "Thread interrupted because the host daemon disconnected / Please retry the thread
+// to continue" -- and that row is bb's to withhold, not a provider's. What this
+// bridge knows, and bb does not, is that the run never stopped: the daemon was in
+// the middle of a step the whole time, and the chat has just been attached to it
+// again. So the true sentence is said once, next to bb's, and it asks for nothing:
+// there is no retry to press, and pressing one is what bb refuses as competing_turn.
+function keptWorkingWords() {
+  return "Your agent kept working. This chat has reconnected to it; nothing was lost.";
+}
+
+// ONE LIFE, ONE LINE, WHATEVER bb STARTED (measured 2026-12-23 in a sandbox): bb can
+// hold TWO bridges of this plugin in one life of bb — the wake-up's retry starts one and
+// the page opening the thread starts another — and each takes the run back, so each would
+// say this sentence and the page would read it twice, over a turn drawn twice. The mark
+// below is keyed on the RUN and on the bb LIFE (the host daemon is this process's parent,
+// so a restarted bb is a different one) and lives in the plugin's data dir because the two
+// bridges are two processes. A new life is a new reconnection and says it again.
+function keptWorkingMarks() {
+  if (state.dataDir === null) return null;
+  try {
+    const held = JSON.parse(readFileSync(join(state.dataDir, "kept-working.json"), "utf8"));
+    return Array.isArray(held?.marks) ? held.marks.filter((row: any) => typeof row?.threadId === "string" && typeof row?.turn === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** True when this life already said the line for this run. The mark is written BEFORE
+ * the delta, so a crash between the two cannot say it twice. */
+function keptWorkingSaid(threadId: any = undefined, turn: any = undefined) {
+  if (state.dataDir === null) return false;
+  const life = String(process.ppid);
+  const marks = keptWorkingMarks();
+  if (marks === null) return false;
+  if (marks.some((row: any) => row.threadId === threadId && row.turn === String(turn ?? "") && row.life === life)) return true;
+  const next = [...marks, { threadId, turn: String(turn ?? ""), life, at: Date.now() }].slice(-KEPT_WORKING_MARKS);
+  try {
+    const target = join(state.dataDir, "kept-working.json");
+    const temp = target + "." + randomBytes(6).toString("hex");
+    writeFileSync(temp, JSON.stringify({ marks: next }), { mode: 0o600 });
+    renameSync(temp, target);
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// How many reconnections are remembered. A page reads one; the bound is so a slice that
+// runs for a month cannot grow this file without end.
+const KEPT_WORKING_MARKS = 16;
 
 // clearStartGuard() drops the record's two timers. Called by every path that
 // settles the record they were armed on, so neither can outlive its turn.
@@ -1100,19 +1235,54 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
     turn.noticeTimer = undefined;
     if (!stillWaiting()) return;
     // A line, not a verdict: the turn may still start, and nothing is closed.
+    // WHICH line is the difference the live run makes: "if nothing starts in 45
+    // seconds, the send is given up on" is a promise this bridge cannot keep while
+    // a step of another run is in flight (the daemon will place the message at
+    // that run's boundary, however long the step takes), so the one thing that is
+    // true is said instead, and the run's own end is what ends it.
+    const step = runInFlight(threadId);
+    if (step) turn.stepSaid = true;
     sendDeltas(threadId, [{
       kind: "provider.warning",
-      summary: turnStartNoticeWords(noticeMs, timeoutMs),
+      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),
       category: "general",
     }]);
   }, noticeMs);
   if (typeof noticeTimer.unref === "function") noticeTimer.unref();
   turn.noticeTimer = noticeTimer;
-  const timer = setTimeout(() => {
+  const expire = async () => {
     turn.startTimer = undefined;
     // The same record, still unopened: a turn.started, a close, or a newer submit
     // on this thread has already settled what this timer was armed for.
     if (!stillWaiting()) return;
+    // A STEP OF ANOTHER RUN STILL IN FLIGHT IS NOT A WEDGE, and this is the state
+    // pier's slice died in (2026-12-22): after a bb restart the harness carries
+    // the previous run on, the person's message is queued at that run's boundary,
+    // and a bash tool polling for a minute commits nothing in between. The bound
+    // exists to catch a submit nothing will ever start; a run the daemon is
+    // running is the opposite of that, so the wait goes on, said once in plain
+    // words, and only the run's own end makes the next expiry a verdict.
+    //
+    // ASK, DON'T GUESS (lane durable-shared): a record this process never adopted
+    // is not the daemon's word, so before speaking the verdict the daemon is asked
+    // once — `list` names every live run in its store, including one this process
+    // has no turn for. A verdict is only ever said about a conversation the daemon
+    // says is idle, or one waiting longer than the hard bound.
+    const since = typeof turn.submittedAt === "number" ? turn.submittedAt : Date.now();
+    const bounded = Date.now() - since < RUN_IN_FLIGHT_MAX_MS;
+    let step = runInFlight(threadId);
+    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);
+    // The record may have opened or been replaced while that answer was on its way.
+    if (!stillWaiting()) return;
+    if (step && bounded) {
+      if (turn.stepSaid !== true) {
+        turn.stepSaid = true;
+        sendDeltas(threadId, [{ kind: "provider.warning", summary: turnStartStepWords(), category: "general" }]);
+      }
+      turn.startTimer = setTimeout(() => void expire(), timeoutMs);
+      if (typeof turn.startTimer.unref === "function") turn.startTimer.unref();
+      return;
+    }
     const words = turnStartWords(timeoutMs);
     turn.boundarySent = true;
     clearCloseGuard(threadId);
@@ -1132,7 +1302,8 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
     void state.client.request("abort", { conversation: record.conversation }).catch((error: any) => {
       if (process.env.PC_AGENT_DEBUG) process.stderr.write("no-start abort: " + String(error?.message ?? error) + "\n");
     });
-  }, timeoutMs);
+  };
+  const timer = setTimeout(() => void expire(), timeoutMs);
   if (typeof timer.unref === "function") timer.unref();
   turn.startTimer = timer;
 }
@@ -1265,6 +1436,17 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
   const turn = state.turns.get(threadId);
   let event = frame.event;
   if (!event) return;
+  // A FRAME OF ANOTHER RUN IS NOT THIS TURN'S. A record whose turn has not opened
+  // is a message the daemon took and has not started, and its watch is live: the
+  // run it is queued behind keeps committing (its tool's result, its answer, its
+  // own turn.completed), and every one of those names a turn this record is not.
+  // Drawing them here would put the previous run's answer inside the person's
+  // message, and bb would refuse the post anyway (a turn-scoped event for a turn
+  // it holds no turn/started for, packages/db/src/data/events.ts). What may open
+  // the record is its own turn.started; state is the run's own model of the
+  // conversation and is read by both.
+  if (turn && turn.turn === null && event.type !== "turn.started" && event.type !== "state"
+      && typeof event.turn === "string" && event.turn !== "") return;
   if (turn) {
     if (turn.waiting !== undefined) { turn.waiting.push(event); return; }
     if (onAccountEvent(threadId, turn, event)) return;
@@ -1272,6 +1454,8 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
   }
   switch (event.type) {
     case "state":
+      // No run is in flight past this frame (the daemon's own idle).
+      if (event.state !== "running") forgetRun(threadId);
       // An idle that follows a close this bridge already sent says nothing new:
       // the boundary and the idle left together (sendTurnClose).
       if (event.state !== "running" && turn && turn.boundarySent) break;
@@ -1304,6 +1488,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
         turn.openThought = undefined;
       }
       turn.turn = event.turn;
+      // THE ONE FRAME THAT OPENS A RUN, and so the one that is remembered: the start
+      // bound reads the same entry, so a message queued behind a live step is never
+      // failed as a wedge (see runInFlight). In memory only: a later life asks the
+      // daemon (see reattachRuns).
+      rememberRun(threadId, {
+        conversation: threadRecord(threadId)?.conversation,
+        turn: event.turn,
+        fromSeq: Number.isInteger(frame.seq) ? frame.seq : 1,
+      });
       // The acceptance rides the TURN, not the door (#1507). Sent bare (as
       // this bridge used to, before the submit) the delta is dropped: bb keeps
       // an accepted input without a turn on a pending list it flushes only when
@@ -1409,6 +1602,27 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // The row is open until its close arrives. Remembering it is what lets the
       // turn's own close finish the row when the close never comes (closeOpenItem).
       turn.openTools = turn.openTools ?? new Map();
+      // A REWIND IS THE CHAT'S ONE CARD, NOT A ROW THAT NAMES codemode. Pi Roam draws
+      // the `pc.rewind` entry as a card; bb has no entry renderer, so the call IS the
+      // row here, and it is opened as this plugin's own extension item: bb draws the
+      // header (the card's sentence, once the answer says how much it collapsed) and
+      // the app artifact draws the body (src/rewind.ts, and the renderer in app.ts).
+      // Nothing is lost when this read fails: every other call — including a call whose
+      // own words the emitter cap cut in half — takes the plain row below, exactly as
+      // it did before this card existed.
+      const rewind = rewindCall(event.tool, args);
+      if (rewind !== null) {
+        const payload = { anchor: rewind.name, entry: "", collapsed: 0, restored: false, summary: rewind.summary, answer: "" };
+        turn.openTools.set(String(event.call), { tool: event.tool, title, rewind: true, payload });
+        sendDeltas(threadId, [{
+          kind: "item.open",
+          key: { providerItemId: event.call },
+          item: { type: "extension", kind: REWIND_KIND, payload },
+          presentation: REWIND_PRESENTATION,
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
       turn.openTools.set(String(event.call), { tool: event.tool, title });
       sendDeltas(threadId, [{
         kind: "item.open",
@@ -1439,8 +1653,52 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.completed": {
       if (!turn) return;
+      const opened = turn.openTools?.get(String(event.call)) ?? null;
       turn.openTools?.delete(String(event.call));
       const title = turn.toolTitles?.get(String(event.call)) ?? toolTitle(event.tool);
+      // THE CARD'S HEADER IS THE CALL'S OWN ANSWER. The facts the sentence carries —
+      // the entry the context now starts at and how many entries went — are what Pi
+      // Roam's card takes from the entry's data; here they come from the answer
+      // pc-tenant composed (words.ts, rewoundText), because that answer is the only
+      // thing a rewind puts on the wire. A refused rewind is that same row with the
+      // refusal in it: the person asked for a rewind and did not get one, and the
+      // sentence says why ("would free only ~2.4k tokens").
+      if (opened !== null && opened !== undefined && opened.rewind === true) {
+        const facts = rewindAnswer(event.output);
+        const summary = String(opened.payload?.summary ?? "");
+        const said = facts !== null ? "" : rewindRefusal(event.output);
+        const payload = {
+          anchor: facts !== null && facts.name !== "" ? facts.name : String(opened.payload?.anchor ?? ""),
+          entry: facts !== null ? facts.entry : "",
+          collapsed: facts !== null ? facts.collapsed : 0,
+          restored: facts !== null ? facts.restored : false,
+          summary,
+          answer: said,
+        };
+        // THE CARD ALSO STANDS ABOVE THE COMPOSER, because a finished turn is FOLDED:
+        // bb draws a done turn's work as one "Worked for 54ms" row, so a card that only
+        // lives in the transcript is a card nobody reads. The thread-level state is the
+        // same payload, drawn by the same component (app.ts, RewindBanner); it moves
+        // when the next rewind lands, and bb forgets it with the thread. A refused
+        // rewind sets nothing: the context did not move.
+        if (facts !== null) {
+          sendDeltas(threadId, [{ kind: "extension.state", extensionKind: REWIND_KIND, payload }]);
+        }
+        sendDeltas(threadId, [{
+          kind: "item.close",
+          key: { providerItemId: event.call },
+          status: facts !== null ? "completed" : "failed",
+          item: { type: "extension", kind: REWIND_KIND, payload },
+          presentation: {
+            ...REWIND_PRESENTATION,
+            // A refused rewind's sentence is the answer's own first line, drawn as the
+            // row's headline; bb's own status word carries a failure that said nothing.
+            ...(facts !== null ? { title: rewindTitle(payload.anchor, payload.collapsed) } : (said !== "" ? { title: said } : {})),
+          },
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
       sendDeltas(threadId, [{
         kind: "item.close",
         key: { providerItemId: event.call },
@@ -1452,11 +1710,32 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
     }
     case "tool.interrupted": {
       if (!turn) return;
+      // ONE ROW, OPENED ONCE. The daemon settles a call a restart cut as
+      // interrupted, and the bridge may already hold the row: a re-attached thread
+      // replays the call before its settlement (see attachRun), and a turn that
+      // drew the call live holds it in openTools. Opening it a second time under
+      // the same key is two starts for one row. A call this process never saw
+      // (the row a restart cut before this life began) is the one case that opens
+      // it here, because a settlement with no start is a row bb cannot store.
+      const drawn = turn.openTools?.get(String(event.call)) ?? null;
       turn.openTools?.delete(String(event.call));
       const key = { providerItemId: event.call };
-      const item = { type: "tool", tool: event.tool };
+      if (drawn !== null && drawn !== undefined && drawn.rewind === true) {
+        sendDeltas(threadId, [{
+          kind: "item.close",
+          key,
+          status: "interrupted",
+          item: { type: "extension", kind: REWIND_KIND, payload: { ...(drawn.payload ?? {}), answer: "interrupted by a restart; never re-sent" } },
+          presentation: REWIND_PRESENTATION,
+          providerTurnId: event.turn,
+        }]);
+        break;
+      }
+      const item = drawn === null
+        ? { type: "tool", tool: event.tool }
+        : { type: "tool", tool: drawn.tool ?? event.tool, ...(drawn.title === undefined ? {} : { title: drawn.title }) };
       sendDeltas(threadId, [
-        { kind: "item.open", key, item, providerTurnId: event.turn },
+        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),
         {
           kind: "item.close",
           key,
@@ -1504,6 +1783,51 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "thread.send.request": {
+      // A wake (main's ruling 2026-12-23). Off this event's stack, like a side
+      // chat: the delta stream never waits on bb's API.
+      void handleThreadSendRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("thread send: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "agent.send.request": {
+      // The agent messaged another agent (SendMessage). Off this event's stack, like
+      // a wake: resolving an address is bb's API and the delta stream never waits on
+      // it.
+      void handleAgentSendRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent send: " + String(error?.message ?? error) + String.fromCharCode(10));
+      });
+      break;
+    }
+    case "agent.stop.request": {
+      // The agent asked to stop an agent it started (TaskStop). Off this event's
+      // stack, like the spawn: stopping a chat is bb's API, and the delta stream
+      // never waits on it.
+      void handleAgentStopRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent stop: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "agent.list.request": {
+      // The agent asked which children this chat has (ListAgents). Off this
+      // event's stack, like the spawn: reading bb's tree is bb's API and the
+      // delta stream never waits on it.
+      void handleAgentListRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent list: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "agent.spawn.request": {
+      // The agent asked for a child agent (the Agent tool, the pi CLI's subagents
+      // extension is the reference). Off this event's stack, like a plugin
+      // request: creating a thread is bb's API and the delta stream never waits
+      // on it.
+      void handleAgentSpawnRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent spawn: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
     case "side-chat.request": {
       // The agent asked for a side chat (dev-zone-home ADR). Off this event's
       // stack, like a plugin request: the delta stream never waits on bb's API.
@@ -1535,6 +1859,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       break;
     }
     case "turn.completed": {
+      forgetRun(threadId);
       if (!turn || turn.boundarySent) return;
       closeOpenItem(threadId, event.status === "completed" ? "completed" : "interrupted");
       // Only a model failure can be an account that ran out; every other reason is
@@ -1658,7 +1983,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, failedTurnWords, turnStartNoticeMs, turnStartNoticeWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, backWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -1714,6 +2039,17 @@ function awayWords() {
     + "it picks up where it stopped as soon as the agent is back.";
 }
 
+// backWords CLOSES the line above (main's ruling, 2026-12-23, after a picture on tutto:
+// an update's restart showed "paused, not lost" over a tool that had been running again
+// for a minute and a half). The warning stays in the transcript -- bb's rows are not
+// ours to withdraw -- so what has to change is the tense under it: once the watch is
+// live again, one quiet line says the outage is over and how long it was. Nothing to do,
+// nothing failed, and the answer that carried on is the run's own ending, not this line.
+function backWords(outageMs: any = undefined) {
+  return "Your piercloud's agent was away for " + durationWords(Math.max(1000, Number(outageMs) || 0)) + " while it restarted. "
+    + "This answer carried on from where it stopped.";
+}
+
 // watchRecord() is a thread's one watch: its stream, the last seq it saw, its
 // reconnect budget, and whether that stream is open on the current connection.
 function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq: any = undefined) {
@@ -1722,6 +2058,7 @@ function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq
     record,
     lastSeq: fromSeq,
     attempts: 0,
+    saidAt: undefined,
     // Whether this outage has been said in words (sayAway): one line per outage,
     // cleared by the stream that ends it.
     said: false,
@@ -1782,9 +2119,18 @@ function openStream(watch: any = undefined) {
       watch.live = true;
       watch.failed = false;
       // The outage is over: the fast burst is owed to the next one, and a retry
-      // that was waiting is done with.
+      // that was waiting is done with. The line that said "paused, not lost" gets
+      // its past tense in the same breath, for the chat it was said over and only
+      // while that chat still has a turn to carry on.
+      const wasAway = watch.said === true;
+      const awaySince = watch.saidAt;
       watch.attempts = 0;
       watch.said = false;
+      watch.saidAt = undefined;
+      if (wasAway) {
+        const turn = state.turns.get(threadId);
+        if (turn && !turn.boundarySent) sayWarning(threadId, backWords(Date.now() - (typeof awaySince === "number" ? awaySince : Date.now())));
+      }
       if (watch.retry !== undefined) clearTimeout(watch.retry);
       watch.retry = undefined;
       return watchId;
@@ -1823,6 +2169,7 @@ function sayAway(threadId: any = undefined, watch: any = undefined) {
   const turn = state.turns.get(threadId);
   if (!turn || turn.boundarySent) return;
   watch.said = true;
+  watch.saidAt = Date.now();
   sayWarning(threadId, awayWords());
 }
 
@@ -1852,6 +2199,187 @@ function resumeWatch(threadId: any = undefined) {
   watch.retry = timer;
 }
 
+
+// --- THE RUN A RESTART LEFT IN FLIGHT (re-attach, 2026-12-22) ---------------
+//
+// A bb restart takes this bridge with it and never pc-agentd: the harness keeps
+// the run and the tool call it was inside, and the frames it commits while
+// nothing is connected are on the journal. bb has already interred the thread by
+// the time this process starts ("Thread interrupted because the host daemon
+// disconnected"), so the chat ended under a sentence that told the person to
+// retry -- and the retry then queued behind the run that was still going (pier's
+// slice, thr_tpihdcactt: a 330 s bash tool, and the click that could not work).
+//
+// The end that needs no second prompt is re-attach. At start this process ASKS THE
+// DAEMON which runs are live -- pc-agentd's list, which names the thread, the
+// conversation, the turn and the seq that turn started at -- and takes each of those
+// threads back: its identity, the watch reopened at the turn's own first frame, and
+// then the replay carries what bb never saw, the tool call the restart cut and its
+// result included, and the boundary that closes the turn. bb's own status table
+// accepts exactly that (packages/domain/src/thread-lifecycle.ts: error -> run.started
+// -> active), so a thread bb interred a second ago goes back to working instead of
+// asking for a click that would queue behind the live run.
+//
+// NOTHING ABOUT A RUN IS WRITTEN DOWN HERE (lane durable-shared, owner ask
+// 2026-12-22: "don't reinvent the wheel, pi durable gives us that for free"). The
+// run is pi-durable's own pi.live document, present exactly while the conversation
+// is busy; the daemon reads it and answers. A file of ours could outlive the run it
+// describes and name work nobody is doing -- and it would only ever cover the runs
+// THIS process happened to watch, where the daemon knows every one in its store.
+const RUN_IN_FLIGHT_MAX_MS = 30 * 60 * 1000;
+
+/** THE DAEMON'S OWN ANSWER ABOUT WHAT IS RUNNING (lane durable-shared, 2026-12-22).
+ *
+ * A run in flight belongs to the daemon, not to this process: pi-durable keeps it
+ * in the conversation's own `pi.live` document, and pc-agentd's `list` reports it as
+ * `running` with the daemon's turn id and the seq that turn started at. So the
+ * question "is this thread's conversation busy, and where does its turn begin" is
+ * asked, never remembered: nothing about a run is written to a file of ours, because
+ * a file survives the run it describes.
+ *
+ * A daemon too old to answer this shape (no running/turnSeq) or one that cannot
+ * answer at all has told us nothing, and the answer is "no run" — which is exactly
+ * what this bridge did before it could ask.
+ */
+async function daemonRuns() {
+  let answer;
+  try {
+    answer = await state.client.request("list", {});
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("list refused: " + String(error?.message ?? error) + "\n");
+    return [];
+  }
+  const runs = [];
+  for (const entry of Array.isArray(answer?.conversations) ? answer.conversations : []) {
+    if (entry === null || typeof entry !== "object") continue;
+    if (typeof entry.thread !== "string" || entry.thread === "") continue;
+    if (typeof entry.conversation !== "string" || entry.conversation === "") continue;
+    const fromSeq = Number.isInteger(entry.turnSeq) && entry.turnSeq > 0 ? entry.turnSeq : undefined;
+    runs.push({
+      threadId: entry.thread,
+      conversation: entry.conversation,
+      running: entry.running === true,
+      turn: typeof entry.turn === "string" ? entry.turn : undefined,
+      fromSeq,
+    });
+  }
+  return runs;
+}
+
+/** The conversations a run is live on, right now: what a re-attach and the start
+ * bound read. A daemon that names none has told us nothing to do. */
+async function runningRuns() {
+  return (await daemonRuns()).filter((run) => run.running === true);
+}
+
+/** rememberRun() takes the daemon's word about a run: from its list at start, or
+ * from the turn.started that opened it on a watch. A record already held for the
+ * thread is the same run restated (a re-watch replaying it) and keeps the seq it had
+ * first, so a re-attach lands on the turn's own first frame. */
+function rememberRun(threadId: any = undefined, entry: any = undefined) {
+  if (typeof threadId !== "string" || threadId === "") return;
+  if (entry === null || typeof entry !== "object" || typeof entry.turn !== "string" || entry.turn === "") return;
+  const held = state.running.get(threadId);
+  if (held !== undefined && held.turn === entry.turn) return;
+  state.running.set(threadId, {
+    conversation: String(entry.conversation ?? ""),
+    turn: entry.turn,
+    fromSeq: Number.isInteger(entry.fromSeq) && entry.fromSeq > 0 ? entry.fromSeq : 1,
+  });
+}
+
+/** forgetRun() is the run ending, whatever ended it: a turn.completed, an idle, a
+ * close this bridge sent, or a daemon that no longer names it. */
+function forgetRun(threadId: any = undefined) {
+  if (typeof threadId !== "string") return;
+  state.running.delete(threadId);
+}
+
+/** runInFlight() is this thread having a run the daemon opened and did not end, as
+ * this process last heard it: the entry it adopted at start (see reattachRuns) or one
+ * it saw begin on a watch. The start bound reads it, so a message queued behind a live
+ * step is never failed as a wedge; and because an entry can be missing (a watch that
+ * never opened, a run another process started), the bound's own expiry ASKS the daemon
+ * once before it would speak. */
+function runInFlight(threadId: any = undefined) {
+  return state.running.has(threadId);
+}
+
+/** attachRun() takes one thread back on the run its journal still holds. The
+ * watch opens one frame before the turn's own turn.started, so the replay opens
+ * the turn in bb (turn.open with the daemon's turn id), draws the tool call the
+ * restart cut and its settlement, the answer, and the boundary -- and keeps
+ * streaming if the run is still going. An adopted record has the shape a helper's
+ * adopted turn has, so a steer the person types lands in the live run. */
+async function attachRun(threadId: any = undefined, entry: any = undefined) {
+  if (typeof threadId !== "string" || state.turns.has(threadId) || state.watches.has(threadId)) return false;
+  const conversation = String(entry?.conversation ?? "");
+  if (conversation === "") return false;
+  const record = { conversation, providerThreadId: conversation, workspace: undefined };
+  state.threads.set(threadId, record);
+  sendThreadIdentity(threadId, conversation);
+  state.turns.set(threadId, {
+    turn: null,
+    itemOpen: false,
+    itemKey: null,
+    text: "",
+    messageCount: 0,
+    openThought: undefined,
+    boundarySent: false,
+    requestId: null,
+    adopted: true,
+    submittedAt: Date.now(),
+    stepSaid: false,
+    noticeTimer: undefined,
+    startTimer: undefined,
+  });
+  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));
+  return true;
+}
+
+/** reattachRuns() runs once, on bb's initialize: the runs the DAEMON says are live
+ * (list -> running, turn, turnSeq), each taken back on the turn's own first frame. A
+ * daemon too old to know list, or one that refuses it, names no run: the threads then
+ * stay as they are, which is what this bridge did before it could ask. */
+async function reattachRuns() {
+  if (state.reattached === true) return;
+  state.reattached = true;
+  for (const run of await runningRuns()) {
+    try {
+      const adopted = await attachRun(run.threadId, { conversation: run.conversation, turn: run.turn, fromSeq: run.fromSeq });
+      // Only a thread that was really taken back is in flight here: a thread this
+      // bridge already holds (or a daemon that would not watch) keeps whatever the
+      // watch says, and the start bound asks the daemon itself before it speaks.
+      if (adopted) {
+        rememberRun(run.threadId, run);
+        // AND THE PERSON IS TOLD THE RUN DID NOT STOP (debugging note 2026-12-23,
+        // "bb tells a person to retry a run that never stopped"). A bb restart during
+        // a run leaves bb's OWN error row above the work that carried on -- "Thread
+        // interrupted because the host daemon disconnected / Please retry the thread
+        // to continue" -- and that row is bb's, not a provider's, so it stays. The
+        // one fact beside it is this bridge's, and it is said here.
+        //
+        // ONCE PER RECONNECT, and this is the shape that makes it so: reattachRuns is
+        // the one-shot (state.reattached) and adopted is true only for a run the
+        // daemon names as live and this process did not already hold. A page load
+        // restarts nothing -- no initialize, no list, no line; a second tab reaches a
+        // thread this bridge already holds, which attachRun refuses; a run that ENDED
+        // or was lost while bb was away is not in the daemon's list, so nothing is
+        // adopted and nothing is claimed -- and no sentence is owed there, because a
+        // run this process never saw is not a fact it has.
+        //
+        // NOT THE MODEL'S, and nothing may make it so: a delta goes to bb's thread and
+        // to nobody else -- no item, no submit, no frame to the daemon -- so it cannot
+        // enter the conversation the harness holds or move the prompt cache around it.
+        if (!keptWorkingSaid(run.threadId, run.turn)) {
+          sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
+        }
+      }
+    } catch (error) {
+      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String((error as any)?.message ?? error) + "\n");
+    }
+  }
+}
 
 // --- plugin requests (W3, an earlier fix) ----------------------------------
 //
@@ -4002,6 +4530,546 @@ async function handleSideChatRequest(threadId: any = undefined, event: any = und
   }
 }
 
+// --- wakes: one op, thread.send (main's ruling 2026-12-23) ------------------
+//
+// pc-agentd commits a pc.thread-send-request entry — a tool's send_to_thread, or
+// the timers half's own Durable task — and its thread.send.request event reaches
+// this bridge. The bridge starts a turn in bb and answers with the thread-result
+// op, which the daemon commits as the request's result. Every exit answers, so
+// nothing is left waiting; a wake that arrives after a restart finds its journal
+// entry and is answered then.
+//
+// THE RULES LIVE HERE, in the op, and not in a caller:
+//   1. the destination must be this conversation's own thread, one of its
+//      children, or its parent. Only bb knows the tree, and only the frame this
+//      event arrived on names the SENDER, so a model can never write into a
+//      stranger's chat by typing an id.
+//   2. the idempotencyKey makes a replay ONE turn: a wake already sent answers
+//      sent and starts nothing, and a wake whose send was cut by a crash answers
+//      failed rather than risking a second turn.
+//   3. a person's stop wins: a stop recorded for the destination at or after the
+//      wake's commit refuses it, so a wake queued before the stop never starts.
+//   4. no cap of its own — the caps belong to the tools that ask (pc-timers'
+//      words.ts: 30 minutes per wait, one heartbeat).
+//   5. a timer's wake says so in its text (words.ts's timerText): bb has no
+//      initiator field, and the text is where an agent-started turn is marked.
+
+/** Where this bridge records what it has sent, beside the answered-request
+ * markers: one file per idempotency key, so a restart can tell a wake that landed
+ * from one it never sent. */
+function threadSendMarker(key: any = undefined) {
+  const root = answeredRoot();
+  if (root === null) return null;
+  const safe = String(key ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120);
+  if (safe === "") return null;
+  return join(root, "sent-" + safe + ".json");
+}
+
+function readMarker(path: any = undefined) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : { state: "claim" };
+  } catch {
+    return { state: "claim" };
+  }
+}
+
+/** The stops this bridge has seen, by thread, kept in its own file so a bb
+ * restart does not forget the person's last word. */
+function threadStopsPath() {
+  return state.dataDir === null ? null : join(state.dataDir, "thread-stops.json");
+}
+
+function threadStoppedAt(threadId: any = undefined) {
+  const path = threadStopsPath();
+  if (path === null) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    const at = parsed?.stops?.[String(threadId ?? "")];
+    return typeof at === "number" && Number.isFinite(at) ? at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Record that a person stopped this thread now (called from thread/stop, before
+ * the abort goes out). Read-modify-write: a few dozen bytes, on a tap. */
+function noteThreadStop(threadId: any = undefined) {
+  const path = threadStopsPath();
+  if (path === null) return;
+  const id = String(threadId ?? "");
+  if (id === "") return;
+  let stops: any = {};
+  try {
+    stops = JSON.parse(readFileSync(path, "utf8"))?.stops ?? {};
+  } catch {
+    stops = {};
+  }
+  if (stops === null || typeof stops !== "object") stops = {};
+  stops[id] = Date.now();
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, JSON.stringify({ v: 1, stops }), { mode: 0o600 });
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("thread stop not recorded: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+/** One thread row from bb's own API, or null when it cannot be read. A read that
+ * fails is never a claim about the tree: the wake is refused rather than guessed
+ * at. The route answers the row itself in some versions and {thread} in others,
+ * so both are read here and neither is assumed. */
+async function threadRow(id: any = undefined) {
+  try {
+    const answer: any = await bbApi("GET", "/api/v1/threads/" + encodeURIComponent(String(id ?? "")));
+    const row = answer?.thread ?? answer;
+    return row !== null && typeof row === "object" ? row : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Rule 1: this conversation's own thread, its children and its parent — one
+ * level each way, which is what the ruling names. Answers a refusal sentence or
+ * which member it is. */
+async function threadFamily(sender: any = undefined, destination: any = undefined) {
+  const from = String(sender ?? "");
+  const to = String(destination ?? "");
+  if (from === "" || to === "") return { refusal: "That is not a thread this chat can reach." };
+  if (to === from) return { kind: "own" };
+  const dest = await threadRow(to);
+  if (dest === null) return { refusal: "bb has no thread " + to + " (or could not read it just now), so nothing was sent." };
+  if (String(dest.parentThreadId ?? "") === from) return { kind: "child" };
+  const own = await threadRow(from);
+  if (own !== null && String(own.parentThreadId ?? "") === to) return { kind: "parent" };
+  return { refusal: "That chat is not this one, a chat it started, or the chat that started it, so a message cannot be sent there." };
+}
+
+/** Rules 1-3, then bb's own send: one turn in the destination, marked as coming
+ * from THIS thread.
+ *
+ * ONE EXCEPTION TO RULE 1, and it is the address's, not the sender's (lane
+ * bb-agents-3): SendMessage's ADDRESSED arm names a chat outright — main (the top
+ * of this tree, which can be two levels up) or session:<chat> (another of the
+ * person's chats) — and a bare name that only the slice's other chats answered.
+ * The resolver says so with external:true, and this skips ONLY the tree check. The
+ * person's stop rule, the idempotency marker and bb's own /send are still the
+ * wake's: a chat outside this tree is a chat the person owns, not a chat this
+ * daemon may reach by accident. */
+async function sendWake(threadId: any = undefined, request: any = undefined) {
+  const family: any = request?.external === true ? {} : await threadFamily(threadId, request.thread);
+  if (family.refusal !== undefined) return { outcome: "refused", thread: "", message: family.refusal };
+  const stoppedAt = threadStoppedAt(request.thread);
+  if (stoppedAt !== undefined && stoppedAt >= request.at) {
+    return {
+      outcome: "refused",
+      thread: "",
+      message: "They stopped that chat after this wake was queued, so it was not started. Ask them before sending again.",
+    };
+  }
+  const marker = threadSendMarker(request.idempotencyKey);
+  if (marker !== null) {
+    if (existsSync(marker)) {
+      if (String(readMarker(marker).state ?? "claim") === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      return {
+        outcome: "failed",
+        thread: "",
+        message: "bb was restarted while this wake was being sent, so it may already be in that chat. Check there before sending it again.",
+      };
+    }
+    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+    writeFileSync(marker, JSON.stringify({ state: "claim", at: Date.now(), thread: request.thread, mode: request.mode }), { mode: 0o600 });
+  }
+  try {
+    // bb's OWN "queue-if-active" REFUSES an active thread (thread-send.ts's
+    // resolveSendMode); the daemon's mode of that name means "behind the turn
+    // that is running", which bb spells "auto". start stays start: a wake never
+    // steals a live turn.
+    //
+    // THE ROUTE IS /send, NOT /messages (measured 2026-12-23 in sandbox bb-timers
+    // against the pinned bb 0.51.1-nightly.48446888482.1): "POST
+    // /api/v1/threads/<id>/messages" answers 404 not_found - bb has no such route,
+    // and its api/v1 surface admits no /messages under a thread at all. The wake
+    // path had only ever been proven against the suite's own fake bb, so the first
+    // real timer in a sandbox answered "bb could not start a turn there: ... 404"
+    // and the chat underneath stayed at "Working...". /send is bb's own send: its
+    // mode field takes exactly the two words this op speaks, and it answers
+    // {ok: true, delivery: "sent" | "queued"}.
+    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/send", {
+      input: [{ type: "text", text: request.text }],
+      mode: request.mode === "queue-if-active" ? "auto" : "start",
+      senderThreadId: threadId,
+    });
+  } catch (error: any) {
+    if (marker !== null) rmSync(marker, { force: true });
+    const said = String(error?.message ?? error);
+    if (said.includes("already_active")) {
+      return {
+        outcome: "refused",
+        thread: "",
+        message: "That chat is running a turn right now, so the wake was not started. Send it with mode queue-if-active to wait behind it.",
+      };
+    }
+    return { outcome: "failed", thread: "", message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
+  }
+  if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread }), { mode: 0o600 });
+  return { outcome: "sent", thread: request.thread, message: "" };
+}
+
+async function handleThreadSendRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    thread: String(event.thread ?? ""),
+    text: String(event.text ?? ""),
+    mode: event.mode === "queue-if-active" ? "queue-if-active" : "start",
+    idempotencyKey: String(event.idempotencyKey ?? ""),
+    at: Number(event.at ?? 0),
+  };
+  if (request.requestId === "" || request.thread === "" || request.text === "" || request.idempotencyKey === "") return;
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const sent = await sendWake(threadId, request);
+    await answer(sent.outcome, sent.thread, sent.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not start that turn: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- the Agent tool (lane bb-agents) -------------------------------------
+//
+// pc-agentd's Agent tool commits a request; its event reaches this bridge, which
+// asks the plugin's own server artifact to create the child thread (bb's plugin
+// SDK lives on the server context: threads.get, threads.list, threads.spawn) and
+// answers with agent-spawn-result. Every exit answers, so the tool is never left
+// waiting.
+//
+// The child is a bb thread of its own, nested under the parent and owned by it,
+// with "auto" notifications: bb core wakes the parent with the child's answer
+// when its turn ends (child-thread-notifications.ts), which is the whole of "the
+// agent reports back". Nothing here waits for the child's work.
+
+/** A marker written before the child is created and kept until the answer is
+ * committed. A replayed request that finds it (the bridge died between the spawn
+ * and the answer) answers failed instead of creating a second child, so one
+ * Agent call is one agent across a restart. */
+function agentMarker(requestId: any = undefined) {
+  const root = answeredRoot();
+  return root === null ? null : join(root, "agent-" + requestId + ".opening");
+}
+
+async function openAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = {
+    sourceThreadId: threadId,
+    requestId: request.requestId,
+    prompt: request.prompt,
+    description: request.description,
+    type: request.type,
+    // The person's own cap, read by pc-agentd from subagents.json through the
+    // shared loadSettings: the server artifact holds no number of its own, and it
+    // queues the spawn rather than refusing it (main's ruling 2026-12-23).
+    maxConcurrent: request.maxConcurrent,
+  };
+  if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.spawn", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    // A refusal is an answer, not a throw: it carries the sentence the model acts on.
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused, queued: false };
+    // And so is a place in the line: no chat exists yet, and the server artifact
+    // starts it when the chat has a free slot. Nothing here waits for that.
+    if (answer.queued === true) return { thread: "", refused: "", queued: true };
+    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
+    return { thread: answer.thread, refused: "", queued: false };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentSpawnRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request: any = {
+    requestId: String(event.requestId ?? ""),
+    prompt: String(event.prompt ?? ""),
+    description: String(event.description ?? ""),
+    type: String(event.agent_type ?? ""),
+    name: typeof event.name === "string" ? event.name : "",
+    maxConcurrent: Number(event.max_concurrent),
+  };
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("agent-spawn-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread,
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+    const marker = agentMarker(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+  };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    const marker = agentMarker(request.requestId);
+    if (marker !== null && existsSync(marker)) {
+      await answer("failed", "", "bb was restarted while starting this agent; it may already be under this chat. Check its children before asking again.");
+      return;
+    }
+    if (marker !== null) {
+      const answeredDir = answeredRoot();
+      if (answeredDir === null) throw new Error("no answered-request directory is configured");
+      mkdirSync(answeredDir, { recursive: true, mode: 0o700 });
+      writeFileSync(marker, "", { mode: 0o600 });
+    }
+    const opened = await openAgent(threadId, request);
+    if (opened.refused !== "") {
+      await answer("refused", "", opened.refused);
+      return;
+    }
+    if (opened.queued === true) {
+      // The agent waits for a free slot in this chat's own line, and STARTS ITSELF
+      // when one is free: the marker comes off because this request is answered —
+      // the queue, not this bridge, is what remembers it now.
+      await answer("queued", "", "");
+      return;
+    }
+    await answer("started", opened.thread, "");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not start the agent: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- ListAgents (lane bb-agents, piece 2) -------------------------------
+//
+// pc-agentd's ListAgents tool commits a request; the event reaches this bridge,
+// which asks the plugin's own server artifact for the children of the thread the
+// request came from (sdk.threads.list({parentThreadId})) and answers with the
+// agent-list-result op. bb is the only place that fact exists: this bridge holds
+// no registry, and a list answered from memory would tell a parent "still
+// running" about work that is already done — the one lie that makes a model poll.
+//
+// The rows are bb's own three fields (id, title, status) and nothing inferred:
+// the title is the one this plugin wrote when it spawned the child, so the name
+// and the description inside it are its own record read back, and the words a
+// model reads from the status are the daemon's.
+
+async function readAgents(threadId: any = undefined, request: any = undefined) {
+  const input: any = { sourceThreadId: threadId, requestId: request.requestId };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-list-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.list", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object" || !Array.isArray(answer.threads)) throw new Error("bb answered no list");
+    return { threads: answer.threads, message: "" };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentListRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = { requestId: String(event.requestId ?? "") };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, threads: any, message: any) => {
+    await state.client.request("agent-list-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      threads,
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const read = await readAgents(threadId, request);
+    await answer("listed", read.threads, read.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", [], "bb could not list the agents under this chat: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- TaskStop (lane bb-agents-3) ----------------------------------------
+//
+// pc-agentd's TaskStop tool commits a request whose `to` is the model's own words;
+// this bridge asks its server artifact to do the stopping, because the things a
+// stop needs are bb's and only bb's: the tree under this chat, the line of spawns
+// still waiting in it, and whether a chat is really running. The answer rides the
+// SAME thread-result op a wake and a message use, with the outcome "stopped".
+//
+// What the outcome means, in the two cases there are: a stopped chat names it and
+// nothing else needs saying; a spawn withdrawn from the line has no chat, so the
+// answer carries the one fact the model cannot see from outside ("it was still
+// waiting for a free place"). A refusal is bb's sentence as it stands.
+
+async function stopAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = { sourceThreadId: threadId, requestId: request.requestId, to: request.to };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-stop-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.stop", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    // A refusal is an answer, not a throw: it carries the sentence the model acts on.
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, message: "" };
+    if (typeof answer.thread === "string" && answer.thread !== "") return { thread: answer.thread, refusal: "", message: "" };
+    if (typeof answer.message === "string" && answer.message !== "") return { thread: "", refusal: "", message: answer.message };
+    throw new Error("bb answered neither a stopped chat nor a refusal");
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentStopRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = { requestId: String(event.requestId ?? ""), to: String(event.to ?? "") };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const stopped = await stopAgent(threadId, request);
+    if (stopped.refusal !== "") {
+      await answer("refused", "", stopped.refusal);
+      return;
+    }
+    await answer("stopped", stopped.thread, stopped.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not stop that agent: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- SendMessage (lane bb-agents, piece 2) ------------------------------
+//
+// pc-agentd's SendMessage tool commits a request whose `to` is the model's own
+// words; this bridge resolves the ADDRESS (asks its server artifact, because only
+// bb knows its chats) and then does what it already does for a wake: sendWake. The
+// family rule, the person's stop, the idempotency marker and the send are the
+// wake's, not a second copy — and the answer is the wake's own op, thread-result,
+// so there is no second vocabulary for "a turn started there".
+//
+// What that means for the model: a finished agent RESUMES with its context, because
+// a bb thread keeps its conversation and this starts a new turn in it. Nothing is
+// replayed by pc-agentd and no session file is involved.
+
+async function resolveAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = { sourceThreadId: threadId, requestId: request.requestId, to: request.to };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-resolve-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.resolve", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, external: false };
+    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb resolved no thread");
+    // Which arm answered, read as a fact and never assumed: an answer from an older
+    // server half that does not say is treated as the tree arm, which is the strict
+    // one, so a message is never sent outside its tree on a missing field.
+    return { thread: answer.thread, refusal: "", external: answer.external === true };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentSendRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request: any = {
+    requestId: String(event.requestId ?? ""),
+    to: String(event.to ?? ""),
+    text: String(event.text ?? ""),
+  };
+  if (request.requestId === "" || request.to === "" || request.text === "") return;
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const resolved = await resolveAgent(threadId, request);
+    if (resolved.refusal !== "") {
+      await answer("refused", "", resolved.refusal);
+      return;
+    }
+    // The wake's own path, with the message as its text and a key made from this
+    // request: a replay after a crash is ONE turn in that agent's chat. `external`
+    // carries which arm resolved the address, so the wake skips the tree rule for a
+    // chat this tree does not hold — and only for it.
+    const sent = await sendWake(threadId, {
+      requestId: request.requestId,
+      thread: resolved.thread,
+      text: request.text,
+      mode: "start",
+      idempotencyKey: "send:" + request.requestId,
+      at: Date.now(),
+      external: resolved.external,
+    });
+    await answer(sent.outcome, sent.thread, sent.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not message that agent: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
 // WHAT A TOOL ROW SAYS (2026-12-22). The agent runs everything through its code
 // tool, so every row read "codemode { code: return await tools.bash({...}" and no
 // two rows could be told apart. The item now carries a title: the tool the script
@@ -4603,6 +5671,10 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     requestId: clientRequestId,
     // The start bound's two clocks (armStartGuard): armed once the watch that
     // would carry the turn's first frame is live, cleared the moment it opens.
+    // submittedAt is the hard bound's origin, and stepSaid keeps the one line a
+    // queued message gets to one (see expire in armStartGuard).
+    submittedAt: Date.now(),
+    stepSaid: false,
     noticeTimer: undefined,
     startTimer: undefined,
   });
@@ -4619,7 +5691,22 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
   // the stream it missed instead of a turn that never reports. A watch that
   // fails to open leaves the record: the turn is live and the caller reports.
-  await openWatch(threadId, record, result.seq);
+  //
+  // FROM WHERE, for a duplicate: the daemon already took this turn, so its answer
+  // (and, if the run went on without us, the call that ran meanwhile) is on the
+  // journal PAST the seq the submit answers with — that seq is the newest event,
+  // and watching from it would show the chat nothing at all, which is the "please
+  // retry" sentence with extra steps. So the daemon is asked where that turn
+  // begins (list -> turnSeq) and the watch opens one frame before it: the replay
+  // draws the tool call, its settlement and the answer even when the run finished
+  // while nobody was looking (lane durable-shared). No answer there — an older
+  // daemon — keeps the old behaviour, from result.seq.
+  let from = result.seq;
+  if (result.duplicate === true) {
+    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));
+    if (run !== undefined && run.fromSeq !== undefined) from = Math.max(0, run.fromSeq - 1);
+  }
+  await openWatch(threadId, record, from);
   // The bound starts once the watch is live: a turn that began before it is the
   // replayed stream's business, and a timer armed over a dead watch would blame
   // the harness for the bridge's own silence. A DUPLICATE submit is never
@@ -4773,6 +5860,11 @@ async function dispatch(message: any = undefined) {
   switch (method) {
     case "initialize":
       sendResult(id, { protocolVersion: params?.protocolVersion ?? 1, capabilities: CAPABILITIES });
+      // THE TURNS A BREAK IN THIS PROCESS CUT (re-attach): bb's first word on a
+      // new life is the moment to take back the threads whose run the daemon is
+      // still holding. Nothing waits on it -- a chat with no run in flight has no
+      // record and this returns at once -- and it never fails initialize.
+      void reattachRuns().catch(() => undefined);
       return;
     case "model/list": {
       // bb 0.49.0 validates this answer against its own availableModelSchema
@@ -4884,6 +5976,18 @@ async function dispatch(message: any = undefined) {
         }
         return;
       }
+      // A TURN REQUEST CANNOT BE TOLD APART FROM bb's OWN RESTART-RESUME, so this
+      // bridge submits neither differently: it cannot. What reaches a provider is
+      // {threadId, providerThreadId, input, clientRequestId, options}
+      // (packages/agent-runtime/src/runtime.ts's AdapterCommand "turn/start"): bb's
+      // retry machinery keeps its reason (RESTART_RESUME_RETRY_REASON) on the server
+      // side, and only the continuation's TEXT arrives here. A guard that dropped a
+      // turn request arriving over a live adopted run would therefore drop a person's
+      // own message too -- measured: cases.startQueued, whose message is a person's,
+      // stopped being answered at all. Owner ruling 2026-12-22 ("re-attach, never a
+      // second prompt") is served by NOT switching resumeThreadsAfterRestart on for a
+      // slice, and the honest fix for a person who switches it on by hand is bb's:
+      // name the request's origin on the frame.
       try {
         const record = await ensureConversation(threadId);
         const text = await promptTextWithAttachments(threadId, params.input);
@@ -4949,6 +6053,10 @@ async function dispatch(message: any = undefined) {
     }
     case "thread/stop": {
       const record = threadRecord(params.threadId);
+      // A person's Stop is recorded before the abort goes out: rule 3 of the
+      // wake op says a stopped thread is not started again by a wake that was
+      // already queued, and this file is the only place that knows it happened.
+      if (params.intent === "interrupt") noteThreadStop(params.threadId);
       // A stop withdraws what the run had not placed yet: pi-durable settles a
       // queued steer unanswered on abort, so the bridge holds nothing to drop.
       try {
@@ -5050,6 +6158,9 @@ function start(options: any = undefined) {
   // one approval from becoming a second card and a second install (r1 RT4).
   if (options && typeof options.tempDir === "string" && options.tempDir !== "") state.tempDir = options.tempDir;
   if (options && typeof options.dataDir === "string" && options.dataDir !== "") state.dataDir = options.dataDir;
+  // No run record is read here any more: bb's first word (initialize) is what asks
+  // the daemon which runs are live (reattachRuns), so nothing can be out of date by
+  // the time it is used.
 }
 
 /** The directory that records answered requests, under the plugin's data dir.

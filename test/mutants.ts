@@ -255,6 +255,20 @@ const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document
 // A refused read must not replace the answer already held (that is what took the platform's
 // last_attempt off the card), and the instant must be the answer's own, never the last read's.
 const CHECK_ANSWER_CLAIM = "the check line dates the answer it draws: a read that did not happen never re-dates it backwards and never takes the platform's attempt off the press";
+// NEW-229-A (user walk run 229, tenant tutto, 2026-12-23 07:43-07:55Z): five settled reads over
+// twelve minutes each drew "Checking for a new piercloud version…" ONE LINE ABOVE "Version 0.3.223 was
+// withdrawn, so there is nothing to approve…" -- the answer to the very check -- and never the dated
+// line every other slice prints. On /settings/updates the same word replaced "Your piercloud runs
+// version 0.3.222.", so the page named no release. Two claims, because the loop had two halves: an
+// ANSWER ends the checking state (the ask is unchanged, the word stands down), and the ask is paced
+// by the asker as well as by the document, so a slice that answers without rewriting its document is
+// not asked once a page read for ever.
+const CHECK_ENDS_CLAIM = "an answer ends the checking word: a page that has a dated check draws it, and the asking word stands only where there is nothing else to say";
+const CHECK_PACE_CLAIM = "the page-open ask is paced by the asker as well as by the document, so a slice that answers without rewriting it is asked once a minute, not once a page read";
+// Walk 231 (main, 08:06Z): the console published 0.3.224 at 08:03:54Z over the withdrawal of 0.3.223
+// that tutto's open card was drawing, and the card named it nowhere. A settled withdrawal is the one
+// answer the PLATFORM can replace under a page that is already open, so it keeps a clock.
+const CHECK_WITHDRAWN_CLOCK_CLAIM = "a settled withdrawal keeps the page's own clock, so the release the platform publishes over it is drawn without a person reloading";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 // Run 83, NEW-83-B (tutto, 2026-12-21): the card said an update came "from 0.3.170" over a slice
@@ -528,6 +542,14 @@ const PANE_ROUTE_CLAIM = "an address the section has no page for says so and off
 // the format every instant is drawn in, and the sentence that carries one of them (a preposition
 // of its own in front of a stamp that already opens with its day).
 const ONE_CLOCK_CLAIM = "every instant the card draws is the one 24-hour style a person says, and no sentence adds its own preposition in front of it";
+// A DAY OLDER THAN YESTERDAY IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
+// 2026-12-22; NEW-155-B): the card's third arm printed the browser's numeric date, so the same
+// sentence named 12 December in one house and 20 December in another.
+const DAY_FORM_CLAIM = "a day older than yesterday names its month, so no instant the card draws can be read two ways";
+// THE REST OF THE INSTANTS (main's ruling on the same walk item, 2026-12-22): the card's style
+// reaches every instant the plugin prints, including the platform's record rows, and an instant
+// no clock on this tree can vouch for prints nothing.
+const RECORD_ROWS_CLOCK_CLAIM = "every instant this plugin prints from a platform record is the card's one style, and an instant no clock on this tree can vouch for prints nothing";
 // Lane subagents (design B, 2026-12-22): a helper is its own chat in bb, and the
 // three things that make that a chat and not a copy of one.
 const HELPER_CHAT_CLAIM = "a helper's chat opens under its parent, in the parent's project, titled with its name, its task visible and the request id carried where the model never reads it";
@@ -1588,7 +1610,7 @@ const allMutants = [
     claim: RELEASE_LINE_CLAIM,
     name: "an update that waits for the person is not the current release",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date"',
     case: "app",
   },
@@ -1727,7 +1749,7 @@ const allMutants = [
     claim: AGENT_ABSENT_CLAIM,
     name: "the agent's sentence loses its words",
     file: "src/app.ts",
-    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud.\",",
+    from: "  agentNotRunning: \"Your piercloud's agent is not running. Your updates show again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.\",",
     to: '  agentNotRunning: "",',
     case: "app",
   },
@@ -2912,7 +2934,7 @@ const allMutants = [
     claim: PLATFORM_OFFER_CLAIM,
     name: "the page claims the current release while the platform offers another",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date" && offers.length === 0',
     case: "platformCard",
   },
@@ -2955,7 +2977,7 @@ const allMutants = [
     claim: PLATFORM_UPDATING_CLAIM,
     name: "the page claims the current release while a move is running",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
     to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && !sliceInstallRunning(view) && !fellBack',
     case: "platformUpdating",
   },
@@ -3019,8 +3041,8 @@ const allMutants = [
     claim: SLICE_INSTALL_CLAIM,
     name: "the release reads as the current one while the slice's own converge is running",
     file: "src/app.ts",
-    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
-    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && platformUpdating(view) === null && !fellBack',
+    from: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !sliceInstallRunning(view) && !fellBack',
+    to: '  const text = view.state === "up_to_date" && offers.length === 0 && platformOffer(view) === ""\n    && (platformAnswered(view) || !platformPresent(view) || view.own_machine === true)\n    && platformUpdating(view) === null && !fellBack',
     case: "updatesInstallLine",
   },
   {
@@ -4170,6 +4192,24 @@ const allMutants = [
     case: "updatesRestartNewerOffer",
   },
   {
+    // The record rows, as they shipped: the browser's locale string, numeric day and all.
+    claim: RECORD_ROWS_CLOCK_CLAIM,
+    name: "a platform record row prints the browser's locale string again",
+    file: "src/app.ts",
+    from: "  return updateWhen(value);",
+    to: "  if (typeof value !== \"string\") return \"\";\n  const parsed = Date.parse(value);\n  if (Number.isNaN(parsed)) return \"\";\n  return new Date(parsed).toLocaleString();",
+    case: "recordRowsOneClock",
+  },
+  {
+    // The day, as it shipped: the browser's numeric date, which reads as two different days.
+    claim: DAY_FORM_CLAIM,
+    name: "a day older than yesterday is a numeric date again",
+    file: "src/app.ts",
+    from: 'when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })',
+    to: "when.toLocaleDateString([], {})",
+    case: "updatesDayForm",
+  },
+  {
     // The style itself, as it shipped: the browser's locale string for every instant, which is the
     // 12-hour form the two "checked" lines disagreed in.
     claim: ONE_CLOCK_CLAIM,
@@ -4217,8 +4257,8 @@ const allMutants = [
     claim: START_NOTICE_CLAIM,
     name: "a turn that has not started says nothing until it is failed",
     file: "src/host.ts",
-    from: '    if (!stillWaiting()) return;\n    // A line, not a verdict: the turn may still start, and nothing is closed.\n    sendDeltas(threadId, [{\n      kind: "provider.warning",',
-    to: '    if (!stillWaiting()) return;\n    return;\n    sendDeltas(threadId, [{\n      kind: "provider.warning",',
+    from: '    const step = runInFlight(threadId);\n    if (step) turn.stepSaid = true;\n    sendDeltas(threadId, [{',
+    to: '    const step = runInFlight(threadId);\n    if (step) turn.stepSaid = true;\n    return;\n    sendDeltas(threadId, [{',
     case: "turnStart",
   },
   {
@@ -4502,7 +4542,8 @@ const PROVENANCE_MUTANTS = [
     claim: CHECK_ANSWER_CLAIM,
     name: "the check is dated by the last read rather than by the answer it draws",
     file: "src/server.ts",
-    from: '        ? updateIntentStamp(platform.at) : "";',
+    // (the line moved when the slice's own stored answer became a source of the stamp: 227-A)
+    from: '        ? updateIntentStamp(platformAt) : "";',
     to: '        ? updateIntentStamp(Date.now()) : "";',
     case: "updatesCheckStamp",
   },
@@ -4725,6 +4766,47 @@ const MODEL_CHOICE_MUTANTS = [
     to: 'models: { fallback: [], scope: "workspace" },',
     case: "server",
   },
+  // ===== the checking word outlived its own answer (NEW-229-A) =====
+  {
+    // THE WORD STANDS OVER THE ANSWER AGAIN: the ask is claimed whatever the view already says, which
+    // is exactly the measured card (checking above a withdrawal it was printing one line lower).
+    claim: CHECK_ENDS_CLAIM,
+    name: "the asking word is claimed over the answer the page is already drawing",
+    file: "src/server.ts",
+    from: "      (view as any).checking = asked && !updateCheckAnswered(view, read.doc);",
+    to: "      (view as any).checking = asked && Boolean(read.doc);",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // ... AND THE CARD PUTS IT BACK WHEREVER IT IS HANDED ONE: the drawn line ignores the dated check
+    // it has, so a bundle with an older reader still loses the line the walk found missing.
+    claim: CHECK_ENDS_CLAIM,
+    name: "the card draws the asking word over the dated check it has",
+    file: "src/app.ts",
+    from: "  if (dated !== \"\") return dated;\n  if (view !== null && view !== undefined && typeof view === \"object\" && view.checking === true) {",
+    to: "  if (view !== null && view !== undefined && typeof view === \"object\" && view.checking === true) {",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // THE ASKER FORGETS ITS OWN ASK: every read of the card spends another ask on a slice that has
+    // not written since, which is the twelve-minute loop the walk measured.
+    claim: CHECK_PACE_CLAIM,
+    name: "the asker forgets the ask it made, so every page read spends another one",
+    file: "src/server.ts",
+    from: "    updateCheckAskedMs = Date.now();\n    return true;",
+    to: "    updateCheckAskedMs = 0;\n    return true;",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // THE WITHDRAWAL FREEZES THE PAGE AGAIN: the answer that lifts it is only drawn after a person
+    // reloads by hand, which is what walk 231 measured minutes after the publish.
+    claim: CHECK_WITHDRAWN_CLOCK_CLAIM,
+    name: "a settled withdrawal is drawn with no clock, so the release published over it waits for a reload",
+    file: "src/app.ts",
+    from: "    if (platformWithdrawal(drawn) !== null) return UPDATE_DOOR_POLL_MS;",
+    to: "    if (platformWithdrawal(drawn) !== null) return 0;",
+    case: "checkAfterWithdrawal",
+  },
 ];
 // Lane bb-keep-warm: the per-provider Keep cache warm switch.
 const KEEP_WARM_MUTANTS = [
@@ -4802,12 +4884,54 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 // Lane turn-watch: the frozen row (NEW-175-A) and the 409 its close was filed with.
+// Lane chat-cut (2026-12-22): a bb restart is not the end of the turn. Pier's
+// slice cut a 330 s bash tool by restarting bb, bb interred the thread, and his
+// Continue died on the bridge's own start bound behind a run that had never
+// stopped. Two claims: the next life takes the thread back on the run still in
+// flight (re-attach), and a message queued behind a live step is working, never a
+// wedge, and never told to restart a healthy piercloud.
+const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life draws the run still in flight, its cut call and its answer, and closes it once";
+const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
+const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
+const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
+// Lane kept-working (2026-12-23): bb's own row tells a person to retry a run that
+// never stopped. The bridge cannot withhold that row; it can say the one fact
+// beside it, once, on the reconnect that really took a live run back.
+const KEPT_WORKING_CLAIM = "the reconnect that took a live run back says the agent kept working, as a row of the thread, and only about a run the daemon still names as live";
+const WAKE_CLAIM = "a chat the daemon is still running is woken by every life of bb, whatever bb calls its status, once per life, and a chat that failed for any other reason is never woken";
+const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
+const TURN_REATTACH_MUTANTS = ([
+  [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
+  [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
+  [REATTACH_CLAIM, "the thread is taken back without its journal, so the cut call and the answer are lost", "src/host.ts", "  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));", "  await openWatch(threadId, record, Number.MAX_SAFE_INTEGER);", "reattach"],
+  [ONE_TOOL_ROW_CLAIM, "a settled call opens a second row under the same key", "src/host.ts", '        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),', '        { kind: "item.open", key, item, providerTurnId: event.turn },', "reattach"],
+  [QUEUED_CLAIM, "a message queued behind a live step is failed as a wedge", "src/host.ts", "    if (step && bounded) {", "    if (false) {", "startQueued"],
+  [QUEUED_CLAIM, "the bound guesses instead of asking the daemon about a run it has no entry for", "src/host.ts", "    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);", "    if (false) step = runInFlight(threadId);", "queuedNoRecord"],
+  [OLD_DAEMON_CLAIM, "an answer that names no run is read as one, so an older daemon re-attaches threads it cannot vouch for", "src/host.ts", "      running: entry.running === true,", "      running: entry.running !== false,", "oldDaemon"],
+  [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
+  [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
+  [KEPT_WORKING_CLAIM, "the reconnect says nothing, so bb's retry that cannot work is all the person has", "src/host.ts", '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);', '        void keptWorkingWords();', "keptWorking"],
+  [KEPT_WORKING_CLAIM, "the kept-working line is filed inside a turn instead of beside bb's own row", "src/host.ts", '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);', '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general", vouchedTurn: true }]);', "keptWorking"],
+  [KEPT_WORKING_CLAIM, "a run that ended while bb was away is claimed as kept working", "src/host.ts", "  return (await daemonRuns()).filter((run) => run.running === true);", "  return (await daemonRuns());", "keptWorking"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const REPLAY_FINISHED_MUTANTS = ([
+  [REPLAY_FINISHED_CLAIM, "a duplicate submit watches from the newest seq, so the answer the chat missed never arrives", "src/host.ts", "    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));", "    const run = undefined as any;", "replayFinished"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const WAKE_MUTANTS = ([
+  [WAKE_CLAIM, "the interruption is not marked, so every bb start wakes the same cut turn again", "src/server.ts", "    if (mark !== null && !(await markWoken(bb, threadId, mark))) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "a run that ended while bb was down is left interred", "src/server.ts", "    if (!live && !run.moved) continue;", "    if (!live) continue;", "wake"],
+  [WAKE_CLAIM, "any failure is woken, whatever cut it (a failed retry, a model error)", "src/server.ts", "    if (!(await cutByOurRestart(bb, threadId))) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "the same thread is woken twice in one life of bb", "src/server.ts", "    if (WOKEN_THIS_LIFE.has(threadId)) continue;", "    if (false) continue;", "wake"],
+  [WAKE_CLAIM, "bb's own status is trusted, so a chat it calls active keeps the row it was interrupted with", "src/server.ts", '    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', '    if (thread.status === "active") continue;\n    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', "wake"],
+  [WAKE_CLAIM, "the live arm's mark is the interruption, so a later bb start never re-attaches to the same run", "src/server.ts", "    const mark = live ? null : threadId + \":cut:\" + requestId;", '    const mark = live ? threadId + ":live:" + String(run.turn ?? "") : threadId + ":cut:" + requestId;', "wake"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
+  [REWATCH_CLAIM, "the outage's line is never closed, so its present tense stands over a tool that works again", "src/host.ts", "      if (wasAway) {", "      if (false) {", "daemonAway"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);

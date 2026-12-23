@@ -39,6 +39,8 @@
             "respond",
             "site-result",
             "side-chat-result",
+            "agent-spawn-result",
+            "thread-result",
             "bb-cli-result",
             "pi-package-result",
             "model-route-result",
@@ -614,6 +616,188 @@
             },
             "message": {
               "description": "The bridge's sentence for a refused or failed side chat; the empty string when opened.",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "thread",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one agent.spawn.request (the pi CLI's subagents Agent tool, lane bb-agents): outcome started names the child bb thread the agent runs in, thread; queued says the spawn is WAITING for a free slot in its main chat's own line and no chat exists yet (the 'agents' service starts it when a place frees, so the tool returns at once and the parent is woken with the child's answer as usual); refused and failed carry one sentence in message the agent can act on (a name already running in this chat, a bb that would not open the chat). It is the only route by which an Agent call settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "agent-spawn-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "started",
+                "queued",
+                "refused",
+                "failed"
+              ],
+              "description": "Started (a chat exists now), queued (waiting for a free slot, no chat yet), refused (a rule said no, see message) or failed (bb would not)."
+            },
+            "thread": {
+              "description": "The child bb thread's id when started; the empty string otherwise (there is no chat to name for a queued spawn).",
+              "type": "string",
+              "maxLength": 256
+            },
+            "message": {
+              "description": "The bridge's sentence for a refused or failed start; the empty string when started or queued.",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "thread",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one agent.list.request (the ListAgents tool): outcome listed carries the children bb holds under this conversation's thread, read from bb's own tree, and failed carries one sentence in message saying why the list could not be read. Each row is three facts of bb's and nothing inferred: the child's thread id, the chat title this plugin wrote when it started the child (a name and a description can be read back out of it), and bb's own status word. It is the only route by which a ListAgents call settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. A list is never answered from memory: a stale 'still running' is what makes a parent poll.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "agent-list-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "listed",
+                "failed"
+              ]
+            },
+            "threads": {
+              "description": "The children under this conversation's thread, newest first, at most 50; empty on a failure and on a chat with no children (an empty list is an answer, not a failure).",
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "title",
+                  "status"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "description": "The child's bb thread id.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "title": {
+                    "description": "The chat title this plugin wrote when it started the child: 'name: description' when it was named, the description alone otherwise. A chat may have no title.",
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "status": {
+                    "description": "bb's own status word for the thread (active, idle, error, archived, ...). Passed through, never translated here.",
+                    "type": "string",
+                    "maxLength": 256
+                  }
+                }
+              }
+            },
+            "message": {
+              "description": "The bridge's sentence for a failed read; the empty string when listed (or a note on a truncated read).",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "threads",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one thread.send.request (main's ruling 2026-12-23): sent names the bb thread whose new turn was started in thread; stopped names the chat this conversation's stop took (empty when what was stopped had no chat yet: a spawn still waiting in the chat's own line, which then never starts); refused and failed carry one sentence in message the caller can act on (a destination that is not this conversation's own thread, its child or its parent; a person's stop that came after the wake was queued; a bb that would not take it). One result op for every thread.* request, so a second request op (a spawn, a stop) settles here too and moves no vocabulary. It is the only route by which a wake settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. The sender is never on the wire: it is the conversation the request was derived from.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "thread-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "sent",
+                "stopped",
+                "refused",
+                "failed"
+              ]
+            },
+            "thread": {
+              "description": "The destination thread the new turn was started in when sent; the empty string otherwise.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "message": {
+              "description": "The bridge's sentence for a refused or failed wake; the empty string when sent.",
               "type": "string",
               "maxLength": 1024
             }
@@ -1232,6 +1416,7 @@
         "additionalProperties": false
       },
       "list": {
+        "description": "One row per thread the daemon holds, and the one answer a client that lost its watch re-attaches from (lane durable-shared, 2026-12-22): running says whether a run is live on that conversation (pi-durable's own pi.live document, never a reading of the journal), and turn/turnSeq name the newest turn the journal holds and the seq it started at -- the run in flight while there is one, and the turn to re-read once it ended, which is how a chat whose run finished unobserved gets its answer. A daemon older than these fields answers conversation/thread/lastSeq alone.",
         "type": "object",
         "required": [
           "conversations"
@@ -1256,6 +1441,19 @@
                 "lastSeq": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "running": {
+                  "description": "Whether a run is live on this conversation now (pi.live's run present).",
+                  "type": "boolean"
+                },
+                "turn": {
+                  "description": "The daemon's turn id of the newest turn the journal holds: the run in flight while there is one, and after it ended the turn a client that missed the end re-reads. Absent for a conversation that never ran a turn.",
+                  "type": "string"
+                },
+                "turnSeq": {
+                  "description": "The seq that turn started at (turn.started is event turnSeq, 1-based). Watch from turnSeq - 1 to replay it whole, its answer and its boundary included.",
+                  "type": "integer",
+                  "minimum": 1
                 }
               },
               "additionalProperties": false
@@ -1447,6 +1645,22 @@
         "additionalProperties": false
       },
       "side-chat-result": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "thread-result": {
         "type": "object",
         "required": [
           "accepted",
@@ -2099,6 +2313,7 @@
                 "plugin.request",
                 "sites.request",
                 "side-chat.request",
+                "thread.send.request",
                 "bb.cli-request",
                 "pi.package-request",
                 "model.route-request",
@@ -2426,6 +2641,122 @@
               "additionalProperties": false
             },
             {
+              "description": "The agent asked for a child agent (the Agent tool; the pi CLI's subagents extension is the reference): prompt is the task the child starts from, description names its chat, agent_type is the agent type's id, name is the readable name it can be addressed by later, and max_concurrent is THE PERSON'S OWN CAP — read by pc-agentd from subagents.json through the shared loadSettings (the project's file over the global one, the shared default when neither names one) and never a constant on either side. The bridge creates the child as a bb thread nested under this one and answers with agent-spawn-result; past that cap it QUEUES the spawn instead of refusing it (main's ruling 2026-12-23), FIFO per main chat, nested children counted, and the 'agents' service starts it when a place frees. The child's own answer wakes this conversation through bb (child-thread-notifications.ts), never through this event.",
+              "properties": {
+                "type": {
+                  "const": "agent.spawn.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "agent_type": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "max_concurrent": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1024,
+                  "description": "The person's own cap for this chat, from their subagents.json (maxConcurrent)."
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "prompt",
+                "description",
+                "agent_type",
+                "max_concurrent"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The agent asked which children this conversation's chat has (the ListAgents tool): the request's id and nothing else, because 'what is under this chat' is bb's own fact and every filter a caller could name would be a rule the daemon would then have to keep true. The bridge reads bb's tree (threads.list with parentThreadId) and answers with agent-list-result, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "agent.list.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The agent messaged another agent (the SendMessage tool): to is the ADDRESS the model typed (a name this chat gave a child, a thread id or the start of one, or @parent) and is NOT a thread id — only the bridge can resolve it, because only bb knows its chats — and text becomes that agent's next turn, read with its own context. The bridge resolves the address and then uses the wake it already has (thread.send.request's own path: the family rule, the person's stop, the idempotency marker), so this request's answer is the thread-result op and no second result op exists for it. The SENDER is not a field: it is the conversation this event came out of.",
+              "properties": {
+                "type": {
+                  "const": "agent.send.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "to",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The agent asked to stop an agent it started (the TaskStop tool; the pi CLI's subagents extension is the reference). to is the ADDRESS the model typed — a name this chat gave a child, an id or the start of one — and never a thread id: only the bridge holds the tree and the line of spawns still waiting. The bridge stops that chat and the agents under it (recording the stop, so a wake queued before it never starts them), or withdraws the waiting spawn by the name it was given, and answers with thread-result, outcome stopped.",
+              "properties": {
+                "type": {
+                  "const": "agent.stop.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "A helper got its first message and asks bb for its own chat: the bridge opens a child thread under this one, whose opening message names the request in an agent-only part; the thread's first turn then calls adopt and the watch replay shows the helper's steps from the start.",
               "properties": {
                 "type": {
@@ -2492,6 +2823,54 @@
                 "name",
                 "outcome",
                 "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "A wake (main's ruling 2026-12-23): start a turn in thread carrying text, derived from the conversation's own pc.thread-send-request journal entry, append-only and seq-stable like every other event. The bridge inside bb starts it and answers with thread-result, never through this event. The SENDER is not a field: it is the conversation this event came out of, which the bridge already watches, so no caller can name another chat as the sender. mode is start (only an idle thread) or queue-if-active (behind the turn it is running); nothing here is a steer. idempotencyKey is the wake's stable id, so a replay after a crash or a restart starts ONE turn. at is the daemon's clock at the commit: a person's stop that comes after it wins and the wake is not started. A wake from a timer says so in text (pc-timers' timerText), because bb has no initiator field for it.",
+              "properties": {
+                "type": {
+                  "const": "thread.send.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "thread": {
+                  "description": "The destination bb thread.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mode": {
+                  "enum": [
+                    "start",
+                    "queue-if-active"
+                  ]
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "thread",
+                "text",
+                "mode",
+                "idempotencyKey",
+                "at"
               ],
               "additionalProperties": false
             },
@@ -2793,6 +3172,8 @@
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
     "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
+    "agent-spawn-result": "the bridge's answer to one agent.spawn.request (the Agent tool in a bb chat, lane bb-agents), committed as that request's pc.agent-spawn-result entry: outcome started|queued|refused|failed, the child bb thread's id when started (none exists yet for a queued spawn), and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result. The Agent tool that commits the request refuses an empty or oversized prompt, a description outside 1..200, a name outside the CLI's own rules, and any type but the ones that exist today; which children are still running and a name already running are the bridge's, because only bb knows its own tree, and the CAP is the person's setting, which the request carries: past it a spawn is QUEUED in bb's plugin store, FIFO per main chat, and started by the plugin's 'agents' service when a place frees — never refused.",
+    "thread-result": "the bridge's answer to one thread.send.request (main's ruling 2026-12-23), committed by the daemon as that request's pc.thread-send-result entry: outcome sent|refused|failed, the destination thread whose new turn was started when sent, and the bridge's one sentence otherwise. Deduplicated by requestId across restarts under the same rule as side-chat-result. The three rules it carries live in the op: the destination must be the sending conversation's own thread, a child or its parent; the idempotencyKey makes a replayed wake ONE turn; and a person's stop recorded at or after the wake's commit refuses it.",
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
     "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
     "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries.",
