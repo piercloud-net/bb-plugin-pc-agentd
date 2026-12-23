@@ -3017,8 +3017,8 @@ const allMutants = [
     claim: RUN57_CLAIM,
     name: "the card blames a window that is not set",
     file: "src/app.ts",
-    from: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {\n  if (window === null || window === undefined || typeof window !== "object") return false;',
-    to: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined) {',
+    from: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined, view: any = undefined) {\n  // ... AND NOT WHILE THE SLICE IS RETRYING IT BY ITSELF (NEW-205-A): the sentence\'s own\n  // subject is the window, and a reader who takes "does not try it again" as "nobody will" was\n  // told the opposite of what the record holds (retry {try:1,of:6}, no stopped word). Where a\n  // try is live the card says so instead (windowRetrying).\n  if (retryLive(view) !== null) return false;\n  if (window === null || window === undefined || typeof window !== "object") return false;',
+    to: 'export function windowHeldShown(held: any = undefined, primary: any = undefined, window: any = undefined, view: any = undefined) {\n  if (retryLive(view) !== null) return false;',
     case: "run57Card",
   },
   {

@@ -4313,9 +4313,7 @@ function UpdatesSection() {
     // and with no window there is no such actor. windowHeldShown is the one predicate.
     windowHeldShown(heldHere, primary, window, view)
       ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowHeld)
-      : retryLive(view) === null
-        ? null
-        : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowRetrying(retryLive(view).try, retryLive(view).of)),
+      : retrySaid(retryLive(view)),
     // The restart the window carries, in one sentence, and only when there is a
     // window to carry it: with no window the line above already says an update
     // waits for the owner's approval, and nothing restarts by itself.
@@ -6034,6 +6032,14 @@ export function windowHeldShown(held: any = undefined, primary: any = undefined,
 // "PCCONVERGE-RETRY try=1/6 release=0.3.212004" at 23:47:03Z). A gate that declined writes its
 // word (noretry, budget, refused, repeat) and the record then carries it -- that is not a
 // retry this card may promise. Anything this build cannot read is no retry at all.
+/** The retrying line, from ONE read of retryLive: a second call could answer differently between
+ * the test and the two properties, and TypeScript is right to refuse the narrow (typecheck, this
+ * branch's own red: TS2531 twice on the same line). */
+function retrySaid(live: { try: number; of: number } | null) {
+  if (live === null) return null;
+  return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowRetrying(live.try, live.of));
+}
+
 export function retryLive(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return null;
   const retry = view.retry;
