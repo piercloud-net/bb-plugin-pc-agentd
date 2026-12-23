@@ -17537,10 +17537,20 @@ cases.updatesRestartedStorySurfaces = async () => {
   const storyPath = join(dir, "story.json");
   const before: any = {
     status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
-    alias: process.env.PC_TENANT_USER,
+    alias: process.env.PC_TENANT_USER, intent: process.env.PC_UPDATE_INTENT_URL,
   };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_STORY_FILE = storyPath;
+  // AN ALIAS IS NOT AN INVITATION TO ASK THE REAL CONSOLE (locating the red that appeared between
+  // 22:13Z and 23:09Z on 2026-12-23, with this file and src/app.ts at origin/main's own bytes): this
+  // case sets alias "test" so the handler takes the platform arm at all, and with PC_UPDATE_INTENT_URL
+  // unset that arm is https://console.piercloud.net -- a LIVE read on the CI runner and on a lane's
+  // laptop. It passed while test's console answered an offer and went red the moment the console
+  // started answering with the withdrawal STORY ("Version 0.3.238 was withdrawn."), which the handler
+  // draws in place of the decider's story this case had written to its own story.json. A fixture that
+  // asserts a story rides verbatim may not race a real console: the read is pointed at a closed port,
+  // so the platform answers nothing and the fixture is the only answer.
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:1/pc-update/intent";
   process.env.PC_TENANT_USER = "test";
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const now = Date.now();
@@ -17673,6 +17683,7 @@ cases.updatesRestartedStorySurfaces = async () => {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
     if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
   }
 };
 

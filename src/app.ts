@@ -4402,10 +4402,16 @@ function UpdatesSection() {
       // BOTH CONTROLS ON ONE ROW, ON THE INPUTS' LINE (lane update-surfaces-2, 2026-12-23;
       // user walk run 269, pier's card at 1280): the pair used to live in a plain div, so at
       // sm they stacked vertically beside the form -- "Save window" above the inputs' line and
-      // "Remove window" below it, neither where a person reads a form's controls. The row
-      // sits in the form row's own sm:items-end, so both bottoms are the inputs' bottom, and
-      // it wraps at 390 instead of overflowing.
-      h("div", { className: "flex flex-row flex-wrap gap-2" },
+      // "Remove window" below it, neither where a person reads a form's controls.
+      //
+      // ... AND THEY STILL STACKED (lane home-stale, user walk 20261223T2257Z, pier's card at 1280,
+      // /data/tmp/user-walk/shots/20261223T2257Z/pier-31-card-updates.png): a wrap was left on the
+      // pair, and the pair is the row's LAST child, so it was given what the four labelled fields
+      // left over -- about one button's width -- and wrapped onto two lines with its top above the
+      // fields' labels. A wrap that only ever fires crooked is not a wrap: the pair keeps its own
+      // width (shrink-0) and never wraps, and where the form is a COLUMN (below sm) it is already on
+      // its own line under the fields, which is where a 390-wide card wants it.
+      h("div", { className: "flex shrink-0 flex-row items-end gap-2" },
         h("button", {
           type: "button",
           disabled: windowFormOff,
