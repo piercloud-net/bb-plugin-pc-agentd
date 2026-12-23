@@ -300,7 +300,8 @@ export function fakeAgentd(options: any = {}) {
     helperOpen: options.helperOpen ?? null,
     // The child agent this turn asked for (the Agent tool, lane bb-agents):
     // pc-agentd writes agent.spawn.request on the chat's own watch and the bridge
-    // answers with the agent-spawn-result op.
+    // answers with the agent-spawn-result op. A list emits that many, for the one
+    // turn that asks twice (a spawn and then one past the cap).
     agentSpawn: options.agentSpawn ?? null,
     // The list this turn asked for (the ListAgents tool, lane bb-agents): the
     // bridge answers with the agent-list-result op.
@@ -476,8 +477,8 @@ export function fakeAgentd(options: any = {}) {
     // its own, so the announced conversation gets its own turn — the steps a chat
     // opened a moment later replays from seq 0. helperHold keeps that turn open
     // (a helper still working when its chat opens).
-    if (state.agentSpawn) {
-      emit(conversation, { type: "agent.spawn.request", turn: turnId, ...state.agentSpawn });
+    for (const spawn of Array.isArray(state.agentSpawn) ? state.agentSpawn : state.agentSpawn ? [state.agentSpawn] : []) {
+      emit(conversation, { type: "agent.spawn.request", turn: turnId, ...spawn });
     }
     if (state.agentList) {
       emit(conversation, { type: "agent.list.request", turn: turnId, ...state.agentList });
