@@ -12807,6 +12807,37 @@ cases.updatesPlatform = async () => {
       checked_at: "2026-12-23T07:21:16Z", stored_by: "a build that is not this one" } });
     eq("a stored answer with a key this build does not write is no answer",
       (await read()).platform.state, "unknown");
+    // ... AND THE WITHDRAWAL THE WRITER ACTUALLY WRITES IS ONE OF THEM (244-B, measured on tutto
+    // 2026-12-23 15:5xZ). pc-tenant's update_console_offer.go says in its own field comment what a
+    // release is present with: "Version is the release the console offers, present exactly with
+    // Answer available." So the block a hosted slice holds after the platform took a release back
+    // is {"answer":"withdrawn","checked_at":"2026-12-23T14:00:03Z"} and names no release anywhere
+    // in it -- the release travels in the document's own withdrawn block. This reader's release
+    // test applied to that word too and refused the whole block, so checked_at stayed "",
+    // updateCheckAnswered stayed false, and the card and /settings/updates both drew "Checking for
+    // a new piercloud version…" over the verdict they already had (eleven walks, runs 244 to 254).
+    // /pc-update/progress on tutto, 15:5xZ, is the document below.
+    status = 500;
+    answer = "<html>the console is down</html>";
+    doc("up_to_date", "0.3.225", {
+      withdrawn: { version: "0.3.227", running: "0.3.225", at: "2026-12-23T12:00:06Z",
+        said: "Version 0.3.227 was withdrawn (it failed on a test slice); your piercloud keeps version 0.3.225. A fixed version will be offered." },
+      console_offer: { answer: "withdrawn", checked_at: "2026-12-23T14:00:03Z" },
+    });
+    const recordedWithdrawal = await read();
+    eq("a withdrawal the slice recorded with no release in the block is still an answer",
+      recordedWithdrawal.platform.state, "withdrawn");
+    eq("... and the check line dates the check the slice made, never our failed read or the document's write",
+      recordedWithdrawal.checked_at, "2026-12-23T14:00:03Z");
+    eq("... so no page is left saying 'checking' over the verdict it already has",
+      recordedWithdrawal.checking, false);
+    eq("... and the card's line is the dated one, never the asking word",
+      app.loaded.releaseCheckDrawn(recordedWithdrawal) === app.loaded.UPDATE_COPY.checking, false);
+    // ... WHILE AN OFFER WITH NO RELEASE IS STILL NO BLOCK: this reader did not stop checking the
+    // release, it stopped demanding one from a word the writer never puts one on.
+    doc("up_to_date", "0.3.225", { console_offer: { answer: "available", checked_at: "2026-12-23T14:00:03Z" } });
+    eq("an offer that names no release is still no block at all",
+      (await read()).platform.state, "unknown");
     // THE MEASURED VIEW OF 227-A. The console's own read for tutto at 07:44Z answered
     // {"state":"withdrawn","from":"0.3.222","to":"0.3.223","running":"0.3.222"} -- so the console
     // DOES answer, and the page's "has not come back" was about an answer this build refused to
