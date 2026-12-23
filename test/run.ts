@@ -10432,7 +10432,14 @@ cases.paneRouting = async () => {
       if (typeof node === "string" || typeof node === "number") return { type: "#text", props: {}, children: [String(node)] };
       if (typeof node === "object" && typeof node.type === "function") {
         capture.hookIndex = 0;
-        return expand(node.type({ ...(node.props || {}) }));
+        const type = node.type;
+        // A CLASS COMPONENT CANNOT BE CALLED (2026-12-23, lane upd-sentence3): the pane has
+        // one now -- the boundary that keeps a failed paint from being a blank page -- so
+        // the reading constructs it and renders what it returns, exactly as bb does.
+        if (type.prototype && typeof type.prototype.render === "function") {
+          return expand(new type({ ...(node.props || {}), children: node.children }).render());
+        }
+        return expand(type({ ...(node.props || {}), children: node.children }));
       }
       // An element keeps its own props and gets its children EXPANDED: a child that
       // is a component has to be called before anything can read it as a page.
@@ -10541,7 +10548,14 @@ cases.machinesUsable = async () => {
       if (typeof node === "string" || typeof node === "number") return { type: "#text", props: {}, children: [String(node)] };
       if (typeof node === "object" && typeof node.type === "function") {
         capture.hookIndex = 0;
-        return expand(node.type({ ...(node.props || {}) }));
+        const type = node.type;
+        // A CLASS COMPONENT CANNOT BE CALLED (2026-12-23, lane upd-sentence3): the pane has
+        // one now -- the boundary that keeps a failed paint from being a blank page -- so
+        // the reading constructs it and renders what it returns, exactly as bb does.
+        if (type.prototype && typeof type.prototype.render === "function") {
+          return expand(new type({ ...(node.props || {}), children: node.children }).render());
+        }
+        return expand(type({ ...(node.props || {}), children: node.children }));
       }
       return typeof node === "object"
         ? { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : [] }
@@ -17714,20 +17728,25 @@ cases.updatesOneStepNumberSurfaces = async () => {
       eq("part 2 " + surface + " draws ONE step count, never two", counts(t), ["step 6 of 34"]);
       check("part 2 " + surface + " dates no step it is not showing", !/since/.test(t), t);
     }
-    // 3. THE GUARD: a story that names no count leaves the executor's line as the one
-    // position on the card, with its own clock. The rule above may not take it away.
+    // 3. THE GUARD, AND WHAT IT NO LONGER BUYS (main, 2026-12-23, user walk run 259 on
+    // test): the Updates card draws the decider's story and NOTHING ELSE in its place, so a
+    // story that names no count is a card with no second position at all. The executor's
+    // clock under a story is the line the walk read bare -- "step 1 since today at 21:58",
+    // no version and no task -- and it is gone; the home rail keeps it, because the rail has
+    // no story block and that line is the only position it can print.
     writeDoc("0.3.206", "0.3.207");
     rmSync(progressPath, { force: true });
     writeStory({ state: "applying", version: "0.3.207", headline: "Update your piercloud",
       sentences: ["Version 0.3.207 is installing."], action: null,
       facts: { state: "applying", running: "0.3.206", applying: "0.3.207" } });
     const bare = await read();
-    for (const [surface, rendered] of [["home rail", renderHome(bare)], ["Updates card", renderPane(bare)]] as any[]) {
-      const t = text(rendered);
-      eq("a story with no count leaves " + surface + " one step count", counts(t), []);
-      check("a story with no count leaves " + surface + " the executor's one step line",
-        (t.match(/step 4 since /g) || []).length === 1, t);
-    }
+    const bareHome = text(renderHome(bare));
+    const barePane = text(renderPane(bare));
+    eq("a story with no count leaves the Updates card one step count", counts(barePane), []);
+    check("a story with no count leaves the Updates card NO executor clock",
+      !/step 4 since /.test(barePane), barePane);
+    check("a story with no count still leaves the home rail the executor's one step line",
+      (bareHome.match(/step 4 since /g) || []).length === 1, bareHome);
     // 4. THE SAME TWO NUMBERS CAME BACK ON A SLICE WITH A CURRENT CONVERGE (user walk run
     // 176, NEW-176-B, test, 2026-12-22 18:43-18:47Z, lane page-followups-4). The home rail,
     // the card page and /updates drew "Version 0.3.209 is installing (part 1 of 2, step 10
