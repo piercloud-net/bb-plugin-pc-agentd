@@ -14854,6 +14854,75 @@ cases.updatesOneClock = async () => {
   }
 };
 
+// THE READER'S ZONE IS THE ONLY ZONE THIS CARD PRINTS (lane card-clock, 2026-12-23; the
+// user-walk run 250 finding NEW-250-B). The walk read "The last system patch run finished
+// today at 07:45" nine lines above "This page last read your piercloud's updates today at
+// 14:22", read at 13:22Z, and filed the first line as UTC. Both lines are the reader's own
+// zone -- 14:22 is 13:22Z + 1, so the browser was Europe/Rome, and 07:45 is 06:45Z converted
+// -- and the one hour-out line on that screen was the console's, not this card's. What this
+// suite did not pin is the property that made the reading decidable at all: ONE instant, TWO
+// reader zones, and the words (clock AND day) move with the reader. That is what this case
+// pins, including the just-after-midnight case where the same instant is two different days.
+cases.updatesReaderZone = async () => {
+  const app = await loadAppInTemp("pc-updates-reader-zone-");
+  const stamp = "2026-12-23T07:45:07Z";
+  const now = Date.parse("2026-12-23T13:22:00Z");
+  const tz = process.env.TZ;
+  try {
+    // node reads process.env.TZ on every conversion, so the reader's zone can be pinned and
+    // moved inside one process -- the same mechanism a person's browser uses.
+    process.env.TZ = "Europe/Rome";
+    eq("a reader in Rome reads the slice's UTC instant in Rome's clock",
+      app.loaded.updateWhen(stamp, now), "today at 08:45");
+    process.env.TZ = "UTC";
+    eq("a reader in UTC reads the same instant in UTC's clock",
+      app.loaded.updateWhen(stamp, now), "today at 07:45");
+    // THE DAY WORD IS THAT SAME ZONE'S, not the slice's and not UTC's: read at 00:10Z on
+    // 24 December, the instant 23:50Z is "yesterday at 23:50" to a UTC reader and "today at
+    // 00:50" to a Rome reader ten minutes after that zone's own midnight -- one instant, two
+    // days, each true where it is read.
+    const late = "2026-12-23T23:50:00Z";
+    const justAfterMidnight = Date.parse("2026-12-24T00:10:00Z");
+    process.env.TZ = "Europe/Rome";
+    eq("ten minutes after Rome's midnight, that instant is today's",
+      app.loaded.updateWhen(late, justAfterMidnight), "today at 00:50");
+    process.env.TZ = "UTC";
+    eq("... and to a UTC reader the same instant is still yesterday's",
+      app.loaded.updateWhen(late, justAfterMidnight), "yesterday at 23:50");
+    // A STAMP THAT LOST ITS ZONE IS STILL UTC (updateInstant): read as the reader's local
+    // time it is an hour out in Rome and a different number of hours out everywhere else.
+    process.env.TZ = "Europe/Rome";
+    eq("a zoneless stamp is read as UTC, never as the reader's local hour",
+      app.loaded.updateWhen("2026-12-23T07:45:07", now), "today at 08:45");
+    eq("... the space spelling too",
+      app.loaded.updateWhen("2026-12-23 07:45:07", now), "today at 08:45");
+    eq("... naming the instant the zoned form names",
+      app.loaded.updateInstant("2026-12-23T07:45:07"), Date.parse(stamp));
+    // THE RESTART BLOCK, ONE BLOCK UNDER THIS CARD, SPEAKS THE SAME CLOCK: 24-hour in the
+    // reader's zone (it printed the browser's "09:00 PM"), the same day boundaries, and the
+    // same walls -- while keeping the forward-looking words a scheduled restart needs.
+    eq("the restart block's instant is the card's own 24-hour clock",
+      app.loaded.restartWhen("2026-12-23T20:00:00Z", now), "tonight at 21:00");
+    process.env.TZ = "UTC";
+    eq("... in the reader's zone, never the slice's",
+      app.loaded.restartWhen("2026-12-23T20:00:00Z", now), "tonight at 20:00");
+    process.env.TZ = "Europe/Rome";
+    eq("a restart in the next window says tomorrow",
+      app.loaded.restartWhen("2026-12-24T10:00:00Z", now), "tomorrow at 11:00");
+    eq("... and no line of it carries the browser's am/pm",
+      /[ap]\.?m\.?$/i.test(app.loaded.restartWhen("2026-12-23T20:00:00Z", now)), false);
+    const far = new Date("2026-12-30T03:00:00Z");
+    eq("a window slot further out names its day in the card's own form",
+      app.loaded.restartWhen("2026-12-30T03:00:00Z", now),
+      "on " + far.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at 04:00");
+    eq("an instant no clock on this tree can vouch for draws no restart time",
+      app.loaded.restartWhen("2217-04-03T07:05:30Z", now), "");
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+    rmSync(app.dir, { recursive: true, force: true });
+  }
+};
+
 // THE COPY THAT ASKED A READER FOR SOMETHING THEY HAD ALREADY DONE (user-walk run 112,
 // NEW-112-C, test AND tutto read at 2026-12-21T13:43Z, both mid-install of 0.3.194). The
 // pane's subtitle and the window's line are the two sentences a reader takes for the card's

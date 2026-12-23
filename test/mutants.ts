@@ -315,6 +315,13 @@ const STORY_DECIDER_CLAIM = "the decider's one story is the card's one update-st
 // Owner report 2026-12-18 20:17Z, pier-laptop: the Updates page fifteen minutes
 // after 0.3.145001 -> 0.3.147001 never said the update had happened.
 const UPDATE_NEWS_CLAIM = "an update that happened is said first, in words, with the record's own instant";
+// Lane card-clock, 2026-12-23 (user-walk run 250's NEW-250-B): the card's instants are the
+// READER's clock, and that includes the day word ("today"/"yesterday") and a stamp that
+// lost its zone on the way here. Both used to be decided by something other than the reader:
+// Date.parse reads a zoneless date-time as the reader's LOCAL time (an hour out in Rome, a
+// different wrong hour everywhere else), and the restart block printed the browser's locale
+// clock ("9:00 PM") beside lines that say "today at 21:02".
+const READER_ZONE_CLAIM = "every instant this card draws is on the reader's own clock, the day word included";
 const RELEASE_LINE_CLAIM = "the release a piercloud runs is said once, and the news comes before it";
 // U9 (user-walk, 2026-12-20, pier-laptop's own build 0.3.170002): the home card
 // read only "Everything is up to date." on every slice, own builds included, while
@@ -1576,6 +1583,22 @@ const allMutants = [
     from: 'const UPDATE_NEWS_KEEP_MS = 72 * 3600 * 1000;',
     to: 'const UPDATE_NEWS_KEEP_MS = 72 * 86400 * 1000;',
     case: "app",
+  },
+  {
+    claim: READER_ZONE_CLAIM,
+    name: "a stamp that lost its zone is read as the reader's local hour",
+    file: "src/app.ts",
+    from: '  const parsed = updateInstant(value);',
+    to: '  const parsed = typeof value === "string" ? Date.parse(value) : NaN;',
+    case: "updatesReaderZone",
+  },
+  {
+    claim: READER_ZONE_CLAIM,
+    name: "the restart block speaks the browser's locale clock again",
+    file: "src/app.ts",
+    from: '  const clock = updateClock(when);\n  if (days === 0) return (when.getHours() >= 17 ? "tonight at " : "today at ") + clock;',
+    to: '  const clock = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });\n  if (days === 0) return (when.getHours() >= 17 ? "tonight at " : "today at ") + clock;',
+    case: "updatesReaderZone",
   },
   {
     claim: UPDATE_NEWS_CLAIM,
