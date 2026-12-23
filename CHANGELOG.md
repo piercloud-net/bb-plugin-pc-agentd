@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.92] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+An agent that messages another chat no longer reads "failed" about a message that had landed: the wake's claim marker now carries the attempt that wrote it, a read of that marker waits for the attempt's own outcome, and only a send that was really cut says it was not confirmed either way. SendMessage also reaches the top chat of the tree and another of the person's own chats on the slice, TaskStop stops a chat with the agents under it (or withdraws a spawn still waiting in the line, by the name it was given), and the updates card's held line promises no press its page cannot carry.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Stop a chat and the agents under it, or withdraw a spawn still waiting in the line (closes #525)
+- Main and session:<chat> name a chat outright, and the wake skips only the tree rule for them (closes #527)
+- The window's held line promises no press the page may not carry (closes #460)
+- A claim marker is read, not judged, so a landed message is never reported failed (closes #529)
+
+
 ## [0.2.91] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
