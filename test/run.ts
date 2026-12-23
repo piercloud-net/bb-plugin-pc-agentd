@@ -390,7 +390,9 @@ cases.protocol = async () => {
     // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
     // agent-spawn-result is lane bb-agents' answer to the Agent tool's one request
     // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
-    ["abort", "accounts", "adopt", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
+    // bb's own children and their states, or the sentence that says why not.
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1599,7 +1601,20 @@ function bbLikeBundledSdk(params: any = {}) {
     },
     hosts: { list: async () => { registered.hostLists += 1; return params.hosts ?? [{ id: "host_1" }]; } },
     threads: {
-      list: async (args: any) => { registered.threadLists.push(args); return params.threads ?? []; },
+      // bb's own read, as far as these cases need it: a row is a child of the id in
+      // parentThreadId, and threadIds picks rows by id. The tree walk of lane
+      // bb-agents reads one level at a time, so the fake has to answer the question
+      // it is asked — a fake that returned every row for every level would make a
+      // tree of two chats look like a tree of four.
+      list: async (args: any) => {
+        registered.threadLists.push(args);
+        const rows = params.threads ?? [];
+        // A row that names no parent is a row the case declared for this chat, so it
+        // answers any level; a row that names one answers only its own parent.
+        if (typeof args?.parentThreadId === "string") return rows.filter((row: any) => row?.parentThreadId === undefined || row?.parentThreadId === args.parentThreadId);
+        if (Array.isArray(args?.threadIds)) return rows.filter((row: any) => args.threadIds.includes(row?.id));
+        return rows;
+      },
       spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
       // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
       // continue the page's button makes. params.wake.threads keys the DTOs.
@@ -1745,10 +1760,10 @@ cases.agentSpawn = async () => {
     });
     server.default(bb);
     const answer = await registered.handlers["agent.spawn"]({
-      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh and say what it gates.", description: "Read the CI gates", type: "general-purpose",
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh and say what it gates.", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4,
     });
-    eq("the answer is the child's own thread", answer, { thread: "thr_agent", refused: "" });
-    eq("the children were asked for by parent", { parentThreadId: registered.threadLists[0].parentThreadId, limit: registered.threadLists[0].limit }, { parentThreadId: "thr_parent", limit: 25 });
+    eq("the answer is the child's own thread", answer, { thread: "thr_agent", refused: "", queued: false });
+    eq("the children were asked for by parent", { parentThreadId: registered.threadLists[0].parentThreadId, limit: registered.threadLists[0].limit }, { parentThreadId: "thr_parent", limit: 200 });
     eq("one spawn", registered.spawns.length, 1);
     const spawn = registered.spawns[0];
     eq("the agent lands in the parent's project", spawn.projectId, "proj_dino");
@@ -1770,52 +1785,88 @@ cases.agentSpawn = async () => {
   {
     const { bb, registered } = bbLikeBundledSdk({
       threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: null } },
-      threads: [{ id: "thr_r", status: "active", title: "reviewer: Read the CI gates" }],
+      threads: [{ id: "thr_r", status: "active", title: "reviewer: Read the CI gates", parentThreadId: "thr_parent" }],
       spawnedId: "thr_agent2",
     });
     server.default(bb);
     const answer = await registered.handlers["agent.spawn"]({
-      sourceThreadId: "thr_parent", requestId: "ag_2", prompt: "again", description: "Read the CI gates", type: "general-purpose", name: "reviewer",
+      sourceThreadId: "thr_parent", requestId: "ag_2", prompt: "again", description: "Read the CI gates", type: "general-purpose", name: "reviewer", maxConcurrent: 4,
     });
     check("a name already running in this chat is refused", answer.thread === "" && /already used by an agent running in this chat/.test(answer.refused), JSON.stringify(answer));
     eq("and nothing was spawned", registered.spawns.length, 0);
     // No environment yet (a chat whose workspace bb has not provisioned): the
     // project's own, never a refusal.
     const unnamed = await registered.handlers["agent.spawn"]({
-      sourceThreadId: "thr_parent", requestId: "ag_3", prompt: "again", description: "Read the CI gates", type: "general-purpose",
+      sourceThreadId: "thr_parent", requestId: "ag_3", prompt: "again", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4,
     });
     eq("the project's own environment is the fallback", registered.spawns[0].environment, { type: "project-default" });
     eq("an unnamed agent is titled with its description", registered.spawns[0].title, "Read the CI gates");
-    eq("and it started", unnamed, { thread: "thr_agent2", refused: "" });
+    eq("and it started", unnamed, { thread: "thr_agent2", refused: "", queued: false });
   }
 
-  // 3. The cap is 24 RUNNING agents: idle children do not count, and the 25th is
-  // refused with a sentence, not a crash.
+  // 3. THE CAP IS THE PERSON'S NUMBER, carried on the request, and past it a spawn
+  // is QUEUED — never refused (main's ruling 2026-12-23). The number is not this
+  // plugin's: the same tree answers differently for a cap of 4 and a cap of 24.
+  // THE SAME TREE, THE PERSON'S TWO NUMBERS: five running agents are under a cap of
+  // 24 and one over a cap of 4. Nothing here holds a constant of its own.
   {
-    const running = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i % 2 === 0 ? "active" : "starting" }));
-    const { bb, registered } = bbLikeBundledSdk({
-      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
-      threads: running,
-    });
-    server.default(bb);
-    const answer = await registered.handlers["agent.spawn"]({
-      sourceThreadId: "thr_parent", requestId: "ag_4", prompt: "one more", description: "One more", type: "general-purpose",
-    });
-    eq("the 25th running agent is refused", answer, { thread: "", refused: "This chat already has 24 agents running. Wait for one to finish, then ask again." });
-    eq("nothing was spawned", registered.spawns.length, 0);
-  }
-  {
-    const finished = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i < 23 ? "idle" : "error" }));
-    const { bb, registered } = bbLikeBundledSdk({
-      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
-      threads: finished,
+    const running = Array.from({ length: 5 }, (_, i) => ({ id: "thr_" + i, status: i % 2 === 0 ? "active" : "starting", parentThreadId: "thr_parent" }));
+    const under = bbLikeBundledSdk({
+      threadsGet: { thr_under: { id: "thr_under", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: running.map((row) => ({ ...row, parentThreadId: "thr_under" })),
       spawnedId: "thr_agent3",
     });
+    server.default(under.bb);
+    const under24 = await under.registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_under", requestId: "ag_5", prompt: "another", description: "Another", type: "general-purpose", maxConcurrent: 24,
+    });
+    eq("a cap of 24 starts a spawn at five running", under24, { thread: "thr_agent3", refused: "", queued: false });
+
+    const over = bbLikeBundledSdk({
+      threadsGet: { thr_over: { id: "thr_over", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: running.map((row) => ({ ...row, parentThreadId: "thr_over" })),
+      spawnedId: "thr_agent3b",
+    });
+    server.default(over.bb);
+    const answer = await over.registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_over", requestId: "ag_4", prompt: "one more", description: "One more", type: "general-purpose", maxConcurrent: 4,
+    });
+    eq("past a cap of 4 the same spawn is queued, not refused", answer, { thread: "", refused: "", queued: true });
+    eq("and no chat exists for it yet", over.registered.spawns.length, 0);
+  }
+  {
+    // Finished children hold no place: 24 idle or failed children are not a cap.
+    const finished = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i < 23 ? "idle" : "error", parentThreadId: "thr_done" }));
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_done: { id: "thr_done", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: finished,
+      spawnedId: "thr_agent4",
+    });
     server.default(bb);
     const answer = await registered.handlers["agent.spawn"]({
-      sourceThreadId: "thr_parent", requestId: "ag_5", prompt: "next", description: "Next", type: "general-purpose",
+      sourceThreadId: "thr_done", requestId: "ag_6", prompt: "next", description: "Next", type: "general-purpose", maxConcurrent: 24,
     });
-    eq("finished children do not hold a place", answer, { thread: "thr_agent3", refused: "" });
+    eq("finished children do not hold a place", answer, { thread: "thr_agent4", refused: "", queued: false });
+  }
+  {
+    // A NESTED agent's children count for the same main chat: the tree walk reads
+    // the parent's children and theirs, so four running one level down is four
+    // places taken at the top.
+    const nested = [
+      { id: "thr_child", status: "idle", parentThreadId: "thr_tree" },
+      { id: "thr_g1", status: "active", parentThreadId: "thr_child" },
+      { id: "thr_g2", status: "starting", parentThreadId: "thr_child" },
+    ];
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_tree: { id: "thr_tree", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: nested,
+      spawnedId: "thr_agent5",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_tree", requestId: "ag_7", prompt: "nested", description: "Nested", type: "general-purpose", maxConcurrent: 2,
+    });
+    eq("nested children are counted against the main chat's cap", answer, { thread: "", refused: "", queued: true });
   }
 
   // 4. A chat bb does not know is a sentence, never a spawn with no project.
@@ -1824,7 +1875,7 @@ cases.agentSpawn = async () => {
     server.default(bb);
     let refused: any = null;
     try {
-      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_gone", requestId: "ag_6", prompt: "p", description: "d", type: "general-purpose" });
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_gone", requestId: "ag_8", prompt: "p", description: "d", type: "general-purpose", maxConcurrent: 4 });
     } catch (error: any) {
       refused = error;
     }
@@ -1838,12 +1889,87 @@ cases.agentSpawn = async () => {
     server.default(bb);
     let refused: any = null;
     try {
-      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_parent", requestId: "ag_7", prompt: "p", description: "d", type: "general-purpose" });
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_parent", requestId: "ag_9", prompt: "p", description: "d", type: "general-purpose", maxConcurrent: 4 });
     } catch (error: any) {
       refused = error;
     }
     check("a bb with no plugin SDK is refused", refused !== null && /does not bind its plugin SDK/.test(String(refused.message)), String(refused && refused.message));
   }
+};
+
+// THE QUEUE (main's ruling 2026-12-23): past the person's own cap a spawn WAITS in
+// bb's plugin store, FIFO per main chat, and the "agents" service starts the head
+// of the line as soon as the chat has a free place. Nobody is refused, and nobody
+// has to ask again: the parent was already told it is queued.
+cases.agentQueue = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const store = new Map<string, any>();
+  const kv = {
+    get: async (key: any) => store.get(key),
+    set: async (key: any, value: any) => { store.set(key, value); },
+  };
+  // One agent busy in this chat: the place the next spawn has to wait for.
+  const rows: any[] = [{ id: "thr_busy", status: "active", title: "worker: Read the CI gates", parentThreadId: "thr_parent" }];
+  const { bb, registered } = bbLikeBundledSdk({
+    threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+    threads: rows,
+    spawnedId: "thr_waited",
+    kv,
+  });
+  server.default(bb);
+
+  // 1. Past the cap: queued, with no chat, and the line is written to bb's store.
+  const first = await registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q1", prompt: "wait your turn", description: "Wait for a slot", type: "general-purpose", maxConcurrent: 1,
+  });
+  eq("past the cap the spawn is queued, not refused", first, { thread: "", refused: "", queued: true });
+  eq("and no chat was opened", registered.spawns.length, 0);
+  const line = store.get("agents.queue");
+  eq("the line is in bb's own store, one row per spawn", { v: line.v, rows: line.entries.map((entry: any) => ({ requestId: entry.requestId, sourceThreadId: entry.sourceThreadId, root: entry.root, cap: entry.cap, description: entry.description })) },
+    { v: 1, rows: [{ requestId: "ag_q1", sourceThreadId: "thr_parent", root: "thr_parent", cap: 1, description: "Wait for a slot" }] });
+
+  // 2. A LINE THAT ALREADY WAITS IS SERVED FIRST: with every place free, a new
+  // spawn still queues behind it (the CLI's rule — without it the newcomer takes
+  // the slot the waiting agent was queued for).
+  rows.length = 0;
+  const second = await registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q2", prompt: "the next one", description: "Behind the first", type: "general-purpose", maxConcurrent: 4,
+  });
+  eq("a spawn behind a waiting line queues too", second, { thread: "", refused: "", queued: true });
+  eq("and still nothing was opened", registered.spawns.length, 0);
+
+  // 3. The service starts them, head first, without anyone asking again.
+  let stopped = false;
+  const signal = { get aborted() { return stopped; }, addEventListener() {}, removeEventListener() {} };
+  const loop = registered.services["agents"](signal);
+  await waitFor("the queued agents to start", () => registered.spawns.length === 2, 8000);
+  eq("the line is served in the order it was written", registered.spawns.map((spawn: any) => spawn.input[0].text), ["wait your turn", "the next one"]);
+  const waited = registered.spawns[0];
+  eq("a waited-for agent is the same spawn as any other: the parent's project, folder, ownership and notifications", {
+    projectId: waited.projectId, parentThreadId: waited.parentThreadId, lifecycleOwnerThreadId: waited.lifecycleOwnerThreadId, parentNotifications: waited.parentNotifications, environment: waited.environment, title: waited.title,
+  }, { projectId: "proj_dino", parentThreadId: "thr_parent", lifecycleOwnerThreadId: "thr_parent", parentNotifications: "auto", environment: { type: "reuse", environmentId: "env_9" }, title: "Wait for a slot" });
+  await waitFor("the line to empty", () => { const row = store.get("agents.queue"); return row === undefined || !Array.isArray(row.entries) || row.entries.length === 0; }, 8000);
+  stopped = true;
+  await loop;
+
+  // 4. A name the line holds is taken, or two agents answer to it when both start.
+  const again = bbLikeBundledSdk({
+    threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+    threads: [{ id: "thr_busy2", status: "active", parentThreadId: "thr_parent" }],
+    kv,
+  });
+  server.default(again.bb);
+  const named = await again.registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q3", prompt: "first", description: "One", type: "general-purpose", name: "reviewer", maxConcurrent: 1,
+  });
+  eq("the first named spawn queues", named, { thread: "", refused: "", queued: true });
+  const clash = await again.registered.handlers["agent.spawn"]({
+    sourceThreadId: "thr_parent", requestId: "ag_q4", prompt: "second", description: "Two", type: "general-purpose", name: "reviewer", maxConcurrent: 1,
+  });
+  check("a name the line already holds is refused", /already used by an agent running in this chat/.test(clash.refused), JSON.stringify(clash));
+  eq("and the second never queued", store.get("agents.queue").entries.filter((entry: any) => entry.requestId === "ag_q4").length, 0);
 };
 
 // The bridge half of the Agent tool: pc-agentd's request event becomes ONE child
@@ -1859,7 +1985,7 @@ cases.agentSpawnBridge = async () => {
   process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_agent", refused: "" } });
   const agent = fakeAgentd({
     keepWatch: true,
-    agentSpawn: { conversation: "conv-1", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer" },
+    agentSpawn: { conversation: "conv-1", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer", max_concurrent: 4 },
   });
   await agent.listen();
   const host = await loadHost(agent.socketPath);
@@ -1875,8 +2001,11 @@ cases.agentSpawnBridge = async () => {
     await waitFor("the agent was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
     const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
     check("the op is agent.spawn", call.args.includes("agent.spawn"), JSON.stringify(call.args));
-    eq("the op names the chat, the request and the agent", { ...call.input }, {
-      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", type: "general-purpose", name: "reviewer",
+    // AND THE CAP THE SPAWN IS COUNTED UNDER: the person's own number, read by
+    // pc-agentd from their subagents.json and carried here, because this half
+    // holds no number of its own.
+    eq("the op names the chat, the request, the agent and the person's cap", { ...call.input }, {
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", type: "general-purpose", maxConcurrent: 4, name: "reviewer",
     });
     // THE TOOL MUST NEVER BE LEFT WAITING: the answer is the op, once.
     await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
@@ -1885,8 +2014,149 @@ cases.agentSpawnBridge = async () => {
       // The parent's own conversation: the fake daemon names its first one conv-1,
       // and the answer goes back to the conversation the request came from.
       { outcome: "started", thread: "thr_agent", requestId: "ag_1", conversation: "conv-1" });
+
   } finally {
     delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// AND WHAT A QUEUED SPAWN ANSWERS: no chat to name, no sentence to give, and not a
+// refusal — the tool reads `queued` and returns at once, while the line it joined
+// lives in bb's store (cases.agentQueue proves that line starts by itself).
+cases.agentSpawnQueuedBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agents-q-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "", refused: "", queued: true } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    agentSpawn: { conversation: "conv-1", requestId: "ag_2", prompt: "wait your turn", description: "Wait for a slot", agent_type: "general-purpose", max_concurrent: 1 },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent-q", input: [{ type: "text", text: "go" }], options: {} } }));
+    const call = await (async () => {
+      await waitFor("the agent was asked for in bb", () => cli.calls().some((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc"));
+      return cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    })();
+    eq("the op carries the cap it will be queued under", call.input.maxConcurrent, 1);
+    await waitFor("the queued answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-spawn-result");
+    eq("one answer, queued: no chat, no sentence, and not a refusal", { outcome: answers[0].outcome, thread: answers[0].thread, message: answers[0].message, requestId: answers[0].requestId },
+      { outcome: "queued", thread: "", message: "", requestId: "ag_2" });
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// ListAgents (lane bb-agents, piece 2): the rows are bb's OWN children of the
+// thread that asked, read through the plugin SDK, and nothing is inferred here —
+// the name, the description and the words for a state are the daemon's reading of
+// these three fields (pc-agentd's agentlist.ts).
+cases.agentList = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const { bb, registered } = bbLikeBundledSdk({
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active", parentThreadId: "thr_parent" },
+      { id: "thr_b", title: "Read the docs", status: "idle", parentThreadId: "thr_parent" },
+      // bb answers a row with no id for something this plugin cannot address; it is
+      // dropped rather than listed with an empty id the model could not use.
+      { id: "", title: "forgotten", status: "idle" },
+    ],
+  });
+  server.default(bb);
+  const answer = await registered.handlers["agent.list"]({ sourceThreadId: "thr_parent", requestId: "al_1" });
+  // One read of this chat's own children, and no more: a list is about one level
+  // (the cap's count is the spawn's business, and it walks the tree).
+  eq("the list reads this chat's children", registered.threadLists.at(-1), { parentThreadId: "thr_parent", limit: 50 });
+  eq("a row is bb's own three fields", answer, {
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active" },
+      { id: "thr_b", title: "Read the docs", status: "idle" },
+    ],
+  });
+  // No input the model can name: the contract's own schema refuses an unknown field,
+  // so a caller cannot ask for a filter this op would then have to keep true. (The
+  // schema is the rpc layer's, so it is validated here rather than by calling the
+  // handler with a field the wire would never let through.)
+  eq("an unknown field is refused", registered.contract["agent.list"].input["~standard"].validate({ sourceThreadId: "thr_parent", requestId: "al_2", status: "active" }).issues?.length, 1);
+  eq("... and a missing thread id is too", registered.contract["agent.list"].input["~standard"].validate({ requestId: "al_3" }).issues?.length, 1);
+
+  // The address a SendMessage names (lane bb-agents, piece 2): resolved against
+  // THIS chat's own tree, and the model's words are never trusted as a thread id.
+  {
+    const resolveWith = async (to: string, threads: any[], parent: string | null) => {
+      const built = bbLikeBundledSdk({ threads, threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: parent } } });
+      server.default(built.bb);
+      return built.registered.handlers["agent.resolve"]({ sourceThreadId: "thr_parent", requestId: "r1", to });
+    };
+    const kids = [
+      { id: "thr_alpha", title: "alpha: Read the CI gates", status: "active" },
+      { id: "thr_beta", title: "beta: Try it", status: "idle" },
+      { id: "thr_named", title: "Read the docs: all of them", status: "idle" },
+    ];
+    eq("a name this chat gave a child resolves to its thread", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "" });
+    eq("a description that holds ': ' is not a name", (await resolveWith("Read the docs", kids, null)).refused !== "", true);
+    eq("an id resolves exactly", await resolveWith("thr_beta", kids, null), { thread: "thr_beta", refused: "" });
+    eq("the start of an id resolves when it names one child", await resolveWith("thr_al", kids, null), { thread: "thr_alpha", refused: "" });
+    eq("a prefix that names two is refused, and says so", (await resolveWith("thr_", kids, null)).refused.includes("starts more than one agent's id"), true);
+    eq("an unknown name is refused, never guessed", (await resolveWith("gamma", kids, null)).refused.includes("no agent called"), true);
+    eq("@parent is the chat that started this one", await resolveWith("@parent", kids, "thr_top"), { thread: "thr_top", refused: "" });
+    eq("@parent at the top of a tree is refused in plain words", (await resolveWith("@parent", kids, null)).refused.includes("top of its tree"), true);
+    eq("the parent's own id resolves too, so a child can answer its parent", await resolveWith("thr_top", kids, "thr_top"), { thread: "thr_top", refused: "" });
+  }
+  await relay.close?.();
+};
+
+// The bridge's half of ListAgents: the event reaches it, it asks its own server
+// artifact, and it answers with the agent-list-result op — once, to the
+// conversation the request came from.
+cases.agentListBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-list-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }] } });
+  const agent = fakeAgentd({ keepWatch: true, agentList: { requestId: "al_1" } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-list", input: [{ type: "text", text: "what is running?" }], options: {} } }));
+    await waitFor("the list was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.list", call.args.includes("agent.list"), JSON.stringify(call.args));
+    eq("the op names the chat that asked", { ...call.input }, { sourceThreadId: "thr_parent", requestId: "al_1" });
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-list-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-list-result");
+    eq("one answer, carrying bb's rows", { outcome: answers[0].outcome, threads: answers[0].threads, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "listed", threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }], requestId: "al_1", conversation: "conv-1" });
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
     rmSync(dir, { recursive: true, force: true });
   }
 };
@@ -2150,7 +2420,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
@@ -2495,7 +2765,13 @@ cases.app = async () => {
     // route to the home and the settings pages.
     // Ten since the accounts' zone reporter: an overlay that draws nothing and tells
     // the server the person's time zone, for the chat's "until 17:00".
-    eq("the app registers ten slots", app.slots.length, 10);
+    // Eleven since the accounts are their own settings section (day/roam-accounts,
+    // owner's #501): Pi Roam sends a person to one page by name, so the accounts no
+    // longer ride inside the Model key section and register a section of their own.
+    // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
+    // more app overlay, mounted once per window and drawing nothing, whose whole work is the
+    // beat that keeps an access on a computer alive while its own tab is open.
+    eq("the app registers twelve slots", app.slots.length, 12);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -2814,8 +3090,11 @@ cases.app = async () => {
     eq("the section's title is the owner's", loaded.PIERCLOUD_COPY.title, "Your piercloud");
     check("the seam another plugin's panel joins is an array", Array.isArray(loaded.PIERCLOUD_EXTRA_PANELS));
     // the access lane (#1427) is the seam's first tenant: the Access row,
-    // pushed from its own block in this file, with the home line beside it.
-    eq("the seam carries the Access row", loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access"]);
+    // pushed from its own block in this file, with the home line beside it. The
+    // machines page (lane machine-kind, 2026-12-23) is the second, after it: a person
+    // reads "what may reach my piercloud" then "which of my machines its agents work on".
+    eq("the seam carries the Access row and then the Machines row",
+      loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access", "machines"]);
     check("the Access row has a page component",
       typeof loaded.PIERCLOUD_EXTRA_PANELS[0].render === "function");
     check("the Access row has a home line",
@@ -4322,19 +4601,41 @@ cases.app = async () => {
   // console's name off the slice's enrolled record). Same origin, behind bb's session,
   // and the app names no URL of its own for it: whoamiEndpoint builds it from the plugin
   // id bb handed the component, so the count stays a pin a reader can hold.
+  // SIX SINCE THE MACHINES PAGE (lane machine-kind, 2026-12-23, pc-tenant #5487): the
+  // page reads the cluster's machines (GET node), reads the door's gate answer before it
+  // draws a button (GET window) and makes its two presses (POST node, join and the row's
+  // change) through the same prefix. Its one beat is the window card's, with the window's
+  // own press road, so the count is the panel's two, the machines page's four and the chip's.
+  // SEVEN SINCE THE WINDOW'S OWN PRESS (lane machine-kind, 2026-12-23, #505): the beat and
+  // the Stop are the door's window op, the same prefix and the same header, so the count is
+  // the panel's two, the machines page's four, the window's one and the chip's.
   const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
-  check("the app's fetch calls are the admin-access panel's two and the chip's own read",
-    fetches.length === 3
+  check("the app's fetch calls are the two panels' same-origin calls, the window's own and the chip's read",
+    fetches.length === 7
     && chipRead.length === 1
     && fetches.filter((call) => chipRead.indexOf(call) === -1)
-      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
+      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll|node|window)"/.test(call)),
     fetches.join(" | "));
   check("... and the chip's read is this plugin's own http namespace",
     source.includes('"/api/v1/plugins/" + String(pluginId) + "/http/whoami"'));
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
-  check("the app has no local storage", !/localStorage|sessionStorage|indexedDB/.test(source));
+  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN, AND IT NAMES NO WINDOW (lane machine-kind,
+  // 2026-12-23, #505): the tab that opened a window marks it in sessionStorage, which is per
+  // tab and dies with it, so a second tab cannot keep an access alive. Nothing personal is in
+  // it (the machine's uuid, nothing else), and the older surfaces' refusal of every storage
+  // stands for the rest: no localStorage, no indexedDB.
+  check("the app has no local storage beyond the tab's own window marker",
+    !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
+  // WHAT THE MARKER CARRIES, not what the file says about it (plugin-release, 2026-12-23): the
+  // first cut of this check looked for the word "secret" in the whole artifact, so it read the
+  // app's prose as if it were a value and went red over a sentence. The claim is the value: one
+  // write site, and the thing it writes is the machine's uuid and nothing beside it.
+  check("... and the tab's marker is written in one place, and carries the machine's uuid alone",
+    (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
+    && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
+    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*node\)/.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
@@ -9739,6 +10040,9 @@ cases.paneRouting = async () => {
       [["Updates", "/plugins/provider-pi-durable/piercloud/updates"],
        ["Certificates and names", "/plugins/provider-pi-durable/piercloud/certificates"],
        ["Access", "/plugins/provider-pi-durable/piercloud/access"],
+       // The machines of the owner's that agents may use (lane machine-kind, 2026-12-23):
+       // the seam's second row, right after Access. pc-prefix-ok: the route's own segment.
+       ["Machines", "/plugins/provider-pi-durable/piercloud/machines"],
        ["Security records", "/plugins/provider-pi-durable/piercloud/records"],
        ["Sites", "/plugins/provider-pi-durable/piercloud/sites"]]);
     // The address is the router's text: only a plain segment is quoted back, so a
@@ -11646,8 +11950,13 @@ cases.keepWarm = async () => {
     const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
     const names = elements(settings.component()).map((node: any) => typeof node.type === "function" ? node.type.name : "");
+    // The accounts left this section on 2026-12-23 (day/roam-accounts): they have
+    // their own settings page, so Model key draws what a person connects, the
+    // keep-warm switch, and the rows of their own — and never the accounts.
     eq("the settings page draws it after ConnectAI and before the tenant's own providers",
-      names.filter((name: string) => name !== ""), ["ConnectAI", "AccountsSettings", "KeepWarmSettings", "ProviderRows"]);
+      names.filter((name: string) => name !== ""), ["ConnectAI", "KeepWarmSettings", "ProviderRows"]);
+    check("the Model key section draws no accounts block, which has its own page",
+      !names.includes("AccountsSettings"), names.join(","));
 
     capture.rpcCalls.length = 0;
     capture.rpcAnswer = { ok: true, provider: "radius", warm: true };

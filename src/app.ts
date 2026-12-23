@@ -1161,6 +1161,12 @@ export const ACCOUNTS_COPY = {
   anyway: "Use it anyway",
   add: "+ Add account",
   nickname: "Name (optional), like work",
+  // The arrival from Pi Roam (lane roam-signin, 2026-12-23): the same words Pi Roam's
+  // own entry uses, so a person who followed "Accounts" reads the same word back.
+  backTitle: "You came from Pi Roam",
+  back: "Back to Pi Roam",
+  backHint: "Adding or removing an account here changes what your Pi Roam chats use.",
+  backNowhere: "Your Pi Roam is on another name of this piercloud, so this page cannot link back: open Pi Roam itself and your conversation is where you left it.",
 };
 const ACCOUNT_BUTTON = "min-h-11 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50";
 const ACCOUNT_ARROW = "h-11 w-11 shrink-0 rounded-md border border-border text-base disabled:opacity-30";
@@ -1295,6 +1301,14 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
 
 export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
+  // A credential saved in the models section is an account this list has not read
+  // yet, and Pi Roam's entry lands on this same page: one word between the two.
+  const [said, setSaid] = useState(0);
+  useEffect(() => {
+    const heard = () => setSaid((n: number) => n + 1);
+    window.addEventListener(ACCOUNTS_CHANGED, heard);
+    return () => window.removeEventListener(ACCOUNTS_CHANGED, heard);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   const [adding, setAdding] = useState("");
@@ -1318,7 +1332,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       setBusy(false);
     }
   }, [rpc]);
-  useEffect(() => { void run("accounts.list"); }, [run, reload]);
+  useEffect(() => { void run("accounts.list"); }, [run, reload, said]);
   // An account that is back stops saying it rests without a reload.
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -1443,20 +1457,115 @@ function ConnectAIGuide({ onSetupStarted }: any = undefined) {
 }
 
 function ConnectAISettings() {
-  // A sign-in or key saved above is a new account below, and a removed account is
-  // gone above: each side tells the other to read again.
-  const [saved, setSaved] = useState(0);
-  const [removed, setRemoved] = useState(0);
-  // The Models section is the person's whole model page: what they connect, the
-  // keep-warm switch for each provider that caches prompts (owner ruling
-  // 2026-12-21), and the provider rows of their own (pc-tenant #2815 item 7) —
-  // the same rows an agent can only ASK for, on the card above.
+  // The models section is what a person CONNECTS and the switch for each provider
+  // that caches prompts (owner ruling 2026-12-21), plus the provider rows of their
+  // own (pc-tenant #2815 item 7) — the same rows an agent can only ASK for, on the
+  // card above.
+  //
+  // THE ACCOUNTS ARE THEIR OWN SECTION SINCE 2026-12-23, and the reason is Pi Roam:
+  // a person whose chat ran out of credit is sent to one page, and that page has to
+  // be findable by name. A sign-in saved here is a new account on that page, and bb
+  // mounts the two sections independently, so the save says so out loud and the
+  // accounts section reads again (ACCOUNTS_CHANGED).
   return h("div", { className: "flex flex-col gap-4" },
-    h(ConnectAI, { key: "connect-" + String(removed), inGuide: false, onSaved: () => setSaved((n: number) => n + 1) }),
-    h(AccountsSettings, { reload: saved, onChanged: () => setRemoved((n: number) => n + 1) }),
+    h(ConnectAI, { inGuide: false, onSaved: () => sayAccountsChanged() }),
     h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
+}
+
+/** The accounts section's own page: bb's Settings, under this plugin, under the name
+ * the person was sent to. The address is /settings/plugins/<pluginId>, so Pi Roam's
+ * entry can name it and its own line can send the person here (pc-tenant's
+ * slice_piroam, lane roam-signin).
+ *
+ * THE NAME IN THAT ADDRESS IS THE PLUGIN'S FOLDER, not its id (measured 2026-12-23 in
+ * a real bb: /settings/plugins/pc-agentd answers "This plugin is not installed", and
+ * every sibling settings route is a folder name: provider-acp, provider-codex, ...).
+ *
+ * WHAT A PERSON MAY ARRIVE WITH: `from=roam`, and `return`, the Pi Roam page they
+ * left. The return target is a value out of the address bar, so it is a stranger's
+ * until roamReturnTarget has answered; a refused one is simply not drawn, and the
+ * person still has bb's own way back. Nothing here frames bb: a page the agent's
+ * own zone serves could cover a frame, and the whole point of coming here is that
+ * this page is served from the origin the agent does not serve. */
+export function AccountsSection() {
+  const here = browserHost();
+  const asked = accountArrival(here);
+  // NO SCROLL HERE, AND THAT IS A MEASUREMENT (2026-12-23, a real bb): the id below
+  // names the section, and the browser's own hash handling is what a person's address
+  // works with — but an explicit scrollIntoView on this page moves NOTHING. Measured
+  // with the section rendered and its banner on screen: element top 826 px before,
+  // 826 px after, and the page's scrolling container at 198 px either way. An effect
+  // that scrolls on mount, one on a frame and one on a timer all measured the same.
+  // So this section does not pretend to place the page: it draws the one thing the
+  // other sections do not have — the banner that says the person came from Pi Roam —
+  // and a person arriving reads it where they land.
+  return h("div", { className: "flex flex-col gap-4", id: ACCOUNTS_ANCHOR, "data-accounts-section": "" },
+    asked.from === "roam"
+      ? h("div", { className: "flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", "data-back-to-roam": "" },
+        h("p", { className: "font-medium" }, ACCOUNTS_COPY.backTitle),
+        h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backHint),
+        asked.returnTo === ""
+          ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backNowhere)
+          : h("a", { href: asked.returnTo, className: ACCOUNT_BUTTON + " self-start no-underline" }, ACCOUNTS_COPY.back))
+      : null,
+    h(AccountsSettings, {}),
+  );
+}
+
+/** The id the arriving page scrolls to, and the address's anchor. */
+const ACCOUNTS_ANCHOR = "accounts";
+
+/** This window's own name, for the check below: an address that cannot be read is a
+ * page with no name, which no return target then matches. */
+function browserHost() {
+  try { return window.location.host; } catch { return ""; }
+}
+
+/** The two words Pi Roam's entry asks with, and the return target that survived
+ * them: from=roam, and a page on one of this piercloud's own names. */
+export function accountArrival(here: string) {
+  let from = "", back = "";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    from = params.get("from") ?? "";
+    back = params.get("return") ?? "";
+  } catch { return { from: "", returnTo: "" }; }
+  return { from, returnTo: roamReturnTarget(back, here) };
+}
+
+/** WHERE A RETURN TARGET MAY POINT: a name of this same piercloud, never a site
+ * somebody else chose. The target arrives in the address bar, so it is a stranger's
+ * value; this is the one rule that turns it into a link.
+ *
+ * Two shapes are the slice's own. The page's own name (a sandbox serves both apps
+ * from one 127.0.0.1, and a BYOH machine's two names can be one), and a sibling
+ * name — <label>.<alias>.<domain>, which is how every piercloud names Pi Roam, bb,
+ * the console and the rest: same alias and domain, a different first label. Anything
+ * else — another domain, a scheme that is not http(s), a name with a user in it — is
+ * refused (""), and the caller draws no link rather than a wrong one. */
+export function roamReturnTarget(value: any, here: any) {
+  if (typeof value !== "string" || value === "" || typeof here !== "string" || here === "") return "";
+  let target;
+  try { target = new URL(value); } catch { return ""; }
+  if (target.protocol !== "https:" && target.protocol !== "http:") return "";
+  if (target.username !== "" || target.password !== "") return "";
+  if (target.host === here) return target.toString();
+  const mine = here.split("."), theirs = target.host.split(".");
+  if (mine.length < 3 || theirs.length !== mine.length) return "";
+  if (mine.slice(1).join(".") !== theirs.slice(1).join(".")) return "";
+  if (theirs[0] === "" || theirs[0] === mine[0]) return "";
+  return target.toString();
+}
+
+/** The one signal between this plugin's sections: a credential saved in the models
+ * section is an account the accounts section has not read yet. bb mounts the two
+ * independently and neither owns the other, so the page carries the word. */
+const ACCOUNTS_CHANGED = "pc-accounts-changed";
+
+function sayAccountsChanged() {
+  try { window.dispatchEvent(new Event(ACCOUNTS_CHANGED)); } catch { /* a page with no window hears nothing */ }
 }
 
 // The plugin approval card (W3, an earlier fix). bb replaces the thread's
@@ -4073,6 +4182,14 @@ function UpdatesSection() {
   // missing AND while it is one this build could not vouch for.
   const windowReadable = windowFormReadable(haveDoc ? view : null);
   const windowFormOff = busy || !windowReadable;
+  // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
+  // main 2026-12-23). While an install runs, this card drew the window's form under its own
+  // "installing now" story, and with no window set it also read "No window is set, so the next
+  // update waits for your approval" three lines under an update that was installing at that
+  // minute: a schedule nobody set, offered over a release nobody scheduled. The next update is
+  // a question for after this one lands, so neither the form nor that sentence is drawn while
+  // one installs; the window's own facts (what is set, what it restarts) stay where they are.
+  const windowInstalling = updateInFlight(view);
   // THE WINDOW'S OWN BLOCK, BUILT ONCE: the page that is still waiting and the page that has
   // read the document draw the same form, and a second copy is the copy that drifts.
   const windowBlock = h("div", { className: "flex flex-col gap-2" },
@@ -4084,6 +4201,9 @@ function UpdatesSection() {
       const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
+        // ... and not while one installs (windowInstalling): "the next update waits for your
+        // approval" is true and is not this minute's answer.
+        if (windowInstalling) return null;
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
           (saved ? UPDATE_COPY.windowPendingClear : ""));
       }
@@ -4109,7 +4229,7 @@ function UpdatesSection() {
     h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
     // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn, NEW-88-A): a disabled form still
     // shows this component's defaults, and a first option is a guess, not a setting.
-    windowFormDrawn(view, haveDoc) ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
+    windowFormDrawn(view, haveDoc) && !windowInstalling ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
       h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
         h("select", {
           value: day,
@@ -8079,6 +8199,542 @@ export function AdminAccessPanel() {
   return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
 }
 
+// --- the machines your agents may use (lane machine-kind, 2026-12-23) ----------
+//
+// WHY THIS PAGE IS A CALLER AND HOLDS NOTHING. A machine of the owner's joins the
+// tenant's own Teleport, and the ONE process that may add one, remove one or say what
+// one is, is the door (slice_teleport's pc-teleport-door): it admits the Pocket ID
+// identity that equals the enrolled alias and a same-origin request, and it passes a
+// uuid and one of two words to a verb that owns every literal. pc-agentd has no op
+// that could — the catalog NAMES a machine, it never mints, approves or describes one
+// — so this page keeps that boundary by being two HTTP calls and no state of its own.
+//
+// WHAT DECIDES HOW LONG AN ACCESS LASTS is the person, once, in the add step: "my
+// computer" (the access lives only while this page is open, and at the time limit) or
+// "a server" (closing the page changes nothing). Nothing the machine says about itself
+// answers it — a machine's labels are its own claim — and no agent may: the slice
+// stores the kind, on the owner's own press.
+//
+// AND NOTHING IS PRESSABLE BEFORE THE RULES THAT JUDGE A COMMAND ON THAT MACHINE ARE
+// INSTALLED (pi-steering's component, decision 2026-12-23): the panel draws its words
+// and no button at all, which is what "ships closed" means on a slice without them.
+export const MACHINES_COPY: Record<string, any> = {
+  loading: "Reading your machines…",
+  unreadable: "We cannot show your machines right now. Reload this page in a minute.",
+  doorDown: "Your piercloud's access door is not running right now. It starts again by itself.",
+  failed: "That did not work. Try again in a minute.",
+  slowDown: "That was a moment too soon. Tap again in a few seconds.",
+  closedHeadline: "Machines wait for the rules",
+  closedBody: "The rules that judge what an agent runs on your own computer are not installed on this piercloud yet, so nothing here can be pressed. This page works the day they are.",
+  empty: "No machine of yours is here yet.",
+  addHeadline: "Add a machine",
+  chooseHeadline: "Is it your computer, or a server?",
+  computer: "My computer",
+  computerWhy: "Agents can use it only while this page is open, and until the time limit you set runs out.",
+  server: "A server",
+  serverWhy: "Closing this page changes nothing. It ends at the time limit, or when you press Stop.",
+  add: "Add this machine",
+  adding: "Getting the line ready…",
+  lineHeadline: "Run this on that machine. It works once, for ten minutes.",
+  lineBody: "Nothing is reachable until the machine appears below.",
+  kindComputer: "your computer",
+  kindServer: "a server",
+  changeToComputer: "Change it to my computer",
+  changeToServer: "Change it to a server",
+  changeComputerWarn: "A computer's access ends when this page closes, and two minutes after. Change it?",
+  changeServerWarn: "A server keeps its access after this page closes, until the time limit or a Stop. Change it?",
+  change: "Change it",
+  cancel: "Cancel",
+};
+
+/** What a machine is, in the words a row uses. Anything this build does not know is a
+ * computer: the stricter of the two, which is the answer every reader of the record
+ * gives — a word no build wrote must never widen an access. */
+export function machineKindWord(kind: any) {
+  return kind === "server" ? MACHINES_COPY.kindServer : MACHINES_COPY.kindComputer;
+}
+
+/** The consequence, in one line. The add step's choice carries it and so does the row,
+ * so a person never has to remember which one they picked. */
+export function machineKindWhy(kind: any) {
+  return kind === "server" ? MACHINES_COPY.serverWhy : MACHINES_COPY.computerWhy;
+}
+
+/** A machine's row as one line: the name it registered and what it is. The name is what
+ * the machine says about itself, so it is display only; a row with no name falls back
+ * to the id the cluster made, never to a guess. */
+export function machineRowLine(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const name = typeof doc.name === "string" && doc.name !== "" && doc.name !== "-"
+    ? doc.name
+    : (typeof doc.node === "string" ? doc.node : "");
+  // A colon, not a dash: the copy rule (V10) bans an em dash in a string literal, and this
+  // line is the one this page draws most.
+  return name + ": " + machineKindWord(doc.machine);
+}
+
+/** Whether this page may draw a button at all: the door's own answer about the
+ * pi-steering component, and nothing else. A door that could not be read, or a slice
+ * whose component is absent, is a page of words. */
+export function machinesPressable(state: any = undefined) {
+  return state !== null && typeof state === "object" && state.steering === "present";
+}
+
+// --- the window on a machine (lane machine-kind, 2026-12-23) -------------------
+//
+// WHY THE PAGE HOLDS A WINDOW AT ALL, AND WHAT IT MAY NEVER DO. An access on a person's
+// own computer lives only while the page that opened it is open: the door opens the grant
+// with the window's own limit, the page says it is still there every 20 s, and one grace
+// after the last beat the access is over. The lease is the page's, never a verb's: a beat
+// cannot open a window, cannot move its end, and cannot exist without one.
+//
+// AND THE BEAT COMES FROM THE TAB THAT OPENED IT (sessionStorage, which is per tab): a
+// second tab of the same page must not be able to keep an access alive that its own
+// person did not open, and neither may any other page of this app. The marker is the
+// tab's own word, it is written on the press that opened the window, and it is cleared
+// when a beat learns the window is gone.
+//
+// A SERVER IS NOT HELD BY ANY PAGE: nothing is marked for one, no beat is sent, and the
+// card says so. Its access ends at its own clock or at a Stop.
+//
+// THIS PAGE NEVER EXTENDS A WINDOW: the only two presses it makes are the door's open (a
+// limit the person chose) and Stop. The end the window's own grant carries is beyond both.
+export const WINDOW_COPY: Record<string, any> = {
+  stop: "Stop now",
+  stopping: "Stopping…",
+  openFor: "Let agents use it for",
+  oneHour: "1 hour",
+  eightHours: "8 hours",
+  opening: "Opening…",
+  oneWindow: "One window at a time. Stop the one that is open to use another machine.",
+  minutes: (count: any) => (count === 1 ? "1 minute left" : String(count) + " minutes left"),
+  under: "less than a minute left",
+  noEnd: "until its limit",
+  holdsComputer: "It also ends when this page closes.",
+  holdsServer: "Closing this page changes nothing.",
+  unknownMachine: "one of your machines",
+};
+
+/** How long the window has left, in whole minutes, from its own end. null when the end
+ * this build can read is not one: a page that cannot read the clock says nothing rather
+ * than a number it made up. */
+export function windowMinutesLeft(doc: any = undefined, nowMs: number = Date.now()) {
+  const doc2 = doc !== null && typeof doc === "object" ? doc : {};
+  const at = typeof doc2.expires === "string" ? Date.parse(doc2.expires) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const left = at - nowMs;
+  if (!Number.isFinite(left)) return null;
+  if (left <= 0) return 0;
+  return Math.max(1, Math.floor(left / 60000));
+}
+
+/** Whether this window is held by the page: only a computer's is. Anything this build
+ * cannot read is NOT held (a server's rule), because the card must never promise an
+ * ending the slice does not make. */
+export function windowHeldByPage(doc: any = undefined) {
+  return doc !== null && typeof doc === "object" && doc.kind === "computer";
+}
+
+/** The one line a person reads about the open window: what it is on, how long is left,
+ * and what else ends it. "" when no window is open. */
+export function windowHeadline(doc: any = undefined, name: any = undefined, nowMs: number = Date.now()) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  if (d.state !== "open") return "";
+  const what = typeof name === "string" && name !== "" ? name : WINDOW_COPY.unknownMachine;
+  const left = windowMinutesLeft(d, nowMs);
+  const when = left === null ? WINDOW_COPY.noEnd : left < 1 ? WINDOW_COPY.under : WINDOW_COPY.minutes(left);
+  return "Agents can use " + what + ": " + when + ".";
+}
+
+/** The sentence under it: what else ends this window, in the kind's own words. */
+export function windowHoldLine(doc: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  return windowHeldByPage(d) ? WINDOW_COPY.holdsComputer : WINDOW_COPY.holdsServer;
+}
+
+/** The row's name for the machine the window names: the uuid the window carries is the
+ * one the rows are keyed by. "" when this page has no such row (a machine removed while
+ * its window is open, or a window opened from another tab before a reload). */
+export function windowMachineName(doc: any = undefined, rows: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  const list = Array.isArray(rows) ? rows : [];
+  const match = list.find((row: any) => row !== null && typeof row === "object" && row.node === d.node);
+  return match !== undefined && typeof match.name === "string" ? match.name : "";
+}
+
+/** The tab's own marker: the uuid of the machine whose window THIS tab opened, or "".
+ * sessionStorage is per tab, so a second tab of this page never inherits it. Every read
+ * and write is guarded: a browser that refuses storage answers no marker rather than
+ * throwing inside a press. */
+export const WINDOW_HOLDER_KEY = "pc.window.holder";
+
+export function holderMark(node: any) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (typeof node === "string" && node !== "") sessionStorage.setItem(WINDOW_HOLDER_KEY, node);
+    else sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+  } catch {
+    // no storage, no marker: the window then ends one grace after the page stops beating,
+    // which is the stricter answer.
+  }
+}
+
+export function holderNode() {
+  try {
+    return typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function holderClear(node: any = undefined) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (node === undefined || sessionStorage.getItem(WINDOW_HOLDER_KEY) === node) {
+      sessionStorage.removeItem(WINDOW_HOLDER_KEY);
+    }
+  } catch {
+    // nothing to clear, or no storage: neither is a window to keep.
+  }
+}
+
+/** The window's own press, for the two things a beat and a Stop say. It is the same
+ * same-origin road as the machines page's posts: the door admits the owner's session and
+ * this header, and answers its own sentence on a refusal. */
+async function windowPress(body: any) {
+  const res = await fetch(ACCESS_BASE + "window", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    // The same shape the machines' own press throws: the verb's sentence, carried by the
+    // door, and the code it refused with, so a caller can tell a refusal a person can act
+    // on from a lost network.
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** How often the tab that opened a window says it is still there. The slice's grace is two
+ * minutes, so this is six beats of slack for one lost one. */
+export const WINDOW_BEAT_MS = 20000;
+
+/** THE TAB THAT OPENED THE WINDOW SAYS IT IS STILL THERE (lane machine-kind). An app
+ * overlay is mounted once per window and outlives every route, which is what a beat is:
+ * the person can go to a chat, and the access their own press opened stays alive because
+ * the tab is still open. It draws nothing at all.
+ *
+ * WHAT ENDS IT: a beat that learns there is no window (the verb refuses with the sentence
+ * a person could act on), or a window that is over. A network that is down is NOT a closed
+ * window: the next beat tries again, and the grace is what covers the gap. */
+export function WindowHolder() {
+  useEffect(() => {
+    let stopped = false;
+    const beat = async () => {
+      const node = holderNode();
+      if (stopped || node === "") return;
+      let answer;
+      try {
+        answer = await windowPress({ mode: "beat" });
+      } catch {
+        return;
+      }
+      if (answer.ok && answer.doc.state === "open") return;
+      // The cap is not this window's answer (a beat is out of it), and a person who is not
+      // the owner is not this tab's business: neither clears the marker.
+      if (answer.status === 429 || answer.status === 404) return;
+      holderClear(node);
+    };
+    void beat();
+    const id = setInterval(() => { void beat(); }, WINDOW_BEAT_MS);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, []);
+  return null;
+}
+
+
+async function machinesRead() {
+  const res = await fetch(ACCESS_BASE + "node", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (res.status === 404) return { state: "hidden" };
+  if (!res.ok) return { state: "unavailable" };
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (doc === null || typeof doc !== "object") return { state: "unreadable" };
+  const rows = Array.isArray(doc.machines)
+    ? doc.machines.filter((row: any) => row !== null && typeof row === "object" && typeof row.node === "string" && row.node !== "")
+    : [];
+  return { state: typeof doc.state === "string" ? doc.state : "unreadable", machines: rows };
+}
+
+async function machinesGate() {
+  // The window's own answer, read for the one field this page needs before a button:
+  // whether the rules that judge a command on a machine are installed here.
+  const res = await fetch(ACCESS_BASE + "window", {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-PC-Admin-Access": "1" },
+  });
+  if (!res.ok) return { steering: "" };
+  try {
+    const doc = await res.json();
+    return doc !== null && typeof doc === "object" ? doc : { steering: "" };
+  } catch {
+    return { steering: "" };
+  }
+}
+
+async function machinesPost(body: any) {
+  const res = await fetch(ACCESS_BASE + "node", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-PC-Admin-Access": "1" },
+    body: JSON.stringify(body),
+  });
+  let doc: any = null;
+  try {
+    doc = await res.json();
+  } catch {
+    doc = null;
+  }
+  if (!res.ok) {
+    const error: any = new Error(String(res.status));
+    error.status = res.status;
+    // The verb's own sentence, when the door carried one: every refusal it makes is
+    // one a person can act on, and a generic failure would hide what it said.
+    error.why = doc !== null && typeof doc === "object" && typeof doc.why === "string" ? doc.why : "";
+    throw error;
+  }
+  return doc !== null && typeof doc === "object" ? doc : {};
+}
+
+/** The page's state: the machines the cluster knows, the door's gate answer, and the
+ * one press in flight. One read on mount, one every half minute, and one when the tab
+ * comes back into focus — the same rule the access card follows, for the same reason:
+ * a machine joins in another window, and a page must be able to say when it did. */
+function useMachines() {
+  const [view, setView] = useState(null);
+  const [gate, setGate] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const refresh = useCallback(async () => {
+    try {
+      const [nodes, door] = await Promise.all([machinesRead(), machinesGate()]);
+      setView(nodes);
+      setGate(door);
+    } catch {
+      setView({ state: "unavailable" });
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const id = setInterval(() => { void refresh(); }, 30000);
+    const onFocus = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+  // ONE PRESS, TWO DOORS' OPS: the machines page writes the cluster's nodes (op "node")
+  // and the window's card opens, stops and (elsewhere) beats one (op "window"). They are
+  // two resources of the same door and must never be sent to each other: a window's open
+  // sent to /node answers "mode" and nothing opens, which is exactly how the first build of
+  // this page's "1 hour" button did nothing at all (found in the sandbox, 2026-12-23).
+  const press = useCallback(async (op: any, body: any, done: any) => {
+    if (busy) return null;
+    setBusy(true);
+    setMessage("");
+    try {
+      const answer = op === "window" ? await windowPress(body) : await machinesPost(body);
+      await refresh();
+      // A DOOR THAT IS NOT RUNNING ANSWERS ITS OWN WORD AND A 200 (the slice restarts it
+      // by itself), so a press has to read it: without this, "Add this machine" while the
+      // door was down put the page back to the state before the press and said nothing at
+      // all, which reads as a button that does not work.
+      if (answer !== null && typeof answer === "object" && answer.state === "door_down") {
+        setMessage(MACHINES_COPY.doorDown);
+        return null;
+      }
+      return done === undefined ? answer : done(answer);
+    } catch (error: any) {
+      setMessage(error !== null && typeof error === "object" && typeof error.why === "string" && error.why !== ""
+        ? error.why
+        : error !== null && typeof error === "object" && error.status === 429
+          ? MACHINES_COPY.slowDown
+          : MACHINES_COPY.failed);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refresh]);
+  return { view, gate, busy, message, press, refresh };
+}
+
+export function MachinesPanel() {
+  const { view, gate, busy, message, press } = useMachines();
+  const [kind, setKind] = useState("computer");
+  const [line, setLine] = useState("");
+  // The row whose change is being confirmed, by the uuid a machine is named by. One
+  // press opens it and one closes it: nothing is changed by a tap that could mean two.
+  const [changing, setChanging] = useState("");
+  const state = view === null ? "loading" : view.state;
+  if (state === "hidden") return null;
+  const body = [];
+  const muted = (text: any, key: any) => h("p", { key, className: "text-muted-foreground" }, text);
+  const pressable = machinesPressable(gate);
+  // THE WINDOW, if one is open: the door's own answer, which the same read that says
+  // whether a button may be drawn also carries. One window at a time, so one card and one
+  // Stop, and no row offers to open a second.
+  const windowDoc = gate !== null && typeof gate === "object" && gate.state === "open" ? gate : null;
+  if (state === "loading") {
+    body.push(muted(MACHINES_COPY.loading, "loading"));
+  } else if (state === "unavailable" || state === "unreadable") {
+    body.push(muted(MACHINES_COPY.unreadable, "unreadable"));
+  } else {
+    const rows = Array.isArray(view.machines) ? view.machines : [];
+    if (!pressable) {
+      body.push(h("p", { key: "closed-h", className: "font-medium" }, MACHINES_COPY.closedHeadline));
+      body.push(muted(MACHINES_COPY.closedBody, "closed-b"));
+    }
+    if (rows.length === 0) {
+      body.push(muted(MACHINES_COPY.empty, "empty"));
+    }
+    // The open window comes before the rows: it is the access an agent is using now, and
+    // the one thing on this page a person may end from here.
+    if (pressable && windowDoc !== null) {
+      body.push(h("div", { key: "window", className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, windowHeadline(windowDoc, windowMachineName(windowDoc, rows))),
+        muted(windowHoldLine(windowDoc), "window-hold"),
+        muted(WINDOW_COPY.oneWindow, "window-one"),
+        h("div", { className: "flex flex-wrap gap-2" },
+          h("button", {
+            type: "button", disabled: busy, className: ACCESS_BUTTON,
+            onClick: () => {
+              // A Stop ends the access now, so this tab stops claiming it: the marker goes
+              // with the window it was written for.
+              void press("window", { mode: "stop" }, () => { holderClear(); });
+            },
+          }, busy ? WINDOW_COPY.stopping : WINDOW_COPY.stop))));
+    }
+    for (const row of rows) {
+      const next = row.machine === "server" ? "computer" : "server";
+      body.push(h("div", { key: "row-" + row.node, className: "flex flex-col gap-1 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, machineRowLine(row)),
+        muted(machineKindWhy(row.machine), "why-" + row.node),
+        pressable === false
+          ? null
+          : changing === row.node
+            // The change is confirmed where it is read: what it does to the access, and
+            // the two presses that end it.
+            ? h("div", { className: "flex flex-col gap-1" },
+              muted(next === "server" ? MACHINES_COPY.changeServerWarn : MACHINES_COPY.changeComputerWarn, "warn-" + row.node),
+              h("div", { className: "flex flex-wrap gap-2" },
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_PRIMARY,
+                  onClick: () => {
+                    // The confirm closes on the press that LANDED: a refusal's own
+                    // sentence (the verb's, or the door's) stays beside the question it
+                    // answers, where the person reads it and can press again.
+                    void press("node", { mode: "machine", node: row.node, machine: next })
+                      .then((answer: any) => { if (answer !== null) setChanging(""); });
+                  },
+                }, MACHINES_COPY.change),
+                h("button", {
+                  type: "button", disabled: busy, className: ACCESS_BUTTON,
+                  onClick: () => { setChanging(""); },
+                }, MACHINES_COPY.cancel)))
+            : h("div", { className: "flex flex-wrap gap-2" },
+              h("button", {
+                type: "button", disabled: busy, className: ACCESS_BUTTON,
+                onClick: () => { setChanging(row.node); },
+              }, row.machine === "server" ? MACHINES_COPY.changeToComputer : MACHINES_COPY.changeToServer)),
+        // THE WINDOW'S OWN PRESS, on the row it is about: two limits the slice offers
+        // (one hour and its eight-hour ceiling) and nothing else, because the length is
+        // the person's choice and never this page's. No row offers one while a window is
+        // open: the verb refuses a second, so a button here would be a press that cannot
+        // work. A computer's window is marked for THIS tab (the beat's marker); a
+        // server's is not, because no page holds a server's access.
+        pressable && windowDoc === null
+          ? h("div", { className: "flex flex-wrap items-center gap-2" },
+            muted(WINDOW_COPY.openFor, "open-for-" + row.node),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_PRIMARY,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "1h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.oneHour),
+            h("button", {
+              type: "button", disabled: busy, className: ACCESS_BUTTON,
+              onClick: () => {
+                void press("window", { mode: "open", node: row.node, ttl: "8h" }, () => {
+                  if (row.machine === "computer") holderMark(row.node);
+                });
+              },
+            }, WINDOW_COPY.eightHours))
+          : null));
+    }
+    if (pressable) {
+      body.push(h("div", { key: "add", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+        h("p", { className: "font-medium" }, MACHINES_COPY.addHeadline),
+        h("p", null, MACHINES_COPY.chooseHeadline),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "computer", checked: kind === "computer",
+            disabled: busy, onChange: () => setKind("computer"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.computer),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.computerWhy))),
+        h("label", { className: "flex items-start gap-2" },
+          h("input", { type: "radio", name: "machine-kind", value: "server", checked: kind === "server",
+            disabled: busy, onChange: () => setKind("server"), className: "mt-1" }),
+          h("span", null,
+            h("span", { className: "font-medium" }, MACHINES_COPY.server),
+            h("span", { className: "block text-xs text-muted-foreground" }, MACHINES_COPY.serverWhy))),
+        h("button", {
+          type: "button", disabled: busy, className: ACCESS_PRIMARY,
+          onClick: () => {
+            void press("node", { mode: "join", machine: kind }, (answer: any) => {
+              setLine(typeof answer.line === "string" ? answer.line : "");
+            });
+          },
+        }, busy ? MACHINES_COPY.adding : MACHINES_COPY.add)));
+      if (line !== "") {
+        body.push(h("div", { key: "line", className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
+          h("p", { className: "font-medium" }, MACHINES_COPY.lineHeadline),
+          muted(MACHINES_COPY.lineBody, "line-body"),
+          h(CopyLine, { text: line })));
+      }
+    }
+  }
+  if (message !== "") body.push(muted(message, "msg"));
+  return h("div", { className: "flex flex-col gap-3 text-sm" }, body);
+}
+
 // tenant-teleport-enroll's panel joins the section through the seam above
 // (the access lane, #1427): the Access row sits where the owner's order puts
 // it, between Certificates and names and Security records, and its home line
@@ -8091,6 +8747,17 @@ PIERCLOUD_EXTRA_PANELS.push({
   description: PIERCLOUD_COPY.accessDescription,
   render: AdminAccessPanel,
   homeLine: AdminAccessHomeLine,
+});
+
+// The machines of the owner's that agents may use (lane machine-kind, 2026-12-23): its
+// own row, right after Access, and its own address, so Pi Roam can open it by name the
+// way it opens Accounts. pc-prefix-ok: PIERCLOUD_EXTRA_PANELS and PIERCLOUD_COPY are
+// this file's existing names.
+PIERCLOUD_EXTRA_PANELS.push({
+  id: "machines",
+  title: "Machines",
+  description: "Your own computers and servers that agents may work on, and how long they may.",
+  render: MachinesPanel,
 });
 
 // --- pi's three choices for the branch a fork leaves (#17) ----------------
@@ -8896,6 +9563,19 @@ export default definePluginApp((app: any) => {
     description: "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.",
     component: ConnectAISettings,
   });
+  // THE ACCOUNTS, BY NAME (lane roam-signin, 2026-12-23). One page for both apps: this
+  // one, on bb's origin, which is the origin the agent's zone cannot serve. Pi Roam
+  // opens /settings/plugins/<this plugin>?from=roam&return=<the Pi Roam page> and
+  // draws no accounts UI of its own, so there is not a second copy of this screen and
+  // nothing of it can be covered by a page the agent wrote. The words are bb's own
+  // (ACCOUNTS_COPY). A piercloud whose plugin predates this section keeps the
+  // accounts inside "Model key", which is where they were.
+  app.slots.settingsSection({
+    id: "accounts",
+    title: ACCOUNTS_COPY.title,
+    description: "The AI accounts your chats may use, in the order they are tried. Add one with a sign-in or a key, or remove one.",
+    component: AccountsSection,
+  });
   // The same component as the first section of bb's setup guide. bb mounts a
   // plugin's setupGuideSection only where the guide asks for it; the slice's
   // onboarding patch asks for this plugin's in the Agent step
@@ -8942,5 +9622,9 @@ export default definePluginApp((app: any) => {
   if (typeof app.slots.experimental_appOverlay === "function") {
     app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
     app.slots.experimental_appOverlay({ id: "accounts-zone", component: ZoneReporter });
+    // The tab that opened a window on a computer says it is still there (lane machine-kind,
+    // 2026-12-23): mounted once per window and outliving every route, which is exactly what
+    // a beat is. It draws nothing, and it beats only where THIS tab wrote the marker.
+    app.slots.experimental_appOverlay({ id: "window-holder", component: WindowHolder });
   }
 });
