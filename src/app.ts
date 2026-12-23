@@ -29,6 +29,7 @@
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { registerAppsFooter } from "./apps.ts";
 import {
   Markdown,
@@ -9322,10 +9323,19 @@ const NAME_CHIP_CSS = [
   "#pc-whoami .pcw-out:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}",
   "#pc-whoami .pcw-out .pcw-outlab{display:flex;align-items:center;gap:8px;font-size:12px}",
   "#pc-whoami .pcw-out .pcw-outurl{display:block;margin-top:2px;font-size:11px;color:var(--muted-foreground);overflow-wrap:anywhere}",
+  // IN THE SLICE'S SEAT the chip is an item of bb's own row: the row places it, so the corner's
+  // fixed position is off — and the menu needs a box of its own to open under, which the fixed
+  // chip used to be. Nothing else about the chip changes.
+  "#pc-whoami[data-seat='row']{position:relative;z-index:auto;right:auto;top:auto}",
 ].join("");
 
 const NAME_CHIP_ID = "pc-whoami";
 const NAME_CHIP_STYLE_ID = "pc-whoami-css";
+
+/** The item the piercloud's bb draws for this chip (slice_bb's bb-apps-button: one empty
+ * span, immediately right of its own Apps button, on every page the button is on). The
+ * attribute IS the contract; there is no other coupling between the two halves. */
+const SEAT_ATTR = "data-pc-whoami-seat";
 
 /** The chevron and the menu icons, drawn here because this plugin ships no icon
  * set and bb's own components are not a plugin's to import. */
@@ -9665,6 +9675,27 @@ export function NameChip(props: any = undefined) {
       live = false;
     };
   }, [pluginId]);
+  // THE SEAT THE SLICE HANDS OUT (lane apps-drawer-3, 2026-12-23). The piercloud's bb is
+  // patched to draw ONE empty item immediately right of its own Apps button, marked
+  // data-pc-whoami-seat. When that item is in the page the chip is drawn INSIDE it, in
+  // flow: [Apps][name], laid out by the page, covered by nothing and covering nothing.
+  // When it is not there — an older bb, another host, a page the patch does not reach —
+  // the chip does exactly what it did before (its own fixed corner, placeChip below), so
+  // either half may land first and nothing has to be released in step.
+  const [seat, setSeat] = useState(null);
+  useEffect(() => {
+    if (!here) return undefined;
+    if (typeof document !== "object" || document === null) return undefined;
+    const look = () => {
+      const found = document.querySelector("[" + SEAT_ATTR + "]");
+      setSeat((held: any) => (held === found ? held : found));
+    };
+    look();
+    if (typeof MutationObserver !== "function") return undefined;
+    const watcher = new MutationObserver(look);
+    watcher.observe(document.body, { childList: true, subtree: true });
+    return () => watcher.disconnect();
+  }, [here]);
   // THE CORNER. The stylesheet goes in once, the chip is measured into the corner the
   // page keeps free, and the page's title is given the room that is left. On the way out
   // the title gets its own style back: this component never leaves the page a
@@ -9680,6 +9711,19 @@ export function NameChip(props: any = undefined) {
     }
     const chip = document.getElementById(NAME_CHIP_ID);
     if (chip === null) return undefined;
+    if (seat !== null) {
+      // IN FLOW, IN THE SEAT: the page places it, so every measurement below is off — and
+      // the styles a previous floating frame wrote come off with it (an inline right/top
+      // on a relative element MOVES it, it does not position it).
+      chip.style.right = "";
+      chip.style.top = "";
+      chip.style.display = "";
+      chip.setAttribute("data-seat", "row");
+      return () => {
+        chip.removeAttribute("data-seat");
+      };
+    }
+    chip.removeAttribute("data-seat");
     let placed: any = null;
     const settle = () => {
       if (placed !== null && placed.title !== null && placed.title.style !== undefined) {
@@ -9698,7 +9742,7 @@ export function NameChip(props: any = undefined) {
         placed.title.style.maxWidth = placed.restore;
       }
     };
-  }, [here, answer]);
+  }, [here, answer, seat]);
   // A menu that stays open over a click somewhere else is a menu a person has to
   // escape from, so the outside click and the Escape key both close it.
   useEffect(() => {
@@ -9734,7 +9778,7 @@ export function NameChip(props: any = undefined) {
   const leave = () => {
     void leaveThisBrowser(answer);
   };
-  return h(
+  const chip = h(
     "div",
     { id: NAME_CHIP_ID, "data-open": open ? "1" : "0", "data-tight": "0" },
     h(
@@ -9813,6 +9857,11 @@ export function NameChip(props: any = undefined) {
         : null,
     ),
   );
+  // THE SEAT IS THE SLICE'S, THE CHIP IS THIS PLUGIN'S: a portal renders it inside that
+  // empty item in bb's own row, so it stays this component's React (its menu, its open
+  // state, its cleanup) while the page's own layout places it. No seat, no portal: the
+  // fixed corner is still the answer everywhere else.
+  return seat !== null ? createPortal(chip, seat) : chip;
 }
 
 // The rewind card (src/rewind.ts is the words and the two readers; this is the
