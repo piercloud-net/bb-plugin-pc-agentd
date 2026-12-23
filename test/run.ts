@@ -15986,7 +15986,7 @@ cases.connectReadBound = async () => {
     eq("a read that did not answer says so instead of reading for ever",
       [gaveUp.lines, gaveUp.busy, gaveUp.alert], [[], false, loaded.CONNECT_COPY.noAnswer]);
     check("... in one sentence that names the subject and asks for the one thing that helps",
-      gaveUp.alert.includes("model relay") && gaveUp.alert.includes("Reload the page"), gaveUp.alert);
+      gaveUp.alert.includes("This piercloud") && gaveUp.alert.includes("Reload the page"), gaveUp.alert);
     check("... and it is not the checking line wearing a different tone",
       !gaveUp.alert.includes(loaded.CONNECT_COPY.checking), gaveUp.alert);
     // (3) AN ANSWER OUTRANKS THE GIVE-UP: a read that landed after the bound draws the answer, never
