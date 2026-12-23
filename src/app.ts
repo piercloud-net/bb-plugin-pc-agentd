@@ -36,7 +36,7 @@ import {
   useBbNavigate,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, untilWords } from "./accounts.ts";
+import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -1169,7 +1169,12 @@ function browserZone() {
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
   if (account.usable !== true) return account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey;
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
-  return account.until > now ? kind + ". At its limit" + untilWords(account.until, now, zone) + "." : kind;
+  if (!(account.until > now)) return kind;
+  // THE REASON, AND A CLOCK ONLY WHEN THE PROVIDER NAMED ONE (2026-12-23): this
+  // line said "At its limit until 06:25" for two Claude keys out of credit, which
+  // sent the person to a settings page for a bill only a top-up can pay.
+  const cause = restCause(account, now, zone);
+  return kind + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
 }
 
 /** Add one account to a row: a name if they want one, then the same sign-in or key
