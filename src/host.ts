@@ -4546,7 +4546,17 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
     // resolveSendMode); the daemon's mode of that name means "behind the turn
     // that is running", which bb spells "auto". start stays start: a wake never
     // steals a live turn.
-    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/messages", {
+    //
+    // THE ROUTE IS /send, NOT /messages (measured 2026-12-23 in sandbox bb-timers
+    // against the pinned bb 0.51.1-nightly.48446888482.1): "POST
+    // /api/v1/threads/<id>/messages" answers 404 not_found - bb has no such route,
+    // and its api/v1 surface admits no /messages under a thread at all. The wake
+    // path had only ever been proven against the suite's own fake bb, so the first
+    // real timer in a sandbox answered "bb could not start a turn there: ... 404"
+    // and the chat underneath stayed at "Working...". /send is bb's own send: its
+    // mode field takes exactly the two words this op speaks, and it answers
+    // {ok: true, delivery: "sent" | "queued"}.
+    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/send", {
       input: [{ type: "text", text: request.text }],
       mode: request.mode === "queue-if-active" ? "auto" : "start",
       senderThreadId: threadId,

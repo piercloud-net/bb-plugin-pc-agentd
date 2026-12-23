@@ -5490,7 +5490,11 @@ function fakeBbApi(logPath: any = undefined) {
       // THE WAKE'S TWO ROUTES (main's ruling 2026-12-23): the thread row the
       // bridge reads to place a destination in the family (its own thread, a
       // child, its parent), and the send that starts the turn.
-      const threadRoute = typeof req.url === "string" ? /^\/api\/v1\/threads\/([^/]+)(\/messages)?$/.exec(req.url) : null;
+      // THE SEND IS /send (measured 2026-12-23 against the pinned bb
+      // 0.51.1-nightly.48446888482.1: /messages is 404 there), so the route the
+      // fake answers is bb's real one and a bridge that goes back to /messages
+      // falls through to this fake's own 404 and FAILS the case below.
+      const threadRoute = typeof req.url === "string" ? /^\/api\/v1\/threads\/([^/]+)(\/(?:messages|send))?$/.exec(req.url) : null;
       if (threadRoute !== null) {
         const id = decodeURIComponent(threadRoute[1]);
         if (req.method === "GET" && threadRoute[2] === undefined) {
@@ -5503,7 +5507,7 @@ function fakeBbApi(logPath: any = undefined) {
           res.end(JSON.stringify({ thread: { id, parentThreadId: state.threadParents[id] ?? null, status: state.threadStatus[id] ?? "idle" } }));
           return;
         }
-        if (req.method === "POST" && threadRoute[2] === "/messages") {
+        if (req.method === "POST" && threadRoute[2] === "/send") {
           state.sends.push({ id, body });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ ok: true, delivery: "sent", messageSequence: 1 }));
