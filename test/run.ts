@@ -16506,6 +16506,103 @@ cases.reattach = async () => {
   }
 };
 
+// cases.keptWorking: THE LINE THAT SAYS THE RUN NEVER STOPPED (2026-12-23, the
+// debugging note "bb tells a person to retry a run that never stopped"). When bb
+// restarts mid-run it writes its OWN row -- "Thread interrupted because the host
+// daemon disconnected / Please retry the thread to continue" -- and bb is not ours
+// to patch. The truth it leaves out is one line, and this bridge is the only party
+// that knows it: the run was still live in the daemon, and this chat has just taken
+// it back. So, on the reconnect that really adopted a run, one provider.warning says
+// so; and where that sentence would be a lie -- a page load with nothing to take
+// back, a second tab, a run that ended while bb was away -- nothing is said.
+//
+// The line is a page row and never a turn's text: it enters no item, submits
+// nothing, and so cannot reach the model or move its prompt cache. That is the
+// assertion "nothing was submitted on its behalf" below, read off the daemon's own
+// frames.
+cases.keptWorking = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-kept-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  try {
+    // --- the life that dies: bb goes away with a turn inside a tool call.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_kw", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_kw", clientRequestId: "turn-live", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the call the restart will cut", () => deltasFor(out1.messages, "thr_kw").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+
+    // --- the new life takes the run back, and says the one thing bb's row leaves out.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await waitFor("the run taken back", () => deltasFor(out.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+      const drawn = deltasFor(out.messages, "thr_kw");
+      eq("the reconnect says the agent kept working",
+        drawn.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+        [second.keptWorkingWords()]);
+      eq("... once", drawn.filter((d: any) => d.kind === "provider.warning").length, 1);
+      // The row is the thread's, not a turn's: it names no turn, so bb files it
+      // beside the error it answers instead of inside the run it is about.
+      eq("... as a row of the thread, not of a turn",
+        drawn.filter((d: any) => d.kind === "provider.warning").map((d: any) => [d.vouchedTurn, d.providerTurnId]), [[undefined, undefined]]);
+      check("... in the words that say nothing was lost, and name no retry",
+        /kept working/i.test(second.keptWorkingWords()) && /nothing was lost/i.test(second.keptWorkingWords()) && !/retry/i.test(second.keptWorkingWords()),
+        second.keptWorkingWords());
+      // bb asks initialize again -- a reload of the provider host, a second
+      // initialize in one life -- and the person is not told twice.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      eq("... and a second initialize in the same life says nothing more",
+        deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
+      // NOTHING WAS SUBMITTED FOR IT: the line went to the page and nowhere else.
+      eq("the line never reached the model: no submit was made on its behalf",
+        agent.state.frames.filter((f: any) => f.op === "submit").map((f: any) => f.requestId), ["turn-live"]);
+      // The run ends where it always was going to end, in the daemon.
+      agent.resume("conv-1", "the rest of the answer");
+      await waitFor("the close", () => deltasFor(out.messages, "thr_kw").some((d: any) => d.kind === "turn.boundary"), 4000);
+      eq("... and the answer is drawn in the same turn, with no second line",
+        deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+
+    // --- and when the run ENDED while bb was away, nothing claims it kept working.
+    // A fourth life, on the same daemon, with the store's own word: idle.
+    const third = await loadHost(agent.socketPath);
+    const quiet = third.experimental_providerBridge;
+    const out3 = captureStdout();
+    try {
+      quiet.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      quiet.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      eq("a run that is over is not adopted, and nothing is said about it",
+        deltasFor(out3.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning" || d.kind === "turn.open"), []);
+      check("... the daemon really was asked, and answered idle",
+        agent.state.frames.filter((f: any) => f.op === "list").length >= 2,
+        JSON.stringify(agent.state.frames.map((f: any) => f.op)));
+    } finally {
+      out3.restore();
+      quiet.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.startQueued: A MESSAGE QUEUED BEHIND A LIVE STEP IS WORKING, NOT A WEDGE
 // (2026-12-22). The start bound exists to catch a submit the harness accepted and
 // will never start; a run the daemon is in the middle of is the opposite, and the
@@ -16551,11 +16648,15 @@ cases.startQueued = async () => {
       await waitFor("the queued line", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "provider.warning"), 4000);
       await new Promise((resolve) => setTimeout(resolve, 400));
       const waited = deltasFor(out.messages, "thr_q");
+      // TWO lines, and they are two different claims: the reconnect says the run
+      // this chat took back never stopped (cases.keptWorking), and this one -- the
+      // subject here -- names the step that is still going under the message the
+      // daemon has queued behind it.
+      const said = waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
       eq("the line names the step that is still going",
-        waited.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
-        [second.turnStartStepWords()]);
+        said, [second.keptWorkingWords(), second.turnStartStepWords()]);
       eq("... once, not once per expiry",
-        waited.filter((d: any) => d.kind === "provider.warning").length, 1);
+        said.filter((s: any) => s === second.turnStartStepWords()).length, 1);
       eq("... and nothing is failed while the run is live",
         waited.filter((d: any) => d.kind === "turn.boundary" && /(did not start|took your message)/.test(String(d.error?.message ?? ""))), []);
       // The run ends. Now the message really is stranded, and the bound speaks.
