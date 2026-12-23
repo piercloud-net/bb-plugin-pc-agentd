@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [calver-released]
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The home card says when the offer above it was checked, and it no longer hands you a press made from an answer it is not reading. The offer a person approves is not read by this card: it is your piercloud's own snapshot of the platform's answer, written by the updater's check when it runs, so the card could name an update and never say whether that check was a minute or an hour ago. It now draws the same dated check line the Updates page has always drawn, from that check's own instant. And where the card's read of your piercloud failed, the last answer it knew still stands -- it now says so, dates it, and draws no button: a control that acts should not stand on an answer the page is not reading live. The window's two controls also keep one row at 1280 again: "Save window" and "Remove window" had wrapped one above the other beside the fields.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
