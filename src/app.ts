@@ -3435,16 +3435,26 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
 }
 
-// releaseCheckDrawn is the line the card draws for the check itself: the pending ask while a
-// page's own open is waiting on it (UPDATE_COPY.checking, for at most UPDATE_CHECK_BOUND_MS --
-// the bound is server.ts's, so no clock in this file can keep "Checking…" on the page), and
-// releaseCheckLine's dated fact every other second of the card's life (main's rule 4,
-// 2026-12-23).
+// releaseCheckDrawn is the line the card draws for the check itself, and the order of the two facts
+// is the rule: releaseCheckLine's dated fact wherever the page has one, and the pending ask
+// (UPDATE_COPY.checking, for at most UPDATE_CHECK_BOUND_MS -- the bound is server.ts's, so no clock
+// in this file can keep "Checking…" on the page) only where it has nothing else to say about the
+// check (main's rule 4, 2026-12-23; the order is user walk 229's, NEW-229-A).
 export function releaseCheckDrawn(view: any = undefined, now: any = Date.now()) {
+  // A PAGE THAT HAS A DATED CHECK DRAWS IT, WHATEVER THE ASK IS DOING (user walk 229, NEW-229-A,
+  // 2026-12-23, tutto, 5 settled reads over ~12 min). The asking word stood over the answer it was
+  // asking about: the card read "Checking for a new piercloud version…" one line above "Version
+  // 0.3.223 was withdrawn, so there is nothing to approve…" and never printed the dated line at all,
+  // so the page never said when it last checked. "Checking…" is what a page says when it has nothing
+  // else to say about the check; an answer is that something. server.ts draws the same line in the
+  // same state (updateCheckAnswered), and this is the half that cannot be lost in a bundle whose
+  // reader is older than the state it was handed.
+  const dated = releaseCheckLine(view, now);
+  if (dated !== "") return dated;
   if (view !== null && view !== undefined && typeof view === "object" && view.checking === true) {
     return UPDATE_COPY.checking;
   }
-  return releaseCheckLine(view, now);
+  return "";
 }
 
 // checkWhyLine is ONE sentence saying why the check line above is not a live look at the
@@ -6861,6 +6871,16 @@ export function updateMoving(state: any = undefined) {
     // answer is the host's and moves when the host does -- a cut lands, a generation moves,
     // an offer is withdrawn -- and a card drawing one that the host no longer makes is the
     // same lie a withdrawn stage was (S1). One pace for one question.
+    //
+    // ... AND A WITHDRAWAL IS THE SAME FACT THE OTHER WAY ROUND (user walk 231, 2026-12-23, tutto;
+    // main 08:06Z). The console published 0.3.224 at 08:03:54Z while a page was open on the
+    // withdrawal of 0.3.223, and the card named 0.3.224 nowhere: a settled withdrawal had no clock
+    // of its own at all (the twelve-minute poll the walk before it measured was the stuck "checking"
+    // word, not a rule), so the answer that lifts a withdrawal reached a person only if they reloaded
+    // by hand. The platform is what takes a release back and what publishes the next one, so a drawer
+    // of its withdrawal reads at the offer's own pace -- and the page-open ask keeps its own minute
+    // beside it (server.ts's updateCheckAsk), so the slice's document freshens with it.
+    if (platformWithdrawal(drawn) !== null) return UPDATE_DOOR_POLL_MS;
     return primaryOffer(drawn) !== null || platformOffer(drawn) !== "" ? UPDATE_DOOR_POLL_MS : 0;
   };
   // A read that FAILED is retried at that same interval even when nothing has
