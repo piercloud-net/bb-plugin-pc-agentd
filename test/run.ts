@@ -11107,28 +11107,23 @@ cases.homeCard = async () => {
     eq("a positive server percent never wins over the validated count",
       barOf(progressCard(disagreed).tree)?.props?.value, 12);
 
-    const approval = elements(installed.card).find((node: any) => node.type === "a");
-    eq("an apply links to the test origin's identity approval page",
-      approval?.props?.href, "https://id.test.example/pc-update/");
-    eq("the approval link carries the rel its sibling approval anchors carry",
-      approval?.props?.rel, "noreferrer");
-    const idle = { state: "current", running: "0.3.169", offers: [] };
-    const idleHome = render({ ...read(idle), known: idle });
-    const idleLink = elements(idleHome).find((node: any) => node.type === "a");
-    check("when no apply is running, the home link stays on Updates",
-      idleLink?.props?.href.startsWith("/plugins/provider-pi-durable/") && idleLink.props.href.endsWith("/updates"),
-      idleLink?.props?.href);
-
-    // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL PAGE TO OPEN (pc-tenant #3418,
-    // plugin #160): its applying card keeps the Updates panel, which is the page that
-    // shows the apply, and carries no cross-origin rel.
-    const own = { ...installing, own_machine: true };
-    const ownHome = render({ ...read(own), known: own });
-    const ownLink = elements(ownHome).find((node: any) => node.type === "a");
-    check("an applying card on a machine of the person's own stays on Updates",
-      ownLink?.props?.href.startsWith("/plugins/provider-pi-durable/") && ownLink.props.href.endsWith("/updates"),
-      ownLink?.props?.href);
-    eq("...and the own-machine link carries no cross-origin rel", ownLink?.props?.rel, null);
+    // THE CARD DRAWS NO LINK OF ITS OWN (main's ruling 2026-12-23, on the walk's own picture of
+    // the light theme). It drew ONE anchor labelled "Open your piercloud": on an apply it pointed
+    // at the identity origin's approval page, and otherwise at this plugin's Updates panel --
+    // a page of the piercloud the person is already in, and a page bb's own "Your piercloud"
+    // section lists one click away. Two arms, two addresses, one label that names neither.
+    //
+    // The three shapes are held here, and each one is a shape the old link answered DIFFERENTLY:
+    // an apply, a card with nothing running, and a machine of the person's own (#3418, #160).
+    for (const [name, state] of [
+      ["while an apply runs", { ...installing }],
+      ["with nothing running", { ...read({ state: "current", running: "0.3.169", offers: [] }), known: { state: "current", running: "0.3.169", offers: [] } }],
+      ["on a machine of the person's own", { ...installing, own_machine: true }],
+    ] as any[]) {
+      const drawn = elements(render(state));
+      const anchors = drawn.filter((node: any) => node.type === "a");
+      eq("the home card draws no link of its own " + name, anchors.map((node: any) => text(node)), []);
+    }
 
     // A card with no view of its own still draws the progress component, and the
     // component decides nothing: one step past the pass's length is no position.
@@ -11183,13 +11178,10 @@ cases.homeStateLine = async () => {
       return home.component();
     };
     const read = (view: any) => ({ view, known: view, reading: false, failure: "", fails: 0 });
-    const OPEN = loaded.PIERCLOUD_COPY.open;
-    // The card's state text, with its own one link taken off: what is left is the line(s) above
-    // it, which is exactly what the walk measured as empty.
-    const stateText = (view: any) => {
-      const said = text(render(read(view)));
-      return said.endsWith(OPEN) ? said.slice(0, -OPEN.length) : said;
-    };
+    // The card's state text. It used to end in the card's own "Open your piercloud" anchor, and
+    // this reader stripped it; that anchor is gone (main, 2026-12-23), so what is read is what is
+    // drawn -- and a case that still ends in a link would fail the shape below, not pass quietly.
+    const stateText = (view: any) => text(render(read(view)));
     const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     // THE LIVE BODY, VERBATIM (see the header): a status this plugin could not read at all.
     const LIVE = {
@@ -11312,7 +11304,6 @@ cases.homeHold = async () => {
       return home.component();
     };
     const HOLD = loaded.UPDATE_COPY.loading;
-    const OPEN = loaded.PIERCLOUD_COPY.open;
     const doc = { state: "up_to_date", running: "0.3.175008", offers: [], restart_owed: false };
     const SETTLED = loaded.PIERCLOUD_COPY.homeUpToDate("0.3.175008");
 
@@ -11325,8 +11316,7 @@ cases.homeHold = async () => {
       !waitingText.includes(SETTLED) && !/Everything is up to date/i.test(waitingText), JSON.stringify(waitingText));
     check("... the hold claims no release and no state of the piercloud",
       !/0\.3\.\d+/.test(waitingText) && !/current release|up to date/i.test(waitingText), JSON.stringify(waitingText));
-    eq("... its words are the copy table's own line and nothing else",
-      waitingText, HOLD + OPEN);
+    eq("... its words are the copy table's own line and nothing else", waitingText, HOLD);
     eq("... and the paint does not report itself settled while it holds",
       waiting.props["aria-busy"], "true");
     eq("... with the hold announced as work under way",
