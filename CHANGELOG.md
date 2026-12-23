@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - Stop a chat and the agents under it, or withdraw a spawn still waiting in the line (closes #525)
 - Main and session:<chat> name a chat outright, and the wake skips only the tree rule for them (closes #527)
+- The window's held line promises no press the page may not carry (closes #460)
 
 
 ## [0.2.91] - 2026-12-23
