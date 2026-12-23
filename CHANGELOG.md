@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Start a turn in a thread this conversation may reach, and answer with thread-result (closes #497)
 - The release facts carry the slice's own move (closes #499)
 - The Agent tool's op, and one child chat under the chat that asked (closes #496)
+- The send is bb's /send route, not a /messages that bb does not have (closes #506)
 
 
 ## [0.2.89] - 2026-12-23
