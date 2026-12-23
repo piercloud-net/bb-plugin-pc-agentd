@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A rest carries its reason, and a clock only where the provider named one (closes #476)
+
+
 ## [0.2.86] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
