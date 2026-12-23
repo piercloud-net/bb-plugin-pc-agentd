@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.92] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An agent that messages another chat no longer reads "failed" about a message that had landed: the wake's claim marker now carries the attempt that wrote it, a read of that marker waits for the attempt's own outcome, and only a send that was really cut says it was not confirmed either way. SendMessage also reaches the top chat of the tree and another of the person's own chats on the slice, TaskStop stops a chat with the agents under it (or withdraws a spawn still waiting in the line, by the name it was given), and the updates card's held line promises no press its page cannot carry.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
