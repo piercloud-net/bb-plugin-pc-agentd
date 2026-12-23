@@ -268,7 +268,11 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // One shape either way: the stub reads this object only when it is published
   // on globalThis, and a case that asked for the tree always gets one (a null
   // here would put a null check in every assertion a case makes).
-  const capture: any = { captureTree: captureKey !== null, firstState: undefined, hasFirstState: false, hookIndex: 0, rpcCalls: [] };
+  // byIndex is how a case drives a component whose state is more than its FIRST hook (the
+  // machines page reads two answers before it draws a row: the cluster's list and the
+  // door's gate). It is an instrument, not a product state: a test hands in the document
+  // the door would have answered, and the component draws it unmocked.
+  const capture: any = { captureTree: captureKey !== null, firstState: undefined, hasFirstState: false, byIndex: null, hookIndex: 0, rpcCalls: [] };
   if (captureKey !== null) (globalThis as any)[captureKey] = capture;
   const modules = join(dir, "node_modules");
   const stub = (name: any, body: any) => {
@@ -285,6 +289,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "export const useState = (value) => {",
     "  if (capture && capture.captureTree) {",
     "    const index = capture.hookIndex++;",
+    "    if (capture.byIndex && Object.prototype.hasOwnProperty.call(capture.byIndex, index)) return [capture.byIndex[index], () => {}];",
     "    if (index === 0 && capture.hasFirstState) return [capture.firstState, () => {}];",
     "  }",
     "  return [value, () => {}];",
@@ -10502,6 +10507,163 @@ cases.paneRouting = async () => {
   }
 };
 
+// THE MACHINES CARD'S UNUSABLE ROW (owner's order 2026-12-23, pc-tenant #5720, lane
+// machine-usable). A machine joined before the slice could name it with the label a
+// window needs is still a row the cluster lists, and pressing it ended in a refusal that
+// named a root verb: "Join the machine again: pc-teleport-node join mints it". The owner's
+// order is the row's whole shape here: it says "Connect this machine again to use it"
+// BEFORE a press, greyed; the way is this card's OWN add-again flow (the join post the add
+// step makes, for the machine's own kind); the stale row goes by itself once the machine
+// is on a usable row, or Remove takes it away now; and no verb name is on the page.
+//
+// It renders the card the way bb does (the component with the document the door would have
+// answered), so what is asserted is what a person reads, not a helper's return.
+cases.machinesUsable = async () => {
+  const { dir, loaded, capture } = await loadAppInTemp("pc-machines-usable-", { captureTree: true });
+  const realFetch = globalThis.fetch;
+  try {
+    const expand = (node: any): any => {
+      if (node === null || node === undefined || typeof node === "boolean") return null;
+      if (Array.isArray(node)) return node.map(expand);
+      if (typeof node === "string" || typeof node === "number") return { type: "#text", props: {}, children: [String(node)] };
+      if (typeof node === "object" && typeof node.type === "function") {
+        capture.hookIndex = 0;
+        return expand(node.type({ ...(node.props || {}) }));
+      }
+      return typeof node === "object"
+        ? { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : [] }
+        : node;
+    };
+    const elements = (node: any): any[] => {
+      if (node === null || node === undefined || typeof node === "boolean") return [];
+      if (Array.isArray(node)) return node.flatMap(elements);
+      if (typeof node !== "object") return [];
+      return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+    };
+    const text = (node: any): string => {
+      if (node === null || node === undefined || typeof node === "boolean") return "";
+      if (Array.isArray(node)) return node.map(text).join("");
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+    };
+    const buttons = (tree: any) => elements(tree).filter((node: any) => node.type === "button")
+      .map((node: any) => [text(node), node.props?.disabled === true]);
+
+    // The door's two answers: a window card that is closed (no window open) over a slice
+    // whose steering rules are installed (so the page may draw a press at all), and the
+    // cluster's list with ONE machine the slice can name and one it cannot.
+    const GATE = { state: "closed", steering: "present" };
+    const named = { node: "0f5f0a9c-1111-4a1a-8a1a-111111111111", name: "the-laptop", host_id: "host-1",
+      addr: "100.64.0.9:3022", machine: "computer", usable: "yes" };
+    const unnameable = { node: "0f5f0a9c-2222-4a1a-8a1a-222222222222", name: "old-box", host_id: "host-2",
+      addr: "100.64.0.8:3022", machine: "server", usable: "no" };
+    // The row the machine wrote when it joined again: same hostname, same host id, a new id
+    // the slice can name. Nothing in the list ties it to the old one but those two fields.
+    const rejoined = { ...unnameable, node: "0f5f0a9c-3333-4a1a-8a1a-333333333333", usable: "yes" };
+    const page = (machines: any, gate: any = GATE) => {
+      capture.hookIndex = 0;
+      capture.byIndex = { 0: { state: machines.length === 0 ? "waiting" : "joined", machines }, 1: gate };
+      return expand(loaded.MachinesPanel());
+    };
+
+    const card = page([named, unnameable]);
+    const said = text(card);
+    eq("the unusable row says what to do before the press, in the owner's words",
+      said.split("Connect this machine again to use it").length - 1, 1);
+    check("... and NO verb name is on the page", !/pc-teleport|tctl|pc-agentd/.test(said), said);
+    check("... while the two machines are still named", said.indexOf("the-laptop: your computer") >= 0
+      && said.indexOf("old-box: a server") >= 0, said);
+    // The row's own element is the greyed one, and the sentence is inside it (not a page
+    // note above the list): the row says it, so a reader knows which machine it is about.
+    const rowOf = (tree: any, line: any) => elements(tree)
+      .find((node: any) => node.type !== "#text" && node.props?.className !== undefined
+        && elements(node).some((inner: any) => text(inner) === line) && text(node).indexOf(line) === 0);
+    const stale = rowOf(card, "old-box: a server");
+    check("... and that sentence is drawn by the unusable row itself",
+      stale !== undefined && text(stale).indexOf("Connect this machine again to use it") >= 0, text(stale));
+    check("... in muted words and a dashed edge, so it is not read as a working machine",
+      stale?.props?.className.indexOf("text-muted-foreground") >= 0
+      && stale?.props?.className.indexOf("border-dashed") >= 0, stale?.props?.className);
+    eq("the row carries the two presses that work, and no window press",
+      buttons(stale), [["Connect again", false], ["Remove", false]]);
+    eq("the working machine keeps its own presses, and the add step its one",
+      buttons(card),
+      [["Change it to a server", false], ["1 hour", false], ["8 hours", false],
+       ["Connect again", false], ["Remove", false], ["Add this machine", false]]);
+
+    // THE ACTION IS THE CARD'S OWN ADD PATH, and the card RE-READS the list after it: that
+    // second read is what makes the old row go by itself (see the drop below), and it is
+    // the door's own GET, so no route is invented for it.
+    const calls: any[] = [];
+    globalThis.fetch = (async (url: any, init: any = {}) => {
+      const method = init.method === "POST" ? "POST" : "GET";
+      calls.push({ url: String(url), method, body: typeof init.body === "string" ? JSON.parse(init.body) : null });
+      const answer = method === "POST" ? { state: "joined", line: "join-line-here" } : { ...GATE, machines: [named, unnameable] };
+      return { ok: true, status: 200, json: async () => answer };
+    }) as any;
+    // A press is fired and forgotten by the card (the button returns nothing), so the case
+    // lets the promise chain -- post, then the two reads of the refresh -- run.
+    const settle = async () => { for (let tick = 0; tick < 8; tick += 1) await new Promise<any>((done) => setTimeout(done, 0)); };
+    const again = elements(stale).find((node: any) => node.type === "button" && text(node) === "Connect again");
+    again.props.onClick();
+    await settle();
+    eq("Connect again is the add step's own join, started for that machine's kind",
+      calls.slice(0, 1).map((call: any) => [call.url, call.method, call.body]),
+      [["/pc-admin-access/node", "POST", { mode: "join", machine: "server" }]]);
+    check("... and the card reads the cluster's list again after it, so a stale row can go",
+      calls.slice(1).some((call: any) => call.method === "GET" && call.url === "/pc-admin-access/node"), JSON.stringify(calls));
+    calls.length = 0;
+    const remove = elements(stale).find((node: any) => node.type === "button" && text(node) === "Remove");
+    remove.props.onClick();
+    await settle();
+    eq("Remove is the door's own revoke, naming that machine's uuid",
+      calls.slice(0, 1).map((call: any) => [call.url, call.method, call.body]),
+      [["/pc-admin-access/node", "POST", { mode: "revoke", node: "0f5f0a9c-2222-4a1a-8a1a-222222222222" }]]);
+    globalThis.fetch = realFetch;
+
+    // THE OLD ROW GOES BY ITSELF, on the read that follows a join: a row that cannot be used
+    // whose machine now also appears on a row that CAN is the same laptop's old entry.
+    eq("a machine whose old row the same hostname now appears on a usable row draws ONE row",
+      text(page([named, unnameable, rejoined])).split("old-box").length - 1, 1);
+    eq("... and its grey row and its sentence are gone with it",
+      text(page([named, unnameable, rejoined])).split("Connect this machine again to use it").length - 1, 0);
+    // A name alone is not enough, and neither is a machine that is merely unusable: nothing
+    // is dropped unless a usable row names the same machine, so Remove stays reachable.
+    eq("an unusable row no usable row names stays on the page, to Remove",
+      text(page([named, unnameable])).split("Connect this machine again to use it").length - 1, 1);
+
+    // THE READING, at the helpers this case is about (the card calls exactly these).
+    eq("only an exact yes is usable", [loaded.machineUsable(named), loaded.machineUsable(unnameable)], ["yes", "no"]);
+    eq("a word this build does not know is not usable either", loaded.machineUsable({ usable: "maybe" }), "no");
+    eq("... and a row that says nothing says nothing", loaded.machineUsable({ node: "x" }), "");
+    // AN ABSENT FIELD IS NOT A YES: a door older than the slice's answer could not say,
+    // and this page does not promise a press on what it cannot read.
+    eq("only a row that says yes is pressable towards a window",
+      [loaded.machineRowPressable(named), loaded.machineRowPressable(unnameable),
+       loaded.machineRowPressable({ node: "0f5f0a9c-6666-4a1a-8a1a-666666666666" })], [true, false, false]);
+    eq("... so an answer that names it on no row at all draws every row grey and no window press",
+      [text(page([{ node: "0f5f0a9c-7777-4a1a-8a1a-777777777777", name: "one" },
+        { node: "0f5f0a9c-8888-4a1a-8a1a-888888888888", name: "one" }]))
+        .split("Connect this machine again to use it").length - 1,
+       buttons(page([{ node: "0f5f0a9c-7777-4a1a-8a1a-777777777777", name: "one" }]))
+        .filter((button: any) => button[0] === "1 hour").length],
+      [2, 0]);
+    const uuids = (rows: any) => loaded.machinesDrawn(rows).map((row: any) => row.node);
+    eq("the old row of a machine that connected again is dropped by its hostname",
+      uuids([named, unnameable, rejoined]), [named.node, rejoined.node]);
+    eq("... and so is one only its host id ties to a usable row",
+      uuids([named, { ...unnameable, name: "another" }, rejoined]), [named.node, rejoined.node]);
+    eq("... while an unusable row no usable row names is still there, so Remove is reachable",
+      uuids([named, unnameable]), [named.node, unnameable.node]);
+    eq("... and a usable row is never dropped, whatever it shares",
+      uuids([named, { ...named, node: "0f5f0a9c-5555-4a1a-8a1a-555555555555" }]),
+      [named.node, "0f5f0a9c-5555-4a1a-8a1a-555555555555"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // RUN 57'S CARD (user-walk 2026-12-20 20:18Z, tenant test, after 0.3.182's attempt died in
 // "Assert Pocket ID is up"): one action had two names on two surfaces, one screen said no
 // window is set and blamed the window three lines later, and the accessible name of the
@@ -19254,6 +19416,8 @@ cases.checkAfterWithdrawal = async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 };
+
+
 
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
