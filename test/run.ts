@@ -4449,10 +4449,14 @@ cases.app = async () => {
   // stands for the rest: no localStorage, no indexedDB.
   check("the app has no local storage beyond the tab's own window marker",
     !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
-  check("... and the tab's marker is written in one place, read in two, and never names a secret",
+  // WHAT THE MARKER CARRIES, not what the file says about it (plugin-release, 2026-12-23): the
+  // first cut of this check looked for the word "secret" in the whole artifact, so it read the
+  // app's prose as if it were a value and went red over a sentence. The claim is the value: one
+  // write site, and the thing it writes is the machine's uuid and nothing beside it.
+  check("... and the tab's marker is written in one place, and carries the machine's uuid alone",
     (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
     && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
-    && !/sessionStorage[^\n]*token|secret|key=/i.test(source));
+    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*node\)/.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
