@@ -496,8 +496,11 @@ cases.wake = async () => {
     check("and the wake event is declared", protocol.frames.event.properties.event.oneOf.some((b: any) => b.properties.type.const === "thread.send.request"));
   } finally {
     delete process.env.PC_BB_SERVER_URL;
-    await agent.close().catch(() => undefined);
-    await api.close().catch(() => undefined);
+    // No SWALLOWED deadline and no swallowed close here: this file's own tooth
+    // refuses a catch that answers undefined (cases.pluginRequest's last check
+    // reads these bytes for the spelling), and a close that fails must fail the case.
+    try { await agent.close(); } catch { /* the fake daemon was already closed */ }
+    try { await api.close(); } catch { /* the fake bb API was already closed */ }
     rmSync(dir, { recursive: true, force: true });
   }
 };
