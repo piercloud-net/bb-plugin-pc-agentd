@@ -1688,6 +1688,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "agent.send.request": {
+      // The agent messaged another agent (SendMessage). Off this event's stack, like
+      // a wake: resolving an address is bb's API and the delta stream never waits on
+      // it.
+      void handleAgentSendRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent send: " + String(error?.message ?? error) + String.fromCharCode(10));
+      });
+      break;
+    }
     case "agent.list.request": {
       // The agent asked which children this chat has (ListAgents). Off this
       // event's stack, like the spawn: reading bb's tree is bb's API and the
@@ -4773,6 +4782,84 @@ async function handleAgentListRequest(threadId: any = undefined, event: any = un
   } catch (error: any) {
     const message = String((error && error.message) || error);
     await answer("failed", [], "bb could not list the agents under this chat: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- SendMessage (lane bb-agents, piece 2) ------------------------------
+//
+// pc-agentd's SendMessage tool commits a request whose `to` is the model's own
+// words; this bridge resolves the ADDRESS (asks its server artifact, because only
+// bb knows its chats) and then does what it already does for a wake: sendWake. The
+// family rule, the person's stop, the idempotency marker and the send are the
+// wake's, not a second copy — and the answer is the wake's own op, thread-result,
+// so there is no second vocabulary for "a turn started there".
+//
+// What that means for the model: a finished agent RESUMES with its context, because
+// a bb thread keeps its conversation and this starts a new turn in it. Nothing is
+// replayed by pc-agentd and no session file is involved.
+
+async function resolveAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = { sourceThreadId: threadId, requestId: request.requestId, to: request.to };
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-resolve-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.resolve", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused };
+    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb resolved no thread");
+    return { thread: answer.thread, refusal: "" };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentSendRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request: any = {
+    requestId: String(event.requestId ?? ""),
+    to: String(event.to ?? ""),
+    text: String(event.text ?? ""),
+  };
+  if (request.requestId === "" || request.to === "" || request.text === "") return;
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const resolved = await resolveAgent(threadId, request);
+    if (resolved.refusal !== "") {
+      await answer("refused", "", resolved.refusal);
+      return;
+    }
+    // The wake's own path, with the message as its text and a key made from this
+    // request: a replay after a crash is ONE turn in that agent's chat.
+    const sent = await sendWake(threadId, {
+      requestId: request.requestId,
+      thread: resolved.thread,
+      text: request.text,
+      mode: "start",
+      idempotencyKey: "send:" + request.requestId,
+      at: Date.now(),
+    });
+    await answer(sent.outcome, sent.thread, sent.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not message that agent: " + message.split(String.fromCharCode(10))[0].slice(0, 300)).catch(() => undefined);
   }
 }
 

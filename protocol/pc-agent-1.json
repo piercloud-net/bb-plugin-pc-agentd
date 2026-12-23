@@ -2693,6 +2693,34 @@
               "additionalProperties": false
             },
             {
+              "description": "The agent messaged another agent (the SendMessage tool): to is the ADDRESS the model typed (a name this chat gave a child, a thread id or the start of one, or @parent) and is NOT a thread id — only the bridge can resolve it, because only bb knows its chats — and text becomes that agent's next turn, read with its own context. The bridge resolves the address and then uses the wake it already has (thread.send.request's own path: the family rule, the person's stop, the idempotency marker), so this request's answer is the thread-result op and no second result op exists for it. The SENDER is not a field: it is the conversation this event came out of.",
+              "properties": {
+                "type": {
+                  "const": "agent.send.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "to",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "A helper got its first message and asks bb for its own chat: the bridge opens a child thread under this one, whose opening message names the request in an agent-only part; the thread's first turn then calls adopt and the watch replay shows the helper's steps from the start.",
               "properties": {
                 "type": {
