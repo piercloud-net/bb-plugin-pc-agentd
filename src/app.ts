@@ -3496,6 +3496,17 @@ export function unaskedWhy(view: any = undefined) {
   if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
     || reason === "release") return "came back in a shape this page cannot read";
   if (reason === "no-alias") return "cannot be asked from this piercloud's name";
+  // A ANSWER THAT NAMED AN OLDER RELEASE IS NOT A SILENCE (user walk 227-A, 2026-12-23, second
+  // sighting, tutto 07:21Z): server.ts refused to draw a withdrawal of a release at or below the one
+  // this piercloud runs -- correctly, that is not an offer -- and left the reason empty, so the card
+  // said "piercloud's own answer about a new release has not come back" about an answer it had. The
+  // sentence says the fact now, and it is a fact about the release, not about our plumbing.
+  if (reason === "runs-offered") return "named the release this piercloud already runs";
+  // ... AND A READ THIS PAGE DID NOT MAKE AGAIN IS NOT A SILENCE EITHER: the reader keeps a retry
+  // floor after a failed check, so a page opened inside it gets no new answer. The last answer it
+  // has is drawn beside this line with its own instant (server.ts's own-document arm); this clause
+  // is only for the case where there is none.
+  if (reason === "throttled") return "was not asked again yet";
   return "has not come back";
 }
 

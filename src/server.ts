@@ -2678,7 +2678,12 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // the same guard the door keeps (pc-tenant update_page.html withdrawnHere/consoleWithdrawnHere).
   // A console answer naming the running release withdraws nothing this card may claim.
   if (state === "withdrawn" && to !== "" && running !== "" && compareVersions(to, running) <= 0) {
-    return { state: "unknown", from: updateVersion(base.from), to: "", offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "", approved_at: "", step: "", step_started_at: "", story: [] };
+    // ... AND THE REASON SAYS WHICH FACT IT IS (user walk 227-A, 2026-12-23, second sighting): this
+    // arm used to leave reason "" -- the word the card reserves for a console that said nothing --
+    // so an ANSWER that named an older release reached the page as "piercloud's own answer about a
+    // new release has not come back" (tutto, 07:21Z: the console had said 0.3.221 was withdrawn
+    // while the slice ran 0.3.222). The answer is real and the card may say what it is.
+    return { state: "unknown", from: updateVersion(base.from), to: "", offer: "", reason: "runs-offered", attempt: null, signed_by: "", said: "", since: "", approved_at: "", step: "", step_started_at: "", story: [] };
   }
   const above = state === "available" && to !== "" && compareVersions(to, running) > 0;
   // The attempt is the READER's answer and is not re-judged here either: updateAttemptView is
@@ -2706,6 +2711,53 @@ function updatePlatformOnScreen(platform: any, view: any) {
   // this one carries.
   const story = Array.isArray(base.story) ? base.story : [];
   return { state, from: updateVersion(base.from), to, offer: above ? to : "", reason: typeof base.reason === "string" ? base.reason : "", attempt, signed_by: signed, said, since, approved_at: approvedAt, step, step_started_at: stepStartedAt, story };
+}
+
+/**
+ * updateDocumentOffer is the console's answer AS THE SLICE WROTE IT DOWN, or null: the
+ * console_offer block pc-tenant's updater writes into update-status.json (its
+ * update_console_offer.go) on the read it already makes hourly and after every boot and tap.
+ *
+ * WHY THIS READER EXISTS (user walk 227-A, 2026-12-23, second sighting, tutto 07:21Z). Our own
+ * read can have nothing -- a retry floor, a 500, a console that is down for a minute -- and the
+ * card then said "piercloud's own answer about a new release has not come back" while the
+ * slice's own record held that very answer with the instant of the check that got it. The slice
+ * asks the same public read we do; its answer is an answer, and a card that reported our own
+ * plumbing as news about the piercloud was the defect.
+ *
+ * THE BLOCK'S KEYS AND WORDS ARE CLOSED, like the writer's: an answer, the release it is about,
+ * when this slice first saw that offer, and the instant of the last check that answered. A key
+ * the writer does not write, a word this build does not know, or an offer with no release is no
+ * block at all -- the card then says what it said before this function existed.
+ */
+const UPDATE_DOCUMENT_OFFER_KEYS = ["answer", "checked_at", "since", "version"];
+const UPDATE_DOCUMENT_OFFER_WORDS = ["available", "none", "not-asked", "unavailable", "unknown", "updating", "withdrawn"];
+
+function updateDocumentOffer(doc: any = undefined) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
+  const raw = doc.console_offer;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  for (const key of Object.keys(raw)) {
+    if (!UPDATE_DOCUMENT_OFFER_KEYS.includes(key)) return null;
+  }
+  const answer = typeof raw.answer === "string" ? raw.answer : "";
+  if (!UPDATE_DOCUMENT_OFFER_WORDS.includes(answer)) return null;
+  // The three words that are NOT an answer: a check that did not complete, and a machine of the
+  // person's own that the platform offers nothing. Neither is drawn as one.
+  if (answer === "unknown" || answer === "not-asked") return null;
+  const version = updateVersion(raw.version);
+  if ((answer === "available" || answer === "withdrawn") && version === "") return null;
+  const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
+  const since = typeof raw.since === "string" ? raw.since : "";
+  const base: any = { from: "", to: "", offer: "", reason: "", said: "", attempt: null, signed_by: "",
+    since, approved_at: "", step: "", step_started_at: "", story: [] };
+  const value = (state: string, extra: any) => ({ at: Number.isFinite(at) && at > 0 ? at : 0,
+    value: { ...base, state, ...extra } });
+  if (answer === "available") return value("available", { to: version, offer: version });
+  if (answer === "withdrawn") return value("withdrawn", { to: version });
+  if (answer === "none") return value("none", {});
+  if (answer === "updating") return value("updating", {});
+  return value("unavailable", { reason: "the piercloud's own check could not be prepared" });
 }
 
 function windowProblem(window: any = undefined) {
@@ -4854,7 +4906,15 @@ function handlers(bb: any = undefined) {
       // arms above may have just rewritten): the card's own two surfaces read this one
       // field, so the home line, the Updates page and the sidebar's door cannot answer it
       // two ways.
-      (view as any).platform = updatePlatformOnScreen(platform.value, view);
+      // ... AND WHERE OUR OWN READ HAS NOTHING, THE SLICE'S OWN CHECK IS THE ANSWER (user walk
+      // 227-A, 2026-12-23, second sighting, tutto 07:21Z): the updater asks the same public read
+      // hourly and after every boot and tap and writes the answer into the document, so a card
+      // whose own read was throttled or failed draws THAT answer, with the instant of that check --
+      // never with our own failed read's. An answer of ours always wins: it is the newer one.
+      const storedOffer = updateIntentIsAnswer(platform.value) ? null : updateDocumentOffer(read.doc);
+      const platformValue = storedOffer !== null ? storedOffer.value : platform.value;
+      const platformAt = storedOffer !== null ? storedOffer.at : platform.at;
+      (view as any).platform = updatePlatformOnScreen(platformValue, view);
       // A STALE STORY CANNOT OUTRANK THE CONSOLE'S WITHDRAWAL: a story about the release
       // the console just said was taken back is dropped here, so the card draws the
       // withdrawal sentence and offers no "Try again"/"starts next run" over it.
@@ -4887,8 +4947,12 @@ function handlers(bb: any = undefined) {
       // pair's answer was read, never the write instant of whatever read landed last, so the
       // check line cannot claim a check the answer above it did not make -- and, because only an
       // answer is ever kept, it cannot move backwards either (updateIntentRead).
-      (view as any).checked_at = UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
-        ? updateIntentStamp(platform.at) : "";
+      // ... AND THE SLICE'S OWN ANSWER DATES THE LINE TOO: when the platform drawn above came from
+      // the document's console_offer, the instant that check was made is the one the card's check
+      // line owes (the same rule, one source over). A read that did not answer dates nothing.
+      (view as any).checked_at = storedOffer !== null
+        || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
+        ? updateIntentStamp(platformAt) : "";
       return view;
     },
     "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
