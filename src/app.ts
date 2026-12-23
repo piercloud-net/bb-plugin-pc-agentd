@@ -8833,7 +8833,9 @@ function RewindBanner() {
       onClick: () => setOpen(!open),
       className: "flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     },
-      h("span", { className: "font-medium text-foreground" }, "Rewound"),
+      // Only the sentence: a label here read "Rewound  Rewound to pre-work", the word
+      // twice (owner, 2026-12-23). The transcript row keeps bb's own label; this header
+      // is the sentence and nothing else.
       h("span", { className: "min-w-0 truncate" }, rewindTitle(data.anchor, collapsed)),
     ),
     open && body !== null ? h("div", { className: "border-t border-border px-3 py-1" }, body) : null,
