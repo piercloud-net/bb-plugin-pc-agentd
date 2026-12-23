@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A withdrawal the slice recorded is an answer, so the asking word ends (closes #540)
+
+
 ## [0.2.93] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
