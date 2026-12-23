@@ -4593,6 +4593,20 @@ export function patchWaitingLines(patch: any = undefined) {
   return lines;
 }
 
+// patchCountsKnown: both of the slice's own package counts arrived as numbers.
+//
+// THE CONTRACT'S NULL IS "CANNOT TELL", NEVER A ZERO (pc-tenant's patch.go: pending and
+// pending_security are null when the slice's apt state could not be read, when the clock that
+// stamped it could not be vouched for, or on a machine whose updates arrive as releases). Every
+// surface in this build that calls a piercloud up to date asks this first: the card's own line
+// says "cannot check" over a document with no counts (patchLines), and from main's ruling
+// 2026-12-23 the home's two sentences do too -- one reader decides the counts, and "up to date"
+// is a statement about them.
+export function patchCountsKnown(patch: any = undefined) {
+  return patch !== null && typeof patch === "object"
+    && Number.isInteger(patch.pending) && Number.isInteger(patch.pending_security);
+}
+
 // patchLines is the sentences PatchLines draws, as sentences: the words are the
 // page's own claim, so they are buildable (and testable) without a renderer.
 // Everything a reader sees under "Security updates" comes from here.
@@ -6023,6 +6037,58 @@ export function updateStory(view: any = undefined) {
   };
 }
 
+// homeStoryShown: the decider's story when THIS card may draw it, or null where it may not.
+//
+// THE STORY MAY NOT CALL A PIERCLOUD UP TO DATE OVER PACKAGES IT DID NOT COUNT (main's ruling
+// 2026-12-23; user walk runs 231, 232 and 235, tenant test). The decider's story is the
+// RELEASE's account, and its up-to-date headline is true of the release; on the home card it is
+// the only sentence between the card's title and its one link, so a person reads it as the
+// answer about the machine. test's home said "Your piercloud is up to date / Your piercloud runs
+// version 0.3.211." in the same minutes its own Updates card read "1 security update is waiting"
+// and "39 other updates are waiting", and its console read 0 and 0 from a 72-minute-old
+// publication. Three surfaces, three answers, one machine.
+//
+// WHICH SENTENCE REPLACES IT IS THIS CARD'S OWN ANSWER, never a second copy here: the answer
+// names the release and then the counts' words (patchWaitingLines) or "cannot check"
+// (patchUnknown), from the same document the card reads. That is the one reader.
+//
+// A STORY THAT IS NOT THE UP-TO-DATE ONE IS NEVER DROPPED: an install in flight, a failure, a
+// retry, a restart and a fallback are each the newer business, and each of them already says
+// what it is about.
+// pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+export function homeStoryShown(story: any = null, patch: any = undefined) {
+  if (story === null || typeof story !== "object") return null;
+  if (story.state !== "up_to_date") return story;
+  // No package facts in the document at all: this build has nothing to contradict the claim
+  // with, and it does not invent one (the card's own Security updates block keeps its word for
+  // a tool that predates the facts).
+  if (patch === null || typeof patch !== "object") return story;
+  return patchCountsKnown(patch) && patchWaitingLines(patch).length === 0 ? story : null;
+}
+
+// storyRunningLine: the release the piercloud runs, said by the card when the story does not.
+//
+// THE CARD NAMED NO VERSION WHILE AN UPDATE INSTALLED (user walk run 234, NEW-234-B, tenant
+// tutto): its home read "Installing 0.3.225 / Started 3 minutes ago. / Your last update took 7
+// minutes. / Your piercloud keeps working while it installs; it pauses only to restart." and no
+// "runs version" line at all, while the card one click away read "Your piercloud runs version
+// 0.3.224. Installing 0.3.225: step 29 of 36." The fact exists in the document (view.running,
+// the release the updater says it booted) and nowhere on the page the person opens.
+//
+// IT IS THE CARD'S SENTENCE, OUTSIDE THE STORY BLOCK: the story's words are the slice's own and
+// are drawn verbatim; this is the one fact the story left out, so it is said under the block and
+// in the card's own words. A story that already names the version gets nothing, and a document
+// that names none gets nothing (V9: no surface invents a version).
+export function storyRunningLine(story: any = null, running: any = "") {
+  if (story === null || typeof story !== "object") return "";
+  const version = typeof running === "string" && RELEASE_RE.test(running) ? running : "";
+  if (version === "") return "";
+  const sentences = Array.isArray(story.sentences) ? story.sentences : [];
+  const said = [typeof story.headline === "string" ? story.headline : "", ...sentences].join(" ");
+  if (said.indexOf(version) >= 0) return "";
+  return UPDATE_COPY.running(version);
+}
+
 // storyCardAction maps the decider's one action onto this card's transport: a chain
 // consent, a slice install and a hosted restart's passkey approval (kind "approve",
 // NEW-135-A) are the piercloud's own approval page (the card cannot mint the passkey
@@ -6430,6 +6496,19 @@ export function updateAnswer(view: any = undefined) {
       detail: waiting.join(" "),
       action: null,
     };
+  }
+  // ... AND A DOCUMENT WHOSE COUNTS DID NOT ARRIVE IS NOT A MACHINE WITH NOTHING WAITING
+  // (main's ruling 2026-12-23, off user walk runs 231/232/235). patch.pending and
+  // patch.pending_security are null when the slice cannot tell, and this arm went on to
+  // "Everything is up to date. Version X." over it -- an unknown count printed as a zero, the
+  // same sentence the console drew and the same one the card never draws (its own line is
+  // patchUnknown). A document that carries no patch object at all keeps the sentence it always
+  // had: this build has no count to contradict, and inventing "cannot check" for a tool that
+  // predates the facts would be a claim of its own.
+  // pc-prefix-ok: PIERCLOUD_COPY is this file's own copy-table name.
+  if (view.patch !== null && typeof view.patch === "object" && !patchCountsKnown(view.patch)) {
+    return { headline: running === "" ? PIERCLOUD_COPY.homeCurrentRelease : UPDATE_COPY.currentRelease(running),
+      detail: UPDATE_COPY.patchUnknown, action: null };
   }
   // ... AND NEVER "UP TO DATE" OVER A DOCUMENT THIS BUILD COULD NOT VOUCH FOR: the sentence
   // names the half that did not read and says what the page does about it (it reads again
@@ -7467,7 +7546,15 @@ function PiercloudHome() {
   const answer = updateAnswer(view);
   // THE DECIDER'S STORY IS THE WHOLE UPDATE-STATE ACCOUNT WHEN PRESENT (main's ruling
   // 2026-12-21): headline and sentences verbatim, at most one action, no local state arm.
-  const story = updateStory(view);
+  // ... UNLESS IT CALLS THE MACHINE UP TO DATE OVER PACKAGES IT DID NOT COUNT (main's ruling
+  // 2026-12-23): homeStoryShown answers null there and this card draws its own answer -- the
+  // release it runs, then the counts' words -- which is the same reader the Updates card uses.
+  const story = homeStoryShown(updateStory(view), view !== null && typeof view === "object" ? view.patch : undefined);
+  // ... AND THE RELEASE IT RUNS IS ON THIS PAGE WHATEVER STORY IT DRAWS (user walk run 234,
+  // NEW-234-B): the installing story names the version arriving and never the one running, and
+  // that fact lives in the document. It is drawn under the block, in this card's own words,
+  // only where the story left it out.
+  const storyRunning = storyRunningLine(story, view !== null && typeof view === "object" ? view.running : "");
   const homeLines = PIERCLOUD_EXTRA_PANELS
     .filter((panel) => typeof panel.homeLine === "function")
     .map((panel) => h(panel.homeLine, { key: panel.id }));
@@ -7512,6 +7599,7 @@ function PiercloudHome() {
     story === null ? null : h(UpdateStoryBlock, {
       story, action: answer !== null ? answer.action : null, busy, onTap: tap,
     }),
+    storyRunning === "" ? null : h("p", { className: "text-muted-foreground" }, storyRunning),
     story !== null && cardStepLine(view) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)) : null,
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
