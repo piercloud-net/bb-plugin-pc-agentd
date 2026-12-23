@@ -1050,7 +1050,9 @@ function turnStartTimeoutMs() {
 // for the suite's own short bounds.
 function durationWords(ms: any = undefined) {
   const value = positiveMs(ms, DEFAULT_TURN_START_TIMEOUT_MS);
-  return value % 1000 === 0 ? String(value / 1000) + " seconds" : String(value) + " milliseconds";
+  if (value % 1000 !== 0) return String(value) + " milliseconds";
+  const seconds = value / 1000;
+  return String(seconds) + (seconds === 1 ? " second" : " seconds");
 }
 
 // turnStartNoticeWords is the line a turn that has not begun yet shows, while it
@@ -1114,6 +1116,47 @@ function turnStartStepWords() {
 function keptWorkingWords() {
   return "Your agent kept working. This chat has reconnected to it; nothing was lost.";
 }
+
+// ONE LIFE, ONE LINE, WHATEVER bb STARTED (measured 2026-12-23 in a sandbox): bb can
+// hold TWO bridges of this plugin in one life of bb — the wake-up's retry starts one and
+// the page opening the thread starts another — and each takes the run back, so each would
+// say this sentence and the page would read it twice, over a turn drawn twice. The mark
+// below is keyed on the RUN and on the bb LIFE (the host daemon is this process's parent,
+// so a restarted bb is a different one) and lives in the plugin's data dir because the two
+// bridges are two processes. A new life is a new reconnection and says it again.
+function keptWorkingMarks() {
+  if (state.dataDir === null) return null;
+  try {
+    const held = JSON.parse(readFileSync(join(state.dataDir, "kept-working.json"), "utf8"));
+    return Array.isArray(held?.marks) ? held.marks.filter((row: any) => typeof row?.threadId === "string" && typeof row?.turn === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** True when this life already said the line for this run. The mark is written BEFORE
+ * the delta, so a crash between the two cannot say it twice. */
+function keptWorkingSaid(threadId: any = undefined, turn: any = undefined) {
+  if (state.dataDir === null) return false;
+  const life = String(process.ppid);
+  const marks = keptWorkingMarks();
+  if (marks === null) return false;
+  if (marks.some((row: any) => row.threadId === threadId && row.turn === String(turn ?? "") && row.life === life)) return true;
+  const next = [...marks, { threadId, turn: String(turn ?? ""), life, at: Date.now() }].slice(-KEPT_WORKING_MARKS);
+  try {
+    const target = join(state.dataDir, "kept-working.json");
+    const temp = target + "." + randomBytes(6).toString("hex");
+    writeFileSync(temp, JSON.stringify({ marks: next }), { mode: 0o600 });
+    renameSync(temp, target);
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// How many reconnections are remembered. A page reads one; the bound is so a slice that
+// runs for a month cannot grow this file without end.
+const KEPT_WORKING_MARKS = 16;
 
 // clearStartGuard() drops the record's two timers. Called by every path that
 // settles the record they were armed on, so neither can outlive its turn.
@@ -1785,7 +1828,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, backWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -1841,6 +1884,17 @@ function awayWords() {
     + "it picks up where it stopped as soon as the agent is back.";
 }
 
+// backWords CLOSES the line above (main's ruling, 2026-12-23, after a picture on tutto:
+// an update's restart showed "paused, not lost" over a tool that had been running again
+// for a minute and a half). The warning stays in the transcript -- bb's rows are not
+// ours to withdraw -- so what has to change is the tense under it: once the watch is
+// live again, one quiet line says the outage is over and how long it was. Nothing to do,
+// nothing failed, and the answer that carried on is the run's own ending, not this line.
+function backWords(outageMs: any = undefined) {
+  return "Your piercloud's agent was away for " + durationWords(Math.max(1000, Number(outageMs) || 0)) + " while it restarted. "
+    + "This answer carried on from where it stopped.";
+}
+
 // watchRecord() is a thread's one watch: its stream, the last seq it saw, its
 // reconnect budget, and whether that stream is open on the current connection.
 function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq: any = undefined) {
@@ -1849,6 +1903,7 @@ function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq
     record,
     lastSeq: fromSeq,
     attempts: 0,
+    saidAt: undefined,
     // Whether this outage has been said in words (sayAway): one line per outage,
     // cleared by the stream that ends it.
     said: false,
@@ -1909,9 +1964,18 @@ function openStream(watch: any = undefined) {
       watch.live = true;
       watch.failed = false;
       // The outage is over: the fast burst is owed to the next one, and a retry
-      // that was waiting is done with.
+      // that was waiting is done with. The line that said "paused, not lost" gets
+      // its past tense in the same breath, for the chat it was said over and only
+      // while that chat still has a turn to carry on.
+      const wasAway = watch.said === true;
+      const awaySince = watch.saidAt;
       watch.attempts = 0;
       watch.said = false;
+      watch.saidAt = undefined;
+      if (wasAway) {
+        const turn = state.turns.get(threadId);
+        if (turn && !turn.boundarySent) sayWarning(threadId, backWords(Date.now() - (typeof awaySince === "number" ? awaySince : Date.now())));
+      }
       if (watch.retry !== undefined) clearTimeout(watch.retry);
       watch.retry = undefined;
       return watchId;
@@ -1950,6 +2014,7 @@ function sayAway(threadId: any = undefined, watch: any = undefined) {
   const turn = state.turns.get(threadId);
   if (!turn || turn.boundarySent) return;
   watch.said = true;
+  watch.saidAt = Date.now();
   sayWarning(threadId, awayWords());
 }
 
@@ -2151,7 +2216,9 @@ async function reattachRuns() {
         // NOT THE MODEL'S, and nothing may make it so: a delta goes to bb's thread and
         // to nobody else -- no item, no submit, no frame to the daemon -- so it cannot
         // enter the conversation the harness holds or move the prompt cache around it.
-        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
+        if (!keptWorkingSaid(run.threadId, run.turn)) {
+          sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
+        }
       }
     } catch (error) {
       if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String((error as any)?.message ?? error) + "\n");

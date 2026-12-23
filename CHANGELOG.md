@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.86] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+A chat whose run survived a bb restart no longer sits dead over a working agent: at every start bb is asked which runs the piercloud is still going, and each of those chats is picked back up — whatever bb calls the thread's status, once per bb life, and never for a run that failed for any other reason. The line that says nothing was lost is said once, even when bb holds two bridges of one chat, and "paused, not lost" finally gets its past tense when the agent is back.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A run that kept working wakes its own page, says the line once per life, and the outage gets a past tense (closes #473)
+
+
 ## [0.2.85] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->

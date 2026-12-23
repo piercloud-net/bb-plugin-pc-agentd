@@ -913,6 +913,12 @@ cases.daemonAway = async () => {
       // The agent comes back and carries the run on: the call the restart cut is
       // settled, the answer is committed, the turn ends.
       agent.revive();
+      // The watch comes back BEFORE the answer is committed, which is the shape main
+      // measured on tutto: a live run, a tool working again, and the away line still
+      // standing over it in the present tense. The close is owed here, and only then
+      // does the run finish.
+      await clock.until("the watch is live again and the outage is closed in words",
+        () => deltasFor(out.messages, threadId).filter((d: any) => d.kind === "provider.warning").length === 2, 30000);
       agent.resume("conv-1", "the rest of the answer");
       await clock.until("the turn's close", () => deltasFor(out.messages, threadId).some((d: any) => d.kind === "turn.boundary"), 30000);
       await clock.settle();
@@ -922,7 +928,20 @@ cases.daemonAway = async () => {
       eq("the call the restart cut is closed", deltas.filter((d: any) => d.kind === "item.close" && d.key?.providerItemId === "call-1").length, 1);
       eq("the turn ends with the daemon's own ending", deltas.filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
       eq("... and idle follows it", deltas.slice(deltas.findIndex((d: any) => d.kind === "turn.boundary")).filter((d: any) => d.kind === "turn.mainRun").map((d: any) => d.state), ["idle"]);
-      eq("one line said the agent was away, not one per attempt", deltas.filter((d: any) => d.kind === "provider.warning").length, 1);
+      // TWO LINES, AND THE SECOND IS THE FIRST'S PAST TENSE (main's ruling 2026-12-23,
+      // after a picture: "paused, not lost" stood over a tool that had been working again
+      // for a minute and a half). The away line is said once, and the watch coming back
+      // closes it -- never while the chat's turn is over, which is the boundary case.
+      const said = deltas.filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+      eq("one line said the agent was away, not one per attempt", said.filter((s: any) => s === host.awayWords()).length, 1);
+      eq("... and the watch coming back closes it", said.length, 2);
+      // The number is the bridge's own measure of the outage (this case drives a fake
+      // clock, so the sentence's SHAPE is what is pinned here, never a time the case
+      // made up): whole seconds, past tense, the answer carrying on, no claim of failure.
+      check("... in the past tense, naming how long it was away, and claiming nothing else",
+        /^Your piercloud's agent was away for \d+ seconds? while it restarted\. This answer carried on from where it stopped\.$/.test(said[1]),
+        said[1]);
+      check("... and never the present tense it closes", !/is not running/.test(said[1]), said[1]);
       // The rate, not the count: the fast burst, then no more than one try a
       // second on average — a four-minute outage must not cost four minutes of
       // dialling (six a second is what the fast burst alone would make of it).
@@ -16662,6 +16681,41 @@ cases.keptWorking = async () => {
       await new Promise((resolve) => setTimeout(resolve, 120));
       eq("... and a second initialize in the same life says nothing more",
         deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
+      // ONE LIFE, ONE LINE, WHATEVER bb STARTED: a second bridge in the same life of bb
+      // (the wake's retry starts one, the page opening the thread starts another) takes
+      // the same run back and must not say it again.
+      const sibling = await loadHost(agent.socketPath);
+      const siblingOut = captureStdout();
+      try {
+        sibling.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+        sibling.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        await waitFor("the sibling took the run back",
+          () => deltasFor(siblingOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+        eq("a second bridge in the same life of bb does not say it again",
+          deltasFor(siblingOut.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning"), []);
+      } finally {
+        siblingOut.restore();
+        sibling.experimental_providerBridge.onClose();
+      }
+      // ... and a NEW life of bb is a new reconnection: the mark names the life (this
+      // process's parent, the host daemon), so another life's mark does not silence it.
+      const marks = JSON.parse(readFileSync(join(dir, "kept-working.json"), "utf8"));
+      writeFileSync(join(dir, "kept-working.json"), JSON.stringify({ marks: marks.marks.map((row: any) => ({ ...row, life: "another-life" })) }));
+      const later = await loadHost(agent.socketPath);
+      const laterOut = captureStdout();
+      try {
+        later.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+        later.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        await waitFor("a later life took the run back",
+          () => deltasFor(laterOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
+        eq("a later life of bb says it again: that is what a reconnection is",
+          deltasFor(laterOut.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary),
+          [second.keptWorkingWords()]);
+      } finally {
+        laterOut.restore();
+        later.experimental_providerBridge.onClose();
+      }
+
       // NOTHING WAS SUBMITTED FOR IT: the line went to the page and nowhere else.
       eq("the line never reached the model: no submit was made on its behalf",
         agent.state.frames.filter((f: any) => f.op === "submit").map((f: any) => f.requestId), ["turn-live"]);
@@ -17050,13 +17104,19 @@ cases.wake = async () => {
     server.default(cut.bb);
     await runWake(cut.registered);
     eq("the daemon was asked which runs are live", agent.state.frames.filter((f: any) => f.op === "list").length >= 1, true);
-    eq("only the thread the daemon is running and bb interred is woken, on its own failed turn",
-      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
-    // Once per interruption: the same pass again answers nothing.
+    // BOTH LIVE THREADS, AND THAT IS THE FIX OF 2026-12-23: thr_busy is a thread bb
+    // calls "active" whose newest turn a daemon restart cut while the daemon still runs
+    // it. bb sends a provider `initialize` only when it starts a turn, so nothing else
+    // ever made that bridge re-attach: the page sat at "Turn failed / Continue" over a
+    // working tool, and a second restart drew nothing at all. bb's status is not the
+    // question; bb's own interruption plus the daemon's live run are.
+    eq("the live threads whose turn a daemon restart cut are woken, each on its own failed turn",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }, { threadId: "thr_busy", turnRequestId: "creq_busy" }]);
     // A LATER bb START IS A NEW PROCESS: the module is loaded again (so the in-memory
-    // latch is gone) and only the stored mark stands between this thread and a second
-    // wake. bb's events still say the daemon restart cut it, so the reason check alone
-    // would fire.
+    // latch is gone) and, for a run the daemon is still in, the wake asks again -- that
+    // is what a reconnection is, and the stored mark is NOT what stands between this
+    // thread and its second wake (measured 04:27Z: the first life's mark silenced the
+    // second restart, and the page went dead over a working tool).
     const secondLife = await loadServer(undefined);
     const secondPass = bbLikeBundledSdk({
       kv,
@@ -17073,8 +17133,8 @@ cases.wake = async () => {
     });
     secondLife.default(secondPass.bb);
     await runWake(secondPass.registered);
-    eq("a turn already woken is never woken again by a later bb start", secondPass.registered.retries, []);
-
+    eq("the live run is woken again by a later bb start, because that life has not attached either",
+      secondPass.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
     // ONE WAKE PER THREAD PER bb START, on top of the mark: a second pass in the same
     // process whose interruption key differs (the daemon now names another live turn)
     // must not wake the thread again. The latch is the only thing that stops it.
@@ -17082,7 +17142,8 @@ cases.wake = async () => {
       { conversation: "conv-1", thread: "thr_cut", lastSeq: 9, running: true, turn: "turn-1", turnSeq: 6 },
     ];
     await runWake(cut.registered);
-    eq("a second pass in the same life of bb wakes nothing", cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }]);
+    eq("a second pass in the same life of bb wakes nothing",
+      cut.registered.retries, [{ threadId: "thr_cut", turnRequestId: "creq_cut" }, { threadId: "thr_busy", turnRequestId: "creq_busy" }]);
     agent.state.daemonList = [
       { conversation: "conv-1", thread: "thr_cut", lastSeq: 7, running: true, turn: "turn-0", turnSeq: 4 },
       { conversation: "conv-2", thread: "thr_other", lastSeq: 3, running: false, turn: "turn-9", turnSeq: 2 },
@@ -17111,6 +17172,28 @@ cases.wake = async () => {
     await runWake(finished.registered);
     eq("a run that ENDED while bb was down is woken from bb's own interruption event",
       finished.registered.retries, [{ threadId: "thr_done", turnRequestId: "creq_done" }]);
+    // THE CUT ARM KEEPS ITS STORED MARK: a run that ENDED while bb was down is woken
+    // once for its interruption, and a later bb start does not wake it again. That is
+    // the loop guard #463 asked for, and it is only the live arm that is per life.
+    const cutAgain = await loadServer(undefined);
+    const cutPass = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: {
+          thr_done: [
+            { seq: 22, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+            { seq: 19, type: "turn/completed", data: { status: "interrupted", providerThreadId: "2" } },
+            { seq: 11, type: "turn/started", data: { providerThreadId: "2" } },
+          ],
+        },
+        threads: { thr_done: { id: "thr_done", status: "error", failedTurn: { turnRequestId: "creq_done", retryQueued: false } } },
+      },
+    });
+    cutAgain.default(cutPass.bb);
+    await runWake(cutPass.registered);
+    eq("a cut already woken is not woken again by a later bb start", cutPass.registered.retries, []);
+
+
     // THE LOOP THIS FIX CLOSES (measured in a sandbox: fifteen retries in ten seconds).
     // The same thread, one wake later: the daemon still says a run is live, but bb's
     // newest turn/completed is now a FAILED retry, not an interruption — so the wake
