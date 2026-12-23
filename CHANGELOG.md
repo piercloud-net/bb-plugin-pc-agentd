@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.98] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+The window's two controls are one row on the form's own line. "Save window" and "Remove window" sat one above the Day/Start/Length/Time zone fields and one below them, neither where a person reads a form's controls; now the pair is a single row bottom-aligned with the inputs at 1280, and at 390 it wraps under the fields instead of overflowing. The same two buttons, the same labels, the same conditions: Remove only where a window is set, and both off while the record cannot be read.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The window's two controls are one row on the form's line (closes #564)
+
+
 ## [0.2.97] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
