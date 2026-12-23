@@ -11340,6 +11340,102 @@ cases.homeHold = async () => {
   }
 };
 
+// homeStale is 278-A's other half: WHAT THE HOME CARD DOES WITH AN ANSWER IT IS NOT READING LIVE
+// (lane home-stale, user-walk run 278, tutto 22:37Z). The card drew "Version 0.3.235 is ready for
+// your approval" with a live "Approve the update" over an offer the console had retired, and not
+// one word about the answer being an old one. Two rules are pinned here, and they are the two the
+// brief asks for:
+//
+//   (1) WHERE THE ANSWER STANDING IS NOT THIS PAGE'S LIVE READ (updatesAfterRead keeps it when a
+//       read rejects or lands mid-rewrite), the card SAYS SO in the pane's own sentence and dates
+//       the answer with the read's own instant (pageReadLine), and
+//   (2) it draws NO control that acts on it -- the story's action, the countdown's press and the
+//       local answer's are all withheld -- while the last true thing it knew still stands.
+//
+// ... AND THE OFFER SAYS WHEN IT WAS CHECKED (3): the offer a person approves is the slice's own
+// snapshot of the console's answer, written by the updater's check when it runs, so the home card
+// draws the check line the Updates page and the card page already draw (releaseCheckDrawn), from
+// the view's own checked_at. Home was the one surface naming the offer and the one surface that
+// could not say how old it was.
+cases.homeStale = async () => {
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("pc-home-stale-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    check("the registered home section is the component this case renders", typeof home?.component === "function");
+    const render = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const LABEL = "Approve the update";
+    const HEADLINE = "Version 0.3.235 is ready for your approval";
+    const CHECKED = "2026-12-23T22:17:28Z";
+    const offer = {
+      state: "available", running: "0.3.231", offers: [], restart_owed: false, checked_at: CHECKED,
+      story: {
+        state: "available", version: "0.3.235", headline: HEADLINE,
+        sentences: ["Approve version 0.3.235 on your piercloud's own update page."],
+        action: { kind: "install", label: LABEL, version: "0.3.235" },
+      },
+    };
+    const readAt = Date.parse("2026-12-23T22:30:00Z");
+
+    // (3) THE LIVE ANSWER: the offer, its press, and the instant the offer was checked.
+    const live = render({ view: offer, known: offer, reading: false, failure: "", fails: 0, read_at: readAt });
+    const liveText = text(live);
+    const storyOf = (tree: any) => elements(tree).find((node: any) => typeof node.type === "function"
+      && node.type.name === "UpdateStoryBlock");
+    const liveStory = storyOf(live);
+    check("a live offer is drawn as its story", liveStory !== undefined);
+    eq("... the decider's headline, verbatim", liveStory?.props?.story?.headline, HEADLINE);
+    eq("... with the one press it is owed", liveStory?.props?.action?.label, LABEL);
+    const checkLine = loaded.releaseCheckDrawn(offer);
+    check("... and the instant the offer was checked, on the card that names it",
+      typeof checkLine === "string" && checkLine !== "" && liveText.includes(checkLine),
+      JSON.stringify({ checkLine, liveText }));
+    check("... the check line is not the hold's word", checkLine !== loaded.UPDATE_COPY.checking,
+      String(checkLine));
+
+    // (1) + (2) THE KEPT ANSWER: the same offer after a read that failed.
+    const kept = render({ view: offer, known: offer, reading: true, failure: "reading", fails: 1, read_at: readAt });
+    const keptText = text(kept);
+    const STILL = loaded.updatesReadingLine({ reading: true, failure: "reading", fails: 1 });
+    const READ = loaded.pageReadLine({ read_at: readAt });
+    check("a kept answer says the card is reading again",
+      typeof STILL === "string" && STILL !== "" && keptText.includes(STILL), JSON.stringify(keptText));
+    check("... and says when that answer was read",
+      typeof READ === "string" && READ !== "" && keptText.includes(READ), JSON.stringify(keptText));
+    check("... the last true thing it knew still stands",
+      storyOf(kept)?.props?.story?.headline === HEADLINE, JSON.stringify(keptText));
+    eq("... and NO control that would act on an answer this page is not reading",
+      storyOf(kept)?.props?.action, null);
+    eq("... nor a press drawn by the card's own arm anywhere in the tree",
+      elements(kept).filter((node: any) => typeof node.type === "function" && node.type.name === "UpdateAction").length, 0);
+    check("... and no sentence of it reads as the press", !keptText.includes(LABEL), JSON.stringify(keptText));
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 
 cases.updatesConvergeEnded = async () => {
   // THE CONVERGE'S OWN END OUTRANKS THE DOCUMENT'S STALE "applying" (BYOH canary,
