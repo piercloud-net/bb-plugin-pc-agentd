@@ -5231,9 +5231,18 @@ async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) 
       thread = await sdk.threads.get({ threadId });
     } catch { continue; }
     if (thread === null || typeof thread !== "object") continue;
-    // A thread bb is already working needs nothing: its provider is loaded and its
-    // bridge re-attaches on its own.
-    if (thread.status === "active") continue;
+    // bb's STATUS IS NOT THE QUESTION (2026-12-23, measured in a sandbox with the real
+    // bb 0.51.1 and a real pc-agentd). This gate used to skip a thread bb called
+    // "active", on the belief that "its bridge re-attaches on its own". It does not:
+    // bb sends a provider `initialize` when it STARTS a turn and not on a page open, so
+    // a chat whose live run survived a restart keeps bb's own interrupted row, no
+    // request ever reaches the bridge, and the page sits at "Turn failed / Continue"
+    // over a tool that is still working -- two restarts into the same run, the second
+    // one drew nothing at all (04:27Z: the interruption row and nothing else). What
+    // decides is bb's own evidence, twice below: did a daemon restart cut this
+    // thread's newest turn, and does the daemon still name the run? Then this LIFE of
+    // bb has not attached to it, and the retry is what makes it attach (the bridge's
+    // initialize rides it, and with it the line that says the run never stopped).
     const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";
     if (requestId === "") continue;
     // TWO WAYS A CHAT IS STILL THE DAEMON'S. (1) The run is live: the harness is
@@ -5252,12 +5261,19 @@ async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) 
     if (!(await cutByOurRestart(bb, threadId))) continue;
     const live = run.running === true;
     if (!live && !run.moved) continue;
-    // The mark is the INTERRUPTION, not the request id: bb mints a new requestId for
-    // every retry, so a mark keyed on it would never see the same interruption twice —
-    // and the same interruption is exactly what must be woken once.
-    const mark = live ? threadId + ":live:" + String(run.turn ?? "") : threadId + ":cut:" + requestId;
+    // THE LIVE ARM'S MARK IS THE LIFE, AND THE CUT ARM'S IS THE INTERRUPTION. bb mints a
+    // new requestId for every retry, so a mark keyed on it would never see the same
+    // interruption twice; but a stored mark for a LIVE run is wrong in the other
+    // direction, and it was measured: a second restart during the same run found the
+    // mark the first life had written and woke nothing, so the new life never attached
+    // and the page went dead over a working tool. A new process is a new reconnection —
+    // it has to ask the daemon again — and the latch below (WOKEN_THIS_LIFE) is what
+    // keeps that to one wake per life. The loop #463 closed is not this mark anyway: it
+    // is the interruption gate above, because a retry that fails writes a
+    // turn/completed that is not "interrupted" and is never woken again.
+    const mark = live ? null : threadId + ":cut:" + requestId;
     if (WOKEN_THIS_LIFE.has(threadId)) continue;
-    if (!(await markWoken(bb, threadId, mark))) continue;
+    if (mark !== null && !(await markWoken(bb, threadId, mark))) continue;
     WOKEN_THIS_LIFE.add(threadId);
     waking += 1;
     woken.push(threadId);
@@ -5283,8 +5299,14 @@ function wakeAtStart(bb: any = undefined): void {
         if (signal?.aborted === true) return;
         const runs = await daemonRuns();
         if (runs !== null && runs.size > 0) {
-          await wakeRunningThreads(bb, signal);
-          return;
+          const woken = await wakeRunningThreads(bb, signal);
+          // THE ROWS THIS READS ARE WRITTEN BY bb's OWN STARTUP, a moment after this
+          // service is up (measured 2026-12-23: a pass that asked first found the
+          // thread's newest turn/completed still missing, woke nothing, and the page
+          // sat at "Turn failed" over a working tool — the same shape the whole change
+          // exists to remove). A pass that woke nothing therefore asks again inside
+          // the same bound, and a pass that woke a thread is the last one.
+          if (Array.isArray(woken) && woken.length > 0) return;
         }
         await sleepMs(WAKE_RETRY_MS, signal);
       }
