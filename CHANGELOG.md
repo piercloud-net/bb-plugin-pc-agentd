@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The cap is the person's own setting, and past it the spawn waits in bb's own store instead of being refused (closes #520)
+
+
 ## [0.2.90] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
