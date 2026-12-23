@@ -392,6 +392,18 @@ cases.protocol = async () => {
   // about: one event type, derived from the committed journal entry.
   eq("the plugin.request event is declared",
     protocol.frames.event.properties.event.oneOf.map((branch: any) => branch.properties.type.const).includes("plugin.request"), true);
+  // THE MODEL WALK IS NOT ON THE HARNESS'S WIRE (owner ruling, 2026-12-23: an agent
+  // must not be able to flip it). The one frame a tool that speaks pc-agent/1 could
+  // reach is `accounts`, and it carries a row, an order, a switch and a wake -- no
+  // models field at all, and the frame refuses a field it does not declare. The only
+  // model-shaped op is `model-catalog`, which is a READ of the rows' catalogs and
+  // writes nothing. So the setting has no wire for an agent's harness to call, which
+  // is the same claim host.ts's own test makes from the plugin's side.
+  const accountsFrame = protocol.frames.request.oneOf.find((v: any) => v?.properties?.op?.const === "accounts");
+  check("the accounts frame carries no model list, and a frame that adds one is refused",
+    accountsFrame !== undefined && !("models" in accountsFrame.properties)
+    && accountsFrame.additionalProperties === false,
+    JSON.stringify(Object.keys(accountsFrame?.properties ?? {})));
   eq("cap", protocol.transport.max_frame_bytes, 1024 * 1024);
   check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
 };
