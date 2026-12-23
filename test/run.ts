@@ -3856,6 +3856,23 @@ cases.app = async () => {
     [loaded.releaseCheckLine(null), loaded.releaseCheckLine(undefined)], ["", ""]);
   eq("an instant no clock can vouch for is not printed as a check",
     loaded.releaseCheckLine({ ...upToDate, generated_at: "2217-04-03T07:05:30Z" }), "");
+  // A PAGE OPEN ASKS FOR THE CHECK, AND SAYS SO WHILE IT WAITS (main's rule 4, 2026-12-23;
+  // server.ts's updateCheckAsk). The card draws the asking sentence while the ask is pending,
+  // re-reads once a second, and falls back to the dated line the moment the ask stops being
+  // pending -- and that moment is the SLICE's own ten-second bound, never a clock in this file.
+  eq("a pending check replaces the dated line",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: true }),
+    "Checking for a new piercloud version…");
+  eq("... and the dated line comes back the moment it is not pending",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: false }),
+    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+  eq("... while a view that carries no date at all still says a check is being made",
+    loaded.releaseCheckDrawn({ ...upToDate, generated_at: "", checking: true }),
+    "Checking for a new piercloud version…");
+  eq("a pending check is read once a second",
+    loaded.updateMoving({ view: { checking: true }, known: null, reading: false }), 1000);
+  eq("... and a settled card with no ask keeps its no-tick",
+    loaded.updateMoving({ view: { ...upToDate, checking: false }, known: null, reading: false }), 0);
 
   // THE UPDATER'S LOG LINE IS NOT A SENTENCE ABOUT THE PIERCLOUD (the same
   // report, defect 3): "restarting to finish the update" sat under the restart
@@ -14797,9 +14814,12 @@ cases.updatesReleaseRoute = async () => {
     // reading of the document.
     // ... AND THE RELEASE IT HOLDS IS NOT "WAITING" WHILE IT INSTALLS: "applying" names it,
     // and a page that drew both would say two things about one minute.
+    // ... AND WHETHER THIS PAGE'S OWN OPEN ASKED FOR A CHECK (server.ts's updateCheckAsk,
+    // 2026-12-23): false while a release is being applied, because the run that is moving the
+    // slice writes the document both surfaces read and a second start is a no-op by design.
     eq("the facts are the release that runs, the install in flight and its step",
-      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6,
-        staged: "", ended: "" });
+      facts, { running: "0.3.194", state: "applying", checking: false, applying: "0.3.195",
+        step: 2, of: 6, staged: "", ended: "" });
     // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
     // are one view. A page that asked both would read two numbers only if this plugin
     // had two readers, which is exactly what the route must not be.
@@ -14815,8 +14835,8 @@ cases.updatesReleaseRoute = async () => {
     live = await load(true);
     const settled = JSON.parse(await (await live.route[2]()).text());
     eq("a settled slice publishes the release it runs, no held release and no step",
-      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0,
-        staged: "", ended: "" });
+      settled, { running: "0.3.195", state: "up_to_date", checking: false, applying: "",
+        step: 0, of: 0, staged: "", ended: "" });
     // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
     // document's own, so text that is not a release never reaches a page as one.
     document({ running: { version: "banana" }, state: "partly" });
@@ -17105,6 +17125,69 @@ cases.wake = async () => {
       else process.env[name] = value;
     }
     await agent.close();
+  }
+};
+
+// ---------------------------------------------------------------- the ask on a page open ----
+//
+// A PAGE OPEN ASKS FOR THE CHECK (pc-tenant's check-on-open, 2026-12-23; user walk RUN 217,
+// family 202-A/151-A, seventeen runs in a row and pc-tenant issue #5099). test's console card
+// offered 0.3.219 at 03:48Z while test's own card -- checked at 03:45Z -- said "Your piercloud
+// is up to date" and named a check ninety minutes away. The document under the card was OLD,
+// not wrong: pc-release-update's timer runs hourly, and opening a page is not one of the three
+// things (a boot, a tap, the hour) that make it run.
+//
+// Every check below is red before this: nothing in this plugin ever wrote a "check" request, so
+// a page open was invisible to the slice and the card could only date a check it had not asked
+// for.
+cases.checkOnOpen = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-on-open-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const before = { status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  try {
+    const server = await loadServer(undefined);
+    const ask = join(spool, "check.json");
+
+    // 1. AN OLD DOCUMENT IS ASKED FOR, ONCE, WITH THE ONE CLOSED WORD.
+    eq("a page open asks this piercloud for its check",
+      server.updateCheckAsk({ generated_at: stamp(Date.now() - 3 * 3600_000) }), true);
+    eq("... and the ask is the one closed request word, and nothing else",
+      JSON.parse(readFileSync(ask, "utf8")), { v: 1, action: "check" });
+
+    // 2. A SECOND OPEN IS THE SAME ASK: exclusive create is the whole concurrency story, and
+    //    the page reading it is still told a check is on its way.
+    eq("a second open in the same second writes no second ask", server.updateCheckAsk({}), true);
+    eq("... so the spool holds one file, which is what the path unit fires on",
+      readdirSync(spool).filter((name) => name.endsWith(".json")), ["check.json"]);
+
+    // 3. THE "CHECKING" SENTENCE IS BOUNDED BY THE SLICE'S OWN CLOCK, NOT BY A PAGE'S: an ask
+    //    still in the spool after UPDATE_CHECK_BOUND_MS stops being drawn as pending (the run
+    //    will read it on its next start, and a page never withdraws an ask).
+    const waited = new Date(Date.now() - (server.UPDATE_CHECK_BOUND_MS + 1000));
+    utimesSync(ask, waited, waited);
+    eq("an ask that has waited past the bound is no longer checking", server.updateCheckAsk({}), false);
+    eq("... and the ask itself is still there for the updater", existsSync(ask), true);
+
+    // 4. A DOCUMENT WRITTEN INSIDE THE MINUTE IS ALREADY THE ANSWER: no ask, no file.
+    rmSync(ask);
+    eq("a document newer than a minute is not asked for again",
+      server.updateCheckAsk({ generated_at: stamp(Date.now() - 20_000) }), false);
+    eq("... and nothing was written for it", existsSync(ask), false);
+
+    // 5. THE FACTS A PAGE OF bb's DRAWS CARRY THE WORD (pc-tenant's /settings/updates line reads
+    //    this projection, so the page of bb's and this card cannot answer the check two ways).
+    eq("the release facts carry a pending check", server.updateReleaseFacts({ checking: true }).checking, true);
+    eq("... and a view that is not checking says so", server.updateReleaseFacts({}).checking, false);
+    eq("... and a document that carries no such fact is not one", server.updateReleaseFacts({ state: "up_to_date" }).checking, false);
+  } finally {
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
