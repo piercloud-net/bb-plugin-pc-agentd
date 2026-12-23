@@ -23,8 +23,9 @@ import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
-import { accountRows, exhaustedLine, knownZone, restingLine, switchedLine } from "./accounts.ts";
+import { MAX_MODEL_ORDER, MODEL_ENTRY, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 // The relay's own provider-id rule: a
@@ -225,6 +226,16 @@ function declaration() {
     // same menu (bb's models.scope, "host" | "workspace", defaults workspace).
     // No static fallback models: the host's model/list answers the catalog.
     models: { fallback: [], scope: "host" },
+    // ONE ITEM KIND, DECLARED. bb draws a provider's own item only for a kind the
+    // provider declared here ("<pluginId>/<name>"), and the app artifact's
+    // experimental_timelineRenderer names the same string to draw its body. This is
+    // the rewind card (src/rewind.ts): the host artifact emits it where the model
+    // called navigate_tree's rewind, and no state is kept (the entry the rewind
+    // committed is the daemon's; this row is the chat's reading of it).
+    // The KEY is the kind's own name — bb refuses anything but /^[a-z0-9-]+$/ there and
+    // namespaces it with this plugin's id itself, so the item kind the host artifact
+    // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
+    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema } },
     composerActions: [],
   };
 }
@@ -4759,6 +4770,29 @@ const accountsLineOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || typeof value.text !== "string" || value.text === "") return "expected {text}";
   return null;
 });
+// The model walk's one verb: no fields reads the person's list and its switch
+// (with the models the slice's rows offer, which is what the page's picker
+// draws); `order` and/or `auto` writes them. The grammar is accounts.ts's
+// MODEL_ENTRY, the narrowest of the two rules already on the slice, and the cap
+// is the relay's own, so nothing this page accepts can be an entry one of the two
+// readers silently drops.
+const accountsModelsInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["order", "auto"]);
+  if (problem !== null) return problem;
+  if (value.order === undefined && value.auto === undefined) return null;
+  if (value.order !== undefined && (!Array.isArray(value.order) || value.order.length > MAX_MODEL_ORDER
+    || !value.order.every((entry: any) => typeof entry === "string" && MODEL_ENTRY.test(entry)))) {
+    return "order must be up to " + String(MAX_MODEL_ORDER) + " models, each <row>/<model-id>";
+  }
+  if (value.auto !== undefined && typeof value.auto !== "boolean") return "auto must be a boolean";
+  return null;
+});
+const modelsOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || !Array.isArray(value.choices)) return "expected {models, choices}";
+  const models = value.models;
+  if (typeof models !== "object" || models === null || !Array.isArray(models.order) || typeof models.auto !== "boolean") return "expected {models: {order, auto}}";
+  return null;
+});
 
 /** One pc-agent/1 request on its own connection: hello, the op, the answer. null
  * when this daemon cannot do it: an older one that does not know the op, or a slice
@@ -4861,6 +4895,25 @@ async function accountsView(bb: any = undefined) {
   return accountRows(status, harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS), await signedOutAccounts(bb));
 }
 
+/** The person's MODEL walk: the list and its switch, from the relay's own two
+ * answers, and the models the rows offer so the page's picker needs no second read.
+ *
+ * WHY THE RELAY AND NOT THE HARNESS'S SETTING: the account order and its switch are
+ * pc-agentd's (agentRequest("accounts")), but the model walk is READ FROM A FILE by
+ * both halves -- /etc/pi/accounts.json, the slice's copy pc-agentd hands the half
+ * (host.modelScope, src/main.ts) and the zone's copy Pi Roam's half reads. That file
+ * has ONE writer, pc-model-relay accounts-json, which renders it from the relay's own
+ * document a second after every write. So the relay's document is the only place the
+ * list can live and be the same list in both apps: a copy kept in pc-agentd's
+ * document would be bb-only in effect, exactly what this page may not be. */
+async function modelsView() {
+  const [status, providers]: any = await Promise.all([
+    adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
+    adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
+  ]);
+  return modelWalk(status, providers);
+}
+
 // Which accounts a provider had when a sign-in for a NEW one started, by sign-in id:
 // the relay's answer names the email but not the account it made, so the one that
 // was not there before is it.
@@ -4916,6 +4969,7 @@ const contract = {
   // A provider's accounts: the list, one row's order / switch / "use it anyway",
   // a removal, the browser's time zone, and the chat line host.ts asks for.
   "accounts.list": { input: emptyInput, output: accountsOutput },
+  "accounts.models": { input: accountsModelsInput, output: modelsOutput },
   "accounts.set": { input: accountsSetInput, output: accountsOutput },
   "accounts.remove": { input: accountsRemoveInput, output: accountsOutput },
   "accounts.zone": { input: accountsZoneInput, output: okOutput },
@@ -5466,6 +5520,19 @@ function handlers(bb: any = undefined) {
     // The accounts block (accounts.ts): who the relay holds, joined with the
     // order, the switch and the rests the harness holds.
     "accounts.list": async () => ({ rows: await accountsView(bb) }),
+    // The model walk: pi's half reads it from the accounts document, so this verb
+    // writes the relay's own document (PUT /v1/models, whose one client is the
+    // owner's page: the admin socket admits root and group pc-model-admin, and
+    // pc-agent is refused there however it is grouped) and reads it back from the
+    // same two answers the page drew. No credential is read or written by it.
+    "accounts.models": async (input: any) => {
+      if (input.order === undefined && input.auto === undefined) return modelsView();
+      const body: any = {};
+      if (input.order !== undefined) body.order = input.order;
+      if (input.auto !== undefined) body.auto = input.auto;
+      await adminRequest("PUT", "/v1/models", JSON.stringify(body));
+      return modelsView();
+    },
     // The setting is the HARNESS's (pc-agentd's accounts op), never the relay's
     // admin verb: the relay is going away, and the pi CLI reads the same one.
     "accounts.set": async (input: any) => {

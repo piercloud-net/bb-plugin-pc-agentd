@@ -1051,6 +1051,11 @@ export function fakeAdminRelay(options: any = {}) {
     // absent meaning the relay's own default (on), and each attempt's bytes.
     keepWarm: options.keepWarm ?? {},
     warmWrites: [],
+    // The person's model walk (lane model-walk): what the relay's keys document
+    // holds, and every write the plugin attempted, in order, with the exact bytes.
+    modelOrder: options.modelOrder,
+    modelAuto: options.modelAuto === true,
+    modelWrites: [],
   };
   const server = createHttpServer((req, res) => {
     const chunks: any = [];
@@ -1092,8 +1097,29 @@ export function fakeAdminRelay(options: any = {}) {
         if (state.status !== null) state.status.keys = (state.status.keys ?? []).filter((held: any) => held.provider !== id);
         return send(200, { deleted: true, provider: id });
       }
+      // The person's ordered model list and its switch: the relay stores it in the
+      // same keys document as the account order and refuses an entry that is not
+      // "<row>/<model-id>" BY NAME (store.go SetModels, and the verb's own words).
+      if (req.method === "PUT" && req.url === "/v1/models") {
+        let ask: any = null;
+        try { ask = JSON.parse(body); } catch { ask = null; }
+        state.modelWrites.push({ path: req.url, body, ask });
+        const list = Array.isArray(ask?.order) ? ask.order : (state.modelOrder ?? []);
+        const bad = list.find((entry: any) => typeof entry !== "string"
+          || !/^[a-z0-9][a-z0-9._-]{0,127}\/[A-Za-z0-9._:@+~-][A-Za-z0-9._:@+~\/-]{0,199}$/.test(entry));
+        if (bad !== undefined) {
+          state.refusals += 1;
+          return send(400, { type: "error", error: { type: "pc_model_relay_error", message: "pc-model-relay: \"" + String(bad) + "\" is not a model of this slice: write <row>/<model-id>" } });
+        }
+        state.modelOrder = list;
+        if (typeof ask?.auto === "boolean") state.modelAuto = ask.auto;
+        state.kvVersion += 1;
+        return send(200, { order: state.modelOrder, auto: state.modelAuto === true, kv_version: state.kvVersion });
+      }
       if (req.method === "GET" && req.url === "/v1/status") {
         const row = PRESET_ROWS.find((entry) => entry.id === state.provider);
+        const walk = state.modelOrder === undefined ? undefined : { order: state.modelOrder, auto: state.modelAuto === true };
+        if (walk !== undefined && state.status !== null) state.status = { ...state.status, models: walk };
         return send(200, state.status ?? {
           provider: state.key !== null ? state.provider : "",
           upstream: state.key !== null && row ? row.upstream : "",
@@ -1106,6 +1132,7 @@ export function fakeAdminRelay(options: any = {}) {
           // A field the relay does not have today: the plugin's status view is
           // an allowlist, so even a future field named "key" never reaches bb.
           key: "leak-value",
+          ...(walk === undefined ? {} : { models: walk }),
         });
       }
       if (req.method === "GET" && req.url === "/v1/providers") {
@@ -1114,8 +1141,11 @@ export function fakeAdminRelay(options: any = {}) {
         const withWarm = (row: any) => row !== null && typeof row === "object" && !Array.isArray(row) && state.keepWarm[row.id] !== undefined
           ? { ...row, keep_warm: state.keepWarm[row.id] === true }
           : row;
+        const withModels = (row: any) => options.providerCatalogs?.[row.id] === undefined || row === null || typeof row !== "object" || Array.isArray(row)
+          ? row
+          : { ...row, models: options.providerCatalogs[row.id] };
         return send(200, {
-          presets: PRESET_ROWS.map(withWarm),
+          presets: PRESET_ROWS.map(withWarm).map(withModels),
           custom: state.custom.map(withWarm),
           rows_version: state.rowsVersion,
           logins: ["anthropic", "openai-codex", "github-copilot", "not-a-login"],
