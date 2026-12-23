@@ -4402,10 +4402,16 @@ function UpdatesSection() {
       // BOTH CONTROLS ON ONE ROW, ON THE INPUTS' LINE (lane update-surfaces-2, 2026-12-23;
       // user walk run 269, pier's card at 1280): the pair used to live in a plain div, so at
       // sm they stacked vertically beside the form -- "Save window" above the inputs' line and
-      // "Remove window" below it, neither where a person reads a form's controls. The row
-      // sits in the form row's own sm:items-end, so both bottoms are the inputs' bottom, and
-      // it wraps at 390 instead of overflowing.
-      h("div", { className: "flex flex-row flex-wrap gap-2" },
+      // "Remove window" below it, neither where a person reads a form's controls.
+      //
+      // ... AND THEY STILL STACKED (lane home-stale, user walk 20261223T2257Z, pier's card at 1280,
+      // /data/tmp/user-walk/shots/20261223T2257Z/pier-31-card-updates.png): a wrap was left on the
+      // pair, and the pair is the row's LAST child, so it was given what the four labelled fields
+      // left over -- about one button's width -- and wrapped onto two lines with its top above the
+      // fields' labels. A wrap that only ever fires crooked is not a wrap: the pair keeps its own
+      // width (shrink-0) and never wraps, and where the form is a COLUMN (below sm) it is already on
+      // its own line under the fields, which is where a 390-wide card wants it.
+      h("div", { className: "flex shrink-0 flex-row items-end gap-2" },
         h("button", {
           type: "button",
           disabled: windowFormOff,
@@ -8061,7 +8067,22 @@ function PiercloudHome() {
   // been read, the card is aria-busy, and the hold is announced as work under way (role=status) --
   // the same register as CONNECT_COPY.checking beside it.
   const readOut = view === null || view === undefined;
-  const countdown = story === null && answer !== null && answer.action !== null && answer.action.kind === "countdown";
+  // AN ANSWER THIS PAGE IS NOT READING LIVE IS SAID SO, AND CARRIES NO PRESS (lane home-stale,
+  // user-walk run 278, NEW-278-A, tutto 22:37Z). updatesAfterRead keeps the last answer the
+  // piercloud gave when a read rejects or lands mid-rewrite, and that rule stands: a card that
+  // drew nothing over an install would say less than a card that says the last true thing. What
+  // that answer may not do is hand a person a control that ACTS on it -- 278-A's home drew
+  // "Version 0.3.235 is ready for your approval" with a live "Approve the update" for an offer
+  // the console had already retired, and not one word about the answer being an old one -- and
+  // it may not go silent about it either. So where the answer standing is not this page's live
+  // read: the pane's own reading sentence, the instant that answer was read (pageReadLine, the
+  // read's own instant, never the document's), and NO action on any arm below -- the story's,
+  // the countdown's and the local answer's alike. What a person then does is what the sentence
+  // says: the card is reading again.
+  const kept = view !== null && view !== undefined && read.reading === true;
+  const keptReadLine = kept ? pageReadLine(read) : "";
+  const keptAction = kept ? null : answer !== null ? answer.action : null;
+  const countdown = story === null && keptAction !== null && keptAction.kind === "countdown";
   // The answer's own line goes where nothing above it already says the same thing, and never
   // under a bar or a countdown, which carry their own words.
   const headline = story === null && answer !== null && !countdown && !updateBarOnHome(view) && stateLine === ""
@@ -8074,17 +8095,35 @@ function PiercloudHome() {
       className: "text-sm text-muted-foreground",
       role: readOut ? "status" : undefined,
     }, stateLine),
+    // ... AND THE KEPT ANSWER IS ANNOUNCED AS ONE, in the pane's own two sentences
+    // (updatesReadingLine, pageReadLine): that the card is reading again, and when the answer
+    // above it was read. Drawn BEFORE the story so the person reads the caution first.
+    kept ? h("p", { className: "text-sm text-muted-foreground", role: "status" }, updatesReadingLine(read)) : null,
+    kept && keptReadLine !== "" ? h("p", { className: "text-xs text-muted-foreground" }, keptReadLine) : null,
     story === null ? null : h(UpdateStoryBlock, {
-      story, action: answer !== null ? answer.action : null, busy, onTap: tap,
+      story, action: keptAction, busy, onTap: tap,
     }),
     storyRunning === "" ? null : h("p", { className: "text-muted-foreground" }, storyRunning),
     story !== null && cardStepLine(view) !== "" ? h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)) : null,
+    // ... AND WHEN THE ANSWER ABOVE WAS CHECKED, ON THIS CARD TOO (lane home-stale, user-walk run
+    // 278, NEW-278-A, tutto 22:37Z). The offer a person approves is not read here: it is the
+    // slice's own snapshot of the console's answer (pc-tenant's update_console_offer, written by
+    // the updater's check when it runs -- 21:55, 22:17, 22:37 on tutto that evening), and the
+    // decider words it. Home drew "Version 0.3.235 is ready for your approval" and a live
+    // "Approve the update" with NO instant anywhere on the page while the card and the Updates
+    // page, a click away, both dated the same check -- so the one surface that names the offer
+    // was the one surface that could not say how old it was. The two lines here are the pane's
+    // own (releaseCheckDrawn, checkWhyLine), drawn from the view's checked_at -- the console's
+    // answer when it answered, the slice's own check when it did not -- so the offer's age is on
+    // the page wherever the offer is.
+    releaseCheckDrawn(view) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, releaseCheckDrawn(view)),
+    checkWhyLine(view) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, checkWhyLine(view)),
     headline === "" ? null : h("p", { className: "font-medium" }, headline),
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
-    story !== null ? null : countdown && answer !== null && answer.action !== null
-      ? h(RestartCountdown, { restart: (answer.action as any).restart, busy, onTap: tap })
-      : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
+    story !== null ? null : countdown && keptAction !== null
+      ? h(RestartCountdown, { restart: (keptAction as any).restart, busy, onTap: tap })
+      : keptAction === null ? null : h(UpdateAction, { action: keptAction, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
     // THE CARD DRAWS NO LINK OF ITS OWN (main's ruling 2026-12-23, on the measurement of the
     // walk's own picture). It read "Open your piercloud" and opened

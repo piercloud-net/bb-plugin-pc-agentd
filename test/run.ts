@@ -10824,8 +10824,15 @@ cases.updatesWindowButtonsOneRow = async () => {
       && node.children.includes(save) && node.children.includes(clear));
     check("... in ONE container, so neither sits on a row of its own", row !== undefined);
     const rowClass = String(row?.props?.className ?? "");
-    check("... and that container is a row that wraps at 390, never a stack",
-      /(^|\s)flex-row(\s|$)/.test(rowClass) && /(^|\s)flex-wrap(\s|$)/.test(rowClass)
+    // IT KEEPS ITS OWN WIDTH AND NEVER WRAPS (lane home-stale, user walk 20261223T2257Z, pier's card at
+    // 1280): "wraps at 390" was the claim, and what the wrap did was fire at 1280 -- the pair is the
+    // row's LAST child, so it was given what the four labelled fields left (about one button's width)
+    // and the two buttons stacked one above the other, the pair's top above the fields' labels. Measured
+    // in the sandbox after this claim changed: at 1280 both bottoms sit on the inputs' line (zone field
+    // 378-426, buttons 390-427); at 390 the form is a column and the pair is already under the fields.
+    check("... and that container is one row that keeps its own width and never wraps",
+      /(^|\s)flex-row(\s|$)/.test(rowClass) && !/(^|\s)flex-wrap(\s|$)/.test(rowClass)
+      && /(^|\s)shrink-0(\s|$)/.test(rowClass) && /(^|\s)items-end(\s|$)/.test(rowClass)
       && !/(^|\s)flex-col(\s|$)/.test(rowClass), rowClass);
     const formRow = drawn.find((node: any) => Array.isArray(node.children) && node.children.includes(row));
     const formClass = String(formRow?.props?.className ?? "");
@@ -11332,6 +11339,102 @@ cases.homeHold = async () => {
       settled.props["aria-busy"] !== "true", String(settled.props["aria-busy"]));
     eq("... nor draws the hold's announcement",
       elements(settled).find((node: any) => node.type === "p" && text(node) === SETTLED)?.props?.role, undefined);
+  } finally {
+    if (captureKey !== null) delete (globalThis as any)[captureKey];
+    if (hadWindow) (globalThis as any).window = priorWindow;
+    else delete (globalThis as any).window;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// homeStale is 278-A's other half: WHAT THE HOME CARD DOES WITH AN ANSWER IT IS NOT READING LIVE
+// (lane home-stale, user-walk run 278, tutto 22:37Z). The card drew "Version 0.3.235 is ready for
+// your approval" with a live "Approve the update" over an offer the console had retired, and not
+// one word about the answer being an old one. Two rules are pinned here, and they are the two the
+// brief asks for:
+//
+//   (1) WHERE THE ANSWER STANDING IS NOT THIS PAGE'S LIVE READ (updatesAfterRead keeps it when a
+//       read rejects or lands mid-rewrite), the card SAYS SO in the pane's own sentence and dates
+//       the answer with the read's own instant (pageReadLine), and
+//   (2) it draws NO control that acts on it -- the story's action, the countdown's press and the
+//       local answer's are all withheld -- while the last true thing it knew still stands.
+//
+// ... AND THE OFFER SAYS WHEN IT WAS CHECKED (3): the offer a person approves is the slice's own
+// snapshot of the console's answer, written by the updater's check when it runs, so the home card
+// draws the check line the Updates page and the card page already draw (releaseCheckDrawn), from
+// the view's own checked_at. Home was the one surface naming the offer and the one surface that
+// could not say how old it was.
+cases.homeStale = async () => {
+  const { dir, loaded, capture, captureKey } = await loadAppInTemp("pc-home-stale-", { captureTree: true });
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const priorWindow = (globalThis as any).window;
+  (globalThis as any).window = { location: { hostname: "home.test.example", protocol: "https:" } };
+  const text = (node: any): string => {
+    if (node === null || node === undefined || typeof node === "boolean") return "";
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    return typeof node === "object" && Array.isArray(node.children) ? node.children.map(text).join("") : "";
+  };
+  const elements = (node: any): any[] => {
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (Array.isArray(node)) return node.flatMap(elements);
+    if (typeof node !== "object") return [];
+    return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
+  };
+  try {
+    const home = loaded.default.slots.find((slot: any) => slot.component?.name === "PiercloudHome");
+    check("the registered home section is the component this case renders", typeof home?.component === "function");
+    const render = (state: any) => {
+      capture.hookIndex = 0;
+      capture.firstState = state;
+      capture.hasFirstState = true;
+      return home.component();
+    };
+    const LABEL = "Approve the update";
+    const HEADLINE = "Version 0.3.235 is ready for your approval";
+    const CHECKED = "2026-12-23T22:17:28Z";
+    const offer = {
+      state: "available", running: "0.3.231", offers: [], restart_owed: false, checked_at: CHECKED,
+      story: {
+        state: "available", version: "0.3.235", headline: HEADLINE,
+        sentences: ["Approve version 0.3.235 on your piercloud's own update page."],
+        action: { kind: "install", label: LABEL, version: "0.3.235" },
+      },
+    };
+    const readAt = Date.parse("2026-12-23T22:30:00Z");
+
+    // (3) THE LIVE ANSWER: the offer, its press, and the instant the offer was checked.
+    const live = render({ view: offer, known: offer, reading: false, failure: "", fails: 0, read_at: readAt });
+    const liveText = text(live);
+    const storyOf = (tree: any) => elements(tree).find((node: any) => typeof node.type === "function"
+      && node.type.name === "UpdateStoryBlock");
+    const liveStory = storyOf(live);
+    check("a live offer is drawn as its story", liveStory !== undefined);
+    eq("... the decider's headline, verbatim", liveStory?.props?.story?.headline, HEADLINE);
+    eq("... with the one press it is owed", liveStory?.props?.action?.label, LABEL);
+    const checkLine = loaded.releaseCheckDrawn(offer);
+    check("... and the instant the offer was checked, on the card that names it",
+      typeof checkLine === "string" && checkLine !== "" && liveText.includes(checkLine),
+      JSON.stringify({ checkLine, liveText }));
+    check("... the check line is not the hold's word", checkLine !== loaded.UPDATE_COPY.checking,
+      String(checkLine));
+
+    // (1) + (2) THE KEPT ANSWER: the same offer after a read that failed.
+    const kept = render({ view: offer, known: offer, reading: true, failure: "reading", fails: 1, read_at: readAt });
+    const keptText = text(kept);
+    const STILL = loaded.updatesReadingLine({ reading: true, failure: "reading", fails: 1 });
+    const READ = loaded.pageReadLine({ read_at: readAt });
+    check("a kept answer says the card is reading again",
+      typeof STILL === "string" && STILL !== "" && keptText.includes(STILL), JSON.stringify(keptText));
+    check("... and says when that answer was read",
+      typeof READ === "string" && READ !== "" && keptText.includes(READ), JSON.stringify(keptText));
+    check("... the last true thing it knew still stands",
+      storyOf(kept)?.props?.story?.headline === HEADLINE, JSON.stringify(keptText));
+    eq("... and NO control that would act on an answer this page is not reading",
+      storyOf(kept)?.props?.action, null);
+    eq("... nor a press drawn by the card's own arm anywhere in the tree",
+      elements(kept).filter((node: any) => typeof node.type === "function" && node.type.name === "UpdateAction").length, 0);
+    check("... and no sentence of it reads as the press", !keptText.includes(LABEL), JSON.stringify(keptText));
   } finally {
     if (captureKey !== null) delete (globalThis as any)[captureKey];
     if (hadWindow) (globalThis as any).window = priorWindow;
@@ -17441,10 +17544,20 @@ cases.updatesRestartedStorySurfaces = async () => {
   const storyPath = join(dir, "story.json");
   const before: any = {
     status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
-    alias: process.env.PC_TENANT_USER,
+    alias: process.env.PC_TENANT_USER, intent: process.env.PC_UPDATE_INTENT_URL,
   };
   process.env.PC_UPDATE_STATUS_FILE = statusPath;
   process.env.PC_UPDATE_STORY_FILE = storyPath;
+  // AN ALIAS IS NOT AN INVITATION TO ASK THE REAL CONSOLE (locating the red that appeared between
+  // 22:13Z and 23:09Z on 2026-12-23, with this file and src/app.ts at origin/main's own bytes): this
+  // case sets alias "test" so the handler takes the platform arm at all, and with PC_UPDATE_INTENT_URL
+  // unset that arm is https://console.piercloud.net -- a LIVE read on the CI runner and on a lane's
+  // laptop. It passed while test's console answered an offer and went red the moment the console
+  // started answering with the withdrawal STORY ("Version 0.3.238 was withdrawn."), which the handler
+  // draws in place of the decider's story this case had written to its own story.json. A fixture that
+  // asserts a story rides verbatim may not race a real console: the read is pointed at a closed port,
+  // so the platform answers nothing and the fixture is the only answer.
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:1/pc-update/intent";
   process.env.PC_TENANT_USER = "test";
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const now = Date.now();
@@ -17577,6 +17690,7 @@ cases.updatesRestartedStorySurfaces = async () => {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.story === undefined) delete process.env.PC_UPDATE_STORY_FILE; else process.env.PC_UPDATE_STORY_FILE = before.story;
     if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.intent === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.intent;
   }
 };
 
