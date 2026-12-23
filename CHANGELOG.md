@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A reconnect that took a live run back says so, once, beside bb's retry row (closes #467)
+
+
 ## [0.2.84] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
