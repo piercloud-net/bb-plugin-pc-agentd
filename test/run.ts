@@ -329,10 +329,20 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     // change, which is what the chip gates on).
     "export const experimental_usePluginId = () => 'provider-pi-durable';",
     "export const useBbContext = () => ({ projectId: null, threadId: null, experimental_pluginPanel: null });",
+    // The rewind card's three (lane bb-chat-truth): bb's own markdown renderer, the
+    // composer handle the banner sits in, and the thread's extension state it reads.
+    // No thread is open in this harness, so the state is always null and the banner
+    // draws nothing — which is exactly what a pane without a thread must do.
+    "export const Markdown = () => null;",
+    "export const useComposer = () => ({ scope: null });",
+    "export const experimental_useThreadExtensionState = () => null;",
     "",
   ].join("\n"));
   cpSync(join(pluginDir, "src", "app.ts"), join(dir, "app.ts"));
   cpSync(join(pluginDir, "src", "accounts.ts"), join(dir, "accounts.ts"));
+  // The app's own words and readers travel with it: the rewind card's sentence, its two
+  // readers and its validators live in one file (src/rewind.ts), and the app imports it.
+  cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }

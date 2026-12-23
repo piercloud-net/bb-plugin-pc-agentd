@@ -30,13 +30,17 @@
 // so a section here costs no patch to bb's document at all.
 import { createElement as h, useCallback, useEffect, useState } from "react";
 import {
+  Markdown,
   definePluginApp,
   experimental_usePluginId,
+  experimental_useThreadExtensionState,
   useBbContext,
   useBbNavigate,
+  useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import { accountInUse, accountName, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -9455,6 +9459,84 @@ export function NameChip(props: any = undefined) {
   );
 }
 
+// The rewind card (src/rewind.ts is the words and the two readers; this is the
+// drawing). bb draws the row's HEADER itself — the label, the glyph and the sentence
+// that names the anchor and how much it collapsed — and a timeline renderer is the
+// body under it. That split is bb's own: "the row header (label, glyph, tint,
+// headline) stays host-rendered".
+//
+// WHY THERE IS A BODY. Pi Roam's card is a title and the summary the agent continues
+// from ("…into the summary below"). A row that promises a summary and shows nothing
+// under it would be the same defect this card is here to close, so the body is that
+// summary — the model's own continuation, which reaches this app in the item's payload
+// — and, only when the call's own words did not survive the frame cap (or the rewind
+// was refused), the answer the tool gave, which pc-tenant composed verbatim.
+//
+// bb's row already collapses and expands, so there is no "Show more" of this plugin's:
+// the row's own disclosure is the control Pi Roam's card spells out as a button.
+// THE SAME CARD ABOVE THE COMPOSER. bb folds a finished turn's work into one
+// "Worked for 54ms" row (measured: a rewind's row is one of them), so a card that lives
+// only in the transcript is a card nobody reads until they expand that row. The thread's
+// own state carries the same payload, and this draws it above the composer — the place
+// bb's own Plan-mode card sits — collapsed, saying where the agent's context now starts.
+// Same sentence, same summary, same renderer as the timeline row: not a second drawing.
+function RewindBanner() {
+  const composer = useComposer();
+  const scope = composer && composer.scope ? composer.scope : null;
+  const [open, setOpen] = useState(false);
+  if (scope === null || scope.kind !== "thread") return null;
+  const state = experimental_useThreadExtensionState(scope.threadId, REWIND_NAME);
+  const data = state !== null && typeof state === "object" ? state : null;
+  if (data === null || typeof data.anchor !== "string" || data.anchor === "") return null;
+  const collapsed = typeof data.collapsed === "number" ? data.collapsed : 0;
+  const body = rewindBody(data);
+  // THE RING IS THE KEYBOARD'S. bb's own card focuses its toggle on a pointer press too,
+  // which leaves a heavy white ring on something the person just read; this header takes
+  // focus-visible only, so a mouse or a tap leaves no trace and Tab still shows it.
+  return h("div", { className: "mx-3 mb-2 overflow-hidden rounded-md border border-border" },
+    h("button", {
+      type: "button",
+      "aria-expanded": open,
+      onClick: () => setOpen(!open),
+      className: "flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    },
+      // Only the sentence: a label here read "Rewound  Rewound to pre-work", the word
+      // twice (owner, 2026-12-23). The transcript row keeps bb's own label; this header
+      // is the sentence and nothing else.
+      h("span", { className: "min-w-0 truncate" }, rewindTitle(data.anchor, collapsed)),
+    ),
+    open && body !== null ? h("div", { className: "border-t border-border px-3 py-1" }, body) : null,
+  );
+}
+
+// rewindBody is the card's text, drawn by both surfaces: the summary the agent
+// continues from, or — when the call's own words did not survive the frame cap — the
+// answer the tool gave, which pc-tenant composed. null when there is nothing to say.
+function rewindBody(data: any) {
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const answer = typeof data.answer === "string" ? data.answer : "";
+  const body = summary !== "" ? summary : answer;
+  if (body === "") return null;
+  // bb's own renderer: "same typography, spacing and code styling as timeline messages".
+  // The summary is markdown (## Goal, ### Done, lists) because the tool asks the model to
+  // write it that way, and a person reads it far more often than a timeline message.
+  return h(Markdown, { content: body, className: "text-sm" });
+}
+
+function RewindCard({ payload, presentation }: any = undefined) {
+  const data = payload || {};
+  const summary = typeof data.summary === "string" ? data.summary : "";
+  const answer = typeof data.answer === "string" ? data.answer : "";
+  const title = presentation && typeof presentation.title === "string" ? presentation.title : "";
+  // The row already says the answer when the answer IS the headline (a refused rewind),
+  // so it is not printed twice.
+  const body = summary !== "" ? summary : answer !== "" && answer !== title ? answer : "";
+  if (body === "") return null;
+  // Markdown, not pre-wrapped text: the summary carries headings and lists, and this is
+  // the same renderer the banner uses (one card, two places).
+  return h("div", { className: "px-1 pb-1" }, h(Markdown, { content: body, className: "text-sm" }));
+}
+
 export default definePluginApp((app: any) => {
   // The section: one destination in bb's own navigation (New thread, Search
   // threads, Plugins, and every plugin's navPanel), the rows in its sidebar, and
@@ -9514,6 +9596,23 @@ export default definePluginApp((app: any) => {
   // artifact's MODEL_ROUTE_RENDERER. The person's own rows are edited in the
   // Model settings section, which renders the same summary this card does.
   app.slots.pendingInteraction({ id: "model-route", component: ModelRouteCard });
+  // The rewind card. The kind is the one the server artifact declares in
+  // `bb.providers.register({ extensionKinds })` and the host artifact emits an item
+  // of (src/rewind.ts, REWIND_KIND): one string, three artifacts, which is what bb
+  // matches a renderer to an item by. A bb without this slot's name draws the item's
+  // declarative base instead, so an older bb never has a blank row.
+  if (typeof app.slots.experimental_timelineRenderer === "function") {
+    app.slots.experimental_timelineRenderer({ kind: REWIND_KIND, component: RewindCard });
+  }
+  // And the same card where a folded turn cannot hide it: the context row above the
+  // composer (RewindBanner). A bb without a composer slot draws only the row.
+  if (app.composer && typeof app.composer.customize === "function") {
+    app.composer.customize({
+      id: "rewind",
+      scopes: ["thread"],
+      banners: [{ id: "rewind", chrome: "bare", component: RewindBanner }],
+    });
+  }
   // The name chip (owner decision 2026-12-21: "A home, B thread, A setup"). An
   // app overlay is the one slot that is mounted once per window and outlives every
   // route, which is exactly what a corner chip is: it draws itself on the home and

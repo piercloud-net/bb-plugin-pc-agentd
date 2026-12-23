@@ -23,6 +23,7 @@ import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
 import { accountRows, exhaustedLine, knownZone, restingLine, switchedLine } from "./accounts.ts";
 
@@ -225,6 +226,16 @@ function declaration() {
     // same menu (bb's models.scope, "host" | "workspace", defaults workspace).
     // No static fallback models: the host's model/list answers the catalog.
     models: { fallback: [], scope: "host" },
+    // ONE ITEM KIND, DECLARED. bb draws a provider's own item only for a kind the
+    // provider declared here ("<pluginId>/<name>"), and the app artifact's
+    // experimental_timelineRenderer names the same string to draw its body. This is
+    // the rewind card (src/rewind.ts): the host artifact emits it where the model
+    // called navigate_tree's rewind, and no state is kept (the entry the rewind
+    // committed is the daemon's; this row is the chat's reading of it).
+    // The KEY is the kind's own name — bb refuses anything but /^[a-z0-9-]+$/ there and
+    // namespaces it with this plugin's id itself, so the item kind the host artifact
+    // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
+    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema } },
     composerActions: [],
   };
 }
