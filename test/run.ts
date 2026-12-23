@@ -2562,7 +2562,10 @@ cases.app = async () => {
     // route to the home and the settings pages.
     // Ten since the accounts' zone reporter: an overlay that draws nothing and tells
     // the server the person's time zone, for the chat's "until 17:00".
-    eq("the app registers ten slots", app.slots.length, 10);
+    // Eleven since the accounts are their own settings section (day/roam-accounts,
+    // owner's #501): Pi Roam sends a person to one page by name, so the accounts no
+    // longer ride inside the Model key section and register a section of their own.
+    eq("the app registers eleven slots", app.slots.length, 11);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -11724,8 +11727,13 @@ cases.keepWarm = async () => {
     const settings = loaded.default.slots.find((slot: any) => slot.id === "model-key");
     check("the switch lives in the plugin's Model key settings section", typeof settings?.component === "function");
     const names = elements(settings.component()).map((node: any) => typeof node.type === "function" ? node.type.name : "");
+    // The accounts left this section on 2026-12-23 (day/roam-accounts): they have
+    // their own settings page, so Model key draws what a person connects, the
+    // keep-warm switch, and the rows of their own — and never the accounts.
     eq("the settings page draws it after ConnectAI and before the tenant's own providers",
-      names.filter((name: string) => name !== ""), ["ConnectAI", "AccountsSettings", "KeepWarmSettings", "ProviderRows"]);
+      names.filter((name: string) => name !== ""), ["ConnectAI", "KeepWarmSettings", "ProviderRows"]);
+    check("the Model key section draws no accounts block, which has its own page",
+      !names.includes("AccountsSettings"), names.join(","));
 
     capture.rpcCalls.length = 0;
     capture.rpcAnswer = { ok: true, provider: "radius", warm: true };
