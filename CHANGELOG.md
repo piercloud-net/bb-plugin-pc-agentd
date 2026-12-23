@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Every instant on the card and on the restart block under it is the reader's clock, and a stamp that lost its zone is UTC (closes #533)
+
+
 ## [0.2.92] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
