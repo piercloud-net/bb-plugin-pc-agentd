@@ -296,6 +296,10 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "};",
     "",
   ].join("\n"));
+  // react-dom is the chip's one portal (the seat the slice's bb draws for it): stubbed as the
+  // identity, so a case sees the chip's own tree whether or not a seat is in the page. Without
+  // this line the import is a resolution failure before any assertion runs.
+  stub("react-dom", ["export const createPortal = (node, container) => node;", ""].join("\n"));
   // @get-bb/plugin-sdk/app is a subpath of the SDK package, so the stub is the
   // package root plus an exports map, the way the real SDK resolves.
   const sdk = join(modules, "@get-bb", "plugin-sdk");
