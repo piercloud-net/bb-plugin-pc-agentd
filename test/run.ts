@@ -9564,6 +9564,9 @@ cases.paneRouting = async () => {
       [["Updates", "/plugins/provider-pi-durable/piercloud/updates"],
        ["Certificates and names", "/plugins/provider-pi-durable/piercloud/certificates"],
        ["Access", "/plugins/provider-pi-durable/piercloud/access"],
+       // The machines of the owner's that agents may use (lane machine-kind, 2026-12-23):
+       // the seam's second row, right after Access. pc-prefix-ok: the route's own segment.
+       ["Machines", "/plugins/provider-pi-durable/piercloud/machines"],
        ["Security records", "/plugins/provider-pi-durable/piercloud/records"],
        ["Sites", "/plugins/provider-pi-durable/piercloud/sites"]]);
     // The address is the router's text: only a plain segment is quoted back, so a
