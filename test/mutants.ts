@@ -4818,6 +4818,10 @@ const REATTACH_CLAIM = "a bb restart is not the end of the turn: the next life d
 const QUEUED_CLAIM = "a message queued behind a live step is working, not a wedge, and its verdict never asks for a restart";
 const ONE_TOOL_ROW_CLAIM = "one call is one row: a settled call closes the row the bridge drew instead of opening a second";
 const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes nothing: nothing is re-attached and the bound keeps its own sentence";
+// Lane kept-working (2026-12-23): bb's own row tells a person to retry a run that
+// never stopped. The bridge cannot withhold that row; it can say the one fact
+// beside it, once, on the reconnect that really took a live run back.
+const KEPT_WORKING_CLAIM = "the reconnect that took a live run back says the agent kept working, as a row of the thread, and only about a run the daemon still names as live";
 const WAKE_CLAIM = "a chat the daemon is still running is woken once, and a chat that failed for any other reason is never woken";
 const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
 const TURN_REATTACH_MUTANTS = ([
@@ -4830,6 +4834,9 @@ const TURN_REATTACH_MUTANTS = ([
   [OLD_DAEMON_CLAIM, "an answer that names no run is read as one, so an older daemon re-attaches threads it cannot vouch for", "src/host.ts", "      running: entry.running === true,", "      running: entry.running !== false,", "oldDaemon"],
   [QUEUED_CLAIM, "the still-starting line promises a give-up it cannot keep beside a live run", "src/host.ts", "      summary: step ? turnStartStepWords() : turnStartNoticeWords(noticeMs, timeoutMs),", "      summary: turnStartNoticeWords(noticeMs, timeoutMs),", "startQueued"],
   [QUEUED_CLAIM, "the verdict tells a healthy piercloud to restart", "src/host.ts", '    + "Send your message again.";', '    + "Send your message again; if this keeps happening, restart your piercloud.";', "startQueued"],
+  [KEPT_WORKING_CLAIM, "the reconnect says nothing, so bb's retry that cannot work is all the person has", "src/host.ts", '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);', '        void keptWorkingWords();', "keptWorking"],
+  [KEPT_WORKING_CLAIM, "the kept-working line is filed inside a turn instead of beside bb's own row", "src/host.ts", '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);', '        sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general", vouchedTurn: true }]);', "keptWorking"],
+  [KEPT_WORKING_CLAIM, "a run that ended while bb was away is claimed as kept working", "src/host.ts", "  return (await daemonRuns()).filter((run) => run.running === true);", "  return (await daemonRuns());", "keptWorking"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const REPLAY_FINISHED_MUTANTS = ([
   [REPLAY_FINISHED_CLAIM, "a duplicate submit watches from the newest seq, so the answer the chat missed never arrives", "src/host.ts", "    const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));", "    const run = undefined as any;", "replayFinished"],
