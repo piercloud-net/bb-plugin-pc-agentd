@@ -2334,6 +2334,28 @@ function updateAttemptView(raw: any = undefined) {
   return { state: raw.state, to, at, retry };
 }
 
+/**
+ * boundedStory is the console's composed account as a slice may print it: an array of plain
+ * sentences, each one line, at most six of them, at most 240 characters each. Anything else is not
+ * this build's sentence — a field of another shape, a line carrying a control character or markup
+ * angle, a sentence over the cap — and an entry that fails is DROPPED rather than truncated: the
+ * console already bounds its own list, so an entry that does not fit here is not a sentence it
+ * wrote, and half of one is not a sentence either.
+ */
+function boundedStory(raw: any = undefined) {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (out.length >= 6) break;
+    if (typeof entry !== "string") continue;
+    const plain = entry.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+    if (plain === "" || plain.length > 240) continue;
+    if (plain.includes("<") || plain.includes(">")) continue;
+    out.push(plain);
+  }
+  return out;
+}
+
 /** updateIntentRead reads the console's answer strictly: the four states, the two
  * release names in the document's own shape, and nothing else. A body this build cannot
  * vouch for is not an offer (it is not "no offer" either -- it is "unknown", which makes
@@ -2381,6 +2403,14 @@ function updateIntentView(raw: any = undefined) {
     // carrying a control character or a bidi override, it is no sentence this build will print,
     // and the card then falls back to its own words about the release the console named.
     said: raw.state === "withdrawn" ? boundedLabel(raw.detail) : "",
+    // THE ONE ACCOUNT OF AN UPDATE THAT STOPPED (pc-control #3204, main's ruling 2026-12-23):
+    // the console composes it — "The update to version X stopped." / the piercloud's own reason
+    // verbatim / "Your piercloud keeps version Y." / "Version X was withdrawn, so nothing offers
+    // it again." / "Nothing for you to do: the next version arrives by itself." — and every surface
+    // here prints THOSE BYTES instead of composing its own, so a withdrawal stops replacing the
+    // failure it followed (user walk run 226, NEW-226-A). Read on the withdrawn state only, bounded
+    // again here (a slice prints it as text and the console's build may not be this one's):
+    story: raw.state === "withdrawn" ? boundedStory(raw.story) : [],
     attempt: updateAttemptView(raw.last_attempt),
     // ... READ ON THE ONE STATE THE CONSOLE WRITES IT ON (available): an answer with no
     // offer has no release whose signature it could be naming.
@@ -4945,7 +4975,15 @@ export function updateReleaseFacts(view: any = undefined) {
   // publishes no step.
   const step = Number.isInteger(progress?.step) && progress.step > 0 ? progress.step : 0;
   const of = step > 0 && Number.isInteger(progress?.of) && progress.of >= step ? progress.of : 0;
-  return {
+  // THE ONE ACCOUNT OF AN UPDATE THAT STOPPED, republished for the page that has one line to
+  // spend (pc-tenant's Settings > Updates, whose pcReleaseSentence printed nothing about a
+  // failure at all — user walk run 225, NEW-225-A). It is the CONSOLE's list, unchanged and
+  // bounded again by the reader that took it, and it is empty wherever the console composed
+  // nothing: a page with no story says what it says today and invents nothing.
+  const platform = source.platform !== null && typeof source.platform === "object" ? source.platform : null;
+  const story = platform !== null && Array.isArray(platform.story)
+    ? platform.story.filter((said: any) => typeof said === "string" && said !== "").slice(0, 6) : [];
+  const facts: any = {
     running: updateVersion(source.running),
     state: UPDATE_STATES.includes(source.state) ? source.state : "",
     // A CHECK THIS PAGE'S OWN OPEN ASKED FOR, and asked for less than ten seconds ago
@@ -4962,6 +5000,12 @@ export function updateReleaseFacts(view: any = undefined) {
     staged: updateReleaseStaged(source),
     ended: updateReleaseEnded(source),
   };
+  // ... AND IT IS ABSENT, NOT EMPTY, WHERE THE CONSOLE COMPOSED NO ACCOUNT: this projection's shape
+  // is what every page and every test of it reads exactly, and "no story" is the answer every build
+  // before this one gave. A field that appears only when it has something to say is additive in the
+  // strict sense, and a reader that does not know the word draws what it drew before.
+  if (story.length > 0) facts.story = story;
+  return facts;
 }
 
 /**
