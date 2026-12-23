@@ -2798,8 +2798,22 @@ function updatePlatformOnScreen(platform: any, view: any) {
  *
  * THE BLOCK'S KEYS AND WORDS ARE CLOSED, like the writer's: an answer, the release it is about,
  * when this slice first saw that offer, and the instant of the last check that answered. A key
- * the writer does not write, a word this build does not know, or an offer with no release is no
+ * the writer does not write, a word this build does not know, or an OFFER with no release is no
  * block at all -- the card then says what it said before this function existed.
+ *
+ * ... AND A WITHDRAWAL NAMES NO RELEASE HERE, BECAUSE THE WRITER DOES NOT (244-B, measured on
+ * tutto 2026-12-23 15:5xZ). pc-tenant's update_console_offer.go says so in its own field comment:
+ * "Version is the release the console offers, present exactly with Answer available." So the
+ * record a hosted slice actually holds for a release the platform took back is
+ * {"answer":"withdrawn","checked_at":"2026-12-23T14:00:03Z"} and nothing else -- and this reader
+ * refused it on the release test below. The cost was the whole check line: checked_at stayed "",
+ * updateCheckAnswered stayed false, and the card and /settings/updates both drew
+ * "Checking for a new piercloud version…" over a verdict they already had (run 244 through 254,
+ * eleven walks), while the answer the platform gave was sitting in the slice's own record. A
+ * withdrawal that names no release is still an answer: its release travels in the document's
+ * withdrawn block, and the release-less state is drawn by the ONE decider
+ * (updatePlatformOnScreen leaves it, app.ts platformWithdrawal refuses to compose a sentence about
+ * a release this build cannot name). An OFFER with no release stays no block.
  */
 const UPDATE_DOCUMENT_OFFER_KEYS = ["answer", "checked_at", "since", "version"];
 const UPDATE_DOCUMENT_OFFER_WORDS = ["available", "none", "not-asked", "unavailable", "unknown", "updating", "withdrawn"];
@@ -2817,7 +2831,9 @@ function updateDocumentOffer(doc: any = undefined) {
   // person's own that the platform offers nothing. Neither is drawn as one.
   if (answer === "unknown" || answer === "not-asked") return null;
   const version = updateVersion(raw.version);
-  if ((answer === "available" || answer === "withdrawn") && version === "") return null;
+  // An offer must name the release it offers; a withdrawal is named by the document's own
+  // withdrawn block and the writer never repeats it here (see this function's doc comment).
+  if (answer === "available" && version === "") return null;
   const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
   const since = typeof raw.since === "string" ? raw.since : "";
   const base: any = { from: "", to: "", offer: "", reason: "", said: "", attempt: null, signed_by: "",
