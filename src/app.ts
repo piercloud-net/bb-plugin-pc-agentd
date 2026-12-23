@@ -4966,7 +4966,6 @@ function PatchLines({ patch, inFlight = false, window = undefined }: any = undef
 // service, no plugin id) in any string a tenant reads.
 export const PIERCLOUD_COPY: Record<string, any> = {
   title: "Your piercloud",
-  open: "Open your piercloud",
   // The home's one line when nothing is waiting, WITH THE RELEASE IT RUNS (U9,
   // user-walk 2026-12-20, pier-laptop's own build 0.3.170002): the card read
   // "Everything is up to date." and named nothing, while the two hosted slices read
@@ -7948,19 +7947,6 @@ export function tapFollowUp(promise: any = null, view: any = undefined) {
   return "";
 }
 
-// approvalOnHome: the card's one link points at the piercloud's approval page while
-// an apply runs, because that page is where a boot switch's press lives -- EXCEPT on
-// a machine of the person's own, whose approval page answers own_machine/unavailable
-// (pc-tenant #3418, plugin #160: a release there is installed from the card's own
-// tap, and a new boot chain is approved with the owner's own passkey on its own
-// update page). There the link stays on the Updates panel, which is the page that
-// shows the running apply.
-function approvalOnHome(view: any = undefined) {
-  if (updateStory(view) !== null) return false;
-  if (!updateInFlight(view)) return false;
-  return view.own_machine !== true;
-}
-
 // The home's one card: is anything waiting, its one action, and the link into
 // the section. Every other card this plugin used to draw on the home is a page
 // of "Your piercloud" now (owner steer 2026-12-13).
@@ -8100,14 +8086,15 @@ function PiercloudHome() {
       ? h(RestartCountdown, { restart: (answer.action as any).restart, busy, onTap: tap })
       : answer === null || answer.action === null ? null : h(UpdateAction, { action: answer.action, busy, onTap: tap }),
     homeLines.length === 0 ? null : homeLines,
-    h("p", null, h("a", {
-      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),
-      // The approval page is another origin (the identity label); every other
-      // approval anchor in this file carries the same rel, and the Updates panel
-      // this link still names when nothing runs is this origin and needs none.
-      rel: approvalOnHome(view) ? "noreferrer" : null,
-      className: "underline",
-    }, PIERCLOUD_COPY.open)),
+    // THE CARD DRAWS NO LINK OF ITS OWN (main's ruling 2026-12-23, on the measurement of the
+    // walk's own picture). It read "Open your piercloud" and opened
+    // /plugins/provider-pi-durable/piercloud/updates -- a page of the piercloud the person is
+    // already in, and a page bb's own "Your piercloud" section already lists one click away. A
+    // label that promises "your piercloud" and delivers a sub-page of it is a door with the
+    // wrong name on it; where an apply was running the same label pointed at the approval page
+    // on another origin, which is a third thing again. The card says where the piercloud
+    // stands, offers the one act that is really owed (approve, start, watch, restart), and the
+    // section's own rows are the way in.
     said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));
 }
 
@@ -9407,7 +9394,13 @@ const NAME_CHIP_CSS = [
   "#pc-whoami .pcw-av{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;",
   "border-radius:999px;background:var(--muted);color:var(--foreground);font-size:10px;font-weight:600}",
   "#pc-whoami .pcw-nm{font-weight:500;max-width:150px;overflow:hidden;text-overflow:ellipsis}",
-  "#pc-whoami .pcw-sep{color:var(--muted-foreground);opacity:.7}",
+  // THE SEPARATOR IS A BOX, NOT A CHARACTER (main, 2026-12-23, on the walk's own picture of the
+  // light theme): it was the glyph U+00B7, and a middle dot's height belongs to the font that
+  // draws it -- under the chip's 12px stack it landed on the baseline and read as a stray mark
+  // low between the person's name and their piercloud's. A 3px round box is placed by the row's
+  // own align-items, so it is centred between the two words in every font, size and theme.
+  "#pc-whoami .pcw-sep{width:3px;height:3px;border-radius:50%;background:var(--muted-foreground);"
+  + "opacity:.7;flex:none}",
   "#pc-whoami .pcw-sl{color:var(--muted-foreground);max-width:88px;overflow:hidden;text-overflow:ellipsis}",
   "#pc-whoami .pcw-chev{transition:transform .12s ease;opacity:.7;flex:none}",
   "#pc-whoami[data-open='1'] .pcw-chev{transform:rotate(180deg)}",
@@ -9913,7 +9906,7 @@ export function NameChip(props: any = undefined) {
       h("span", { className: "pcw-av" }, chipInitial(answer)),
       label !== "" ? h("span", { className: "pcw-nm" }, label) : null,
       slice !== ""
-        ? h("span", { className: "pcw-sep", "aria-hidden": "true" }, "\u00b7")
+        ? h("span", { className: "pcw-sep", "aria-hidden": "true" })
         : null,
       slice !== "" ? h("span", { className: "pcw-sl" }, slice) : null,
       chipIcon(CHEVRON_PATH, 12, "pcw-chev", 2.2),

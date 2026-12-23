@@ -508,7 +508,11 @@ const HOME_CARD_STATE_CLAIM = "the home card says when its update state has not 
 // accepted as the card's answer.
 const HOME_CARD_HOLD_CLAIM = "the home card's hold is a paint that has not settled: it is aria-busy and its line is announced while the status document has not been read";
 const HOME_CARD_PROGRESS_CLAIM = "the home card promotes only coherent applying progress and names its position";
-const HOME_CARD_LINK_CLAIM = "an applying home card links to its approval page";
+// THE CARD'S ONE LINK IS GONE (main's ruling 2026-12-23): it read "Open your piercloud" and opened
+// a page of the piercloud the person is already in (the Updates panel, or the identity origin's
+// approval page while an apply ran) — one label, two addresses, neither of them what it named.
+// The claim is the property that replaced it, and its mutant puts the link back.
+const HOME_CARD_LINK_CLAIM = "the home card draws no link of its own";
 // THE LAST RUN'S CLOCK (2026-12-20, pc-tenant #3333 and the user walk's C2): pier's
 // own card read "Security updates install by themselves. Last run 4/3/2217, 9:05:30 AM"
 // — twice — because a guest kernel wrapped its clock and the apt stamp went with it.
@@ -2829,23 +2833,14 @@ const allMutants = [
     case: "homeCard",
   },
   {
-    // The applying state has one door: the passkey approval page on the same
-    // origin, not the Updates panel that cannot take the approval.
+    // The card's last child was the anchor this release takes away. The mutant puts one back, with
+    // the "Open your piercloud" label it carried, and the case must see it in its three shapes.
     claim: HOME_CARD_LINK_CLAIM,
-    name: "the applying home card links to Updates instead of approval",
+    name: "the home card draws an Open your piercloud link again",
     file: "src/app.ts",
-    from: '      href: approvalOnHome(view) ? approvalPageURL() : panelHref("updates"),',
-    to: '      href: panelHref("updates"),',
-    case: "homeCard",
-  },
-  {
-    // A MACHINE OF THE PERSON'S OWN HAS NO APPROVAL PAGE TO OPEN: its applying card
-    // keeps the Updates panel that shows the apply (pc-tenant #3418, plugin #160).
-    claim: HOME_CARD_LINK_CLAIM,
-    name: "the home card opens the approval page on a machine of the person's own",
-    file: "src/app.ts",
-    from: "  return view.own_machine !== true;",
-    to: "  return true;",
+    from: '    said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));',
+    to: '    h("p", null, h("a", { href: panelHref("updates"), className: "underline" }, "Open your piercloud")),'
+      + '\n    said === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, said));',
     case: "homeCard",
   },
   {
