@@ -4508,7 +4508,8 @@ const PROVENANCE_MUTANTS = [
     claim: CHECK_ANSWER_CLAIM,
     name: "the check is dated by the last read rather than by the answer it draws",
     file: "src/server.ts",
-    from: '        ? updateIntentStamp(platform.at) : "";',
+    // (the line moved when the slice's own stored answer became a source of the stamp: 227-A)
+    from: '        ? updateIntentStamp(platformAt) : "";',
     to: '        ? updateIntentStamp(Date.now()) : "";',
     case: "updatesCheckStamp",
   },

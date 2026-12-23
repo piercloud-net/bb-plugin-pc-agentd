@@ -11627,6 +11627,46 @@ cases.updatesPlatform = async () => {
     answer = "<html>not found</html>";
     eq("a 404 that is not the console's refusal claims nothing",
       [(await read()).platform.state, (await read()).platform.offer], ["unknown", ""]);
+    // ... AND WHERE OUR OWN READ HAS NOTHING, THE ANSWER THE SLICE ITSELF WROTE DOWN IS STILL AN
+    // ANSWER (user walk 227-A, 2026-12-23, second sighting): tutto's card at 07:21Z said
+    // "piercloud's own answer about a new release has not come back" while the slice's own record
+    // held console_offer.answer = withdrawn at 07:21:16Z. The updater asks the console's one public
+    // read hourly and on every boot and tap, and writes the answer into update-status.json
+    // (pc-tenant's update_console_offer.go); a card that ignores it reports its own plumbing as news
+    // about the piercloud. The stored answer is drawn WITH ITS OWN instant, never with ours.
+    status = 500;
+    answer = "<html>the console is down</html>";
+    doc("up_to_date", "0.3.222", { console_offer: { answer: "withdrawn", version: "0.3.221",
+      checked_at: "2026-12-23T07:21:16Z" } });
+    const fromDocument = await read();
+    // The stored answer NAMES 0.3.221 while this slice runs 0.3.222, so the one decision above
+    // still applies -- a withdrawal at or below what runs is not an offer -- but it applies to an
+    // ANSWER, so the card learns the fact instead of hearing that nothing came back.
+    eq("the slice's own stored answer stands where our read did not answer",
+      [fromDocument.platform.state, fromDocument.platform.reason], ["unknown", "runs-offered"]);
+    eq("... and the check line is dated by the slice's own check, not by our failed read",
+      fromDocument.checked_at, "2026-12-23T07:21:16Z");
+    // A BLOCK THIS BUILD CANNOT VOUCH FOR IS NO BLOCK: the keys and the words are closed, so an
+    // unknown key or an unknown answer leaves the card saying what it said before.
+    doc("up_to_date", "0.3.222", { console_offer: { answer: "withdrawn", version: "0.3.221",
+      checked_at: "2026-12-23T07:21:16Z", stored_by: "a build that is not this one" } });
+    eq("a stored answer with a key this build does not write is no answer",
+      (await read()).platform.state, "unknown");
+    // THE MEASURED VIEW OF 227-A. The console's own read for tutto at 07:44Z answered
+    // {"state":"withdrawn","from":"0.3.222","to":"0.3.223","running":"0.3.222"} -- so the console
+    // DOES answer, and the page's "has not come back" was about an answer this build refused to
+    // draw: a withdrawal of a release at or below the one the piercloud runs is not an offer, which
+    // is right, but it left the reason EMPTY -- the word reserved for a console that said nothing --
+    // and the card said nothing came back. tutti's record at 07:21Z held exactly that shape
+    // (console_offer.answer = withdrawn, 0.3.221, while the slice ran 0.3.222).
+    status = 200;
+    answer = { state: "withdrawn", from: "0.3.222", to: "0.3.221", running: "0.3.222" };
+    doc("up_to_date", "0.3.222");
+    const olderWithdrawal = await read();
+    eq("an answer that names a release this piercloud already runs keeps its own reason",
+      [olderWithdrawal.platform.state, olderWithdrawal.platform.reason], ["unknown", "runs-offered"]);
+    eq("... and the card says that fact instead of claiming nothing came back",
+      app.loaded.unaskedWhy(olderWithdrawal), "named the release this piercloud already runs");
     status = 200;
     answer = { state: "available", from: "0.3.170", to: "0.3.175" };
   } finally {
@@ -14488,6 +14528,18 @@ cases.checkWhy = async () => {
       !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
     eq("... a reason this build does not know says only that nothing came back",
       loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
+    // TWO REASONS THE CARD READ AS "NOTHING CAME BACK" AND THAT WERE NOT THAT (user walk 227-A,
+    // 2026-12-23, second sighting, tutto 07:21Z): "throttled" is THIS reader declining to ask again
+    // inside its retry floor -- a read not made, not a question left hanging -- and "runs-offered" is
+    // an answer that names the release the piercloud already runs, which is a fact about the release
+    // and not a silence. Both fell through the map below to the one sentence reserved for a console
+    // that said nothing.
+    eq("... a read this page did not make again says so, and is not a silence",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "throttled" } }),
+      "was not asked again yet");
+    eq("... and an answer that named the release this piercloud runs says that",
+      loaded.unaskedWhy({ platform: { state: "unknown", reason: "runs-offered" } }),
+      "named the release this piercloud already runs");
     eq("... and the console saying its executor could not be asked is its own clause",
       loaded.unaskedWhy({ platform: { state: "unavailable", reason: "" } }),
       "could not be read: piercloud's own executor could not be asked");
