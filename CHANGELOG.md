@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.85] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+A chat that bb interrupted when the app restarted no longer leaves you with only a retry that cannot work: your agent kept working the whole time, and the chat says so in one line as it reconnects to the run — nothing was lost.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
