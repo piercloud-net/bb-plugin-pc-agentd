@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The cap is the person's own setting, and past it the spawn waits in bb's own store instead of being refused (closes #520)
+- The window's card, its Stop, and the tab's own 20 s beat (closes #505)
 
 
 ## [0.2.90] - 2026-12-23
