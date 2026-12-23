@@ -2881,8 +2881,11 @@ cases.app = async () => {
     eq("the section's title is the owner's", loaded.PIERCLOUD_COPY.title, "Your piercloud");
     check("the seam another plugin's panel joins is an array", Array.isArray(loaded.PIERCLOUD_EXTRA_PANELS));
     // the access lane (#1427) is the seam's first tenant: the Access row,
-    // pushed from its own block in this file, with the home line beside it.
-    eq("the seam carries the Access row", loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access"]);
+    // pushed from its own block in this file, with the home line beside it. The
+    // machines page (lane machine-kind, 2026-12-23) is the second, after it: a person
+    // reads "what may reach my piercloud" then "which of my machines its agents work on".
+    eq("the seam carries the Access row and then the Machines row",
+      loaded.PIERCLOUD_EXTRA_PANELS.map((panel: any) => panel.id), ["access", "machines"]);
     check("the Access row has a page component",
       typeof loaded.PIERCLOUD_EXTRA_PANELS[0].render === "function");
     check("the Access row has a home line",
@@ -4389,12 +4392,17 @@ cases.app = async () => {
   // console's name off the slice's enrolled record). Same origin, behind bb's session,
   // and the app names no URL of its own for it: whoamiEndpoint builds it from the plugin
   // id bb handed the component, so the count stays a pin a reader can hold.
+  // SIX SINCE THE MACHINES PAGE (lane machine-kind, 2026-12-23, pc-tenant #5487): the
+  // page reads the cluster's machines (GET node), reads the door's gate answer before it
+  // draws a button (GET window) and makes its two presses (POST node, join and the row's
+  // change) through the same prefix. Its one beat is the window card's, with the window's
+  // own press road, so the count is the panel's two, the machines page's four and the chip's.
   const chipRead = fetches.filter((call) => /fetch\(\s*whoamiEndpoint/.test(call));
-  check("the app's fetch calls are the admin-access panel's two and the chip's own read",
-    fetches.length === 3
+  check("the app's fetch calls are the two panels' same-origin calls and the chip's own read",
+    fetches.length === 6
     && chipRead.length === 1
     && fetches.filter((call) => chipRead.indexOf(call) === -1)
-      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll)"/.test(call)),
+      .every((call) => /fetch\(\s*ACCESS_BASE\s*\+\s*"(status|enroll|node|window)"/.test(call)),
     fetches.join(" | "));
   check("... and the chip's read is this plugin's own http namespace",
     source.includes('"/api/v1/plugins/" + String(pluginId) + "/http/whoami"'));
@@ -9806,6 +9814,9 @@ cases.paneRouting = async () => {
       [["Updates", "/plugins/provider-pi-durable/piercloud/updates"],
        ["Certificates and names", "/plugins/provider-pi-durable/piercloud/certificates"],
        ["Access", "/plugins/provider-pi-durable/piercloud/access"],
+       // The machines of the owner's that agents may use (lane machine-kind, 2026-12-23):
+       // the seam's second row, right after Access. pc-prefix-ok: the route's own segment.
+       ["Machines", "/plugins/provider-pi-durable/piercloud/machines"],
        ["Security records", "/plugins/provider-pi-durable/piercloud/records"],
        ["Sites", "/plugins/provider-pi-durable/piercloud/sites"]]);
     // The address is the router's text: only a plain segment is quoted back, so a
