@@ -121,7 +121,7 @@ export function readRecord(value: any): AppsRow[] {
 export function AppsPanel() {
   ensureStyles();
   const [state, setState] = useState("loading");
-  const [rows, setRows] = useState<AppsRow[]>([]);
+  const [rows, setRows] = useState([] as AppsRow[]);
 
   useEffect(() => {
     let stopped = false;
@@ -161,7 +161,7 @@ export function AppsPanel() {
     return h("div", { className: "pcw-apps" }, h("div", { className: "pcw-apps-say", role: "status" },
       state === "unavailable" ? APPS_SAY.unavailable : APPS_SAY.loading));
   }
-  return h("div", { className: "pcw-apps" }, rows.map((row) => {
+  return h("div", { className: "pcw-apps" }, rows.map((row: AppsRow) => {
     if (row.kind === "press") {
       return h("button", {
         key: row.key,
