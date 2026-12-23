@@ -380,7 +380,9 @@ cases.protocol = async () => {
     // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
     // agent-spawn-result is lane bb-agents' answer to the Agent tool's one request
     // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
-    ["abort", "accounts", "adopt", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
+    // bb's own children and their states, or the sentence that says why not.
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -1881,6 +1883,84 @@ cases.agentSpawnBridge = async () => {
   }
 };
 
+// ListAgents (lane bb-agents, piece 2): the rows are bb's OWN children of the
+// thread that asked, read through the plugin SDK, and nothing is inferred here —
+// the name, the description and the words for a state are the daemon's reading of
+// these three fields (pc-agentd's agentlist.ts).
+cases.agentList = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  const { bb, registered } = bbLikeBundledSdk({
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active", parentThreadId: "thr_parent" },
+      { id: "thr_b", title: "Read the docs", status: "idle", parentThreadId: "thr_parent" },
+      // bb answers a row with no id for something this plugin cannot address; it is
+      // dropped rather than listed with an empty id the model could not use.
+      { id: "", title: "forgotten", status: "idle" },
+    ],
+  });
+  server.default(bb);
+  const answer = await registered.handlers["agent.list"]({ sourceThreadId: "thr_parent", requestId: "al_1" });
+  // The same read the spawn's cap makes, with the same limit: a list and a refusal
+  // can never disagree about how many children a chat has.
+  eq("the list reads this chat's children", registered.threadLists.at(-1), { parentThreadId: "thr_parent", limit: 50 });
+  eq("a row is bb's own three fields", answer, {
+    threads: [
+      { id: "thr_a", title: "alpha: Read the CI gates", status: "active" },
+      { id: "thr_b", title: "Read the docs", status: "idle" },
+    ],
+  });
+  // No input the model can name: an unknown field is refused by the schema, so a
+  // caller cannot ask for a filter this op would then have to keep true.
+  let refused = "";
+  try {
+    await registered.handlers["agent.list"]({ sourceThreadId: "thr_parent", requestId: "al_2", status: "active" });
+  } catch (error: any) {
+    refused = String(error?.message ?? error);
+  }
+  check("an unknown field is refused", /unknown field "status"/.test(refused), refused);
+  await relay.close?.();
+};
+
+// The bridge's half of ListAgents: the event reaches it, it asks its own server
+// artifact, and it answers with the agent-list-result op — once, to the
+// conversation the request came from.
+cases.agentListBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-list-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }] } });
+  const agent = fakeAgentd({ keepWatch: true, agentList: { requestId: "al_1" } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-list", input: [{ type: "text", text: "what is running?" }], options: {} } }));
+    await waitFor("the list was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.list", call.args.includes("agent.list"), JSON.stringify(call.args));
+    eq("the op names the chat that asked", { ...call.input }, { sourceThreadId: "thr_parent", requestId: "al_1" });
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-list-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-list-result");
+    eq("one answer, carrying bb's rows", { outcome: answers[0].outcome, threads: answers[0].threads, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "listed", threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }], requestId: "al_1", conversation: "conv-1" });
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // A helper's chat (lane subagents, design B 2026-12-22): the op bb's plugin SDK
 // is what opens a child thread under the one that started the helper.
 cases.helperOpen = async () => {
@@ -2140,7 +2220,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
