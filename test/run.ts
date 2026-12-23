@@ -2597,6 +2597,57 @@ cases.app = async () => {
       loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false,
         patch: { ...packagesPatch, pending: 0, pending_security: 0 } })?.headline,
       "Everything is up to date. Version 0.3.64.");
+    // AN UNKNOWN COUNT IS NOT A ZERO COUNT (main's ruling 2026-12-23, off user walk runs
+    // 231/232/235; tenant test). pc-status/5's patch.pending and patch.pending_security are
+    // null when the slice cannot tell, and this answer went on to "Everything is up to date.
+    // Version X." over it -- the same unknown-printed-as-zero the console's packages line had.
+    // The card's own word for it is patchUnknown, and the line is the release's.
+    const unknownPatch = { ...packagesPatch, pending: null, pending_security: null };
+    const unknownAnswer = loaded.updateAnswer({ state: "up_to_date", running: "0.3.211", offers: [], restart_owed: false, patch: unknownPatch });
+    eq("an unknown package count is never answered with 'everything'",
+      /up to date/i.test(String(unknownAnswer?.headline)), false);
+    eq("... the pill says the release it runs instead",
+      String(unknownAnswer?.headline), "Your piercloud runs version 0.3.211, the current release.");
+    eq("... and the count's own sentence is the card's", String(unknownAnswer?.detail), loaded.UPDATE_COPY.patchUnknown);
+    eq("one count missing is one count unknown",
+      /up to date/i.test(String(loaded.updateAnswer({ state: "up_to_date", running: "0.3.211", offers: [], restart_owed: false,
+        patch: { ...packagesPatch, pending: 0, pending_security: null } })?.headline)), false);
+    eq("a document with no patch facts at all keeps the sentence it always had",
+      loaded.updateAnswer({ state: "up_to_date", running: "0.3.64", offers: [], restart_owed: false })?.headline,
+      "Everything is up to date. Version 0.3.64.");
+    // THE HOME CARD'S STORY MAY NOT CALL THE MACHINE UP TO DATE OVER ITS OWN PACKAGES
+    // (main's ruling 2026-12-23). test's home read "Your piercloud is up to date / Your
+    // piercloud runs version 0.3.211." while its own Updates card read "1 security update is
+    // waiting" and "39 other updates are waiting". The story is the RELEASE's account; the
+    // card now falls back to its own answer, which is the same reader the card uses.
+    const currentStory = { state: "up_to_date", headline: "Your piercloud is up to date", sentences: ["Your piercloud runs version 0.3.211."], action: null };
+    eq("an up-to-date story over waiting packages is not drawn",
+      loaded.homeStoryShown(currentStory, { ...packagesPatch, pending: 40, pending_security: 1 }), null);
+    eq("... nor over counts the document does not carry",
+      loaded.homeStoryShown(currentStory, unknownPatch), null);
+    eq("... and a quiet, known pair keeps the story",
+      loaded.homeStoryShown(currentStory, { ...packagesPatch, pending: 0, pending_security: 0 }), currentStory);
+    eq("... as does a document with no package facts to contradict it",
+      loaded.homeStoryShown(currentStory, undefined), currentStory);
+    const installingStory = { state: "applying", headline: "Installing 0.3.225",
+      sentences: ["Started 3 minutes ago.", "Your last update took 7 minutes."], action: null };
+    eq("a story that is not the up-to-date one is never dropped",
+      loaded.homeStoryShown(installingStory, { ...packagesPatch, pending: 40, pending_security: 1 }), installingStory);
+    check("... and the home card draws it through that function",
+      /homeStoryShown\(updateStory\(view\)/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+    // THE HOME NAMES THE RELEASE IT RUNS WHILE AN UPDATE IS IN FLIGHT (user walk run 234,
+    // NEW-234-B, tenant tutto): its home read "Installing 0.3.225" and four sentences, and no
+    // "runs version" line, while the card one click away read "Your piercloud runs version
+    // 0.3.224. Installing 0.3.225: step 29 of 36."
+    eq("an installing story that names no running release gets the card's sentence",
+      loaded.storyRunningLine(installingStory, "0.3.224"), "Your piercloud runs version 0.3.224.");
+    eq("... a story that already names it gets nothing",
+      loaded.storyRunningLine({ ...installingStory, sentences: ["Your piercloud runs version 0.3.224.", "Installing 0.3.225."] }, "0.3.224"), "");
+    eq("... and a document that names no release gets nothing",
+      loaded.storyRunningLine(installingStory, ""), "");
+    check("... and the home card draws that line",
+      /storyRunningLine\(story,/.test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
+
     eq("a document that names no version and waits says the release is current without inventing one",
       loaded.updateAnswer({ state: "up_to_date", running: "", offers: [], restart_owed: false, patch: packagesPatch })?.headline,
       "Your piercloud runs the current release.");
