@@ -2796,7 +2796,7 @@ export function updateStoryFromConsole(platform: any = undefined) {
 export function accountWithPartial(said: string[], partial: any, running: any = "", about: any = "", recorded: any = ""): string[] {
   const release = updateVersion(partial);
   if (release === "" || said.length === 0) return said;
-  const names = (line: string) => (line.match(/\d+(?:\.\d+)+/gu) ?? []).includes(release);
+  const names = (line: string) => ((line.match(/\d+(?:\.\d+)+/gu) ?? []) as string[]).includes(release);
   const inPlace = (line: string) => names(line) && /\bin place\b/u.test(line);
   if (said.some(inPlace)) return said;
   if (about !== "" && about !== release && about !== running && !said.some(names)) return said;
