@@ -3698,8 +3698,10 @@ const allMutants = [
     claim: UPDATES_PENDING_CLAIM,
     name: "the window line claims no window is set over a window this page never read",
     file: "src/app.ts",
-    from: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))\n      : h("p", { className: "text-muted-foreground" }, pending.window),',
-    to: '    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))\n      : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
+    // ... the anchor moved with NEW-256-A: the unreadable arm draws its lines through one
+    // reader now, so the mutation is written over that shape and the claim is unchanged.
+    from: '    })() : windowUnreadableLines(read).map((line: any, at: number) =>\n      h("p", { key: at, className: "text-muted-foreground" }, line)))\n      : h("p", { className: "text-muted-foreground" }, pending.window),',
+    to: '    })() : windowUnreadableLines(read).map((line: any, at: number) =>\n      h("p", { key: at, className: "text-muted-foreground" }, line)))\n      : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone),',
     case: "updatesPendingPage",
   },
   // ... and the mutant that used to sit here ("the form is live over a window nobody has read")

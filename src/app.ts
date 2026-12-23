@@ -2886,7 +2886,19 @@ export const UPDATE_COPY: Record<string, any> = {
   // schedule -- with no window, nothing installs by itself -- and the one that is installing now
   // is not waiting for anything, so it says which update it means.
   windowNone: "No window is set, so the next update waits for your approval.",
+  // A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
+  // 15:10:01Z). The sentence above is withheld while an update installs (walk row 243-A: it
+  // is about the update that comes NEXT, and this minute's is not waiting for a press), and
+  // the form is withheld with it -- so with no window set the section drew its heading and
+  // then nothing at all until restartDesc. The fact that no window is set is still true on
+  // that paint, and it is not a promise about anybody's next update: this sentence says it,
+  // and says when the form comes back, so the section reads as a section in every state.
+  windowNoneInstalling: "No window is set. You can set one when this update finishes.",
   windowSet: (text: any) => "Updates install by themselves " + text + ".",
+  // ... AND THE SAME SENTENCE, WITH THE WINDOW THE PAGE READ BEFORE THE READ STOPPED ANSWERING
+  // (NEW-256-A): the state sentence first, then the schedule it could read, so the section
+  // says what it cannot do and what it knows in the same breath.
+  windowUnreadableLast: "This page cannot read your piercloud's update state right now, so this is the window it read last, and it cannot save a new one.",
   windowDay: "Day",
   windowEveryDay: "Every day",
   windowStart: "Start",
@@ -4314,14 +4326,18 @@ function UpdatesSection() {
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
         // ... and not while one installs (windowInstalling): "the next update waits for your
-        // approval" is true and is not this minute's answer.
-        if (windowInstalling) return null;
+        // approval" is true and is not this minute's answer. What may not happen is the one
+        // thing that arm used to do -- draw NOTHING (NEW-256-A): a heading with no body is a
+        // section a person cannot read, so the fact is said in a sentence that promises
+        // nothing about the next update.
+        if (windowInstalling) return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNoneInstalling);
         return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
           (saved ? UPDATE_COPY.windowPendingClear : ""));
       }
       return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
         (saved ? UPDATE_COPY.windowPendingSave : ""));
-    })() : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowUnreadable))
+    })() : windowUnreadableLines(read).map((line: any, at: number) =>
+      h("p", { key: at, className: "text-muted-foreground" }, line)))
       : h("p", { className: "text-muted-foreground" }, pending.window),
     // ... AND THE ONE THING A WINDOW CANNOT DO (user-walk N6): a window installs a staged
     // release once, and an attempt that did not finish is held by the updater, so nothing
@@ -4482,8 +4498,11 @@ function UpdatesSection() {
       versionUnreadable(view, read.known)
         ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
         : null,
-      cardStepLine(view) === "" ? null
-        : h("p", { className: "text-xs text-muted-foreground" }, cardStepLine(view)),
+      // THE STORY ARM DRAWS THE SLICE'S POSITION TOO (NEW-256-B): this paint has no bar under it,
+      // so the count cardStepLine defers to is not on the page at all, and cardPageStepLine is
+      // what keeps a person watching from reading "Started 7 minutes ago" as a move that stopped.
+      cardPageStepLine(view) === "" ? null
+        : h("p", { className: "text-xs text-muted-foreground" }, cardPageStepLine(view)),
       h(PatchLines, { patch: view.patch, inFlight, window }),
       windowBlock,
       tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
@@ -6017,6 +6036,27 @@ export function windowFormReadable(view: any = undefined) {
   return view.state !== "unreadable";
 }
 
+// windowUnreadableLines is what the window's section SAYS where this build cannot vouch for
+// the document: the last window it could read, when it has one, and one sentence saying why
+// the form is not offered.
+//
+// THE HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A). The arm that draws this used
+// to be one sentence, which is right; what it threw away was the window the page had READ a
+// minute earlier (read.known is exactly that: the last view this build could vouch for). A
+// person opening the card during an install can be shown the schedule his piercloud really
+// carries without a form over it -- and the form comes back by itself on the next read that
+// answers (updateMoving keeps the tick running while a read is failing).
+export function windowUnreadableLines(read: any = undefined) {
+  const known = read !== null && read !== undefined && typeof read === "object" ? read.known : null;
+  const window = known !== null && known !== undefined && typeof known === "object" ? known.window : null;
+  // A WINDOW IS ITS SLOTS: an object with none is not a schedule this card can print (windowText
+  // would answer the zone alone, which reads as a window of nothing).
+  const text = window !== null && typeof window === "object"
+    && Array.isArray(window.slots) && window.slots.length > 0 ? windowText(window) : "";
+  if (text === "") return [UPDATE_COPY.windowUnreadable];
+  return [UPDATE_COPY.windowUnreadableLast, UPDATE_COPY.windowSet(text)];
+}
+
 // windowFormDrawn: whether the window's CONTROLS may be drawn at all — not merely disabled.
 //
 // THE DEFAULTS ARE NOT FACTS (NEW-88-A, user walk run 88, 2026-12-21 06:58-07:00Z, pier's own
@@ -6166,6 +6206,51 @@ export function cardStepLine(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return "";
   if (homeCardProgress(view) !== null) return "";
   if (storyNamesAStep(updateStory(view))) return "";
+  return platformStepLine(view.platform);
+}
+
+// updateMoveLine is the ONE step number a page may draw (pc-tenant's update_move.go, NEW-238-A:
+// "one position over the whole update"), in the door's own words.
+//
+// THE NUMBER A PERSON READS MUST NOT COUNT BACKWARDS (user-walk run 256, NEW-256-B, tenant test,
+// 2026-12-23). The converge's own count is a fact about ONE ansible invocation: an update runs
+// the play in halves (part 1 of 2, part 2 of 2) and may run it twice, and every one of those
+// starts its count at 1 again. Test's own record went "step 19 of 39" at 15:07 to "step 11 of
+// 39" at 15:09:49 because part 2 began -- the number went backwards under a person watching,
+// and no number is better than one that does that. The slice decides its own position once
+// (update_move.go: Step/Of where the total is known, Said in words where it is not, Done/Age
+// once it ended) and this file draws THAT answer: "step 50 of 78" over the whole install, or
+// the slice's words ("part 2 of 2"), or nothing at all.
+//
+// "" IS THE ONLY OTHER ANSWER, and it is the one an older slice gets: no move, no number. The
+// same field is published to pc-tenant's /settings/updates (server.ts's updateReleaseFacts ->
+// "move"), so the two pages a person reads about one install cannot disagree about it.
+export function updateMoveLine(move: any = undefined) {
+  if (move === null || move === undefined || typeof move !== "object") return "";
+  if (Number.isInteger(move.step) && move.step >= 1 && Number.isInteger(move.of) && move.of >= move.step) {
+    return UPDATE_COPY.position({ step: move.step, of: move.of });
+  }
+  // The slice's words, bounded again here: this bundle never prints a phrase it did not vouch
+  // for, whatever wrote the record.
+  const said = typeof move.said === "string" ? move.said.replace(/\s+/gu, " ").trim() : "";
+  return said === "" || said.length > 60 ? "" : said;
+}
+
+// cardPageStepLine is the card PAGE's one position (the Updates pane and the story arm above it).
+//
+// IT EXISTS BECAUSE cardStepLine's OWN RULE IS TRUE ON ONE SURFACE AND FALSE ON THE OTHER. That
+// rule answers "" where the view carries a count, on the premise that the count is already drawn
+// -- and it is drawn by the home rail's bar, whose line names the half and the count. The card's
+// own page draws the bar WITHOUT a position (updateProgressLine answers the position only for
+// homeCard), so on the page the rule suppressed the number twice over: the walk read a card that
+// named no step at any moment while its record carried one. Here the slice's move is drawn
+// first, the executor's own step clock second, and nothing where a count is already on the paint.
+export function cardPageStepLine(view: any = undefined) {
+  if (view === null || view === undefined || typeof view !== "object") return "";
+  if (storyNamesAStep(updateStory(view))) return "";
+  const moved = updateMoveLine(view.move);
+  if (moved !== "") return moved;
+  if (homeCardProgress(view) !== null) return "";
   return platformStepLine(view.platform);
 }
 
@@ -6971,7 +7056,9 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
   const percent = homeProgress !== null
     ? homeCardPercent(homeProgress)
     : Number.isInteger(view.percent) && view.percent > 0 ? view.percent : 1;
-  const stepLine = homeCard ? "" : cardStepLine(view);
+  // ... READ THROUGH cardPageStepLine, NOT cardStepLine: the position belongs to the page, and on
+  // the home rail this bar's own line already names the half and the count (NEW-256-B).
+  const stepLine = homeCard ? "" : cardPageStepLine(view);
   return h("div", { className: "flex flex-col gap-1" },
     h("p", { className: "font-medium" }, updateProgressLine(view, homeCard)),
     shownPhase === "preparing"

@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.95] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+The apps this piercloud runs are one press away, in bb's own sidebar footer: a button with the 3x3 dots sits in the footer row between bb's own Mobile entry and Report a bug, and opens the list above it: your home, your docs, Pi Roam, your sites, your account, all your apps, and the way out to manage the piercloud, with the way out of every device last. Nothing about that row is drawn by this plugin: the button, its place, its size and the panel are bb's own footer surface (label "Apps", icon GridView, kind "disclosure"), so light and dark are bb's theme, and Escape and the panel's own scroll are bb's behaviour. Every row opens a new tab, so the app a person is in stays where it is. The list is the slice's own apps record, read from the pc-apps route the converge already writes; a row that is not an https address is not drawn.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- This piercloud's apps in bb's own sidebar footer (closes #544)
+
+
 ## [0.2.94] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
