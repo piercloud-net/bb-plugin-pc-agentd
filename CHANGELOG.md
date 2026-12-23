@@ -18,6 +18,7 @@ The update surfaces say one thing each, and a read that failed says nothing wher
 - The bridge's half of ListAgents, in one read of bb's own tree (closes #509)
 - A page of the owner's own machines, each with what it is, and the add step that asks it once (closes #504)
 - The accounts are their own section, so one page has a name (closes #501)
+- The address a SendMessage names, then the wake that already exists (closes #512)
 
 
 ## [0.2.89] - 2026-12-23
