@@ -77,7 +77,16 @@ export function tempSocketDir(prefix: any = undefined) {
 // protocol/pc-agent-1.json's declared results, so the shapes are pinned without a
 // hand-written copy of them in the test.
 export function helloResult(state: any = undefined) {
-  return { proto: 1, harness: "fake", conversations: state.conversations.size };
+  // features: what this daemon can carry that an older one cannot, when a case asks
+  // for a daemon that knows a marker (lane bb-fold). Left out otherwise, and that
+  // absence is not an accident of the fake: it is exactly what an old daemon sends,
+  // which is why a bridge must answer the older op there.
+  return {
+    proto: 1,
+    harness: "fake",
+    conversations: state.conversations.size,
+    ...(Array.isArray(state.features) ? { features: state.features } : {}),
+  };
 }
 
 export function listResult(state: any = undefined) {
@@ -303,6 +312,10 @@ export function fakeAgentd(options: any = {}) {
     // answers with the agent-spawn-result op. A list emits that many, for the one
     // turn that asks twice (a spawn and then one past the cap).
     agentSpawn: options.agentSpawn ?? null,
+    // The hello answer's feature list (lane bb-fold): a case that sets it makes the
+    // fake a daemon that has learned the marker, so the bridge is measured against
+    // both answers — with the word (thread-result) and without it (the alias).
+    features: Array.isArray(options.features) ? options.features : null,
     // The list this turn asked for (the ListAgents tool, lane bb-agents): the
     // bridge answers with the agent-list-result op.
     agentList: options.agentList ?? null,

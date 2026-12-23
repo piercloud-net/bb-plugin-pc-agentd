@@ -631,7 +631,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The bridge's answer to one agent.spawn.request (the pi CLI's subagents Agent tool, lane bb-agents): outcome started names the child bb thread the agent runs in, thread; queued says the spawn is WAITING for a free slot in its main chat's own line and no chat exists yet (the 'agents' service starts it when a place frees, so the tool returns at once and the parent is woken with the child's answer as usual); refused and failed carry one sentence in message the agent can act on (a name already running in this chat, a bb that would not open the chat). It is the only route by which an Agent call settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
+          "description": "DEPRECATED ALIAS, accepted for one cycle (lane bb-fold, 2026-12-23). An Agent call's answer is answered on thread-result now, with outcome started or queued; this op stays because a daemon that predates the feature marker knows only this one, and an old daemon's decoder REFUSES an outcome it does not know on thread-result -- a refused frame ends the connection. A bridge answers the op its daemon advertised: this one when the hello answer carries no \"agent-spawn-on-thread-result\", thread-result when it does. It is REMOVED by the first plugin release after every slice runs a daemon that advertises the word. While it lives: outcome started names the child bb thread the agent runs in, thread; queued says the spawn is WAITING for a free slot in its main chat's own line and no chat exists yet (the 'agents' service starts it when a place frees, so the tool returns at once and the parent is woken with the child's answer as usual); refused and failed carry one sentence in message the agent can act on (a name already running in this chat, a bb that would not open the chat). A requestId that already has a result -- on either op -- is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found.",
           "properties": {
             "v": {
               "const": "pc-agent/1"
@@ -787,9 +787,12 @@
               "enum": [
                 "sent",
                 "stopped",
+                "started",
+                "queued",
                 "refused",
                 "failed"
-              ]
+              ],
+              "description": "A wake, a message and a stop answer with sent, stopped, refused or failed. A SPAWN answers here too since the fold (lane bb-fold), with started (the child chat exists, named in thread), queued (waiting for a free place, no chat yet, so thread is empty), refused or failed -- the same four words agent-spawn-result carries."
             },
             "thread": {
               "description": "The destination thread the new turn was started in when sent; the empty string otherwise.",
@@ -1411,6 +1414,13 @@
           "conversations": {
             "type": "integer",
             "minimum": 0
+          },
+          "features": {
+            "description": "What this daemon can carry that an older one cannot, so a bridge sends a new field -- or answers a new op -- only when the daemon advertised it (an unknown field is a bad-frame, and a bad-frame ends the connection). Absent from a daemon that predates the marker, which is how a bridge knows to keep answering the older op: \"agent-spawn-on-thread-result\" means an Agent call may be answered on thread-result with outcome started or queued (lane bb-fold, 2026-12-23).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
