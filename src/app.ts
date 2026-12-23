@@ -5583,10 +5583,20 @@ export function platformStory(view: any = undefined) {
 // card must never do: the staged release is not always the one taken back, and a sentence that
 // said so would take back a release the platform never touched.
 // consoleWithdrawnSays is the ONE sentence a card draws for the console's withdrawn answer:
-// the console's own sentence (or its fallback naming the release it took back) plus what
-// this piercloud keeps. The door composes the same two sentences from the same answer
-// (NEW-132-A/B, 2026-12-21): "was withdrawn, so there is nothing to approve. Your
-// piercloud keeps version X." The release it runs is the view's, never guessed.
+// the console's own sentence (or its fallback naming the release it took back). THE
+// CONSOLE'S SENTENCE IS THE WHOLE ANSWER, AND THIS CARD ADDS NOTHING TO IT (user walk run
+// 257, NEW-257-B, tenant test, 2026-12-23 15:21Z). The card read:
+//
+//	Version 0.3.229 was withdrawn. Your piercloud still runs version 0.3.225.
+//	Your piercloud keeps version 0.3.225.
+//
+// -- the console's sentence already naming the release this piercloud runs, and this
+// function appending a second clause about the same version in a different verb. One fact
+// said twice in one paragraph, on the card a person opens to find out what happened. The
+// kept clause is drawn ONCE and by the card's own release line (updateVersionLines), which
+// every page that draws this sentence also draws, so this function composes no second
+// account of it. A console that wrote no sentence still gets the fallback, which names the
+// release it took back and nothing else.
 export function consoleWithdrawnSays(view: any = undefined) {
   const withdrawn = platformWithdrawal(view);
   if (withdrawn === null) return "";
@@ -5599,11 +5609,7 @@ export function consoleWithdrawnSays(view: any = undefined) {
   // A withdrawal of the release this piercloud ALREADY RUNS is not an offer it lost: the
   // same guard the door's withdrawnHere keeps (the version must be above what runs).
   if (running !== "" && releaseNotBelow(running, withdrawn.version)) return "";
-  const base = withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
-  const keeps = running !== "" && running !== withdrawn.version
-    ? " Your piercloud keeps version " + running + "."
-    : " Your piercloud keeps the version it runs.";
-  return base + keeps;
+  return withdrawn.said !== "" ? withdrawn.said : UPDATE_COPY.offerWithdrawn(withdrawn.version);
 }
 
 export function noOfferSays(view: any = undefined, version: any = undefined) {

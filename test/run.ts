@@ -13000,8 +13000,12 @@ cases.updatesPlatform = async () => {
       // THE CONSOLE WROTE THE SENTENCE ABOUT THE RELEASE IT TOOK BACK, SO THE CARD DRAWS THOSE
       // BYTES: composing a second account here would have had to GUESS the subject from the
       // slice's own staged tree, and the staged release is not always the one taken back.
-      eq("the card draws the console's sentence and what this piercloud keeps", takenBackCard?.headline,
-        "Version 0.3.183 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.175.");
+      // THE CONSOLE'S SENTENCE IS THE WHOLE ANSWER (user walk run 257, NEW-257-B): this card used
+      // to append "Your piercloud keeps version 0.3.175." over a console sentence that already
+      // named what runs, so one paragraph said the version twice. What runs is the card's own
+      // release line, drawn once.
+      eq("the card draws the console's sentence, with nothing appended to it", takenBackCard?.headline,
+        "Version 0.3.183 was withdrawn, so there is nothing to approve.");
       eq("... and offers no press at all", takenBackCard?.action, null);
       check("... never the offer line", !/Update available/.test(String(takenBackCard?.headline)),
         takenBackCard?.headline);
@@ -13013,7 +13017,7 @@ cases.updatesPlatform = async () => {
         offers: [{ version: "0.3.184", kind: "release" }] });
       eq("... and a withdrawal of another release never takes back the staged one",
         otherStaged?.headline,
-        "Version 0.3.183 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.175.");
+        "Version 0.3.183 was withdrawn, so there is nothing to approve.");
       check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
         otherStaged?.headline);
       // THE CHECK LINE'S INSTANT IS THE ANSWER'S (NEW-68-A): a state the card reads as an answer
@@ -13251,7 +13255,10 @@ cases.updatesWithdrawnConsole = async () => {
         && node.type.name === "UpdatesSection");
       return bodyEl.type(bodyEl.props || {});
     };
-    const expected = "Version 0.3.199 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.195.";
+    // THE CONSOLE'S SENTENCE IS THE WHOLE ANSWER (user walk run 257, NEW-257-B): the "keeps
+    // version 0.3.195" clause this build used to append is gone, and what runs is the card's own
+    // release line, drawn once on every surface that draws this sentence.
+    const expected = "Version 0.3.199 was withdrawn, so there is nothing to approve.";
     const checkSurfaces = (label: string, view: any) => {
       eq(label + ": the console's withdrawn answer rides the view",
         [view.platform.state, view.platform.to], ["withdrawn", "0.3.199"]);
@@ -16435,7 +16442,13 @@ cases.updateStoryOneAccount = async () => {
   // says today.
   const server = await loadServer(undefined);
   const published = server.updateReleaseFacts(consoleWithStory);
-  eq("the projection carries the console's account unchanged", published.story, story);
+  // ... LESS THE ONE SENTENCE THAT ONLY RESTATES WHAT RUNS (NEW-257-B, the page's half of it):
+  // pc-tenant's Settings > Updates opens the paragraph with "Your piercloud runs version
+  // 0.3.220." itself, so the account's "keeps version 0.3.220." is dropped from the projection
+  // (updateStoryRestatesRuns) and every other sentence is the console's, in its order and words.
+  const printed = story.filter((said: string) => said !== "Your piercloud keeps version 0.3.220.");
+  eq("the projection carries the console's account, less the sentence that restates what runs",
+    published.story, printed);
   eq("... and omits it where there is none", server.updateReleaseFacts(consoleWithout).story, undefined);
 
   // OFFLINE: THE SLICE'S OWN ACCOUNT, WHERE THE CONSOLE COMPOSED NONE (main, 2026-12-23). The
@@ -16457,11 +16470,18 @@ cases.updateStoryOneAccount = async () => {
     action: null,
   };
   const offline = { running: "0.3.220", state: "failed", offers: [], last_result: attempt, story: ownStory };
-  eq("offline, the projection prints the slice's own three sentences",
+  // ... AND ITS SENTENCES, WITHOUT THE CARD'S HEADLINE (user walk runs 257 and 258): the pane
+  // draws this list as ONE PARAGRAPH under "Your piercloud runs version Y.", and the headline
+  // is a title with no full stop ("The update to version 0.3.229 stopped"), so publishing it
+  // first read as a sentence with the next one run into it.
+  // ... AND WITHOUT THE ONE THAT RESTATES WHAT RUNS: the page draws "Your piercloud runs
+  // version 0.3.220." first, so the account's own "keeps version 0.3.220." is not published
+  // twice (updateStoryRestatesRuns drops it from either composer's list).
+  eq("offline, the projection prints the slice's own sentences",
     server.updateReleaseFacts(offline).story,
-    [ownStory.headline, ownStory.sentences[0], ownStory.sentences[1]]);
+    [ownStory.sentences[0]]);
   eq("... and the console's account wins where the console composed one",
-    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, story);
+    server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, printed);
   eq("... and a slice with no story of its own stays silent, as every page before this one read it",
     server.updateReleaseFacts({ running: "0.3.220", state: "up_to_date", story: null }).story, undefined);
   // THE OLD FAILURE DISAPPEARS WHEN A NEWER VERSION INSTALLS: the decider composes the new story
@@ -19379,8 +19399,12 @@ cases.checkAfterWithdrawal = async () => {
     check("... the dated check is a check",
       app.releaseCheckLine(withdrawn) !== "", JSON.stringify(app.releaseCheckLine(withdrawn)));
     const said = app.consoleWithdrawnSays(withdrawn);
-    check("... and the withdrawal sentence below it names the release it let go, and the one kept",
-      /0\.3\.223/.test(said) && /0\.3\.222/.test(said), JSON.stringify(said));
+    // THE CONSOLE'S SENTENCE IS THE WHOLE ANSWER (user walk run 257, NEW-257-B): this card used
+    // to append "Your piercloud keeps version 0.3.222." over a console sentence that already
+    // named what runs, so one paragraph said the same version twice. What runs is the card's
+    // own release line, drawn once.
+    check("... and the withdrawal sentence below it is the console's, with nothing appended",
+      /0\.3\.223/.test(said) && !/0\.3\.222/.test(said), JSON.stringify(said));
     // THE CLOCK. Without one this page names the release the platform publishes next only after a
     // person reloads by hand, which is the half of walk 231 that is not wording.
     eq("... and a settled withdrawal keeps the page's own clock",
