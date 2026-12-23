@@ -682,6 +682,83 @@
           "additionalProperties": false
         },
         {
+          "description": "The bridge's answer to one agent.list.request (the ListAgents tool): outcome listed carries the children bb holds under this conversation's thread, read from bb's own tree, and failed carries one sentence in message saying why the list could not be read. Each row is three facts of bb's and nothing inferred: the child's thread id, the chat title this plugin wrote when it started the child (a name and a description can be read back out of it), and bb's own status word. It is the only route by which a ListAgents call settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. A list is never answered from memory: a stale 'still running' is what makes a parent poll.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "agent-list-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "listed",
+                "failed"
+              ]
+            },
+            "threads": {
+              "description": "The children under this conversation's thread, newest first, at most 50; empty on a failure and on a chat with no children (an empty list is an answer, not a failure).",
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "title",
+                  "status"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "description": "The child's bb thread id.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "title": {
+                    "description": "The chat title this plugin wrote when it started the child: 'name: description' when it was named, the description alone otherwise. A chat may have no title.",
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "status": {
+                    "description": "bb's own status word for the thread (active, idle, error, archived, ...). Passed through, never translated here.",
+                    "type": "string",
+                    "maxLength": 256
+                  }
+                }
+              }
+            },
+            "message": {
+              "description": "The bridge's sentence for a failed read; the empty string when listed (or a note on a truncated read).",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "threads",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "The bridge's answer to one thread.send.request (main's ruling 2026-12-23): sent names the bb thread whose new turn was started in thread; refused and failed carry one sentence in message the caller can act on (a destination that is not this conversation's own thread, its child or its parent; a person's stop that came after the wake was queued; a bb that would not take it). One result op for every thread.* request, so a second request op (a spawn, a stop) settles here too and moves no vocabulary. It is the only route by which a wake settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. The sender is never on the wire: it is the conversation the request was derived from.",
           "properties": {
             "v": {
@@ -2592,6 +2669,26 @@
                 "prompt",
                 "description",
                 "agent_type"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The agent asked which children this conversation's chat has (the ListAgents tool): the request's id and nothing else, because 'what is under this chat' is bb's own fact and every filter a caller could name would be a rule the daemon would then have to keep true. The bridge reads bb's tree (threads.list with parentThreadId) and answers with agent-list-result, never through this event.",
+              "properties": {
+                "type": {
+                  "const": "agent.list.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId"
               ],
               "additionalProperties": false
             },
