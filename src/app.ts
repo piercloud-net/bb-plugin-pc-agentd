@@ -50,7 +50,7 @@ function labelFor(status: any = undefined, id: any = undefined) {
 }
 
 function describe(status: any = undefined) {
-  if (!status) return "Loading the relay status…";
+  if (!status) return "Loading your model settings…";
   const parts = [status.key_set ? "a key is set" : "no key is set"];
   if (status.kv_version > 0) parts.push("version " + status.kv_version);
   if (!status.store_ok) parts.push("the secret store is not reachable");
@@ -288,7 +288,7 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
           : h("p", { className: "text-sm", role: "status" }, message),
     ),
     h("p", { className: "text-xs text-muted-foreground" },
-      "The key goes to your piercloud's model relay with the provider you pick, and is never shown again."),
+      "The key goes to your piercloud with the provider you pick, and is never shown again."),
   );
 }
 
@@ -543,7 +543,7 @@ export const CONNECT_COPY: Record<string, any> = {
   // the sentence that says so, in the same register and about the same subject. It names no
   // provider, claims nothing about this piercloud's release, and asks the person for the
   // one thing that can help -- the page read again.
-  noAnswer: "This piercloud's model relay has not answered, so this page cannot say which AI it offers. Reload the page to ask it again.",
+  noAnswer: "This piercloud has not answered, so this page cannot say which AI it offers. Reload the page to ask it again.",
   // The sentence under a sign-in whose relay row is not there. It is a claim
   // about this piercloud's release, so it may only be drawn over an ANSWER, and
   // this is the only place it is written (the walk quotes it verbatim).
@@ -1025,7 +1025,7 @@ function ProviderEditor({ row, rowsVersion, title, editing, onCancel, onSaved }:
   return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
     h("p", { className: "font-medium" }, title),
     h("p", { className: LABEL_CLASS },
-      "A provider you add is your own row: it leaves your piercloud only on the upstream you name, over TLS, and only through your model relay."),
+      "A provider you add is your own row: it leaves your piercloud only on the upstream you name, over TLS."),
     textField("Id", "id", "custom-mine", editing === true),
     textField("Name", "label", "My provider", false),
     textField("Upstream", "upstream", "https://api.example.com/v1", false),
@@ -1499,7 +1499,7 @@ function ProviderRows() {
   return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
     h("p", { className: "font-medium" }, "Your own providers"),
     h("p", { className: LABEL_CLASS },
-      "A provider you add yourself is a row of your own model relay. You set its key afterwards, in this page."),
+      "A provider you add yourself is your own row. You set its key afterwards, in this page."),
     rows.length === 0
       ? h("p", { className: LABEL_CLASS }, "You have not added a provider of your own yet.")
       : h("ul", { className: "flex flex-col gap-2" }, rows.map((entry: any) => h("li", { key: entry.id, className: "flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between" },

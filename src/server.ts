@@ -181,7 +181,7 @@ function declaration() {
     icon: "./icons/pi-durable.svg",
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
-      expiredHint: "The slice's model relay refused the key. Set a new one in this plugin's settings.",
+      expiredHint: "Your piercloud refused the key. Set a new one in this plugin's settings.",
       installUrl: "https://pcad.it",
       iconTint: { light: "#2F7D6E", dark: "#2F7D6E" },
     },
