@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A heading is never left alone, and the card draws the slice's one position (closes #548)
+
+
 ## [0.2.95] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
