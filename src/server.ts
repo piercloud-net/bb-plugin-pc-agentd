@@ -3490,6 +3490,34 @@ async function agentTreeRunning(sdk: any, root: string): Promise<number> {
   return running;
 }
 
+/** The rows under one chat, at EVERY depth, nearest level first: the agents a stop
+ * can reach ("an agent you spawned, or any agent below it"). Bounded exactly like
+ * the cap's count, so one broken tree cannot make a stop read forever. Each row
+ * keeps bb's own parentThreadId, which is how the subtree of one agent among these
+ * is read without a second walk. */
+async function agentDescendants(sdk: any, root: string): Promise<any[]> {
+  const found: any[] = [];
+  let level: string[] = [root];
+  for (let depth = 0; depth < AGENT_TREE_MAX_DEPTH && level.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const id of level) {
+      let rows: any = [];
+      try {
+        rows = await sdk.threads.list({ parentThreadId: id, limit: AGENT_TREE_PAGE });
+      } catch {
+        continue;
+      }
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row === null || typeof row !== "object" || typeof row.id !== "string" || row.id === "") continue;
+        found.push(row);
+        next.push(row.id);
+      }
+    }
+    level = next;
+  }
+  return found;
+}
+
 /** THE ONE PLACE A CHILD CHAT IS CREATED, so an agent that starts at once and one
  * that waited for a slot are the same spawn: the parent's project, the parent's
  * own environment (the same folder), nested under the parent and owned by it, at
@@ -3633,6 +3661,34 @@ function agentNameInTitle(title: any): string {
   const head = said.slice(0, at);
   return AGENT_NAME_CHARS.test(head) && head.length <= MAX_AGENT_NAME_CHARS ? head : "";
 }
+
+// A stop (lane bb-agents-3, TaskStop): called by this plugin's host artifact only,
+// from the agent.stop.request event. The ADDRESS is the same one SendMessage takes
+// (a name this chat gave a child, an id or the start of one), and the tree is read
+// here because it is bb's: the stop itself is bb's own threads.stop, which
+// interrupts the turn the way the person's Stop button does. A spawn still waiting
+// in this chat's line has no chat, so it is withdrawn from the queue by the name it
+// was given and never starts.
+const agentStopInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId", "to"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  if (typeof value.to !== "string" || value.to === "" || value.to.length > 256) return "to must be a non-empty string of at most 256 characters";
+  return null;
+});
+
+const agentStopOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  const { thread, refused, message } = value as any;
+  if (typeof thread !== "string" || typeof refused !== "string" || typeof message !== "string") return "expected {thread, refused, message}";
+  const answers = (thread !== "" ? 1 : 0) + (refused !== "" ? 1 : 0) + (message !== "" ? 1 : 0);
+  if (answers !== 1) return "a stop answers a stopped chat, a withdrawn wait or a refusal, exactly one";
+  return null;
+});
 
 const agentListOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
@@ -4891,6 +4947,10 @@ const contract = {
   // it gave a child, an id or the start of one, or @parent. It reads and answers;
   // sending is the host's (the wake it already has).
   "agent.resolve": { input: agentResolveInput, output: agentResolveOutput },
+  // The stop (TaskStop): the chat it names and the agents under it are stopped
+  // through bb's own threads.stop, or the waiting spawn of that name is withdrawn
+  // from this chat's line. Refusals are answers here, not throws.
+  "agent.stop": { input: agentStopInput, output: agentStopOutput },
   // A helper's chat (design B): called by this plugin's host artifact only, from
   // the helper.open event; the answer is the new child thread's id.
   "helper.open": { input: helperOpenInput, output: helperOpenOutput },
@@ -5141,6 +5201,94 @@ function handlers(bb: any = undefined) {
       const parent = String(own?.parentThreadId ?? "");
       if (parent !== "" && (parent === said || parent.startsWith(said))) return { thread: parent, refused: "" };
       return { thread: "", refused: "This chat has no agent called or starting with \"" + said + "\" and no chat with that id, so nothing was sent. Use a name you gave an agent, its id, or @parent." };
+    },
+    "agent.stop": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      const said = String(input.to ?? "").trim();
+      const root = await agentMainChat(sdk, input.sourceThreadId);
+      // THE LINE FIRST. A spawn still waiting for a free place has no chat, so no
+      // thread can be stopped: what a stop takes is the entry, and the name the
+      // spawn was given is what addresses it. Only the main chat's own line is
+      // looked at, because that is the queue the wait lives in.
+      const queue = await agentQueueRead(bb);
+      const waiting = queue.filter((entry) => entry.root === root && entry.name === said);
+      if (waiting.length > 0) {
+        const kept = queue.filter((entry) => !(entry.root === root && entry.name === said));
+        await agentQueueWrite(bb, kept);
+        bb?.log?.info?.("agents: withdrew the queued " + said + " from " + root + " (" + waiting.length + ")");
+        return { thread: "", refused: "", message: "it was still waiting for a free place" };
+      }
+      // THE TREE SECOND, at every depth: an agent this chat started, or one of ITS
+      // agents. Not this chat itself and not its parent: a stop reaches downward,
+      // which is the CLI's "you spawned, or any agent below it".
+      const under = await agentDescendants(sdk, input.sourceThreadId);
+      const label = (row: any) => {
+        const name = agentNameInTitle(row.title);
+        return name !== "" ? name : String(row.title ?? "").slice(0, 80);
+      };
+      const byName = under.filter((row: any) => agentNameInTitle(row.title) === said);
+      if (byName.length > 1) {
+        return {
+          thread: "",
+          refused: said + " names more than one agent in this chat (" + byName.map((row: any) => String(row.id)).join(", ") + "), so nothing was stopped. Use the id.",
+          message: "",
+        };
+      }
+      let target: any = byName[0];
+      if (target === undefined) {
+        // An id, or the start of one. The CLI's prefix rule, four characters at
+        // least: a two-character prefix matches half a tree and stops the wrong one.
+        target = under.find((row: any) => String(row.id) === said);
+        if (target === undefined && said.length >= 4) {
+          const prefixed = under.filter((row: any) => String(row.id).startsWith(said));
+          if (prefixed.length > 1) {
+            return {
+              thread: "",
+              refused: said + " starts more than one agent's id in this chat (" + prefixed.map((row: any) => String(row.id)).join(", ") + "), so nothing was stopped. Use more of the id.",
+              message: "",
+            };
+          }
+          target = prefixed[0];
+        }
+      }
+      if (target === undefined) {
+        const stoppable = under.filter((row: any) => AGENT_RUNNING_STATUSES.includes(String(row.status)));
+        const list = stoppable.length > 0 ? " Agents you can stop: " + stoppable.map((row: any) => label(row) + " (" + String(row.id) + ")").join(", ") + "." : " Nothing under this chat is running.";
+        return {
+          thread: "",
+          refused: "This chat has no agent called or starting with \"" + said + "\", so nothing was stopped." + list,
+          message: "",
+        };
+      }
+      // A chat that is already done is not stopped: the CLI says the same, and a
+      // "stopped" answer about an idle chat would tell the model its work ended
+      // when it had finished on its own.
+      if (!AGENT_RUNNING_STATUSES.includes(String(target.status))) {
+        return {
+          thread: "",
+          refused: "Agent \"" + label(target) + "\" (id " + String(target.id) + ") is not running (status: " + String(target.status) + "). Nothing was stopped.",
+          message: "",
+        };
+      }
+      // The agent AND its own agents, which is what "its children stop with it"
+      // means once a child is a chat of its own: a descendant left running would
+      // report to a chat nobody is listening to. The subtree is read BEFORE the
+      // first stop, so a stop cannot change the list it is walking.
+      const below = await agentDescendants(sdk, String(target.id));
+      const failed: string[] = [];
+      for (const id of [String(target.id), ...below.map((row: any) => String(row.id))]) {
+        try {
+          await sdk.threads.stop({ threadId: id });
+        } catch (error: any) {
+          failed.push(id);
+          bb?.log?.warn?.("agents: stopping " + id + " failed: " + String(error?.message ?? error));
+        }
+      }
+      if (failed.includes(String(target.id))) {
+        return { thread: "", refused: "bb would not stop that agent just now, so nothing was stopped. Try again in a moment.", message: "" };
+      }
+      bb?.log?.info?.("agents: stopped " + String(target.id) + " (" + label(target) + ")" + (below.length > 0 ? " and " + below.length + " of its own" : ""));
+      return { thread: String(target.id), refused: "", message: "" };
     },
     "agent.spawn": async (input: any) => {
       const sdk = pluginSdk(bb);

@@ -306,6 +306,9 @@ export function fakeAgentd(options: any = {}) {
     // The list this turn asked for (the ListAgents tool, lane bb-agents): the
     // bridge answers with the agent-list-result op.
     agentList: options.agentList ?? null,
+    // The stop this turn asked for (the TaskStop tool, lane bb-agents-3): the
+    // bridge answers with the thread-result op, outcome stopped.
+    agentStop: options.agentStop ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -482,6 +485,9 @@ export function fakeAgentd(options: any = {}) {
     }
     if (state.agentList) {
       emit(conversation, { type: "agent.list.request", turn: turnId, ...state.agentList });
+    }
+    if (state.agentStop) {
+      emit(conversation, { type: "agent.stop.request", turn: turnId, ...state.agentStop });
     }
     if (state.helperOpen) {
       const announced = state.helperOpen;

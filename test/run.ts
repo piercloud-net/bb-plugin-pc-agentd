@@ -1578,7 +1578,7 @@ const SIDE_CHAT_PREFIX_FIXTURE = "Side chat from ";
  * 'list')" on a real slice (thr_h5xjmgcbjy, 2026-12-18); a fake that lends the
  * root a `projects` can never catch that. */
 function bbLikeBundledSdk(params: any = {}) {
-  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0,
+  const registered: any = { provider: null, contract: null, handlers: null, spawns: [], creates: [], threadLists: [], projectLists: 0, hostLists: 0, stops: [],
     // Lane durable-shared: the server half's wake-up. services maps a bb
     // background service's name to its start(); events lists the handlers
     // registered on bb's lifecycle events; retries is what the wake pass asked bb
@@ -1613,6 +1613,15 @@ function bbLikeBundledSdk(params: any = {}) {
         list: async (args: any) => ({ events: params.wake?.events?.[args?.threadId] ?? [], maxSeq: 0, tag: "t" }),
       },
       retry: async (args: any) => { registered.retries.push({ threadId: args?.threadId, turnRequestId: args?.turnRequestId }); return { ok: true }; },
+      // The stop a TaskStop takes (lane bb-agents-3): bb's own threads.stop, and the
+      // answer its API gives (the thread's status after the stop). A case that wants
+      // a stop to fail sets params.stopFailsFor.
+      stop: async (args: any) => {
+        registered.stops.push(args);
+        const failing = params.stopFailsFor ?? [];
+        if (failing.includes(args?.threadId)) throw new Error("bb would not stop " + String(args?.threadId));
+        return { ok: true, status: "stopping" };
+      },
     },
   };
   const bb: any = {
@@ -2145,6 +2154,123 @@ cases.agentListBridge = async () => {
     eq("one answer, carrying bb's rows", { outcome: answers[0].outcome, threads: answers[0].threads, requestId: answers[0].requestId, conversation: answers[0].conversation },
       { outcome: "listed", threads: [{ id: "thr_a", title: "alpha: Read the CI gates", status: "active" }], requestId: "al_1", conversation: "conv-1" });
   } finally {
+    out.restore();
+    delete process.env.FAKE_BB_LOG;
+    delete process.env.FAKE_BB_DECISION;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// TaskStop (lane bb-agents-3): the rpc the bridge asks. The things a stop needs are
+// bb's own — the tree under this chat, the line of spawns still waiting in it, and
+// whether a chat is really running — so the case reads bb's stop calls and the
+// sentences the op answers with, never a claim about a registry.
+cases.agentStop = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+  // A two-level tree: alpha runs and has an agent of its own, beta is done, and one
+  // spawn (delta) is still waiting in this chat's line.
+  const store = new Map();
+  store.set("agents.queue", { v: 1, entries: [
+    { requestId: "ag_delta", sourceThreadId: "thr_parent", root: "thr_parent", prompt: "wait", description: "wait your turn", type: "general-purpose", name: "delta", cap: 1, at: 1 },
+  ] });
+  const tree = {
+    threads: [
+      { id: "thr_alpha", title: "alpha: Read the CI gates", status: "active", parentThreadId: "thr_parent" },
+      { id: "thr_grand", title: "grand: Check one gate", status: "active", parentThreadId: "thr_alpha" },
+      { id: "thr_beta", title: "beta: Try it", status: "idle", parentThreadId: "thr_parent" },
+    ],
+    threadsGet: { thr_parent: { id: "thr_parent", parentThreadId: null } },
+    kv: { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } },
+  };
+  const built = bbLikeBundledSdk(tree);
+  server.default(built.bb);
+  const stop = (to: string) => built.registered.handlers["agent.stop"]({ sourceThreadId: "thr_parent", requestId: "st_" + to, to });
+
+  // A running agent: it AND its own agent are stopped, deepest list read before the
+  // first stop (the CLI's "its children stop with it").
+  const alpha = await stop("alpha");
+  eq("a running agent is stopped and named", { thread: alpha.thread, refused: alpha.refused, message: alpha.message }, { thread: "thr_alpha", refused: "", message: "" });
+  eq("its own agents are stopped with it, and nothing else", built.registered.stops.map((call: any) => call.threadId), ["thr_alpha", "thr_grand"]);
+  eq("the caller and the rest of the tree are never touched", built.registered.stops.some((call: any) => ["thr_parent", "thr_beta"].includes(call.threadId)), false);
+
+  // A waiting spawn is addressed by the NAME it was given, never by the request id
+  // the queue happens to hold: the model was never told that id, so an address that
+  // only the store knows is not an address.
+  const anon = await stop("ag_delta");
+  eq("the queue's own request id is not an address", [anon.refused !== "", store.get("agents.queue").entries.length], [true, 1]);
+
+  // A spawn still waiting in the line: there is no chat, so the entry is withdrawn
+  // by the NAME it was given and it never starts.
+  const delta = await stop("delta");
+  eq("a waiting spawn is withdrawn, not stopped", { thread: delta.thread, refused: delta.refused, message: delta.message }, { thread: "", refused: "", message: "it was still waiting for a free place" });
+  eq("... and it is gone from the line", store.get("agents.queue").entries.length, 0);
+  eq("... and nothing was stopped in bb for it", built.registered.stops.length, 2);
+
+  // A chat that is already done is not "stopped": bb's own status word says why.
+  const beta = await stop("beta");
+  eq("a finished agent is refused with its status", beta.refused.includes("is not running (status: idle). Nothing was stopped."), true);
+  eq("... and beta's own row was never stopped", built.registered.stops.length, 2);
+
+  // An address nobody has: refused, and the refusal names what CAN be stopped.
+  const ghost = await stop("gamma");
+  eq("an unknown name is refused, never guessed", ghost.refused.includes('no agent called or starting with "gamma"'), true);
+  eq("... and the refusal lists the agents that are running", ghost.refused.includes("Agents you can stop: alpha (thr_alpha)"), true);
+  // A two-character id prefix is not an address: the CLI's four-character rule.
+  const short = await stop("th");
+  eq("a two-character prefix stops nothing", [short.refused !== "", built.registered.stops.length], [true, 2]);
+  // The start of an id is, when it names one agent.
+  const prefixed = await stop("thr_al");
+  eq("four characters of an id resolve", prefixed.thread, "thr_alpha");
+  eq("... and stop that agent again", built.registered.stops.length, 4);
+
+  // bb refusing a stop is a refusal, never a silent success.
+  const failing = bbLikeBundledSdk({ ...tree, stopFailsFor: ["thr_alpha"] });
+  server.default(failing.bb);
+  const refusedStop = await failing.registered.handlers["agent.stop"]({ sourceThreadId: "thr_parent", requestId: "st_fail", to: "alpha" });
+  eq("a bb that will not stop it answers a refusal", [refusedStop.thread, refusedStop.refused.includes("would not stop that agent")], ["", true]);
+  await relay.close?.();
+};
+
+// The bridge's half of TaskStop: the event reaches it, it asks its own server
+// artifact, and it answers with the thread-result op — once, to the conversation
+// the request came from, with the outcome that says a chat was stopped.
+cases.agentStopBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-stop-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_alpha", refused: "", message: "" } });
+  const agent = fakeAgentd({ keepWatch: true, agentStop: { requestId: "st_1", to: "alpha" } });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-stop", input: [{ type: "text", text: "stop alpha" }], options: {} } }));
+    await waitFor("the stop was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.stop", call.args.includes("agent.stop"), JSON.stringify(call.args));
+    eq("the op names the chat that asked and the address the model typed", { ...call.input }, { sourceThreadId: "thr_parent", requestId: "st_1", to: "alpha" });
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "thread-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "thread-result");
+    eq("one answer, on the wake's own op, saying a chat was stopped",
+      { outcome: answers[0].outcome, thread: answers[0].thread, message: answers[0].message, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "stopped", thread: "thr_alpha", message: "", requestId: "st_1", conversation: "conv-1" });
+  } finally {
+    // give the runner its stdout back: captureStdout parses every line it catches
+    // as one of the bridge's messages, so a PASS line printed into it throws and a
+    // reader sees neither the word nor the case (measured on the sibling case
+    // agentListBridge, which swallowed its own PASS the same way).
+    out.restore();
     delete process.env.FAKE_BB_LOG;
     delete process.env.FAKE_BB_DECISION;
     rmSync(dir, { recursive: true, force: true });
@@ -2410,7 +2536,7 @@ cases.server = async () => {
   // Five since the model route (lane classifier-models): the agent's card's two
   // verbs, and the Models form's three row verbs.
   eq("rpc methods", Object.keys(registered.contract).sort(),
-    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",

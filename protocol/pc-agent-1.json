@@ -761,7 +761,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The bridge's answer to one thread.send.request (main's ruling 2026-12-23): sent names the bb thread whose new turn was started in thread; refused and failed carry one sentence in message the caller can act on (a destination that is not this conversation's own thread, its child or its parent; a person's stop that came after the wake was queued; a bb that would not take it). One result op for every thread.* request, so a second request op (a spawn, a stop) settles here too and moves no vocabulary. It is the only route by which a wake settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. The sender is never on the wire: it is the conversation the request was derived from.",
+          "description": "The bridge's answer to one thread.send.request (main's ruling 2026-12-23): sent names the bb thread whose new turn was started in thread; stopped names the chat this conversation's stop took (empty when what was stopped had no chat yet: a spawn still waiting in the chat's own line, which then never starts); refused and failed carry one sentence in message the caller can act on (a destination that is not this conversation's own thread, its child or its parent; a person's stop that came after the wake was queued; a bb that would not take it). One result op for every thread.* request, so a second request op (a spawn, a stop) settles here too and moves no vocabulary. It is the only route by which a wake settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. The sender is never on the wire: it is the conversation the request was derived from.",
           "properties": {
             "v": {
               "const": "pc-agent/1"
@@ -786,6 +786,7 @@
             "outcome": {
               "enum": [
                 "sent",
+                "stopped",
                 "refused",
                 "failed"
               ]
@@ -2726,6 +2727,32 @@
                 "requestId",
                 "to",
                 "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The agent asked to stop an agent it started (the TaskStop tool; the pi CLI's subagents extension is the reference). to is the ADDRESS the model typed — a name this chat gave a child, an id or the start of one — and never a thread id: only the bridge holds the tree and the line of spawns still waiting. The bridge stops that chat and the agents under it (recording the stop, so a wake queued before it never starts them), or withdraws the waiting spawn by the name it was given, and answers with thread-result, outcome stopped.",
+              "properties": {
+                "type": {
+                  "const": "agent.stop.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "to"
               ],
               "additionalProperties": false
             },
