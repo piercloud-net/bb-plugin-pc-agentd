@@ -255,6 +255,20 @@ const WINDOW_UNREADABLE_CLAIM = "the window form is offered only over a document
 // A refused read must not replace the answer already held (that is what took the platform's
 // last_attempt off the card), and the instant must be the answer's own, never the last read's.
 const CHECK_ANSWER_CLAIM = "the check line dates the answer it draws: a read that did not happen never re-dates it backwards and never takes the platform's attempt off the press";
+// NEW-229-A (user walk run 229, tenant tutto, 2026-12-23 07:43-07:55Z): five settled reads over
+// twelve minutes each drew "Checking for a new piercloud version…" ONE LINE ABOVE "Version 0.3.223 was
+// withdrawn, so there is nothing to approve…" -- the answer to the very check -- and never the dated
+// line every other slice prints. On /settings/updates the same word replaced "Your piercloud runs
+// version 0.3.222.", so the page named no release. Two claims, because the loop had two halves: an
+// ANSWER ends the checking state (the ask is unchanged, the word stands down), and the ask is paced
+// by the asker as well as by the document, so a slice that answers without rewriting its document is
+// not asked once a page read for ever.
+const CHECK_ENDS_CLAIM = "an answer ends the checking word: a page that has a dated check draws it, and the asking word stands only where there is nothing else to say";
+const CHECK_PACE_CLAIM = "the page-open ask is paced by the asker as well as by the document, so a slice that answers without rewriting it is asked once a minute, not once a page read";
+// Walk 231 (main, 08:06Z): the console published 0.3.224 at 08:03:54Z over the withdrawal of 0.3.223
+// that tutto's open card was drawing, and the card named it nowhere. A settled withdrawal is the one
+// answer the PLATFORM can replace under a page that is already open, so it keeps a clock.
+const CHECK_WITHDRAWN_CLOCK_CLAIM = "a settled withdrawal keeps the page's own clock, so the release the platform publishes over it is drawn without a person reloading";
 const RUN57_CLAIM = "one press has one name in every surface, the window's excuse needs a window, and the sidebar's update mark names the release and the act";
 const PLATFORM_UPDATING_CLAIM = "a move the platform says is running is said on the card, with no press and no claim that the release it runs is current";
 // Run 83, NEW-83-B (tutto, 2026-12-21): the card said an update came "from 0.3.170" over a slice
@@ -4731,6 +4745,47 @@ const MODEL_CHOICE_MUTANTS = [
     from: 'models: { fallback: [], scope: "host" },',
     to: 'models: { fallback: [], scope: "workspace" },',
     case: "server",
+  },
+  // ===== the checking word outlived its own answer (NEW-229-A) =====
+  {
+    // THE WORD STANDS OVER THE ANSWER AGAIN: the ask is claimed whatever the view already says, which
+    // is exactly the measured card (checking above a withdrawal it was printing one line lower).
+    claim: CHECK_ENDS_CLAIM,
+    name: "the asking word is claimed over the answer the page is already drawing",
+    file: "src/server.ts",
+    from: "      (view as any).checking = asked && !updateCheckAnswered(view, read.doc);",
+    to: "      (view as any).checking = asked && Boolean(read.doc);",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // ... AND THE CARD PUTS IT BACK WHEREVER IT IS HANDED ONE: the drawn line ignores the dated check
+    // it has, so a bundle with an older reader still loses the line the walk found missing.
+    claim: CHECK_ENDS_CLAIM,
+    name: "the card draws the asking word over the dated check it has",
+    file: "src/app.ts",
+    from: "  if (dated !== \"\") return dated;\n  if (view !== null && view !== undefined && typeof view === \"object\" && view.checking === true) {",
+    to: "  if (view !== null && view !== undefined && typeof view === \"object\" && view.checking === true) {",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // THE ASKER FORGETS ITS OWN ASK: every read of the card spends another ask on a slice that has
+    // not written since, which is the twelve-minute loop the walk measured.
+    claim: CHECK_PACE_CLAIM,
+    name: "the asker forgets the ask it made, so every page read spends another one",
+    file: "src/server.ts",
+    from: "    updateCheckAskedMs = Date.now();\n    return true;",
+    to: "    updateCheckAskedMs = 0;\n    return true;",
+    case: "checkEndsOnAnswer",
+  },
+  {
+    // THE WITHDRAWAL FREEZES THE PAGE AGAIN: the answer that lifts it is only drawn after a person
+    // reloads by hand, which is what walk 231 measured minutes after the publish.
+    claim: CHECK_WITHDRAWN_CLOCK_CLAIM,
+    name: "a settled withdrawal is drawn with no clock, so the release published over it waits for a reload",
+    file: "src/app.ts",
+    from: "    if (platformWithdrawal(drawn) !== null) return UPDATE_DOOR_POLL_MS;",
+    to: "    if (platformWithdrawal(drawn) !== null) return 0;",
+    case: "checkAfterWithdrawal",
   },
 ];
 // Lane bb-keep-warm: the per-provider Keep cache warm switch.

@@ -3879,9 +3879,14 @@ cases.app = async () => {
   // server.ts's updateCheckAsk). The card draws the asking sentence while the ask is pending,
   // re-reads once a second, and falls back to the dated line the moment the ask stops being
   // pending -- and that moment is the SLICE's own ten-second bound, never a clock in this file.
-  eq("a pending check replaces the dated line",
+  // ... AND AN ANSWER ENDS THE WORD (user walk 229, NEW-229-A, 2026-12-23, tutto): the asking
+  // sentence used to REPLACE the dated line, and on the measured card it replaced it over the answer
+  // that check had given ("Checking for a new piercloud version…" one line above "Version 0.3.223 was
+  // withdrawn…", five settled reads over twelve minutes, never the dated line). A page with a dated
+  // check draws it; the word is for a page with nothing else to say.
+  eq("a page that has a dated check draws it, whatever the ask is doing",
     loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: true }),
-    "Checking for a new piercloud version…");
+    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
   eq("... and the dated line comes back the moment it is not pending",
     loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: false }),
     loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
@@ -17475,6 +17480,315 @@ cases.checkOnOpen = async () => {
   } finally {
     if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
     if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.checkEndsOnAnswer: THE CHECKING WORD OUTLIVED ITS OWN ANSWER (user walk 229, NEW-229-A,
+// 2026-12-23, tutto 07:43-07:55Z; pictures shots/20261223T0743Z/tutto-30-card.png and
+// tutto-13-updates.png).
+//
+// THE MEASUREMENT. tutto runs 0.3.222; the console's public intent read answers
+// {"state":"withdrawn","from":"0.3.222","to":"0.3.223","running":"0.3.222"}. Five settled reads of
+// the plugin's piercloud panel over about twelve minutes (aria-busy 0, text byte-identical) each
+// carried:
+//
+//   Your piercloud runs version 0.3.222.
+//   Checking for a new piercloud version...
+//   Version 0.3.223 was withdrawn, so there is nothing to approve. Your piercloud keeps version 0.3.222.
+//
+// -- the page saying it was still checking ONE LINE ABOVE the answer to that check, and never the line
+// every other slice draws instead ("Checked for a new piercloud version today at 08:46."). On
+// /settings/updates the same word REPLACED "Your piercloud runs version 0.3.222.", so the one page
+// named for updates named no release at all (pc-tenant's pcReleaseFill writes the checking word into
+// the same paragraph the version sentence goes in, and it keys on updateReleaseFacts().checking).
+//
+// THE STATE, NOT THE SENTENCE. server.ts's page-open ask (updateCheckAsk) is paced by the DOCUMENT's
+// generated_at, which a run that answers a check and finds no new fact never moves: so every read of
+// the card asked again, every ask was drawn as "checking", and the word had no end at all -- neither
+// on the slice that would not write, nor over an answer the card was already printing. The rows below
+// are every branch that HAS an answer, each one a shape the card has been measured in.
+cases.checkEndsOnAnswer = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-ends-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  const checkFile = join(spool, "check.json");
+  let answer: any = { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" };
+  let status = 200;
+  const intent = createHttpServer((req: any, res: any) => {
+    void req.resume();
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(typeof answer === "string" ? answer : JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // AN OLD DOCUMENT IN EVERY ANSWERED ROW: the whole fault was a page whose check answered while the
+  // document under it had not been rewritten since, which is what made the ask repeat.
+  const document = (extra: any = {}) => writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: stamp(Date.now() - 20 * 60_000),
+    running: { version: "0.3.222" }, ...extra,
+  }));
+  // ONE FRESH MODULE PER ROW (loadServer's random query), because the ask is a fact of the process
+  // that made it: a row must not inherit the ask of the row above it.
+  const load = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    return { server, handler: registered.handlers["updates.status"] };
+  };
+  const app = (await loadAppInTemp("pc-check-ends-app-")).loaded;
+  try {
+    // EVERY ROW: what the console answered, the document under it, and what the page may say.
+    // "dated" is the line the card draws instead of the word; "checking" is the one shape where
+    // there is nothing else to draw and the word is still the truth.
+    const rows: any[] = [
+      {
+        name: "the measured one: a withdrawal, an answer, and a document no run had rewritten",
+        doc: {},
+        console: { status: 200, body: { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" } },
+        said: "dated",
+      },
+      {
+        name: "a failed attempt, and a console that did not answer either",
+        doc: { state: "failed", staged: { version: "0.3.223", arrived_at: stamp(Date.now() - 3 * 3600_000) },
+          last_result: { action: "apply", version: "0.3.223", at: stamp(Date.now() - 2 * 3600_000),
+            outcome: "failed", detail: "0.3.223 was not installed" } },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "dated",
+      },
+      {
+        name: "an offer the person can take",
+        doc: {},
+        console: { status: 200, body: { state: "available", from: "0.3.222", to: "0.3.225", signed_by: "piercloud" } },
+        said: "dated",
+      },
+      {
+        name: "the current release",
+        doc: {},
+        console: { status: 200, body: { state: "current", from: "0.3.222", to: "0.3.222", running: "0.3.222" } },
+        said: "dated",
+      },
+      {
+        name: "a read that did not answer (http), and a document that still dates its own check",
+        doc: {},
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "dated",
+      },
+      {
+        name: "a read this page did not make again (throttled), over the answer the slice wrote down",
+        doc: { console_offer: { answer: "withdrawn", version: "0.3.223",
+          checked_at: stamp(Date.now() - 90_000) } },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        reads: 2,
+        said: "dated",
+      },
+      {
+        name: "a machine of the person's own, which the console offers nothing",
+        doc: { own_machine: true },
+        console: { status: 200, body: { state: "unavailable", error: "own machine" } },
+        said: "dated",
+      },
+      {
+        name: "and the one shape that must still say it: nothing to draw at all",
+        doc: { generated_at: "", state: "never_checked" },
+        console: { status: 500, body: "<html>the console is down</html>" },
+        said: "checking",
+      },
+    ];
+    for (const row of rows) {
+      answer = row.console.body;
+      status = row.console.status;
+      document(row.doc);
+      rmSync(checkFile, { force: true });
+      const { server, handler } = await load();
+      let view: any = null;
+      for (let read = 0; read < (row.reads ?? 1); read += 1) view = await handler();
+      const drawn = app.releaseCheckDrawn(view);
+      const facts = server.updateReleaseFacts(view);
+      if (row.said === "checking") {
+        eq(row.name + ": the word stands only where the page has nothing else to say",
+          [view.checking, drawn], [true, app.UPDATE_COPY.checking]);
+      } else {
+        eq(row.name + ": an answer ends the checking state", view.checking, false);
+        // ONE LINE, AND IT IS THE DATED CHECK -- never the asking word over an answer the page is
+        // printing one line lower, which is what made tutto's card read as stuck.
+        eq(row.name + ": the card draws the dated check, not the asking word", drawn, app.releaseCheckLine(view));
+        check(row.name + ": ... and that line dates a check",
+          drawn !== "" && drawn !== app.UPDATE_COPY.checking, JSON.stringify(drawn));
+      }
+      // /settings/updates DRAWS THE VERSION SENTENCE IN THE SAME PARAGRAPH as the checking word
+      // (pc-tenant's pcReleaseFill), so this field is that sentence's survival: false here, and the
+      // page names the release it runs.
+      eq(row.name + ": the release facts carry the same answer",
+        [facts.checking, facts.running], [row.said === "checking", "0.3.222"]);
+      check(row.name + ": ... and the card still names the release it runs",
+        app.updateVersionLines(view, Date.now()).length > 0,
+        JSON.stringify(app.updateVersionLines(view, Date.now())));
+      // THE ASK ITSELF IS UNCHANGED: the page still asks (pc-tenant #5099's check-on-open), so this
+      // fix ended the word and not the look.
+      if (row.said !== "checking") {
+        eq(row.name + ": ... and the page still asked the slice for a check", existsSync(checkFile), true);
+      }
+    }
+
+    // ... AND THE STATE ENDS WHERE THE SLICE NEVER WRITES A NEWER DOCUMENT, which is the loop tutto's
+    // card sat in: the run consumed the ask, the run found no new fact and did not rewrite the
+    // document, so the read after it asked again -- and the page, reading once a second while it is
+    // "checking", asked the slice once a second for twelve minutes. The ask is paced by the process
+    // that made it (updateCheckAsk's own memory), so one page cannot spend a slice's asks.
+    const { handler: asker } = await load();
+    document({ generated_at: "", state: "never_checked" });
+    answer = "<html>the console is down</html>";
+    status = 500;
+    rmSync(checkFile, { force: true });
+    const firstAsked = await asker();
+    eq("a page with nothing to draw says it is checking, and asks", firstAsked.checking, true);
+    eq("... and the ask is in the spool", existsSync(checkFile), true);
+    rmSync(checkFile);
+    const askedAgain = await asker();
+    eq("... the read after it does not say it again", askedAgain.checking, false);
+    eq("... nor spend a second ask on a slice that has not written since", existsSync(checkFile), false);
+  } finally {
+    await new Promise<void>((done) => intent.close(() => done()));
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.checkAfterWithdrawal: A WITHDRAWAL A PAGE IS DRAWING STILL HAS A CLOCK (user walk 231,
+// 2026-12-23, tutto; main 08:06Z). The console published 0.3.224 at 08:03:54Z while a page was open
+// on the withdrawal of 0.3.223, and the card named 0.3.224 nowhere. Two questions, and this case
+// answers both with a fixture instead of a person reloading by hand:
+//
+//   1. does the page read again while a withdrawal stands? It has to: a withdrawal is the one settled
+//      answer the PLATFORM can replace while a page is open (it published a release over it). The
+//      card's own clock is app.ts's updateMoving, and a settled withdrawal used to have none -- the
+//      twelve-minute poll the walk measured was the stuck "checking" word, not a rule.
+//   2. does the newer answer reach the card? Yes: the next reads carry an available 0.3.224, and the
+//      card draws the offer with the check dated, and no withdrawal sentence anywhere.
+//
+// THE WALL IS FROZEN at the walk's own instants (cases.updatesCheckStamp's clock), and ONE server
+// module serves every load, because the plugin's server half outlives every page.
+cases.checkAfterWithdrawal = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-check-after-withdrawal-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // THE CONSOLE AT 07:55Z AND AT 08:04Z: the withdrawal the card was drawing, then the release it
+  // published over it (main's measurement: 0.3.224 published at 08:03:54Z).
+  let answer: any = { state: "withdrawn", from: "0.3.222", to: "0.3.223", running: "0.3.222" };
+  const asks: string[] = [];
+  const intent = createHttpServer((req: any, res: any) => {
+    void req.resume();
+    asks.push(String(req.url || ""));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // tutto's document on the morning of the walk: 0.3.222 running, its own last run at 07:00:04Z (the
+  // hourly tick, before the withdrawal), and the withdrawn 0.3.223 as the release it let go.
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: "2026-12-23T07:00:04Z",
+    running: { version: "0.3.222" },
+    withdrawn: { version: "0.3.223", running: "0.3.222",
+      said: "Version 0.3.223 was withdrawn, so there is nothing to approve.", at: "2026-12-23T07:43:00Z" },
+  }) + "\n");
+  const realNow = Date.now;
+  const wall = (iso: any) => { Date.now = () => Date.parse(iso); };
+  const app = (await loadAppInTemp("pc-check-after-withdrawal-app-")).loaded;
+  try {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({
+      providers: { register: () => ({ dispose: () => {} }) },
+      onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const load = async () => registered.handlers["updates.status"]({});
+    const settle = () => new Promise<void>((done) => setTimeout(done, 60));
+    // 07:55Z, THE CARD THE WALK READ: the withdrawal, drawn with its own dated check, and the page
+    // still reading -- one minute, the pace every settled answer the platform can move keeps.
+    wall("2026-12-23T07:55:00Z");
+    const withdrawn = await load();
+    eq("the withdrawal is drawn, and the check line above it is the dated one",
+      [withdrawn.platform.state, app.releaseCheckDrawn(withdrawn) === app.UPDATE_COPY.checking],
+      ["withdrawn", false]);
+    check("... the dated check is a check",
+      app.releaseCheckLine(withdrawn) !== "", JSON.stringify(app.releaseCheckLine(withdrawn)));
+    const said = app.consoleWithdrawnSays(withdrawn);
+    check("... and the withdrawal sentence below it names the release it let go, and the one kept",
+      /0\.3\.223/.test(said) && /0\.3\.222/.test(said), JSON.stringify(said));
+    // THE CLOCK. Without one this page names the release the platform publishes next only after a
+    // person reloads by hand, which is the half of walk 231 that is not wording.
+    eq("... and a settled withdrawal keeps the page's own clock",
+      app.updateMoving({ view: withdrawn, known: withdrawn, reading: false }), app.UPDATE_DOOR_POLL_MS);
+    // 08:04Z, AND THE PLATFORM PUBLISHED 0.3.224 AT 08:03:54Z: the page's next ticks carry it. One
+    // tick starts the read (a tick inside the console answer's own five-second floor draws what the
+    // page holds), so the card names the new release on the tick after, with no reload.
+    answer = { state: "available", from: "0.3.222", to: "0.3.224", running: "0.3.222", signed_by: "piercloud" };
+    wall("2026-12-23T08:04:00Z");
+    await load();
+    await settle();
+    wall("2026-12-23T08:05:00Z");
+    const lifted = await load();
+    eq("the release the platform published over the withdrawal is named",
+      [lifted.platform.state, app.platformOffer(lifted)], ["available", "0.3.224"]);
+    eq("... with no withdrawal sentence left over it", app.consoleWithdrawnSays(lifted), "");
+    eq("... and the check line is still the dated one, never the asking word",
+      [lifted.checking, app.releaseCheckDrawn(lifted) === app.UPDATE_COPY.checking], [false, false]);
+    // /settings/updates DRAWS THE VERSION SENTENCE FROM THESE FACTS: a checking word here would
+    // replace it, which is what walk 229 measured.
+    eq("... and the page of bb's draws the release it runs",
+      [server.updateReleaseFacts(lifted).checking, server.updateReleaseFacts(lifted).running], [false, "0.3.222"]);
+  } finally {
+    Date.now = realNow;
+    await new Promise<void>((done) => intent.close(() => done()));
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
     rmSync(dir, { recursive: true, force: true });
   }
 };
