@@ -130,6 +130,9 @@ const FIELD_CAPS: Record<string, any> = {
   // the destination whose new turn was started; thread is empty otherwise, and
   // message is the bridge's one sentence for a refusal or a failure.
   "thread-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, thread: MAX_ID_CHARS, message: 1024 },
+  // The answer to one agent.spawn.request (the Agent tool, lane bb-agents): the
+  // child bb thread's id when it started, the bridge's sentence otherwise.
+  "agent-spawn-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
   "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
   // The answer to a pi package request (t875). Every string here is a field of
   // the schema's pi-package-result branch; version and integrity are empty on a
@@ -147,7 +150,7 @@ const FIELD_CAPS: Record<string, any> = {
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "thread-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "thread-result": ["thread", "message"], "agent-spawn-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -1682,6 +1685,16 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // chat: the delta stream never waits on bb's API.
       void handleThreadSendRequest(threadId, event).catch((error) => {
         if (process.env.PC_AGENT_DEBUG) process.stderr.write("thread send: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "agent.spawn.request": {
+      // The agent asked for a child agent (the Agent tool, the pi CLI's subagents
+      // extension is the reference). Off this event's stack, like a plugin
+      // request: creating a thread is bb's API and the delta stream never waits
+      // on it.
+      void handleAgentSpawnRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent spawn: " + String(error?.message ?? error) + "\n");
       });
       break;
     }
@@ -4533,7 +4546,17 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
     // resolveSendMode); the daemon's mode of that name means "behind the turn
     // that is running", which bb spells "auto". start stays start: a wake never
     // steals a live turn.
-    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/messages", {
+    //
+    // THE ROUTE IS /send, NOT /messages (measured 2026-12-23 in sandbox bb-timers
+    // against the pinned bb 0.51.1-nightly.48446888482.1): "POST
+    // /api/v1/threads/<id>/messages" answers 404 not_found - bb has no such route,
+    // and its api/v1 surface admits no /messages under a thread at all. The wake
+    // path had only ever been proven against the suite's own fake bb, so the first
+    // real timer in a sandbox answered "bb could not start a turn there: ... 404"
+    // and the chat underneath stayed at "Working...". /send is bb's own send: its
+    // mode field takes exactly the two words this op speaks, and it answers
+    // {ok: true, delivery: "sent" | "queued"}.
+    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/send", {
       input: [{ type: "text", text: request.text }],
       mode: request.mode === "queue-if-active" ? "auto" : "start",
       senderThreadId: threadId,
@@ -4584,6 +4607,105 @@ async function handleThreadSendRequest(threadId: any = undefined, event: any = u
   } catch (error: any) {
     const message = String((error && error.message) || error);
     await answer("failed", "", "bb could not start that turn: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- the Agent tool (lane bb-agents) -------------------------------------
+//
+// pc-agentd's Agent tool commits a request; its event reaches this bridge, which
+// asks the plugin's own server artifact to create the child thread (bb's plugin
+// SDK lives on the server context: threads.get, threads.list, threads.spawn) and
+// answers with agent-spawn-result. Every exit answers, so the tool is never left
+// waiting.
+//
+// The child is a bb thread of its own, nested under the parent and owned by it,
+// with "auto" notifications: bb core wakes the parent with the child's answer
+// when its turn ends (child-thread-notifications.ts), which is the whole of "the
+// agent reports back". Nothing here waits for the child's work.
+
+/** A marker written before the child is created and kept until the answer is
+ * committed. A replayed request that finds it (the bridge died between the spawn
+ * and the answer) answers failed instead of creating a second child, so one
+ * Agent call is one agent across a restart. */
+function agentMarker(requestId: any = undefined) {
+  const root = answeredRoot();
+  return root === null ? null : join(root, "agent-" + requestId + ".opening");
+}
+
+async function openAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = {
+    sourceThreadId: threadId,
+    requestId: request.requestId,
+    prompt: request.prompt,
+    description: request.description,
+    type: request.type,
+  };
+  if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.spawn", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    // A refusal is an answer, not a throw: it carries the sentence the model acts on.
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused };
+    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
+    return { thread: answer.thread, refused: "" };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentSpawnRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request: any = {
+    requestId: String(event.requestId ?? ""),
+    prompt: String(event.prompt ?? ""),
+    description: String(event.description ?? ""),
+    type: String(event.agent_type ?? ""),
+    name: typeof event.name === "string" ? event.name : "",
+  };
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("agent-spawn-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread,
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+    const marker = agentMarker(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+  };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    const marker = agentMarker(request.requestId);
+    if (marker !== null && existsSync(marker)) {
+      await answer("failed", "", "bb was restarted while starting this agent; it may already be under this chat. Check its children before asking again.");
+      return;
+    }
+    if (marker !== null) {
+      const answeredDir = answeredRoot();
+      if (answeredDir === null) throw new Error("no answered-request directory is configured");
+      mkdirSync(answeredDir, { recursive: true, mode: 0o700 });
+      writeFileSync(marker, "", { mode: 0o600 });
+    }
+    const opened = await openAgent(threadId, request);
+    if (opened.refused !== "") {
+      await answer("refused", "", opened.refused);
+      return;
+    }
+    await answer("started", opened.thread, "");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not start the agent: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
   }
 }
 
