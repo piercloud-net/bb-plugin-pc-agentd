@@ -28,7 +28,7 @@
 // bb's own Skills and Automations sections are built-in plugins' navPanels
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
-import { createElement as h, useCallback, useEffect, useState } from "react";
+import { Component, createElement as h, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { registerAppsFooter } from "./apps.ts";
 import {
@@ -3216,6 +3216,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // takes it; off, so nothing will, and the card says so rather than promising).
   restartOwedWindow: "If you do not, your piercloud restarts for it inside your window.",
   restartOwedNoWindow: "If you do not, nothing restarts it: no window is set, and updates wait for you.",
+  // A PANE THAT COULD NOT DRAW ITSELF IS NOT AN EMPTY ONE (main, 2026-12-23, run 259): the page
+  // that failed one load and came back six minutes later said nothing at all in between, over a
+  // piercloud that was installing. These are the sentences that replace the blank: what this
+  // page could not do, and the age of the answer it still has.
+  paneNotDrawn: "This page could not draw your piercloud's updates just now. It is still reading them, and what it last read is above.",
+  paneLastRead: (age: any) => "It last read your piercloud " + age + ".",
+  paneNeverRead: "It had not read your piercloud's updates before this.",
+  paneJustRead: "less than a minute ago",
   // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
   // card-restart-truth, the standing BYOH canary slice-45925eed85f5, release
   // 0.3.166002, 18:27Z: the converge went green, PCREL-BOOT-INSTALL faulted at
@@ -4187,7 +4195,7 @@ function UpdatesSection() {
   // apply is the one place a read's answer reaches the card, so the two paths
   // that read (the tick and a tap's own settle) cannot disagree about it.
   const apply = useCallback((doc: any) => {
-    setRead((before: any) => updatesAfterRead(before, doc));
+    setRead((before: any) => updatesRemember(updatesAfterRead(before, doc)));
   }, []);
 
   // A REJECTION IS NOT AN ANSWER (defect A, 2026-12-18): the install runs this
@@ -4207,7 +4215,7 @@ function UpdatesSection() {
       doc = null;
       error = rejection;
     }
-    setRead((before: any) => updatesAfterRead(before, doc, error));
+    setRead((before: any) => updatesRemember(updatesAfterRead(before, doc, error)));
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -4505,11 +4513,17 @@ function UpdatesSection() {
       versionUnreadable(view, read.known)
         ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.versionUnreadable)
         : null,
-      // THE STORY ARM DRAWS THE SLICE'S POSITION TOO (NEW-256-B): this paint has no bar under it,
-      // so the count cardStepLine defers to is not on the page at all, and cardPageStepLine is
-      // what keeps a person watching from reading "Started 7 minutes ago" as a move that stopped.
-      cardPageStepLine(view) === "" ? null
-        : h("p", { className: "text-xs text-muted-foreground" }, cardPageStepLine(view)),
+      // ... AND NO SECOND POSITION UNDER IT (main, 2026-12-23, user walk run 259 on test).
+      // The decider's story IS the whole account, and while an install runs it carries its own
+      // position ("Step 1 of 78.") and its own step in words. cardPageStepLine drew the
+      // executor's operation clock beside it anyway: the withdrawal arm's sentence names no
+      // count, so the two guards below (storyNamesAStep, homeCardProgress) both answered nothing
+      // and test's page read a bare "step 1 since today at 21:58" -- no version, no "installing",
+      // no progress -- under a sentence about a release that was already history. A clock under
+      // a story is a claim about a step the story is not showing.
+      //
+      // SO THE STEP LINE IS DRAWN ONLY WHERE THERE IS NO STORY (below). One page, one position,
+      // and the position is the decider's.
       h(PatchLines, { patch: view.patch, inFlight, window }),
       windowBlock,
       tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
@@ -5197,12 +5211,74 @@ function PiercloudSection({ subPath }: any = undefined) {
   const chosen = panelForSubPath(subPath);
   return h("div", { className: "h-full overflow-auto" },
     h("div", { className: "mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:p-5" },
-      chosen === null
-        ? h(NoSuchPagePane, { subPath })
-        : h("div", { className: "flex flex-col gap-1" },
-          h("h2", { className: "text-base font-medium" }, chosen.title),
-          chosen.description === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, chosen.description)),
-      chosen === null ? null : h(chosen.render)));
+      // THE PAGE INSIDE THIS BOUNDARY, the section's own chrome outside it: a pane that throws
+      // while it draws takes its own paint with it and never this sidebar's, and what it is
+      // replaced by is the last answer it read (PaneLastKnew, one paragraph down).
+      h(PaneBoundary, null,
+        chosen === null
+          ? h(NoSuchPagePane, { subPath })
+          : h("div", { className: "flex flex-col gap-1" },
+            h("h2", { className: "text-base font-medium" }, chosen.title),
+            chosen.description === "" ? null : h("p", { className: "text-sm text-muted-foreground" }, chosen.description)),
+        chosen === null ? null : h(chosen.render))));
+}
+
+// PaneBoundary is what keeps a failed paint from being a blank page (see updatesLastKnew). It
+// is the ONE class component in this file, and it exists because the only React API that
+// catches a child's render throw is the class one: componentDidCatch / getDerivedStateFromError
+// have no hook, and a try/catch around h(chosen.render) cannot see a throw raised while React
+// renders the child it returned.
+//
+// It catches ONCE and stays caught for that mount: the pane's own tick keeps reading
+// underneath, and the next navigation or reload draws the fresh answer. Re-rendering the child
+// after a throw is the one thing this must not do -- a component that threw on a document will
+// throw on the same document -- so the fallback says what it last knew instead of guessing.
+export class PaneBoundary extends Component {
+  // React's own two members, said out loud because Component arrives as `any` from the ambient
+  // shim (bb provides the module, this repository carries no types for it). DECLARE, never a
+  // field: a class field initialises to undefined AFTER super() and would clobber the props and
+  // the state React just set (measured here: with `state: any;` this render threw "cannot read
+  // properties of undefined (reading 'children')" and the pane painted nothing -- the very
+  // defect this boundary exists to end).
+  declare state: any;
+  declare props: any;
+
+  constructor(props: any) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) return h(PaneLastKnew);
+    return h("div", { className: "flex flex-col gap-3" }, this.props.children);
+  }
+}
+
+// PaneLastKnew is the pane a throw leaves behind: WHAT THE PAGE LAST READ, WHEN, and that it is
+// still reading. No version is invented and no stage is claimed -- the facts are the last
+// answer's own, drawn from the same decider the page draws when it works, and the age is the
+// read's own instant (the store's), never the document's.
+export function PaneLastKnew() {
+  const answer = updatesLastKnew;
+  const view = answer !== null && typeof answer === "object" ? answer.view : null;
+  const at = answer !== null && typeof answer === "object" ? answer.at : NaN;
+  // THE AGE IS THE READ'S OWN INSTANT, and an answer read seconds ago is not one never read
+  // (updateAge answers "" under a minute, where the clock beside it is the whole fact -- here
+  // there is no clock, so the page says the smallest true thing instead).
+  const age = Number.isFinite(at) ? (updateAge(new Date(Number(at)).toISOString()) || UPDATE_COPY.paneJustRead) : "";
+  const known = view !== null && typeof view === "object" ? view : {};
+  const story = updateStory(known);
+  const headline = story !== null ? story.headline : "";
+  const running = typeof known.running === "string" && RELEASE_RE.test(known.running) ? known.running : "";
+  return h("div", { className: "flex flex-col gap-1", "data-pane-last-knew": "" },
+    headline === "" ? null : h("p", { className: "font-medium" }, headline),
+    headline === "" && running !== "" ? h("p", { className: "text-muted-foreground" }, UPDATE_COPY.running(running)) : null,
+    h("p", { className: "text-muted-foreground" }, UPDATE_COPY.paneNotDrawn),
+    h("p", { className: "text-xs text-muted-foreground" }, age === "" ? UPDATE_COPY.paneNeverRead : UPDATE_COPY.paneLastRead(age)));
 }
 
 // The panel's own sidebar: the section's rows, in the same order, drawn where
@@ -6281,8 +6357,13 @@ export function cardPageStepLine(view: any = undefined) {
 // one position and the one clock belong to the count a person is reading.
 export function storyNamesAStep(story: any = undefined) {
   if (story === null || story === undefined || !Array.isArray(story.sentences)) return false;
+  // THE DECIDER'S OWN SENTENCE CAPITALISES IT ("Step 3 of 78.", pc-tenant's
+  // updateStoryPositionSaid), and this guard was case-sensitive: the count the story was
+  // plainly printing did not match, so the guard answered "no step" and the executor's clock
+  // was drawn under a page that already had a position. One letter of a Go sentence decided
+  // whether a card printed one number or two.
   return story.sentences.some((line: any) => typeof line === "string"
-    && /(^|[^0-9])step [0-9]{1,4} of [0-9]{1,4}([^0-9]|$)/.test(line));
+    && /(^|[^0-9])step [0-9]{1,4} of [0-9]{1,4}([^0-9]|$)/i.test(line));
 }
 
 // platformStepLine is the ONE sentence a move in flight owes about its step clock:
@@ -7214,6 +7295,38 @@ export function updatesAfterRead(before: any = undefined, doc: any = undefined, 
     read_at: Date.now() };
 }
 
+// THE PANE MUST NEVER PAINT NOTHING (main, 2026-12-23, user walk run 259, tenant test): at
+// 21:5xZ, during the 0.3.234 install, /settings/updates came back as the shell alone -- the
+// section's sidebar and 44 characters of text, and not one word of the update -- and it came
+// back six minutes later. What a person saw was a blank page over a piercloud that was
+// installing, which is worse than any wrong sentence: it says nothing at all.
+//
+// So this file keeps the last answer it READ, not the last one it managed to paint, and a pane
+// that cannot draw itself draws that instead, with its age. The store is written where a read
+// lands (updatesRemember) and read only by the boundary's own paint, so a page that throws can
+// still say what it knew and when it knew it.
+//
+// IT IS A MODULE-LEVEL STORE ON PURPOSE: the throws this survives happen INSIDE the section's
+// render, which is exactly the point where a component's own state is unreachable.
+let updatesLastKnew: any = null;
+
+// updatesRemember keeps the newest answer this page has read, and answers the read it was
+// given so a caller can use it inline. Only a document is kept: a failed read has no fresher
+// fact than the one before it, and updatesAfterRead has already decided which view stands.
+export function updatesRemember(read: any = undefined) {
+  const known = read !== null && read !== undefined && typeof read === "object" ? read.known : undefined;
+  if (known !== null && known !== undefined && typeof known === "object") {
+    updatesLastKnew = { view: known, at: Number.isFinite(read.read_at) ? read.read_at : Date.now() };
+  }
+  return read;
+}
+
+// updatesLastAnswer is what the pane last read, and when. Exported for the boundary's paint and
+// for the suite's own readings; nothing else in this file may branch on it.
+export function updatesLastAnswer() {
+  return updatesLastKnew;
+}
+
 // pageReadLine is the pane's OWN freshness, and it exists because the slice's is not the same fact
 // (NEW-63-4, user-walk runs 63 and 64, tutto and test, 2026-12-20). Test's card carried "Checked for
 // a new piercloud version 11:18:20 PM" and tutto's carried nothing at all; on both, the instant the
@@ -7865,7 +7978,7 @@ function PiercloudHome() {
   const [promise, setPromise] = useState(null);
 
   const apply = useCallback((doc: any) => {
-    setRead((before: any) => updatesAfterRead(before, doc));
+    setRead((before: any) => updatesRemember(updatesAfterRead(before, doc)));
   }, []);
 
   // The home card's own read, with the same bound the section's card has (H3, readWithin):
@@ -7880,7 +7993,7 @@ function PiercloudHome() {
       doc = null;
       error = rejection;
     }
-    setRead((before: any) => updatesAfterRead(before, doc, error));
+    setRead((before: any) => updatesRemember(updatesAfterRead(before, doc, error)));
   }, [rpc]);
 
   useEffect(() => { void refresh(); }, [refresh]);

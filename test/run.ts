@@ -283,6 +283,15 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   };
   stub("react", [
     captureKey === null ? "const capture = null;" : "const capture = globalThis[" + JSON.stringify(captureKey) + "];",
+    // Component is the plugin's ONE class (the pane boundary that keeps a failed paint from being
+    // a blank page, app.ts's PaneBoundary). The harness captures the element tree and never
+    // renders it, so the class only has to exist and to keep props: a case reads the boundary's
+    // children, and the fallback's own paint is a case's firstState away.
+    "export class Component {",
+    "  constructor(props) { this.props = props || {}; this.state = {}; }",
+    "  static getDerivedStateFromError() { return null; }",
+    "  render() { return null; }",
+    "}",
     "export const createElement = (type, props, ...children) => capture && capture.captureTree ? ({ type, props: props || {}, children }) : null;",
     "export const useCallback = (fn) => fn;",
     "export const useEffect = () => {};",

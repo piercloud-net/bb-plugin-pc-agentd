@@ -6,6 +6,10 @@
 // typed, it does not describe bb's surface twice.
 
 declare module "react" {
+  // Component is the ONE reason this plugin has a class: a page inside a navPanel must not paint
+  // nothing when its own render throws, and getDerivedStateFromError has no hook form
+  // (src/app.ts's PaneBoundary).
+  export const Component: any;
   export const createElement: any;
   export const useCallback: any;
   export const useEffect: any;
