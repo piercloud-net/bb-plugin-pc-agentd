@@ -298,6 +298,10 @@ export function fakeAgentd(options: any = {}) {
     // own. The announced conversation runs a turn of its own at once, which is
     // what a chat opened a moment later replays from seq 0.
     helperOpen: options.helperOpen ?? null,
+    // The child agent this turn asked for (the Agent tool, lane bb-agents):
+    // pc-agentd writes agent.spawn.request on the chat's own watch and the bridge
+    // answers with the agent-spawn-result op.
+    agentSpawn: options.agentSpawn ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -469,6 +473,9 @@ export function fakeAgentd(options: any = {}) {
     // its own, so the announced conversation gets its own turn — the steps a chat
     // opened a moment later replays from seq 0. helperHold keeps that turn open
     // (a helper still working when its chat opens).
+    if (state.agentSpawn) {
+      emit(conversation, { type: "agent.spawn.request", turn: turnId, ...state.agentSpawn });
+    }
     if (state.helperOpen) {
       const announced = state.helperOpen;
       const helper = String(announced.conversation);

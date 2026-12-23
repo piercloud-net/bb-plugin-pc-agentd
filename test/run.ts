@@ -1591,7 +1591,7 @@ function bbLikeBundledSdk(params: any = {}) {
       spawn: async (args: any) => { registered.spawns.push(args); return { id: params.spawnedId ?? "thr_side" }; },
       // The wake-up's two calls (lane durable-shared): the thread's own DTO, and the
       // continue the page's button makes. params.wake.threads keys the DTOs.
-      get: async (args: any) => params.wake?.threads?.[args?.threadId] ?? null,
+      get: async (args: any) => params.threadsGet?.[args?.threadId] ?? params.wake?.threads?.[args?.threadId] ?? null,
       events: {
         list: async (args: any) => ({ events: params.wake?.events?.[args?.threadId] ?? [], maxSeq: 0, tag: "t" }),
       },
@@ -1709,6 +1709,171 @@ cases.sidechat = async () => {
     }
     check("a bb with no host refuses", refused !== null);
     check("and says which fact is missing", /no host to place the folder on/.test(String(refused && refused.message)));
+  }
+};
+
+
+// The Agent tool (lane bb-agents, the pi CLI's subagents extension is the
+// reference): ONE child bb thread, nested under the chat that asked for it, in
+// that chat's own environment, woken by bb itself ("auto"), and a cap whose
+// count comes from bb's truth rather than the daemon's bookkeeping.
+cases.agentSpawn = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+
+  // 1. The child lands in the parent's project and its own environment (the same
+  // folder), nested under the parent and owned by it, and the parent is the one
+  // bb wakes when the child's turn ends.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9", status: "idle" } },
+      threads: [{ id: "thr_old", status: "idle", parentThreadId: "thr_parent" }],
+      spawnedId: "thr_agent",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh and say what it gates.", description: "Read the CI gates", type: "general-purpose",
+    });
+    eq("the answer is the child's own thread", answer, { thread: "thr_agent", refused: "" });
+    eq("the children were asked for by parent", { parentThreadId: registered.threadLists[0].parentThreadId, limit: registered.threadLists[0].limit }, { parentThreadId: "thr_parent", limit: 25 });
+    eq("one spawn", registered.spawns.length, 1);
+    const spawn = registered.spawns[0];
+    eq("the agent lands in the parent's project", spawn.projectId, "proj_dino");
+    eq("it runs on this plugin's provider", spawn.providerId, "pi-durable");
+    eq("it works in the parent's own environment, which is the same folder", spawn.environment, { type: "reuse", environmentId: "env_9" });
+    eq("it nests under the parent chat", spawn.parentThreadId, "thr_parent");
+    eq("the parent owns its life: archiving the parent stops the agent", spawn.lifecycleOwnerThreadId, "thr_parent");
+    // The whole of "the agent reports back": bb core notices a child thread's turn
+    // end and wakes the parent with its answer. This plugin builds no reporter.
+    eq("bb's own finish notice is ON for an agent", spawn.parentNotifications, "auto");
+    eq("it is titled with the description", spawn.title, "Read the CI gates");
+    eq("the visible message is the task", spawn.input, [{ type: "text", text: "Read tools/ci.sh and say what it gates." }]);
+    eq("nothing of the machinery rides an agent-only part: the child starts on its task alone", spawn.input.length, 1);
+    eq("the new thread claims no startedOnBehalfOf", spawn.startedOnBehalfOf === undefined, true);
+  }
+
+  // 2. A name is the chat's title, so a running agent's name can be looked for
+  // and refused: two "reviewer"s cannot run in one chat.
+  {
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: null } },
+      threads: [{ id: "thr_r", status: "active", title: "reviewer: Read the CI gates" }],
+      spawnedId: "thr_agent2",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_2", prompt: "again", description: "Read the CI gates", type: "general-purpose", name: "reviewer",
+    });
+    check("a name already running in this chat is refused", answer.thread === "" && /already used by an agent running in this chat/.test(answer.refused), JSON.stringify(answer));
+    eq("and nothing was spawned", registered.spawns.length, 0);
+    // No environment yet (a chat whose workspace bb has not provisioned): the
+    // project's own, never a refusal.
+    const unnamed = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_3", prompt: "again", description: "Read the CI gates", type: "general-purpose",
+    });
+    eq("the project's own environment is the fallback", registered.spawns[0].environment, { type: "project-default" });
+    eq("an unnamed agent is titled with its description", registered.spawns[0].title, "Read the CI gates");
+    eq("and it started", unnamed, { thread: "thr_agent2", refused: "" });
+  }
+
+  // 3. The cap is 24 RUNNING agents: idle children do not count, and the 25th is
+  // refused with a sentence, not a crash.
+  {
+    const running = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i % 2 === 0 ? "active" : "starting" }));
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: running,
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_4", prompt: "one more", description: "One more", type: "general-purpose",
+    });
+    eq("the 25th running agent is refused", answer, { thread: "", refused: "This chat already has 24 agents running. Wait for one to finish, then ask again." });
+    eq("nothing was spawned", registered.spawns.length, 0);
+  }
+  {
+    const finished = Array.from({ length: 24 }, (_, i) => ({ id: "thr_" + i, status: i < 23 ? "idle" : "error" }));
+    const { bb, registered } = bbLikeBundledSdk({
+      threadsGet: { thr_parent: { id: "thr_parent", projectId: "proj_dino", environmentId: "env_9" } },
+      threads: finished,
+      spawnedId: "thr_agent3",
+    });
+    server.default(bb);
+    const answer = await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_5", prompt: "next", description: "Next", type: "general-purpose",
+    });
+    eq("finished children do not hold a place", answer, { thread: "thr_agent3", refused: "" });
+  }
+
+  // 4. A chat bb does not know is a sentence, never a spawn with no project.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ threadsGet: {} });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_gone", requestId: "ag_6", prompt: "p", description: "d", type: "general-purpose" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("an unknown chat is refused", refused !== null && /does not know the chat that asked/.test(String(refused.message)), String(refused && refused.message));
+    eq("and nothing was spawned", registered.spawns.length, 0);
+  }
+
+  // 5. A bb with no plugin SDK is a sentence, not a TypeError wearing a 500.
+  {
+    const { bb, registered } = bbLikeBundledSdk({ noSdk: true });
+    server.default(bb);
+    let refused: any = null;
+    try {
+      await registered.handlers["agent.spawn"]({ sourceThreadId: "thr_parent", requestId: "ag_7", prompt: "p", description: "d", type: "general-purpose" });
+    } catch (error: any) {
+      refused = error;
+    }
+    check("a bb with no plugin SDK is refused", refused !== null && /does not bind its plugin SDK/.test(String(refused.message)), String(refused && refused.message));
+  }
+};
+
+// The bridge half of the Agent tool: pc-agentd's request event becomes ONE child
+// thread through the plugin's server artifact, and the answer is the op the tool
+// waits on.
+cases.agentSpawnBridge = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agents-"));
+  const cli = fakeBbCli(dir);
+  process.env.PC_BB_CLI = cli.path;
+  process.env.PC_BB_SERVER_URL = "http://127.0.0.1:55555";
+  process.env.FAKE_BB_LOG = cli.log;
+  delete process.env.FAKE_BB_HOLD;
+  process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { thread: "thr_agent", refused: "" } });
+  const agent = fakeAgentd({
+    keepWatch: true,
+    agentSpawn: { conversation: "conv-9", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", agent_type: "general-purpose", name: "reviewer" },
+  });
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_parent", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("parent thread", () => out.messages.some((m: any) => m.id === 2));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_parent", clientRequestId: "turn-parent", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the agent was asked for in bb", () => cli.calls().some((call: any) => call.args[0] === "plugin" && call.args[1] === "rpc"));
+    const call = cli.calls().find((c: any) => c.args[0] === "plugin" && c.args[1] === "rpc");
+    check("the op is agent.spawn", call.args.includes("agent.spawn"), JSON.stringify(call.args));
+    eq("the op names the chat, the request and the agent", { ...call.input }, {
+      sourceThreadId: "thr_parent", requestId: "ag_1", prompt: "Read tools/ci.sh", description: "Read the CI gates", type: "general-purpose", name: "reviewer",
+    });
+    // THE TOOL MUST NEVER BE LEFT WAITING: the answer is the op, once.
+    await waitFor("the tool's answer", () => agent.state.frames.some((f: any) => f.op === "agent-spawn-result"));
+    const answers = agent.state.frames.filter((f: any) => f.op === "agent-spawn-result");
+    eq("one answer, and it carries the started child", { outcome: answers[0].outcome, thread: answers[0].thread, requestId: answers[0].requestId, conversation: answers[0].conversation },
+      { outcome: "started", thread: "thr_agent", requestId: "ag_1", conversation: "conv-9" });
+  } finally {
+    delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
   }
 };
 
