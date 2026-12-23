@@ -2,16 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.96] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An update that stopped is told the same way on every page, from one account. When the platform took a release back, the card printed the withdrawal alone: the failed attempt under it and its reason were gone, and the console's sentence plus this build's own clause named the running version twice in one paragraph. Now the console's account of a stopped update — what stopped, your piercloud's own reason in its own words, what it keeps, that the release was taken back, and what is owed — is the card's story, and the withdrawal adds to the failure instead of replacing it. bb's own Updates page stops saying "Checking for a new piercloud version…" over an answer it already has, and its one paragraph names the running version once, because the account's sentence that only restated it is no longer printed beside it. The same walk read a window section with nothing under its heading while an install ran, and a card that named no step where the slice itself recorded one: the section now says the fact in one sentence and keeps the window it read last, and the card draws your piercloud's one position ("step 50 of 78", or the slice's own words where no total can be stood behind). A machine row the slice cannot name says so before the press — "Connect this machine again to use it", greyed, with Connect again and Remove — and a row whose machine is connected again goes by itself.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
 - A heading is never left alone, and the card draws the slice's one position (closes #548)
 - A row the slice cannot name says so before the press, connects again from the card, and the old entry goes by itself (closes #551)
+- The console's one account is the card's, the running version is said once, and a settled answer wins over the check (closes #553)
 
 
 ## [0.2.95] - 2026-12-23
