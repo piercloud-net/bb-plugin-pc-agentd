@@ -799,6 +799,17 @@ const UPDATE_RUN_END_MAX = 4096;
 // and this card renders it verbatim instead of composing update-state sentences
 // of its own. The shape is the agreed contract: {state, version, headline,
 // sentences, action, facts}; facts are diagnostic only and never rendered.
+// UPDATE_MOVE is THE SLICE'S ONE POSITION AND ITS END, persisted by the same decider that
+// writes the story beside it (pc-install's update_move.go / updateMovePersist): a count
+// while a full pass's total can be stood behind, the part in plain words where it cannot,
+// and the finished release with its age for ninety minutes after the update ended
+// (NEW-238-A, NEW-240-A). This plugin READS it and republishes it; it never computes a
+// position of its own -- a second arithmetic here is exactly the disagreement the file
+// exists to end.
+const UPDATE_MOVE = process.env.PC_UPDATE_MOVE_FILE || "/var/lib/pc-update/move.json";
+const UPDATE_MOVE_MAX = 512;
+const UPDATE_MOVE_SAID_MAX = 60;
+const UPDATE_MOVE_AGE_MAX = 40;
 const UPDATE_STORY = process.env.PC_UPDATE_STORY_FILE || "/var/lib/pc-update/story.json";
 const UPDATE_STORY_MAX = 16384;
 const UPDATE_STORY_ACTIONS = ["chain", "install", "restart", "approve"];
@@ -2006,6 +2017,49 @@ async function storySnapshot() {
   } finally {
     await fh.close();
   }
+}
+
+// moveSnapshot reads the decider's move with the story's own discipline.
+async function moveSnapshot() {
+  let fh;
+  try {
+    fh = await open(UPDATE_MOVE, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile() || info.size > UPDATE_MOVE_MAX) return null;
+    const text = await fh.readFile("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
+// updateMoveView is that file as this card can vouch for it: a count with its own bound, or
+// the part in the slice's words, or the finished moment -- and null where it says none of
+// them. A field over its bound or of the wrong type is no field, and a move that ends up
+// empty is no move (fail closed: the pages then draw what they drew before it existed).
+export function updateMoveView(raw: any = undefined) {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const step = Number.isInteger(raw.step) && raw.step > 0 ? raw.step : 0;
+  const of = step > 0 && Number.isInteger(raw.of) && raw.of >= step ? raw.of : 0;
+  const said = typeof raw.said === "string" && raw.said.trim() !== "" && raw.said.trim().length <= UPDATE_MOVE_SAID_MAX
+    ? raw.said.trim() : "";
+  const done = updateVersion(raw.done);
+  const age = typeof raw.age === "string" && raw.age.trim() !== "" && raw.age.trim().length <= UPDATE_MOVE_AGE_MAX
+    ? raw.age.trim() : "";
+  if (of > 0) return { step, of };
+  if (said !== "") return { said };
+  if (done !== "" && age !== "") return { done, age };
+  return null;
 }
 
 async function runEndSnapshot() {
@@ -4824,8 +4878,11 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, story] = await Promise.all([updatesSnapshot(), storySnapshot()]);
+      const [read, story, move] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
+      // THE SLICE'S ONE POSITION, BESIDE ITS ONE STORY (NEW-238-A / NEW-240-A): validated
+      // here and drawn by the facts route and the card, never recomputed.
+      (view as any).move = updateMoveView(move);
       // THE DECIDER'S STORY IS THE CARD'S ONE UPDATE-STATE ACCOUNT (main's ruling 2026-12-21):
       // it is attached whole from the file pc-install persists, validated and unmapped, so
       // home, the Updates pane, the badge and the sidebar icon render the same bytes the
@@ -5166,6 +5223,14 @@ export function updateReleaseFacts(view: any = undefined) {
   // before this one gave. A field that appears only when it has something to say is additive in the
   // strict sense, and a reader that does not know the word draws what it drew before.
   if (story.length > 0) facts.story = story;
+  // THE POSITION THE SLICE DECIDED (NEW-238-A), and only where it decided one: a count over
+  // the whole update where its total can be stood behind, the part in plain words where it
+  // cannot ("part 2 of 2"), and the finished moment once it ended (NEW-240-A: {done, age}).
+  // A page that draws a step of its own arithmetic is the defect this field ends, and a key
+  // that appears only when it has something to say is additive for every reader that does
+  // not know the word (the rule the story field above already keeps).
+  const move = updateMoveView((source as any).move);
+  if (move !== null) facts.move = move;
   return facts;
 }
 
