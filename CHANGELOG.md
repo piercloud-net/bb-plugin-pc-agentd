@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.91] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Three surfaces stop saying one thing and drawing another. The updates card's window is a form the machines tab draws itself — its length, its time and its Stop — and the tab keeps its own 20 s beat, so a window another life opened shows up without anyone reloading. A spawn past the person's own cap waits in bb's own store instead of being refused, so the agent that asked reads a queue rather than a wall. And the rewind card is bb's own now, drawn in bb's item and above the composer, instead of the one Pi Roam used to draw for it.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
