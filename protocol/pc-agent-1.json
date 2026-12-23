@@ -39,6 +39,7 @@
             "respond",
             "site-result",
             "side-chat-result",
+            "thread-result",
             "bb-cli-result",
             "pi-package-result",
             "model-route-result",
@@ -614,6 +615,57 @@
             },
             "message": {
               "description": "The bridge's sentence for a refused or failed side chat; the empty string when opened.",
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "outcome",
+            "thread",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The bridge's answer to one thread.send.request (main's ruling 2026-12-23): sent names the bb thread whose new turn was started in thread; refused and failed carry one sentence in message the caller can act on (a destination that is not this conversation's own thread, its child or its parent; a person's stop that came after the wake was queued; a bb that would not take it). One result op for every thread.* request, so a second request op (a spawn, a stop) settles here too and moves no vocabulary. It is the only route by which a wake settles; a requestId that already has a result is answered duplicate=true and changes nothing, and one the conversation never committed is refused not-found. The sender is never on the wire: it is the conversation the request was derived from.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "thread-result"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "outcome": {
+              "enum": [
+                "sent",
+                "refused",
+                "failed"
+              ]
+            },
+            "thread": {
+              "description": "The destination thread the new turn was started in when sent; the empty string otherwise.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "message": {
+              "description": "The bridge's sentence for a refused or failed wake; the empty string when sent.",
               "type": "string",
               "maxLength": 1024
             }
@@ -1476,6 +1528,22 @@
         },
         "additionalProperties": false
       },
+      "thread-result": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "duplicate"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "skills": {
         "type": "object",
         "required": [
@@ -2113,6 +2181,7 @@
                 "plugin.request",
                 "sites.request",
                 "side-chat.request",
+                "thread.send.request",
                 "bb.cli-request",
                 "pi.package-request",
                 "model.route-request",
@@ -2510,6 +2579,54 @@
               "additionalProperties": false
             },
             {
+              "description": "A wake (main's ruling 2026-12-23): start a turn in thread carrying text, derived from the conversation's own pc.thread-send-request journal entry, append-only and seq-stable like every other event. The bridge inside bb starts it and answers with thread-result, never through this event. The SENDER is not a field: it is the conversation this event came out of, which the bridge already watches, so no caller can name another chat as the sender. mode is start (only an idle thread) or queue-if-active (behind the turn it is running); nothing here is a steer. idempotencyKey is the wake's stable id, so a replay after a crash or a restart starts ONE turn. at is the daemon's clock at the commit: a person's stop that comes after it wins and the wake is not started. A wake from a timer says so in text (pc-timers' timerText), because bb has no initiator field for it.",
+              "properties": {
+                "type": {
+                  "const": "thread.send.request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "thread": {
+                  "description": "The destination bb thread.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mode": {
+                  "enum": [
+                    "start",
+                    "queue-if-active"
+                  ]
+                },
+                "idempotencyKey": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "at": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "thread",
+                "text",
+                "mode",
+                "idempotencyKey",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
               "description": "One bb command the agent asked for through the bb_command tool, derived from the conversation's own bb.cli-request journal entry, append-only and seq-stable like every other event. plugin and verb are the tool's whitelist; args is that verb's fields as a JSON object string. The provider's host artifact inside bb validates it again, runs the bb CLI in the thread's workspace as pc-bb, and answers with the bb-cli-result op, never through this event.",
               "properties": {
                 "type": {
@@ -2807,6 +2924,7 @@
     "respond": "the bb provider's answer to one plugin.request, committed as that request's result: status installed|declined|refused|failed|disabled|uninstalled, the plugin name, the staged tree's sha256 when one was installed, and the host's own reason for the status — optional, and empty when the host sent none — which is how a refusal says WHICH guard stopped it rather than listing the classes it might have been (#1592). Deduplicated by requestId across restarts: the first respond for a requestId commits the result, every later one answers duplicate=true and commits nothing, so a retried answer never becomes a second result. A respond for a requestId the conversation never committed is refused not-found.",
     "site-result": "the sites host's answer to one sites.request (websites plan P6), committed as that request's sites.result entry: outcome done|declined|refused|failed|incomplete, the site name, the composed host, the receiver's own code, and the release it landed. The daemon stores the outcome verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond: the first site-result commits, every later one answers duplicate=true, and a site-result for a requestId the conversation never committed is refused not-found.",
     "side-chat-result": "the bridge's answer to one side-chat.request (dev-zone-home ADR), committed as that request's pc.side-chat-result entry: outcome opened|refused|failed, the new bb thread's id when opened, and the bridge's sentence otherwise. Deduplicated by requestId across restarts under the same rule as respond and site-result. The side_chat tool that commits the request refuses a folder outside the home or in its excluded set, a second side chat in one turn, and any side chat from a conversation that was itself opened as one.",
+    "thread-result": "the bridge's answer to one thread.send.request (main's ruling 2026-12-23), committed by the daemon as that request's pc.thread-send-result entry: outcome sent|refused|failed, the destination thread whose new turn was started when sent, and the bridge's one sentence otherwise. Deduplicated by requestId across restarts under the same rule as side-chat-result. The three rules it carries live in the op: the destination must be the sending conversation's own thread, a child or its parent; the idempotencyKey makes a replayed wake ONE turn; and a person's stop recorded at or after the wake's commit refuses it.",
     "skills": "the skills bb enables (its plugins' and its projects' SKILL.md folders), as one daemon-wide list: name and description from each SKILL.md's frontmatter and the absolute path of the file itself, under the tenant home so the dev zone can read it. Replaced as a whole on every frame and never journalled; the daemon lists the skills to the model as pi's available_skills prompt section, before every request, for every conversation (old and new) — the agent reads a skill's SKILL.md with its read tool when the task matches the description. The daemon never reads the files itself: pc-agent cannot reach the home.",
     "bb-cli-result": "the provider bridge's answer to one bb.cli-request (pc-tenant #1787), committed as that request's bb.cli-result entry: outcome done|refused|failed, the bridge's own code for anything but a done, and what the command printed. The daemon stores the answer verbatim and never reclassifies it. Deduplicated by requestId across restarts under the same rule as respond, site-result and side-chat-result: the first answer commits, every later one answers duplicate=true, and one for a requestId the conversation never committed is refused not-found.",
     "model-catalog": "The chat models of every row this slice holds a key for, so bb's model menu can list them. A READ: it writes nothing, and it answers rows the relay calls servable and keyed, minus classifier and local rows (neither runs a conversation). Each row carries the models it offers — its own list for a confidential or custom row, pi-ai's catalog for a catalog row — with the thinking levels each model supports, already in bb's own vocabulary (pi's off is bb's none, and pi's minimal is never offered). Capped at 2000 models total with truncated=true, because bb's own answer caps each list at 1000 entries.",
