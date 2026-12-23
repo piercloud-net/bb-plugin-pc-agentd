@@ -4657,6 +4657,10 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     prompt: request.prompt,
     description: request.description,
     type: request.type,
+    // The person's own cap, read by pc-agentd from subagents.json through the
+    // shared loadSettings: the server artifact holds no number of its own, and it
+    // queues the spawn rather than refusing it (main's ruling 2026-12-23).
+    maxConcurrent: request.maxConcurrent,
   };
   if (typeof request.name === "string" && request.name !== "") input.name = request.name;
   const dir = state.tempDir || tmpdir();
@@ -4671,9 +4675,12 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
     // A refusal is an answer, not a throw: it carries the sentence the model acts on.
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused };
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused, queued: false };
+    // And so is a place in the line: no chat exists yet, and the server artifact
+    // starts it when the chat has a free slot. Nothing here waits for that.
+    if (answer.queued === true) return { thread: "", refused: "", queued: true };
     if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
-    return { thread: answer.thread, refused: "" };
+    return { thread: answer.thread, refused: "", queued: false };
   } finally {
     rmSync(inputPath, { force: true });
   }
@@ -4688,6 +4695,7 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     description: String(event.description ?? ""),
     type: String(event.agent_type ?? ""),
     name: typeof event.name === "string" ? event.name : "",
+    maxConcurrent: Number(event.max_concurrent),
   };
   const answer = async (outcome: any, thread: any, message: any) => {
     await state.client.request("agent-spawn-result", {
@@ -4718,6 +4726,13 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     const opened = await openAgent(threadId, request);
     if (opened.refused !== "") {
       await answer("refused", "", opened.refused);
+      return;
+    }
+    if (opened.queued === true) {
+      // The agent waits for a free slot in this chat's own line, and STARTS ITSELF
+      // when one is free: the marker comes off because this request is answered —
+      // the queue, not this bridge, is what remembers it now.
+      await answer("queued", "", "");
       return;
     }
     await answer("started", opened.thread, "");
