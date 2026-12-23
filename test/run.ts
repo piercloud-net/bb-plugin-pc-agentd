@@ -14781,9 +14781,12 @@ cases.updatesReleaseRoute = async () => {
     // reading of the document.
     // ... AND THE RELEASE IT HOLDS IS NOT "WAITING" WHILE IT INSTALLS: "applying" names it,
     // and a page that drew both would say two things about one minute.
+    // ... AND WHETHER THIS PAGE'S OWN OPEN ASKED FOR A CHECK (server.ts's updateCheckAsk,
+    // 2026-12-23): false while a release is being applied, because the run that is moving the
+    // slice writes the document both surfaces read and a second start is a no-op by design.
     eq("the facts are the release that runs, the install in flight and its step",
-      facts, { running: "0.3.194", state: "applying", applying: "0.3.195", step: 2, of: 6,
-        staged: "", ended: "" });
+      facts, { running: "0.3.194", state: "applying", checking: false, applying: "0.3.195",
+        step: 2, of: 6, staged: "", ended: "" });
     // ... AND THE SAME ANSWER THE CARD BESIDE IT DRAWS: the route and "updates.status"
     // are one view. A page that asked both would read two numbers only if this plugin
     // had two readers, which is exactly what the route must not be.
@@ -14799,8 +14802,8 @@ cases.updatesReleaseRoute = async () => {
     live = await load(true);
     const settled = JSON.parse(await (await live.route[2]()).text());
     eq("a settled slice publishes the release it runs, no held release and no step",
-      settled, { running: "0.3.195", state: "up_to_date", applying: "", step: 0, of: 0,
-        staged: "", ended: "" });
+      settled, { running: "0.3.195", state: "up_to_date", checking: false, applying: "",
+        step: 0, of: 0, staged: "", ended: "" });
     // A VERSION THIS BUILD CANNOT STAND BEHIND IS NO VERSION: the grammar is the
     // document's own, so text that is not a release never reaches a page as one.
     document({ running: { version: "banana" }, state: "partly" });
