@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.89] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The home card now says what the Updates card says. Where this piercloud's own counts say packages are waiting, or say it cannot tell, the home no longer draws the release's "up to date" sentence over them: it names the release it runs and then the counts' own words, from the same document the Updates card reads. A document that carries no counts is never called up to date, in either place. And while an update installs, the home names the release the piercloud still runs, under the story that names the one arriving.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
