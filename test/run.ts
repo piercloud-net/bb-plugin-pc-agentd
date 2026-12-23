@@ -378,7 +378,7 @@ cases.protocol = async () => {
     // environment.* and select are the environment lane's ops in the same copy.
     // accounts is a provider's account order, switch and rests (pc-tenant #4485).
     // adopt is lane subagents' binding of a child thread to the helper's running conversation (design B).
-    ["abort", "accounts", "adopt", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "watch"]);
+    ["abort", "accounts", "adopt", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -390,6 +390,119 @@ cases.protocol = async () => {
     protocol.frames.event.properties.event.oneOf.map((branch: any) => branch.properties.type.const).includes("plugin.request"), true);
   eq("cap", protocol.transport.max_frame_bytes, 1024 * 1024);
   check("strict decode names duplicate keys", /duplicate key/.test(protocol.transport.decode));
+};
+
+// cases.wake: the thread.send op's rules on the bridge side (main's ruling
+// 2026-12-23). One op starts a turn in another bb thread, and the rules that say
+// who may wake whom live HERE, in the op, because this is the side that knows bb's
+// thread tree and the person's stops.
+cases.wake = async () => {
+  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
+  const dir = mkdtempSync(join(tmpdir(), "bb-wake-"));
+  const dataDir = join(dir, "data");
+  mkdirSync(dataDir, { recursive: true });
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  process.env.PC_BB_DATA_DIR = dataDir;
+  const agent = fakeAgentd({});
+  await agent.listen();
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const wakeFrames = () => agent.state.threadResults ?? [];
+  const sends = () => api.state.sends;
+  let turns = 0;
+  // One wake: a turn in the thread named, carrying the wake the daemon emitted.
+  const wake = async (event: any) => {
+    agent.state.threadSend = event;
+    turns += 1;
+    const before = wakeFrames().length;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 100 + turns, method: "turn/start",
+      params: { threadId: "thr_own", clientRequestId: "turn-wake-" + String(turns), input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the wake's answer", () => wakeFrames().length > before);
+    agent.state.threadSend = undefined;
+    return wakeFrames()[wakeFrames().length - 1];
+  };
+  try {
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    await waitFor("initialize", () => out.messages.some((m: any) => m.id === 1));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_own", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("thread/start", () => out.messages.some((m: any) => m.id === 2));
+
+    // 1. THE WAKE ITSELF: a turn in the conversation's OWN thread, marked as coming
+    // from it (senderThreadId), with the daemon's mode passed through.
+    const own = await wake({ requestId: "wake_1", thread: "thr_own", text: "timer fired: check the build", mode: "start", idempotencyKey: "pc-timers:7", at: Date.now() });
+    eq("a wake to its own thread is sent", own.outcome, "sent");
+    eq("the answer names the thread the turn started in", own.thread, "thr_own");
+    eq("one send reached bb", sends().length, 1);
+    eq("the sender is THIS conversation's thread, never an argument", sends()[0].body.senderThreadId, "thr_own");
+    eq("start stays start: a wake never steals a live turn", sends()[0].body.mode, "start");
+    eq("the wake's words are the byte the daemon wrote", sends()[0].body.input, [{ type: "text", text: "timer fired: check the build" }]);
+
+    // 2. A CHILD and a PARENT are family; a stranger is not (rule 1).
+    api.state.threadParents["thr_child"] = "thr_own";
+    api.state.threadParents["thr_parent"] = null;
+    api.state.threadParents["thr_own"] = "thr_parent";
+    api.state.threadStatus["thr_own"] = "idle";
+    api.state.threadStatus["thr_parent"] = "idle";
+    api.state.threadStatus["thr_child"] = "idle";
+    api.state.threadParents["thr_stranger"] = null;
+    api.state.threadStatus["thr_stranger"] = "idle";
+    const child = await wake({ requestId: "wake_2", thread: "thr_child", text: "report", mode: "start", idempotencyKey: "k-child", at: Date.now() });
+    eq("a child is a place this chat may wake", child.outcome, "sent");
+    const parent = await wake({ requestId: "wake_3", thread: "thr_parent", text: "done", mode: "start", idempotencyKey: "k-parent", at: Date.now() });
+    eq("its parent is too", parent.outcome, "sent");
+    const stranger = await wake({ requestId: "wake_4", thread: "thr_stranger", text: "hello", mode: "start", idempotencyKey: "k-stranger", at: Date.now() });
+    eq("a stranger's thread is refused", stranger.outcome, "refused");
+    check("and the refusal names which rule it broke", /not this one, a chat it started, or the chat that started it/.test(String(stranger.message)));
+    eq("nothing was sent to the stranger", sends().length, 3);
+    const missing = await wake({ requestId: "wake_5", thread: "thr_ghost", text: "hello", mode: "start", idempotencyKey: "k-ghost", at: Date.now() });
+    eq("a thread bb does not have is refused, not guessed at", missing.outcome, "refused");
+    check("the refusal names the thread", String(missing.message).includes("thr_ghost"));
+
+    // 3. RULE 2: the idempotency key makes a replay ONE turn, across a restart of
+    // this bridge too: the marker lives in the plugin's own data dir.
+    const sentBefore = sends().length;
+    const replay = await wake({ requestId: "wake_6", thread: "thr_own", text: "timer fired: check the build", mode: "start", idempotencyKey: "pc-timers:7", at: Date.now() });
+    eq("a replayed wake answers sent", replay.outcome, "sent");
+    eq("and starts no second turn", sends().length, sentBefore);
+    // The crash window: the claim was written and the answer never came. The
+    // bridge must not risk a second turn; it says so, plainly.
+    const claimed = join(dataDir, "plugin-requests", "sent-crashy.json");
+    mkdirSync(dirname(claimed), { recursive: true });
+    writeFileSync(claimed, JSON.stringify({ state: "claim", at: Date.now(), thread: "thr_own" }));
+    const cut = await wake({ requestId: "wake_7", thread: "thr_own", text: "late", mode: "start", idempotencyKey: "crashy", at: Date.now() });
+    eq("a wake cut by a crash is not sent twice", cut.outcome, "failed");
+    check("and the answer tells the caller to look before sending again", /may already be in that chat/.test(String(cut.message)));
+    eq("no turn was started for it", sends().length, sentBefore);
+
+    // 4. RULE 3: a person's stop wins over a wake that was already queued. The
+    // wake's own at is the commit time; a stop at or after it refuses the wake.
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: "thr_own", intent: "interrupt" } }));
+    await waitFor("the stop", () => out.messages.some((m: any) => m.id === 3));
+    const queued = await wake({ requestId: "wake_8", thread: "thr_own", text: "queued before the stop", mode: "start", idempotencyKey: "k-before", at: Date.now() - 60000 });
+    eq("a wake queued before the person's stop is refused", queued.outcome, "refused");
+    check("the refusal says the stop won", /They stopped that chat after this wake was queued/.test(String(queued.message)));
+    eq("and nothing was sent", sends().length, sentBefore);
+    const after = await wake({ requestId: "wake_9", thread: "thr_own", text: "a new request", mode: "start", idempotencyKey: "k-after", at: Date.now() + 1000 });
+    eq("a wake committed after the stop still runs", after.outcome, "sent");
+    eq("one more send", sends().length, sentBefore + 1);
+
+    // 5. THE WIRE: the answer is the schema's thread-result branch, and the wake is
+    // a declared event, never a new op per caller.
+    check("thread-result is a verb of the shared schema", protocol.frames.request.oneOf.some((v: any) => v.properties.op.const === "thread-result"));
+    check("and the wake event is declared", protocol.frames.event.properties.event.oneOf.some((b: any) => b.properties.type.const === "thread.send.request"));
+  } finally {
+    delete process.env.PC_BB_SERVER_URL;
+    // No SWALLOWED deadline and no swallowed close here: this file's own tooth
+    // refuses a catch that answers undefined (cases.pluginRequest's last check
+    // reads these bytes for the spelling), and a close that fails must fail the case.
+    try { await agent.close(); } catch { /* the fake daemon was already closed */ }
+    try { await api.close(); } catch { /* the fake bb API was already closed */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 cases.bridge = async () => {
@@ -5144,6 +5257,14 @@ function fakeBbApi(logPath: any = undefined) {
     // Every model route raise this bb received, in order, with the facts the
     // bridge sent it: the case reads what the owner would have been shown.
     modelRouteRaises: [] as any[],
+    // The thread tree this fake bb has (main's ruling 2026-12-23, the wake op):
+    // parentThreadId per thread id, the status of each, and every message the
+    // bridge asked bb to start a turn with. A thread absent from parents AND
+    // status is one bb does not have (a 404), which is how a wake to a stranger
+    // is refused rather than guessed at.
+    threadParents: {} as Record<string, any>,
+    threadStatus: {} as Record<string, any>,
+    sends: [] as any[],
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -5197,6 +5318,29 @@ function fakeBbApi(logPath: any = undefined) {
       // case writes <hold>/<id>.answer). Without this route every card read "an
       // approved install answers installed: got declined", because the generic
       // {ok:true} below carries no decision.
+      // THE WAKE'S TWO ROUTES (main's ruling 2026-12-23): the thread row the
+      // bridge reads to place a destination in the family (its own thread, a
+      // child, its parent), and the send that starts the turn.
+      const threadRoute = typeof req.url === "string" ? /^\/api\/v1\/threads\/([^/]+)(\/messages)?$/.exec(req.url) : null;
+      if (threadRoute !== null) {
+        const id = decodeURIComponent(threadRoute[1]);
+        if (req.method === "GET" && threadRoute[2] === undefined) {
+          if (state.threadParents[id] === undefined && state.threadStatus[id] === undefined) {
+            res.writeHead(404, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "not_found", message: "no such thread" } }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ thread: { id, parentThreadId: state.threadParents[id] ?? null, status: state.threadStatus[id] ?? "idle" } }));
+          return;
+        }
+        if (req.method === "POST" && threadRoute[2] === "/messages") {
+          state.sends.push({ id, body });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, delivery: "sent", messageSequence: 1 }));
+          return;
+        }
+      }
       const rpcRoute = req.method === "POST" && typeof req.url === "string"
         ? /^\/api\/v1\/plugins\/([^/]+)\/rpc\/(.+)$/.exec(req.url)
         : null;
