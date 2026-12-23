@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - Every instant on the card and on the restart block under it is the reader's clock, and a stamp that lost its zone is UTC (closes #533)
+- The answer rides thread-result when the daemon says it can carry one (closes #535)
 
 
 ## [0.2.92] - 2026-12-23
