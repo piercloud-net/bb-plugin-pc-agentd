@@ -298,6 +298,10 @@ export function fakeAgentd(options: any = {}) {
     // own. The announced conversation runs a turn of its own at once, which is
     // what a chat opened a moment later replays from seq 0.
     helperOpen: options.helperOpen ?? null,
+    // The child agent this turn asked for (the Agent tool, lane bb-agents):
+    // pc-agentd writes agent.spawn.request on the chat's own watch and the bridge
+    // answers with the agent-spawn-result op.
+    agentSpawn: options.agentSpawn ?? null,
     // The helper's report this turn carries (lane subagents, design B).
     subagentReport: options.subagentReport ?? null,
     // The conversations a helper.open announced: conversation -> { requestId, turn, open }.
@@ -457,6 +461,10 @@ export function fakeAgentd(options: any = {}) {
     // The row the agent asked the owner to add or edit (lane classifier-models):
     // the event the bridge dry-runs, cards and answers with model-route-result.
     if (state.modelRouteRequest) emit(conversation, { type: "model.route-request", turn: turnId, ...state.modelRouteRequest });
+    // The wake the agent's send_to_thread — or the timers half's own task —
+    // committed (main's ruling 2026-12-23): the event the bridge starts a turn
+    // for and answers with thread-result. A case sets it per turn.
+    if (state.threadSend) emit(conversation, { type: "thread.send.request", turn: turnId, ...state.threadSend });
     // A helper's report to this chat (lane subagents, design B): the engine places it
     // as an input here, so it opens a turn of its own in which this event lands.
     if (state.subagentReport) emit(conversation, { type: "subagent.report", turn: turnId, ...state.subagentReport });
@@ -465,6 +473,9 @@ export function fakeAgentd(options: any = {}) {
     // its own, so the announced conversation gets its own turn — the steps a chat
     // opened a moment later replays from seq 0. helperHold keeps that turn open
     // (a helper still working when its chat opens).
+    if (state.agentSpawn) {
+      emit(conversation, { type: "agent.spawn.request", turn: turnId, ...state.agentSpawn });
+    }
     if (state.helperOpen) {
       const announced = state.helperOpen;
       const helper = String(announced.conversation);
@@ -768,6 +779,20 @@ export function fakeAgentd(options: any = {}) {
           if (state.packages.length >= waiter.count) waiter.resolve();
           else state.packageWaiters.push(waiter);
         }
+        return reply(socket, id, { accepted: true, duplicate: false });
+      }
+      // The wake's answer (main's ruling 2026-12-23): the same dedup as
+      // respond, on its own op. A second answer for one requestId is
+      // duplicate=true and changes nothing.
+      case "thread-result": {
+        const record = state.conversations.get(frame.conversation);
+        if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        state.threadResults = state.threadResults ?? [];
+        const key = frame.conversation + "\u001f" + frame.requestId;
+        state.threadAnswered = state.threadAnswered ?? new Set();
+        if (state.threadAnswered.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
+        state.threadAnswered.add(key);
+        state.threadResults.push(frame);
         return reply(socket, id, { accepted: true, duplicate: false });
       }
       // The model route answer (lane classifier-models): the same dedup as

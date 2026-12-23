@@ -126,6 +126,13 @@ const FIELD_CAPS: Record<string, any> = {
   abort: { conversation: MAX_ID_CHARS },
   respond: { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, name: MAX_NAME_CHARS, hash: MAX_HASH_CHARS },
   "side-chat-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
+  // The answer to one thread.send.request (main's ruling 2026-12-23): sent names
+  // the destination whose new turn was started; thread is empty otherwise, and
+  // message is the bridge's one sentence for a refusal or a failure.
+  "thread-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, thread: MAX_ID_CHARS, message: 1024 },
+  // The answer to one agent.spawn.request (the Agent tool, lane bb-agents): the
+  // child bb thread's id when it started, the bridge's sentence otherwise.
+  "agent-spawn-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, thread: MAX_ID_CHARS, message: 1024 },
   "bb-cli-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, code: 128, output: 60000 },
   // The answer to a pi package request (t875). Every string here is a field of
   // the schema's pi-package-result branch; version and integrity are empty on a
@@ -143,7 +150,7 @@ const FIELD_CAPS: Record<string, any> = {
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
 // declined request stage nothing), so the non-empty rule has one named
 // exception rather than a second decoder.
-const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
+const EMPTY_ALLOWED: Record<string, any> = { respond: ["hash"], "side-chat-result": ["thread", "message"], "thread-result": ["thread", "message"], "agent-spawn-result": ["thread", "message"], "bb-cli-result": ["code", "output"], "pi-package-result": ["version", "integrity"], "model-route-result": ["provider", "host", "reason"] };
 
 // The typed refusal of a frame the pinned schema forbids. It names the field and
 // the cap and never the value, so a refusal cannot echo a prompt or an id.
@@ -1670,6 +1677,24 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // seconds and the delta stream never waits on it.
       void handleBbCliRequest(threadId, event).catch((error) => {
         if (process.env.PC_AGENT_DEBUG) process.stderr.write("bb command: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "thread.send.request": {
+      // A wake (main's ruling 2026-12-23). Off this event's stack, like a side
+      // chat: the delta stream never waits on bb's API.
+      void handleThreadSendRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("thread send: " + String(error?.message ?? error) + "\n");
+      });
+      break;
+    }
+    case "agent.spawn.request": {
+      // The agent asked for a child agent (the Agent tool, the pi CLI's subagents
+      // extension is the reference). Off this event's stack, like a plugin
+      // request: creating a thread is bb's API and the delta stream never waits
+      // on it.
+      void handleAgentSpawnRequest(threadId, event).catch((error) => {
+        if (process.env.PC_AGENT_DEBUG) process.stderr.write("agent spawn: " + String(error?.message ?? error) + "\n");
       });
       break;
     }
@@ -4375,6 +4400,305 @@ async function handleSideChatRequest(threadId: any = undefined, event: any = und
   }
 }
 
+// --- wakes: one op, thread.send (main's ruling 2026-12-23) ------------------
+//
+// pc-agentd commits a pc.thread-send-request entry — a tool's send_to_thread, or
+// the timers half's own Durable task — and its thread.send.request event reaches
+// this bridge. The bridge starts a turn in bb and answers with the thread-result
+// op, which the daemon commits as the request's result. Every exit answers, so
+// nothing is left waiting; a wake that arrives after a restart finds its journal
+// entry and is answered then.
+//
+// THE RULES LIVE HERE, in the op, and not in a caller:
+//   1. the destination must be this conversation's own thread, one of its
+//      children, or its parent. Only bb knows the tree, and only the frame this
+//      event arrived on names the SENDER, so a model can never write into a
+//      stranger's chat by typing an id.
+//   2. the idempotencyKey makes a replay ONE turn: a wake already sent answers
+//      sent and starts nothing, and a wake whose send was cut by a crash answers
+//      failed rather than risking a second turn.
+//   3. a person's stop wins: a stop recorded for the destination at or after the
+//      wake's commit refuses it, so a wake queued before the stop never starts.
+//   4. no cap of its own — the caps belong to the tools that ask (pc-timers'
+//      words.ts: 30 minutes per wait, one heartbeat).
+//   5. a timer's wake says so in its text (words.ts's timerText): bb has no
+//      initiator field, and the text is where an agent-started turn is marked.
+
+/** Where this bridge records what it has sent, beside the answered-request
+ * markers: one file per idempotency key, so a restart can tell a wake that landed
+ * from one it never sent. */
+function threadSendMarker(key: any = undefined) {
+  const root = answeredRoot();
+  if (root === null) return null;
+  const safe = String(key ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120);
+  if (safe === "") return null;
+  return join(root, "sent-" + safe + ".json");
+}
+
+function readMarker(path: any = undefined) {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : { state: "claim" };
+  } catch {
+    return { state: "claim" };
+  }
+}
+
+/** The stops this bridge has seen, by thread, kept in its own file so a bb
+ * restart does not forget the person's last word. */
+function threadStopsPath() {
+  return state.dataDir === null ? null : join(state.dataDir, "thread-stops.json");
+}
+
+function threadStoppedAt(threadId: any = undefined) {
+  const path = threadStopsPath();
+  if (path === null) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    const at = parsed?.stops?.[String(threadId ?? "")];
+    return typeof at === "number" && Number.isFinite(at) ? at : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Record that a person stopped this thread now (called from thread/stop, before
+ * the abort goes out). Read-modify-write: a few dozen bytes, on a tap. */
+function noteThreadStop(threadId: any = undefined) {
+  const path = threadStopsPath();
+  if (path === null) return;
+  const id = String(threadId ?? "");
+  if (id === "") return;
+  let stops: any = {};
+  try {
+    stops = JSON.parse(readFileSync(path, "utf8"))?.stops ?? {};
+  } catch {
+    stops = {};
+  }
+  if (stops === null || typeof stops !== "object") stops = {};
+  stops[id] = Date.now();
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, JSON.stringify({ v: 1, stops }), { mode: 0o600 });
+  } catch (error: any) {
+    if (process.env.PC_AGENT_DEBUG) process.stderr.write("thread stop not recorded: " + String(error?.message ?? error) + "\n");
+  }
+}
+
+/** One thread row from bb's own API, or null when it cannot be read. A read that
+ * fails is never a claim about the tree: the wake is refused rather than guessed
+ * at. The route answers the row itself in some versions and {thread} in others,
+ * so both are read here and neither is assumed. */
+async function threadRow(id: any = undefined) {
+  try {
+    const answer: any = await bbApi("GET", "/api/v1/threads/" + encodeURIComponent(String(id ?? "")));
+    const row = answer?.thread ?? answer;
+    return row !== null && typeof row === "object" ? row : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Rule 1: this conversation's own thread, its children and its parent — one
+ * level each way, which is what the ruling names. Answers a refusal sentence or
+ * which member it is. */
+async function threadFamily(sender: any = undefined, destination: any = undefined) {
+  const from = String(sender ?? "");
+  const to = String(destination ?? "");
+  if (from === "" || to === "") return { refusal: "That is not a thread this chat can reach." };
+  if (to === from) return { kind: "own" };
+  const dest = await threadRow(to);
+  if (dest === null) return { refusal: "bb has no thread " + to + " (or could not read it just now), so nothing was sent." };
+  if (String(dest.parentThreadId ?? "") === from) return { kind: "child" };
+  const own = await threadRow(from);
+  if (own !== null && String(own.parentThreadId ?? "") === to) return { kind: "parent" };
+  return { refusal: "That chat is not this one, a chat it started, or the chat that started it, so a message cannot be sent there." };
+}
+
+/** Rules 1-3, then bb's own send: one turn in the destination, marked as coming
+ * from THIS thread. */
+async function sendWake(threadId: any = undefined, request: any = undefined) {
+  const family = await threadFamily(threadId, request.thread);
+  if (family.refusal !== undefined) return { outcome: "refused", thread: "", message: family.refusal };
+  const stoppedAt = threadStoppedAt(request.thread);
+  if (stoppedAt !== undefined && stoppedAt >= request.at) {
+    return {
+      outcome: "refused",
+      thread: "",
+      message: "They stopped that chat after this wake was queued, so it was not started. Ask them before sending again.",
+    };
+  }
+  const marker = threadSendMarker(request.idempotencyKey);
+  if (marker !== null) {
+    if (existsSync(marker)) {
+      if (String(readMarker(marker).state ?? "claim") === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      return {
+        outcome: "failed",
+        thread: "",
+        message: "bb was restarted while this wake was being sent, so it may already be in that chat. Check there before sending it again.",
+      };
+    }
+    mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
+    writeFileSync(marker, JSON.stringify({ state: "claim", at: Date.now(), thread: request.thread, mode: request.mode }), { mode: 0o600 });
+  }
+  try {
+    // bb's OWN "queue-if-active" REFUSES an active thread (thread-send.ts's
+    // resolveSendMode); the daemon's mode of that name means "behind the turn
+    // that is running", which bb spells "auto". start stays start: a wake never
+    // steals a live turn.
+    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/messages", {
+      input: [{ type: "text", text: request.text }],
+      mode: request.mode === "queue-if-active" ? "auto" : "start",
+      senderThreadId: threadId,
+    });
+  } catch (error: any) {
+    if (marker !== null) rmSync(marker, { force: true });
+    const said = String(error?.message ?? error);
+    if (said.includes("already_active")) {
+      return {
+        outcome: "refused",
+        thread: "",
+        message: "That chat is running a turn right now, so the wake was not started. Send it with mode queue-if-active to wait behind it.",
+      };
+    }
+    return { outcome: "failed", thread: "", message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
+  }
+  if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread }), { mode: 0o600 });
+  return { outcome: "sent", thread: request.thread, message: "" };
+}
+
+async function handleThreadSendRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request = {
+    requestId: String(event.requestId ?? ""),
+    thread: String(event.thread ?? ""),
+    text: String(event.text ?? ""),
+    mode: event.mode === "queue-if-active" ? "queue-if-active" : "start",
+    idempotencyKey: String(event.idempotencyKey ?? ""),
+    at: Number(event.at ?? 0),
+  };
+  if (request.requestId === "" || request.thread === "" || request.text === "" || request.idempotencyKey === "") return;
+  if (answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("thread-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+  };
+  try {
+    const sent = await sendWake(threadId, request);
+    await answer(sent.outcome, sent.thread, sent.message);
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not start that turn: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
+// --- the Agent tool (lane bb-agents) -------------------------------------
+//
+// pc-agentd's Agent tool commits a request; its event reaches this bridge, which
+// asks the plugin's own server artifact to create the child thread (bb's plugin
+// SDK lives on the server context: threads.get, threads.list, threads.spawn) and
+// answers with agent-spawn-result. Every exit answers, so the tool is never left
+// waiting.
+//
+// The child is a bb thread of its own, nested under the parent and owned by it,
+// with "auto" notifications: bb core wakes the parent with the child's answer
+// when its turn ends (child-thread-notifications.ts), which is the whole of "the
+// agent reports back". Nothing here waits for the child's work.
+
+/** A marker written before the child is created and kept until the answer is
+ * committed. A replayed request that finds it (the bridge died between the spawn
+ * and the answer) answers failed instead of creating a second child, so one
+ * Agent call is one agent across a restart. */
+function agentMarker(requestId: any = undefined) {
+  const root = answeredRoot();
+  return root === null ? null : join(root, "agent-" + requestId + ".opening");
+}
+
+async function openAgent(threadId: any = undefined, request: any = undefined) {
+  const input: any = {
+    sourceThreadId: threadId,
+    requestId: request.requestId,
+    prompt: request.prompt,
+    description: request.description,
+    type: request.type,
+  };
+  if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  const dir = state.tempDir || tmpdir();
+  const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
+  writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  try {
+    const stdout = await bbCli(
+      ["plugin", "rpc", "call", PLUGIN_ID, "agent.spawn", "--input-file", inputPath, "--json"],
+      CLI_TIMEOUT_MS,
+    );
+    let answer: any = JSON.parse(String(stdout));
+    if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
+    if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
+    // A refusal is an answer, not a throw: it carries the sentence the model acts on.
+    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused };
+    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
+    return { thread: answer.thread, refused: "" };
+  } finally {
+    rmSync(inputPath, { force: true });
+  }
+}
+
+async function handleAgentSpawnRequest(threadId: any = undefined, event: any = undefined) {
+  const record = threadRecord(threadId);
+  if (!record) return;
+  const request: any = {
+    requestId: String(event.requestId ?? ""),
+    prompt: String(event.prompt ?? ""),
+    description: String(event.description ?? ""),
+    type: String(event.agent_type ?? ""),
+    name: typeof event.name === "string" ? event.name : "",
+  };
+  const answer = async (outcome: any, thread: any, message: any) => {
+    await state.client.request("agent-spawn-result", {
+      conversation: record.conversation,
+      requestId: request.requestId,
+      outcome,
+      thread,
+      message: String(message ?? "").slice(0, 1024),
+    });
+    markAnswered(request.requestId);
+    const marker = agentMarker(request.requestId);
+    if (marker !== null) rmSync(marker, { force: true });
+  };
+  if (request.requestId === "" || answered(request.requestId)) return;
+  state.pluginRequests.add(request.requestId);
+  try {
+    const marker = agentMarker(request.requestId);
+    if (marker !== null && existsSync(marker)) {
+      await answer("failed", "", "bb was restarted while starting this agent; it may already be under this chat. Check its children before asking again.");
+      return;
+    }
+    if (marker !== null) {
+      const answeredDir = answeredRoot();
+      if (answeredDir === null) throw new Error("no answered-request directory is configured");
+      mkdirSync(answeredDir, { recursive: true, mode: 0o700 });
+      writeFileSync(marker, "", { mode: 0o600 });
+    }
+    const opened = await openAgent(threadId, request);
+    if (opened.refused !== "") {
+      await answer("refused", "", opened.refused);
+      return;
+    }
+    await answer("started", opened.thread, "");
+  } catch (error: any) {
+    const message = String((error && error.message) || error);
+    await answer("failed", "", "bb could not start the agent: " + message.split("\n")[0].slice(0, 300)).catch(() => undefined);
+  }
+}
+
 // WHAT A TOOL ROW SAYS (2026-12-22). The agent runs everything through its code
 // tool, so every row read "codemode { code: return await tools.bash({...}" and no
 // two rows could be told apart. The item now carries a title: the tool the script
@@ -5358,6 +5682,10 @@ async function dispatch(message: any = undefined) {
     }
     case "thread/stop": {
       const record = threadRecord(params.threadId);
+      // A person's Stop is recorded before the abort goes out: rule 3 of the
+      // wake op says a stopped thread is not started again by a wake that was
+      // already queued, and this file is the only place that knows it happened.
+      if (params.intent === "interrupt") noteThreadStop(params.threadId);
       // A stop withdraws what the run had not placed yet: pi-durable settles a
       // queued steer unanswered on abort, so the bridge holds nothing to drop.
       try {

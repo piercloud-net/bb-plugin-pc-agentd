@@ -799,6 +799,17 @@ const UPDATE_RUN_END_MAX = 4096;
 // and this card renders it verbatim instead of composing update-state sentences
 // of its own. The shape is the agreed contract: {state, version, headline,
 // sentences, action, facts}; facts are diagnostic only and never rendered.
+// UPDATE_MOVE is THE SLICE'S ONE POSITION AND ITS END, persisted by the same decider that
+// writes the story beside it (pc-install's update_move.go / updateMovePersist): a count
+// while a full pass's total can be stood behind, the part in plain words where it cannot,
+// and the finished release with its age for ninety minutes after the update ended
+// (NEW-238-A, NEW-240-A). This plugin READS it and republishes it; it never computes a
+// position of its own -- a second arithmetic here is exactly the disagreement the file
+// exists to end.
+const UPDATE_MOVE = process.env.PC_UPDATE_MOVE_FILE || "/var/lib/pc-update/move.json";
+const UPDATE_MOVE_MAX = 512;
+const UPDATE_MOVE_SAID_MAX = 60;
+const UPDATE_MOVE_AGE_MAX = 40;
 const UPDATE_STORY = process.env.PC_UPDATE_STORY_FILE || "/var/lib/pc-update/story.json";
 const UPDATE_STORY_MAX = 16384;
 const UPDATE_STORY_ACTIONS = ["chain", "install", "restart", "approve"];
@@ -2006,6 +2017,49 @@ async function storySnapshot() {
   } finally {
     await fh.close();
   }
+}
+
+// moveSnapshot reads the decider's move with the story's own discipline.
+async function moveSnapshot() {
+  let fh;
+  try {
+    fh = await open(UPDATE_MOVE, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const info = await fh.stat();
+    if (!info.isFile() || info.size > UPDATE_MOVE_MAX) return null;
+    const text = await fh.readFile("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
+// updateMoveView is that file as this card can vouch for it: a count with its own bound, or
+// the part in the slice's words, or the finished moment -- and null where it says none of
+// them. A field over its bound or of the wrong type is no field, and a move that ends up
+// empty is no move (fail closed: the pages then draw what they drew before it existed).
+export function updateMoveView(raw: any = undefined) {
+  if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const step = Number.isInteger(raw.step) && raw.step > 0 ? raw.step : 0;
+  const of = step > 0 && Number.isInteger(raw.of) && raw.of >= step ? raw.of : 0;
+  const said = typeof raw.said === "string" && raw.said.trim() !== "" && raw.said.trim().length <= UPDATE_MOVE_SAID_MAX
+    ? raw.said.trim() : "";
+  const done = updateVersion(raw.done);
+  const age = typeof raw.age === "string" && raw.age.trim() !== "" && raw.age.trim().length <= UPDATE_MOVE_AGE_MAX
+    ? raw.age.trim() : "";
+  if (of > 0) return { step, of };
+  if (said !== "") return { said };
+  if (done !== "" && age !== "") return { done, age };
+  return null;
 }
 
 async function runEndSnapshot() {
@@ -3224,6 +3278,55 @@ const sideChatInput = objectSchema((value: any) => {
   if (typeof value.folder !== "string" || !value.folder.startsWith("/") || value.folder.includes("\u0000")) return "folder must be an absolute path";
   if (typeof value.title !== "string" || value.title === "" || value.title.length > MAX_SIDE_CHAT_TITLE) return "title must be 1.." + MAX_SIDE_CHAT_TITLE + " characters";
   if (typeof value.brief !== "string" || value.brief === "" || value.brief.length > MAX_SIDE_CHAT_BRIEF) return "brief must be 1.." + MAX_SIDE_CHAT_BRIEF + " characters";
+  return null;
+});
+
+
+// The Agent tool (lane bb-agents): the child agent is a bb thread of its own,
+// nested under the chat that asked for it, in that chat's own environment (the
+// same folder) at "auto" notifications, so bb itself wakes the parent with the
+// child's answer when its turn ends. This artifact is asked by the provider
+// worker (host.ts) because bb's plugin SDK lives on the server context; it
+// answers {thread} or {refused} and never both.
+//
+// The cap of 24 running agents is checked HERE, not in pc-agentd: only bb knows
+// which children are still running (thread.status), and a rule that had to trust
+// the daemon's bookkeeping instead would be a second truth. 24 is the pi CLI's
+// own limit (subagents.json maxConcurrent) and the person's.
+const MAX_AGENT_PROMPT_CHARS = 20000;
+const MAX_AGENT_DESCRIPTION_CHARS = 200;
+const MAX_AGENT_NAME_CHARS = 64;
+const MAX_RUNNING_AGENTS = 24;
+const AGENT_NAME_CHARS = /^[A-Za-z0-9_-]+$/;
+/** A child counts against the cap until its turn is over: pending (spawned, not
+ * dispatched yet) and stopping (a stop not yet confirmed) both count, because a
+ * cap that lets them through is not a cap. */
+const AGENT_RUNNING_STATUSES = ["pending", "starting", "active", "stopping"];
+
+const agentOpenInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name"].includes(key)) return "unknown field " + JSON.stringify(key);
+  }
+  for (const key of ["sourceThreadId", "requestId"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  if (typeof value.prompt !== "string" || value.prompt === "" || value.prompt.length > MAX_AGENT_PROMPT_CHARS) return "prompt must be 1.." + MAX_AGENT_PROMPT_CHARS + " characters";
+  if (typeof value.description !== "string" || value.description === "" || value.description.length > MAX_AGENT_DESCRIPTION_CHARS) return "description must be 1.." + MAX_AGENT_DESCRIPTION_CHARS + " characters";
+  if (typeof value.type !== "string" || value.type === "" || value.type.length > 64) return "type must be a non-empty string of at most 64 characters";
+  if (value.name !== undefined) {
+    if (typeof value.name !== "string" || value.name === "" || value.name.length > MAX_AGENT_NAME_CHARS || !AGENT_NAME_CHARS.test(value.name)) return "name must be 1.." + MAX_AGENT_NAME_CHARS + " characters of letters, digits, '_' or '-'";
+  }
+  return null;
+});
+
+const agentOpenOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  const thread = value.thread;
+  const refused = value.refused;
+  if (typeof thread !== "string" || typeof refused !== "string") return "expected {thread, refused}";
+  if (thread !== "" && refused !== "") return "an open answers a thread or a refusal, never both";
+  if (thread === "" && refused === "") return "an open answers a thread or a refusal";
   return null;
 });
 
@@ -4459,6 +4562,7 @@ const contract = {
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
   "sidechat.open": { input: sideChatInput, output: sideChatOutput },
+  "agent.spawn": { input: agentOpenInput, output: agentOpenOutput },
   // A helper's chat (design B): called by this plugin's host artifact only, from
   // the helper.open event; the answer is the new child thread's id.
   "helper.open": { input: helperOpenInput, output: helperOpenOutput },
@@ -4650,6 +4754,53 @@ function handlers(bb: any = undefined) {
       if (thread === null || typeof thread !== "object" || typeof thread.id !== "string") throw new Error("bb answered no thread");
       return { thread: thread.id };
     },
+    // The Agent tool: ONE child bb thread, nested under the chat that asked for
+    // it. The child runs on this plugin's own provider, so the agent IS a
+    // pc-agentd conversation in the parent's folder — its own instructions, tools
+    // and guards, the same ones the parent has — and bb core wakes the parent
+    // with the child's answer when its turn ends (parentNotifications auto).
+    // Refusals are answers here, not throws: the cap, a name already running in
+    // this chat, a chat bb does not know.
+    "agent.spawn": async (input: any) => {
+      const sdk = pluginSdk(bb);
+      const parent = await sdk.threads.get({ threadId: input.sourceThreadId });
+      if (parent === null || typeof parent !== "object" || typeof parent.projectId !== "string" || parent.projectId === "") {
+        throw new Error("bb does not know the chat that asked for this agent");
+      }
+      const children = await sdk.threads.list({ parentThreadId: input.sourceThreadId, limit: MAX_RUNNING_AGENTS + 1 });
+      const rows = Array.isArray(children) ? children : [];
+      const running = rows.filter((row: any) => AGENT_RUNNING_STATUSES.includes(String(row?.status)));
+      if (running.length >= MAX_RUNNING_AGENTS) {
+        return { thread: "", refused: "This chat already has " + MAX_RUNNING_AGENTS + " agents running. Wait for one to finish, then ask again." };
+      }
+      if (typeof input.name === "string" && input.name !== "") {
+        const taken = running.some((row: any) => typeof row?.title === "string" && row.title.startsWith(input.name + ": "));
+        if (taken) {
+          return { thread: "", refused: "Agent name \"" + input.name + "\" is already used by an agent running in this chat. Pick another name, or wait for that agent to finish." };
+        }
+      }
+      const title = typeof input.name === "string" && input.name !== ""
+        ? input.name + ": " + input.description
+        : input.description;
+      // The child works in the parent's own folder: the parent's environment when
+      // bb has provisioned one, else the project's own. (PR 4: an agent in ANOTHER
+      // folder passes an environment of its own here, from the CLI's own rules.)
+      const environment = typeof parent.environmentId === "string" && parent.environmentId !== ""
+        ? { type: "reuse", environmentId: parent.environmentId }
+        : { type: "project-default" };
+      const thread = await sdk.threads.spawn({
+        projectId: parent.projectId,
+        providerId: "pi-durable",
+        environment,
+        parentThreadId: input.sourceThreadId,
+        lifecycleOwnerThreadId: input.sourceThreadId,
+        parentNotifications: "auto",
+        title,
+        input: [{ type: "text", text: input.prompt }],
+      });
+      if (thread === null || typeof thread !== "object" || typeof thread.id !== "string" || thread.id === "") throw new Error("bb answered no thread");
+      return { thread: thread.id, refused: "" };
+    },
     // The Certificates card's only verb: a read of the witness's documents.
     "certificates.status": async () => witnessView(),
     // THE TWO READS A SETTINGS PAGE DRAWS WAIT ON A READ'S BOUND, NOT A WRITE'S
@@ -4824,8 +4975,11 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, story] = await Promise.all([updatesSnapshot(), storySnapshot()]);
+      const [read, story, move] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot()]);
       const view = updatesView(read.doc, read.problem, read.boot_id);
+      // THE SLICE'S ONE POSITION, BESIDE ITS ONE STORY (NEW-238-A / NEW-240-A): validated
+      // here and drawn by the facts route and the card, never recomputed.
+      (view as any).move = updateMoveView(move);
       // THE DECIDER'S STORY IS THE CARD'S ONE UPDATE-STATE ACCOUNT (main's ruling 2026-12-21):
       // it is attached whole from the file pc-install persists, validated and unmapped, so
       // home, the Updates pane, the badge and the sidebar icon render the same bytes the
@@ -5166,6 +5320,14 @@ export function updateReleaseFacts(view: any = undefined) {
   // before this one gave. A field that appears only when it has something to say is additive in the
   // strict sense, and a reader that does not know the word draws what it drew before.
   if (story.length > 0) facts.story = story;
+  // THE POSITION THE SLICE DECIDED (NEW-238-A), and only where it decided one: a count over
+  // the whole update where its total can be stood behind, the part in plain words where it
+  // cannot ("part 2 of 2"), and the finished moment once it ended (NEW-240-A: {done, age}).
+  // A page that draws a step of its own arithmetic is the defect this field ends, and a key
+  // that appears only when it has something to say is additive for every reader that does
+  // not know the word (the rule the story field above already keeps).
+  const move = updateMoveView((source as any).move);
+  if (move !== null) facts.move = move;
   return facts;
 }
 

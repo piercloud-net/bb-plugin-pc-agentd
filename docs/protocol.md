@@ -37,7 +37,33 @@ the two cannot drift silently.
 | \`respond\` | answer an approval the daemon raised (its plugin-request path) |
 | \`pi-package-result\` | answer a pi package request (t875): whether the exact version was installed, declined, refused or failed, and the registry integrity the card showed (empty when nothing was resolved) |
 | \`model-route-result\` | answer a model route request (lane classifier-models, 2026-12-18): the owner approved or declined one add or edit of a `custom-*` provider row — `added`, `updated`, `declined`, `refused` or `failed` — with the row id, its host and the model table's version after the write (0 when nothing was written). The row itself is committed by the agent's `model_route` tool, dry-run and carded by bb, and written only on the owner's tap |
+| \`agent-spawn-result\` | answer one \`agent.spawn.request\` (the \`Agent\` tool in a bb chat, lane bb-agents): \`started\` names the child bb thread the agent runs in; \`refused\` and \`failed\` carry one sentence the model can act on — the cap of 24 running agents in one chat, a name already running there, a bb that would not open the chat. The child is a thread of its own, nested under the parent and owned by it, and bb core wakes the parent with the child's answer when its turn ends: nothing waits for the work |
 | \`list\` / \`site-result\` | the read verbs: what the daemon knows, and the sites registry's answer |
+| \`thread-result\` | the bridge's answer to one \`thread.send.request\` (a wake): \`sent\` names the thread whose new turn was started, \`refused\`/\`failed\` carry one sentence. Deduplicated by \`requestId\` |
+
+### Wakes: \`thread.send\` in, \`thread-result\` out
+
+A **wake** is "start a turn in another bb thread". pc-agentd commits it as a \`pc.thread-send-request\`
+journal entry, its \`thread.send.request\` event reaches this bridge, and the bridge asks bb's own API to
+start the turn. Four things are true of it, and all four are the OP's rules rather than a caller's:
+
+- **The sender is never a field.** It is the conversation the event came out of — the watch it arrived on
+  — so no model can name another chat as the origin. bb resolves the \`senderThreadId\` the bridge sets
+  into initiator \`agent\`, which is how the receiving chat draws it as coming from that conversation.
+- **Who may wake whom**: the destination must be this conversation's own thread, one of its children, or
+  its parent. Anything else is \`refused\` with one plain sentence.
+- **One turn per wake**: the \`idempotencyKey\` is the wake's stable id. A replay after a crash or a restart
+  that finds the wake already sent answers \`sent\` and starts nothing; one whose send was cut mid-flight
+  answers \`failed\` and says to look before sending again — never a second turn.
+- **A person's stop wins**: a stop recorded for the destination at or after the wake's commit refuses it,
+  so a wake queued before the stop never starts.
+
+\`mode\` is \`start\` (only an idle thread) or \`queue-if-active\` (behind the turn it is running; bb spells
+that \`auto\`, because bb's own \`queue-if-active\` means *refuse* when active). Nothing here is a steer.
+A wake from a timer says so in its own text — bb has no initiator field for it — with the pi CLI's words,
+which come from one shared source (pc-tenant's \`pc-timers/words.ts\`).
+
+
 
 ### Shared spaces: the `space` field (lane member-frame)
 
