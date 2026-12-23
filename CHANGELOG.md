@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.84] - 2026-12-23
+
+<!-- USER-EDITABLE SECTION START -->
+Your card no longer calls a piercloud current when it has not heard from the console: where the console's answer does not come back, it says the release you run and nothing about being up to date, so a slice can no longer read "up to date" in the same minute its console offers a release. A chat that is open when the agent restarts picks the run back up from your piercloud's own daemon instead of guessing from this process's memory: a chat the daemon is still running is woken at bb's start, a run that ended while bb was down puts its answer in the chat, and an older daemon that cannot name the running turn simply changes nothing. The line that appears while a send has not started stops promising a countdown it cannot keep, and the advice to restart finally says where: your piercloud page in the console. Every instant this plugin prints is in one style, so one sentence cannot date the same fact two ways, and the Updates page of bb can now name what your piercloud is waiting to install and how the last try ended. And the wake itself can never loop: it is gated on the piercloud's own interruption event, so a retry that fails is never woken again, and no message is failed for having waited behind a run. Account sentences read the way a person says them: "your limit resets at 17:00 on Thu".
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The day rides with the clock, so the sentences read, and the closing line's case no longer turns on the run's own midnight (closes #455)
+- A wake cannot loop - bb's own interruption event gates both arms (closes #451)
+
+### ⚙️ Miscellaneous Tasks
+
+- *(release)* V0.2.84 - the release whose card stops calling an unanswered console up to date (closes #453)
+
+
 ## [0.2.83] - 2026-12-22
 
 <!-- USER-EDITABLE SECTION START -->
