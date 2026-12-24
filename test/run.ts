@@ -5156,9 +5156,9 @@ cases.app = async () => {
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
   // Nineteen since the accounts block (pc-tenant #4485).
-  eq("the app calls only the twenty pinned rpc methods",
+  eq("the app calls only the twenty-one pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("question.answer"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // AN AGENT CANNOT TURN THE WALK ON (owner ruling, 2026-12-23). The write is this
   // plugin's own settings page and nothing else: host.ts is the artifact the
   // agent's harness loads, and it names neither the verb nor the relay's. There is
