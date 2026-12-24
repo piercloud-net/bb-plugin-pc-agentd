@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 // The rewind card's one sentence and its two readers (see that file: the words are
 // Pi Roam's, and bb takes them from the one place they live).
 import { REWIND_KIND, rewindAnswer, rewindCall, rewindRefusal, rewindTitle } from "./rewind.ts";
+import { QUESTION_CONTRACT, QUESTION_COPY, QUESTION_KIND, openQuestions, questionFrom } from "./question.ts";
 
 /** The row's own header while the rewind runs and after it lands: bb draws the label,
  * the glyph and the title (the presentation contract), this plugin draws the body. */
@@ -160,6 +161,7 @@ const FIELD_CAPS: Record<string, any> = {
   // are empty on an answer that named nothing (a request refused before the row
   // was read), which is why they are listed as allowed to be empty below.
   "model-route-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, provider: 64, host: 256, reason: 512 },
+  "approval-answer": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, fingerprint: 256 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
@@ -602,6 +604,8 @@ const state: any = {
   // exactly what a person does when a card does not appear — are one question,
   // so the second waits on the first card instead of stacking another.
   cards: new Map(),
+  // The questions to piercloud a thread waits on, by thread (src/question.ts); on disk too (questionsFile).
+  questions: new Map(),
   tempDir: null, // this process's own temp dir, from start()
   dataDir: null, // this plugin's persistent data dir, from start()
   // The skills last announced by skills/configure, in the daemon's `skills`
@@ -1867,6 +1871,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "pc.question-request":
+      // The agent wrote to piercloud and the person has not said yes. The daemon keeps the question and carries out the
+      // answer; this only draws it.
+      drawQuestion(threadId, event);
+      break;
+    case "approval.approved":
+    case "approval.settled":
+      closeQuestion(threadId, event.requestId);
+      break;
     case "model.route-request": {
       // The agent asked the owner to add or edit one of their own model provider
       // rows (lane classifier-models). Off this event's stack, like a plugin
@@ -6426,6 +6439,63 @@ function markAnswered(requestId: any = undefined) {
   }
 }
 
+/** The questions a thread waits on, in a file of its own: a bridge that starts again must still know the ones it drew, or
+ * the next question would take their card away. */
+function questionsFile(threadId: any = undefined) {
+  return state.dataDir === null ? null : join(state.dataDir, "questions", encodeURIComponent(String(threadId)) + ".json");
+}
+
+function questionsOf(threadId: any = undefined) {
+  const held = state.questions.get(threadId);
+  if (held !== undefined) return held;
+  const file = questionsFile(threadId);
+  try {
+    return file === null ? [] : openQuestions(JSON.parse(readFileSync(file, "utf8")), Date.now());
+  } catch {
+    return []; // none were kept
+  }
+}
+
+function setQuestions(threadId: any = undefined, questions: any = undefined) {
+  state.questions.set(threadId, questions);
+  const file = questionsFile(threadId);
+  if (file !== null) {
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      if (questions.length === 0) rmSync(file, { force: true });
+      else {
+        const temp = file + "." + randomBytes(6).toString("hex");
+        writeFileSync(temp, JSON.stringify({ questions }), { mode: 0o600 });
+        renameSync(temp, file);
+      }
+    } catch (error: any) {
+      debugLine("questions " + threadId + ": " + String(error?.message ?? error));
+    }
+  }
+  sendDeltas(threadId, [{ kind: "extension.state", extensionKind: QUESTION_KIND, payload: { questions } }]);
+}
+
+/** Put one question on the thread's card. A watch that opens again replays the chat, so a question that is there, or that
+ * was answered, is not drawn again. */
+function drawQuestion(threadId: any = undefined, event: any = undefined) {
+  const question = questionFrom({ ...event, conversation: threadRecord(threadId)?.conversation });
+  if (question === null || answered(question.requestId)) return;
+  const open = questionsOf(threadId);
+  if (open.some((row: any) => row.requestId === question.requestId)) return;
+  setQuestions(threadId, [...open, question]);
+  // Best effort: without the notifications plugin the question waits in its chat all the same.
+  void pluginRpc("push-notifications", "notifications.send", { title: QUESTION_COPY.title, body: question.subject, thread: threadId }, 10_000)
+    .catch((error) => debugLine("question notification: " + String(error?.message ?? error)));
+}
+
+/** The question was answered, withdrawn, replaced, or ran out: its card goes. */
+function closeQuestion(threadId: any = undefined, requestId: any = undefined) {
+  const open = questionsOf(threadId);
+  if (!open.some((row: any) => row.requestId === requestId)) return;
+  markAnswered(requestId);
+  setQuestions(threadId, open.filter((row: any) => row.requestId !== requestId));
+}
+
 function shutdown() {
   state.noticesWatch?.close();
   for (const turn of state.turns.values()) { clearStartGuard(turn); clearAccountHold(turn); }
@@ -6434,10 +6504,33 @@ function shutdown() {
   state.pluginRequests.clear();
   state.pluginInFlight.clear();
   state.cards.clear();
+  state.questions.clear();
   state.client.close();
 }
 
-export default { experimental_apiVersion: 1, contract: { name: "provider-pi-durable-host" }, handlers: {} };
+/** The person's press, on its way to pc-agentd. bb runs this in a process of its own, beside the bridges: it asks over its
+ * own connection, and the bridge that watches the chat hears the outcome from the daemon. */
+async function answerQuestion(input: any = undefined) {
+  try {
+    await state.client.request("approval-answer", {
+      conversation: input.conversation,
+      requestId: input.requestId,
+      decision: input.decision,
+      fingerprint: input.fingerprint,
+    });
+    return { state: "taken" };
+  } catch (error: any) {
+    debugLine("question " + input.requestId + ": " + String(error?.code ?? "") + " " + String(error?.message ?? error));
+    return { state: ["settled", "conflict", "not-found"].includes(error?.code) ? "closed" : "away" };
+  }
+}
+
+export default {
+  experimental_apiVersion: 1,
+  contract: QUESTION_CONTRACT,
+  handlers: { "question.answer": answerQuestion },
+  dispose: () => state.client.close(),
+};
 export const experimental_providerBridge = {
   experimental_apiVersion: 1,
   handleLine,

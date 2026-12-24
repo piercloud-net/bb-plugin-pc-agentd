@@ -42,6 +42,7 @@ import {
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
@@ -10110,6 +10111,60 @@ function RewindBanner() {
   );
 }
 
+// THE AGENT'S QUESTION TO PIERCLOUD, above the composer and not in its place: it can wait for days, and the person goes on
+// talking to their agent meanwhile. The whole text is here, because the whole text is what a press sends. bb keeps the
+// thread's state and hands it to every page, so an answer given on one screen takes the card away on the others.
+function QuestionBanner() {
+  const composer = useComposer();
+  const scope = composer && composer.scope ? composer.scope : null;
+  return scope === null || scope.kind !== "thread" ? null : h(QuestionCard, { key: scope.threadId, threadId: scope.threadId });
+}
+
+function QuestionCard({ threadId }: any) {
+  const rpc: any = useRpc();
+  const state = experimental_useThreadExtensionState(threadId, QUESTION_NAME);
+  const [pressed, setPressed] = useState("");
+  const [said, setSaid]: any = useState(null);
+  const waiting = openQuestions(state, Date.now());
+  const question = waiting[0];
+  const id = question?.requestId ?? "";
+  useEffect(() => { setPressed(""); setSaid(null); }, [id]);
+  if (question === undefined) return null;
+  const busy = pressed !== "";
+  const press = (decision: "yes" | "no") => {
+    if (busy) return;
+    setPressed(decision);
+    setSaid(null);
+    const { conversation, requestId, fingerprint } = question;
+    rpc.call("question.answer", { conversation, requestId, fingerprint, decision }).then(
+      // A taken answer keeps its word on the button until the agent takes the card away.
+      (answer: any) => { if (answer?.state !== "taken") { setPressed(""); setSaid(answer?.state === "closed" ? "closed" : "away"); } },
+      () => { setPressed(""); setSaid("away"); },
+    );
+  };
+  const button = "rounded-md px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ";
+  return h("section", {
+    "aria-label": QUESTION_COPY.title,
+    "data-pc-question": id,
+    className: "mx-3 mb-2 flex flex-col gap-3 rounded-md border border-border bg-card p-3 text-sm",
+  },
+    h("p", { className: "font-medium" }, QUESTION_COPY.title),
+    h("div", { tabIndex: 0, className: "flex max-h-64 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-background p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring" },
+      h("p", { className: "break-words font-medium" }, question.subject),
+      h("p", { className: "whitespace-pre-wrap break-words" }, question.message),
+    ),
+    h("p", { className: "text-xs text-muted-foreground" }, QUESTION_COPY.facts(question)),
+    said === null ? null : h("p", { role: "status" }, said === "closed" ? QUESTION_COPY.closed : QUESTION_COPY.away),
+    said === "closed" ? null : h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", { type: "button", disabled: busy, onClick: () => press("yes"), className: button + "bg-primary font-medium text-primary-foreground" },
+        pressed === "yes" ? QUESTION_COPY.sending : QUESTION_COPY.send),
+      h("button", { type: "button", disabled: busy, onClick: () => press("no"), className: button + "border border-border text-foreground" },
+        pressed === "no" ? QUESTION_COPY.declining : QUESTION_COPY.decline),
+    ),
+    waiting.length > 1 ? h("p", { className: "text-xs text-muted-foreground" }, QUESTION_COPY.more(waiting.length - 1)) : null,
+  );
+}
+
 // rewindBody is the card's text, drawn by both surfaces: the summary the agent
 // continues from, or — when the call's own words did not survive the frame cap — the
 // answer the tool gave, which pc-tenant composed. null when there is nothing to say.
@@ -10211,7 +10266,11 @@ export default definePluginApp((app: any) => {
     app.composer.customize({
       id: "rewind",
       scopes: ["thread"],
-      banners: [{ id: "rewind", chrome: "bare", component: RewindBanner }],
+      // What waits for the person stands next to the message box.
+      banners: [
+        { id: "rewind", chrome: "bare", component: RewindBanner },
+        { id: "question", chrome: "bare", component: QuestionBanner },
+      ],
     });
   }
   // THE APPS BUTTON (owner, 2026-12-23, decision C: "only bb's official sidebar-footer
