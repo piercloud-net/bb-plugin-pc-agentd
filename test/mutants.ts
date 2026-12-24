@@ -2296,8 +2296,8 @@ const allMutants = [
     claim: PI_TRUTH_CLAIM,
     name: "a declined card asks the door to install anyway",
     file: "src/host.ts",
-    from: "    if (!decision.approved) {",
-    to: "    if (false) {",
+    from: "    if (!decision.approved) {\n      const sentence = decision.reason === \"decline\"",
+    to: "    if (false) {\n      const sentence = decision.reason === \"decline\"",
     case: "piPackage",
   },
   {
@@ -2345,8 +2345,8 @@ const allMutants = [
     claim: PI_CARD_CLAIM,
     name: "a card that cannot be raised answers pending",
     file: "src/server.ts",
-    from: "      if (pending === null) {",
-    to: "      if (pending === null) {\n        return piPackageCardAnswer(input.requestId, card);",
+    from: "      if (pending === null) {\n        // No card exists and none was raised. This answer",
+    to: "      if (pending === null) {\n        return piPackageCardAnswer(input.requestId, card);\n        // No card exists and none was raised. This answer",
     case: "piPackageCard",
   },
   {
