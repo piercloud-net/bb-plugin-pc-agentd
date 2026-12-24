@@ -15,6 +15,7 @@ instead of twice.
 
 - The missing key is said once, not twice (closes #651)
 - Ready only when a key really works, not because the plugin is installed (closes #653)
+- The artifacts job takes the newest release, and refuses one whose tag is not this commit (closes #657)
 
 
 ## [0.2.111] - 2026-12-24
