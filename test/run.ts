@@ -2847,7 +2847,7 @@ cases.agentSendBridge = async () => {
     check("the address the model typed is what bb is asked to resolve", calls[0].args.includes("agent.resolve") && calls[0].input.to === "session:Team lunch", JSON.stringify(calls[0]));
     eq("one turn was started there, and it says the message came from this chat", { id: api.state.sends[0].id, sender: api.state.sends[0].body.senderThreadId, input: api.state.sends[0].body.input },
       { id: "thr_peer", sender: "thr_own", input: [{ type: "text", text: "the build is green" }] });
-    eq("start stays start: a message never steals a live turn", api.state.sends[0].body.mode, "start");
+    eq("it joins the turn that chat is in, if it is in one", api.state.sends[0].body.mode, "steer-if-active");
 
     // 2. THE SAME DESTINATION WITH THE TREE RULE IN FORCE is refused, and nothing
     // is sent: external is the only thing that changed, so it is the only thing
@@ -2917,6 +2917,8 @@ cases.agentSendBridge = async () => {
 
     // 7. A bridge that starts again with the answer still owed: the same agents, and nobody hears it twice.
     rmSync(join(dataDir, "plugin-requests", "msg_5"), { force: true });
+    process.env.PC_SHARED_MARKER = join(dir, "shared");
+    writeFileSync(process.env.PC_SHARED_MARKER, "shared\n");
     const again = await loadHost(agent.socketPath);
     meant([row("thr_other", "other", "active")]);
     api.state.sends.length = 0;
@@ -2932,10 +2934,28 @@ cases.agentSendBridge = async () => {
     agent.state.agentSend = null;
     eq("a replay answers the same and writes to nobody again", { agents: results().at(-1)!.agents.map((a: any) => a.outcome), sends: api.state.sends.length },
       { agents: several.agents.map((a: any) => a.outcome), sends: 0 });
+
+    // 8. A BB THAT SEVERAL PEOPLE SHARE (the second bridge has the marker): a chat outside the tree may be somebody else's.
+    resolvedWith(true);
+    api.state.threadParents["thr_peer"] = null;
+    const shared = async (requestId: string, to: string) => {
+      const was = results().length;
+      agent.state.agentSend = { requestId, to, text: "x" };
+      second.handleLine(JSON.stringify({ jsonrpc: "2.0", id: requestId, method: "turn/start", params: { threadId: "thr_own", clientRequestId: "turn-" + requestId, input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the answer to " + to, () => results().length > was);
+      agent.state.agentSend = null;
+      return results().at(-1);
+    };
+    for (const to of ["session:Team lunch", "Team lunch"]) {
+      const theirs = await shared(to === "Team lunch" ? "msg_8" : "msg_9", to);
+      eq("another chat is not written to: " + to, { outcome: theirs.outcome, words: /Several people share this bb/.test(theirs.message), sends: api.state.sends.length }, { outcome: "refused", words: true, sends: 0 });
+    }
+    eq("the top of this tree still is", (await shared("msg_10", "main")).outcome, "sent");
   } finally {
     out.restore();
     delete process.env.FAKE_BB_LOG;
     delete process.env.FAKE_BB_DECISION;
+    delete process.env.PC_SHARED_MARKER;
     try { await agent.close(); } catch { /* the fake daemon was already closed */ }
     try { await api.close(); } catch { /* the fake bb API was already closed */ }
     rmSync(dir, { recursive: true, force: true });

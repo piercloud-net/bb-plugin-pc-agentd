@@ -3386,6 +3386,16 @@ function sharedSpaceMarker(): boolean {
   try { return readFileSync(SHARED_MARKER, "utf8").trim() === "shared"; } catch { return false; }
 }
 
+/** Whether several people use this bb. A marker whose members can't be read counts as shared. */
+async function sharedWithOthers(): Promise<boolean> {
+  if (!sharedSpaceMarker()) return false;
+  try {
+    return (await bbReadJson("/api/v1/plugins/" + ATTRIBUTION_PLUGIN + "/http/space", 2000))?.shared !== false;
+  } catch {
+    return true;
+  }
+}
+
 async function bbReadJson(url: string, timeoutMs: number): Promise<any> {
   const response = await fetch(BB_SERVER_URL + url, { signal: AbortSignal.timeout(timeoutMs) });
   const text = await response.text();
@@ -5346,18 +5356,23 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
       await answer("refused", "", resolved.refusal);
       return;
     }
+    // Only the person's own chats. In a bb that several people share, a chat outside this tree has no owner bb could
+    // name, so it is never written to. main is this tree's own top.
+    if (resolved.external && request.to.trim() !== "main" && (await sharedWithOthers())) {
+      await answer("refused", "", "Several people share this bb, and that chat may be somebody else's, so nothing was sent. An agent can only message this chat and its own agents here.");
+      return;
+    }
     // The wake's own path, with the message as its text and a key made from this
     // request: a replay after a crash is ONE turn in that agent's chat. `external`
     // carries which arm resolved the address, so the wake skips the tree rule for a
     // chat this tree does not hold — and only for it.
     //
-    // An agent of this chat (or the chat that started this one) that is in a turn gets the message in that turn, as in
-    // the CLI. A chat outside the tree keeps "start": a person may be in it.
+    // A chat that is in a turn gets the message in that turn, as in the CLI. bb writes above it which chat it is from.
     const sent = await sendWake(threadId, {
       requestId: request.requestId,
       thread: resolved.thread,
       text: request.text,
-      mode: resolved.external ? "start" : "steer-if-active",
+      mode: "steer-if-active",
       idempotencyKey: "send:" + request.requestId,
       at: Date.now(),
       external: resolved.external,
