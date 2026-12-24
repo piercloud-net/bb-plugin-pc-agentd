@@ -3088,7 +3088,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // (unattended-upgrades, which pc-tenant's baseline enables); the others are not
   // security fixes, and nothing installs them by itself. With automatic updates
   // off, the pledge is not made here: DETAILS draws patchUnattendedOff.
-  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false) => {
+  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false, failed: any = false) => {
     const one = count === 1;
     const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
     if (!security) {
@@ -3113,6 +3113,18 @@ export const UPDATE_COPY: Record<string, any> = {
     // the NEXT occurrence, in the reader's own zone (installNextText) -- so the sentence
     // names the run instead of promising an average. With no readable timer it makes no
     // promise at all: "by itself" is the fact, the hour is not invented.
+    // ... AND A TRY THAT FAILED IS NOT A RUN STILL TO COME (main's word, 2026-12-24, off
+    // pc-tenant #6798). apt stamps its install pass only when the run SUCCEEDED, so a failed
+    // morning leaves yesterday's stamp and the pass runs again the next time this machine
+    // starts -- at an hour this sentence would not name. Saying so is the whole point: the
+    // reader is standing on the exception, and "tomorrow between 08:30 and 09:00" is not
+    // what will happen. Only the two facts that agree draw it (server.js install_failed),
+    // so a try still running, or a log this build cannot read, says nothing here.
+    if (failed === true) {
+      return head + (one
+        ? " Today's try did not finish, so it is tried again the next time your piercloud starts."
+        : " Today's try did not finish, so they are tried again the next time your piercloud starts.");
+    }
     if (typeof nextRun === "string" && nextRun !== "") {
       return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
     }
@@ -4882,7 +4894,7 @@ export function patchWaitingLines(patch: any = undefined, now: any = undefined) 
   // tenant's zone and no caller has to carry one.
   const next = installNextText(patch.install_pass, now);
   if (Number.isInteger(security) && security > 0) {
-    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true));
+    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true, patch.install_failed === true));
   }
   const pending = patch.pending;
   if (Number.isInteger(security) && Number.isInteger(pending) && pending > security) {
