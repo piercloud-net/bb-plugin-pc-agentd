@@ -4884,8 +4884,8 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
         message: "That chat is running a turn right now, so the wake was not started. Send it with mode queue-if-active to wait behind it.",
       };
     }
-    // No answer at all, as against a no: the message may have arrived.
-    return { outcome: "failed", thread: "", unclear: !said.startsWith("bb API "), message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
+    // Only a 4xx is a sure no: without an answer, or with bb's own fault, the message may have arrived.
+    return { outcome: "failed", thread: "", unclear: !/^bb API .* answered 4\d\d:/.test(said), message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
   }
   if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread, held }), { mode: 0o600 });
   return { outcome: "sent", thread: request.thread, message: "", held };
