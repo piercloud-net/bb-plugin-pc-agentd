@@ -2219,9 +2219,15 @@ function providerHealth(status: any = undefined) {
       // words the home banner uses for the same page ("Settings -> Pi (durable) ->
       // Configuration -> Model"): the walk found "Model key" names a row the page
       // never shows.
-      statusMessage: keys.length > 0
+      // ONLY reason "none" is "nothing is chosen": "rebind" (a key whose destination
+      // moved) and "account" (a row that names an origin this relay cannot reach)
+      // have a provider chosen and a key that cannot be used, and telling those
+      // people to choose one sends them to a page that already shows one chosen.
+      statusMessage: reason === "none" && keys.length > 0
         ? "This piercloud holds a model key but no provider is chosen, so your agent cannot answer a turn. Choose one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model."
-        : "No model key is set on this piercloud yet, so your agent cannot answer a turn. Add one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
+        : reason === "rebind" || reason === "account"
+          ? "A model key is held on this piercloud, and it cannot be used: the provider's destination changed, or the row does not name one. Add it again in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model."
+          : "No model key is set on this piercloud yet, so your agent cannot answer a turn. Add one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
     };
   }
   const last = Number.isInteger(status.last_upstream_status) ? status.last_upstream_status : 0;

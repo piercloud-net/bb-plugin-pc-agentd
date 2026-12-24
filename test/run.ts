@@ -20518,6 +20518,18 @@ cases.health = async () => {
   check("and it says no provider is chosen, not that no key is set",
     typeof choices.statusMessage === "string" && /no provider is chosen/i.test(choices.statusMessage)
     && !/no model key is set/i.test(choices.statusMessage));
+  // A PROVIDER IS CHOSEN AND ITS KEY CANNOT BE USED (a reader's finding): a key
+  // whose destination moved, or a row that names no origin this relay can reach.
+  // "No provider is chosen" there would send the person to a page that already
+  // shows one chosen.
+  for (const why of ["rebind", "account"]) {
+    const unusable = health({ key_set: false, reason: why, store_ok: true, keys: [{ slot: "openai", provider: "acct_1", servable: false }], last_upstream_status: 0 });
+    check("a " + why + " row is not `ready`", unusable.status !== "ready");
+    check("and it says the key cannot be used, not that none is chosen",
+      typeof unusable.statusMessage === "string" && /cannot be used/i.test(unusable.statusMessage)
+      && !/no provider is chosen/i.test(unusable.statusMessage)
+      && !/no model key is set/i.test(unusable.statusMessage));
+  }
 
   // EVERY answer is one bb's schema accepts, which is what "the page drew
   // nothing" vs "bb refused the answer" hangs on.
@@ -20569,7 +20581,7 @@ cases.healthWiring = async () => {
     // AN ANSWER TOO BIG TO READ IS STILL AN ANSWER (a reader's finding): the read
     // used to leave its promise pending, so this request waited out bb's own
     // timeout. The document here is over the 64 KB the read accepts.
-    relay.state.status = { provider: "mistral", key_set: true, store_ok: true, keys: [], last_upstream_status: 200, pad: "x".repeat(70_000) };
+    relay.state.status = { provider: "mistral", key_set: true, store_ok: true, keys: [], last_upstream_status: 200, pad: "x".repeat(200_000) };
     const startedAt = Date.now();
     const big = await Promise.race([
       ask(4),
