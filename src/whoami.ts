@@ -45,15 +45,16 @@
 // alias and no name — the owner's name is not this page's to print over another
 // person's session.
 import { readFileSync } from "node:fs";
+// THE ALIAS RULE AND WHO-IS-THE-OWNER LIVE IN A PAGE-SAFE MODULE (who-says-owner.ts): bb bundles this plugin's page
+// for the browser in one file, and anything a page module imports must not reach node:fs. This module reads the
+// record and serves the routes; the rule itself is imported, and re-exported so its existing readers do not move.
+import { ALIAS_PATTERN } from "./who-says-owner.ts";
+export { ALIAS_PATTERN };
 
 /** The only headers an alias is ever read from, in order of preference. The same
  * list, for the same reason, as pc-attribution's (attribution.js ALIAS_HEADERS):
  * one rule about which header is the identity, not two that can drift. */
 export const ALIAS_HEADERS = ["x-forwarded-preferred-username", "x-forwarded-email", "x-forwarded-user"];
-
-/** A slice alias is a Pocket ID username: one lowercase-ish token, no spaces, at
- * most 64 bytes. Anything else is refused, not repaired. */
-export const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** The record's own rule for the slice's alias (slice_gates, slice_bb, slice_pocketid
  * all assert it): a plain DNS label. */

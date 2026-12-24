@@ -27,6 +27,7 @@ import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./questio
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, PACKAGE_QUEUE_KIND, packageFactLines, packageFactsFrom, packageLinesSchema } from "./package-card.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
+import { registerQuestionsAnswerRoute, type AnswerInput } from "./question-answer.ts";
 import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
 import { queueCaller } from "./queue-link.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
@@ -5257,16 +5258,18 @@ const ACCOUNTS_SIGNED_OUT_KEY = "accounts:signed-out";
 
 const questionsOutput = objectSchema((value: any) =>
   (typeof value !== "object" || value === null || !Array.isArray(value.questions) ? "expected {questions}" : null));
-const questionAnswerInput = objectSchema((value: any) => {
+/** The press's own shape, once for both places it is read: the card's answer on the plugin's route (question-answer.ts,
+ *  which is where a person's press arrives now that it has to be named) and the no-op case below. */
+function questionAnswerProblem(value: any) {
   const problem = exactKeys(value, ["record", "fingerprint", "decision"]);
   if (problem !== null) return problem;
   if (typeof value.record !== "string" || !/^apr-[0-9a-f]{32}$/.test(value.record)) return "record must be a question's id";
   if (typeof value.fingerprint !== "string" || value.fingerprint === "") return "fingerprint must be what the card showed";
   if (value.decision !== "yes" && value.decision !== "no") return "decision must be yes or no";
   return null;
-});
-const questionAnswerOutput = objectSchema((value: any) =>
-  (typeof value !== "object" || value === null || typeof value.taken !== "boolean" ? "expected {taken}" : null));
+}
+const questionAnswerShape = (value: unknown): AnswerInput | null =>
+  (questionAnswerProblem(value) === null ? (value as AnswerInput) : null);
 
 const accountsOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || !Array.isArray(value.rows)) return "expected {rows}";
@@ -5538,7 +5541,9 @@ const contract = {
   // a removal, the browser's time zone, and the chat line host.ts asks for.
   // The questions agents ask in the piercloud's other apps, and the person's answer to one (other-apps.ts).
   "questions.list": { input: emptyInput, output: questionsOutput },
-  "questions.answer": { input: questionAnswerInput, output: questionAnswerOutput },
+  // questions.answer WAS HERE, and is not an op any more: an op is handed its input alone, so it can tell the
+  // question from a member's press only by asking, and the answer spends the owner's authority. The press is the
+  // plugin's own HTTP route now, where the gate's identity is on the request (question-answer.ts).
   "accounts.list": { input: emptyInput, output: accountsOutput },
   "accounts.models": { input: accountsModelsInput, output: modelsOutput },
   "accounts.set": { input: accountsSetInput, output: accountsOutput },
@@ -5620,6 +5625,24 @@ async function questionAnswer(bb: any = undefined, input: any = undefined) {
 }
 
 const QUESTION_ANSWER_TIMEOUT_MS = 15_000;
+
+/** THE PRESS ON ANOTHER APP'S QUESTION, named: `who` is the account the plugin's own route read from the request's
+ *  gate headers (question-answer.ts), so the queue's record says WHO answered instead of "app:bb" — and the door that
+ *  spends the yes can hold that name to the owner. The route is its only caller; nothing here is reachable from a page,
+ *  an op or an agent.
+ *
+ *  OLDER SLICES KEEP WORKING: a daemon that does not advertise 'question-who' refuses a field it has never read, so the
+ *  account travels only to one that says it can carry it. On an older one the press is exactly what it was, and the
+ *  record says "app:bb" — which the new doors read as a name-less yes, not as somebody's. */
+async function answerQuestion(input: AnswerInput, who: string) {
+  const asked = (await askQueue("question", { do: "look", record: input.record }))?.questions?.[0];
+  // bb's own questions are answered on bb's own cards, and an answer counts only for the words that were read.
+  if (asked === undefined || asked.app === "bb" || asked.state !== "open" || asked.fingerprint !== input.fingerprint) return { taken: false };
+  const frame: any = { do: input.decision, record: input.record };
+  if (await askQueue.namesPresser()) frame.who = who;
+  const after = (await askQueue("question", frame))?.questions?.[0];
+  return { taken: after?.state === (input.decision === "yes" ? "answered" : "declined") };
+}
 
 function handlers(bb: any = undefined) {
   return {
@@ -6193,13 +6216,7 @@ function handlers(bb: any = undefined) {
       const answer: any = await askQueue("question", { do: "list" });
       return answer === null ? { supported: false, questions: [] } : { supported: true, questions: answer.questions };
     },
-    "questions.answer": async (input: any) => {
-      const asked = (await askQueue("question", { do: "look", record: input.record }))?.questions?.[0];
-      // bb's own questions are answered on bb's own cards, and an answer counts only for the words that were read.
-      if (asked === undefined || asked.app === "bb" || asked.state !== "open" || asked.fingerprint !== input.fingerprint) return { taken: false };
-      const after = (await askQueue("question", { do: input.decision, record: input.record }))?.questions?.[0];
-      return { taken: after?.state === (input.decision === "yes" ? "answered" : "declined") };
-    },
+    // questions.answer is NOT an op (question-answer.ts): the press has to be named, and an op is handed no request.
     "accounts.list": async () => ({ rows: await accountsView(bb) }),
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the
@@ -7058,6 +7075,9 @@ export default function plugin(bb: any = undefined) {
   bb.onDispose(() => registered.dispose());
   const handlersFor = handlers(bb);
   bb.rpc.register(contract, handlersFor);
+  // The answer to another app's question, on the plugin's own HTTP namespace: the gate's identity is a REQUEST fact, and
+  // this press is the owner's alone (question-answer.ts has why, and what a member reads).
+  registerQuestionsAnswerRoute(bb, answerQuestion, { shape: questionAnswerShape });
   // The one route: a page of bb's, same origin, asking this plugin what the
   // piercloud's own card already answers. See registerUpdateReleaseRoute.
   registerUpdateReleaseRoute(bb, handlersFor);
