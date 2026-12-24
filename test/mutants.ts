@@ -3129,7 +3129,7 @@ const allMutants = [
     claim: FRESHNESS_CLAIM,
     name: "the pane's own freshness line is dropped from the page",
     file: "src/app.ts",
-    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),',
+    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read) + " " + zoneLine()),',
     to: '    null,',
     case: "updatesFreshness",
   },

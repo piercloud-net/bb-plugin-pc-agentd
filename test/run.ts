@@ -66,6 +66,15 @@ class InstrumentStop extends Error {}
 // against them: a wait that expired because a card was given up on is the
 // instrument ending the case, not the claim going red.
 const holdDirs = new Set();
+// hereZone and hourHere are this run's own zone and a UTC hour of today in it: the card's times
+// are the reader's.
+function hereZone() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
+function hourHere(hour: string) {
+  const now = new Date();
+  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), Number(hour.slice(0, 2)), Number(hour.slice(3))));
+  return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
+}
+
 function gaveUpIn(dir: any = undefined) {
   let entries;
   try { entries = readdirSync(dir); } catch { return null; }
@@ -5099,10 +5108,10 @@ cases.app = async () => {
     "A new piercloud version installs by itself every day at 04:00 for 1 h (Europe/Rome).");
   eq("the package pass's clock is the machine's timer, in words",
     loaded.installPassText({ at: "07:30", jitter_minutes: 30 }),
-    "every day at 07:30 UTC, up to 30 minutes later");
+    "every day at " + hourHere("07:30") + ", up to 30 minutes later");
   eq("... a slice before pc-tenant #6468 says the distro's own hour",
     loaded.installPassText({ at: "06:00", jitter_minutes: 60 }),
-    "every day at 06:00 UTC, up to an hour later");
+    "every day at " + hourHere("06:00") + ", up to an hour later");
   eq("... and a timer this build could not read is given no time",
     loaded.installPassText(null), "");
   const passPatch = { pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
@@ -5110,7 +5119,7 @@ cases.app = async () => {
     install_pass: { at: "07:30", jitter_minutes: 30 } };
   const passLines = loaded.patchLines(passPatch, false, null);
   check("the package pass is its own sentence, with its own clock",
-    passLines.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later."),
+    passLines.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later."),
     JSON.stringify(passLines));
   check("... and with no timer this build can read it states the pass and no hour",
     loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes(loaded.UPDATE_COPY.patchSecondary)
@@ -5123,7 +5132,7 @@ cases.app = async () => {
   const passWaiting = loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17 }, false, null);
   check("... a waiting count and the pass are two sentences, never one promise",
     passWaiting.some((line: string) => /^17 security updates are waiting/.test(line))
-    && passWaiting.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later."),
+    && passWaiting.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later."),
     JSON.stringify(passWaiting));
   // NO SEVEN-DAY PROMISE IS LEFT ON THE CARD (main's ruling 2026-12-24, lane updates-words).
   // The cap is a projection the console turned into a quarantine date and nothing executes
@@ -9609,7 +9618,7 @@ cases.updatesClock = async () => {
       // never borrowed for it.
       const both = app.loaded.patchLines({ ...view.patch, install_pass: { at: "07:30", jitter_minutes: 30 } }, false, null);
       check("the pass's own clock stands beside an unknown run time and never for it",
-        both.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later.")
+        both.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later.")
         && both.includes(unknown) && !/finished/.test(both.join(" ")), JSON.stringify(both));
       const legacy = app.loaded.patchLines({ ...view.patch, install_pass: null, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
       check("a document carrying the wrapped instant gets no date out of this page either",
@@ -11181,7 +11190,7 @@ cases.updatesWindowAlone = async () => {
     const unreadable = { state: "unreadable", running: "", offers: [], window: null, last_result: null };
     const kept = app.loaded.windowUnreadableLines({ view: unreadable, known: { ...applying, state: "up_to_date", window }, reading: true, failure: "reading", fails: 2 });
     eq("a document this build cannot read says so once", kept[0], copy.windowUnreadableLast);
-    eq("... and keeps the window it read last", kept[1], copy.windowSet("every day at 04:00 for 1 h (Europe/Rome)"));
+    eq("... and keeps the window it read last", kept[1], copy.windowSet("every day at 04:00 for 1 h" + (hereZone() === "Europe/Rome" ? "" : " (Europe/Rome)")));
     eq("... and a page with nothing behind it says only the one sentence",
       app.loaded.windowUnreadableLines({ known: null }), [copy.windowUnreadable]);
     eq("... as does a read state that is not an object", app.loaded.windowUnreadableLines(null), [copy.windowUnreadable]);
@@ -14084,7 +14093,7 @@ cases.updatesFreshness = async () => {
       (() => {
         const lines = (Array.isArray(deadBody?.children) ? deadBody.children : [])
           .filter((child: any) => child !== null && child !== undefined && text(child) !== "");
-        return lines.length > 0 && text(lines[lines.length - 1]) === loaded.pageReadLine(dead);
+        return lines.length > 0 && text(lines[lines.length - 1]) === loaded.pageReadLine(dead) + " " + loaded.zoneLine();
       })(), text(deadBody));
 
     // (3) ONE NAME FOR ONE PRESS: THE OFFER BLOCK SAYS WHICH PRESS IT IS.
@@ -15691,7 +15700,22 @@ cases.updatesReaderZone = async () => {
   try {
     // node reads process.env.TZ on every conversion, so the reader's zone can be pinned and
     // moved inside one process -- the same mechanism a person's browser uses.
+    // THE TIMES INSIDE A STORY ARE THE READER'S TOO, and the card names his zone once (main's
+    // ruling, 2026-12-24, user walk runs 321 and 322).
     process.env.TZ = "Europe/Rome";
+    const noon = Date.UTC(2026, 11, 24, 11, 0, 0);
+    eq("a UTC hour in a story is the reader's hour",
+      app.loaded.readerTimes("Your piercloud tries again by itself at 18:40 UTC (try 2 of 6).", noon),
+      "Your piercloud tries again by itself at 19:40 (try 2 of 6).");
+    eq("a dated one is the reader's day and hour",
+      app.loaded.readerTimes("Last good backup: 23 Dec 2026, 23:30 UTC.", noon), "Last good backup: today at 00:30.");
+    eq("the reader's own zone is not named beside a time",
+      app.loaded.readerTimes("It restarts by itself at 04:00 (Europe/Rome).", noon), "It restarts by itself at 04:00.");
+    eq("another zone keeps its name",
+      app.loaded.readerTimes("It restarts by itself at 04:00 (Asia/Tokyo).", noon), "It restarts by itself at 04:00 (Asia/Tokyo).");
+    eq("the package pass is on the same clock",
+      app.loaded.installPassText({ at: "07:30", jitter_minutes: 30 }, noon), "every day at 08:30, up to 30 minutes later");
+    eq("the zone is said once, in the console card's words", app.loaded.zoneLine(), "Times are in your time zone, Europe/Rome.");
     eq("a reader in Rome reads the slice's UTC instant in Rome's clock",
       app.loaded.updateWhen(stamp, now), "today at 08:45");
     process.env.TZ = "UTC";
@@ -16449,14 +16473,14 @@ cases.updatesPartialIsNeverDropped = async () => {
     doc({});
     answer = { state: "available", from: "0.3.235", to: "0.3.238", story: CONSOLE.slice(0, 2) };
     eq("a failure nobody withdrew carries it under what still runs", (await read()).card, [...CONSOLE.slice(0, 2), PLAIN]);
-    // The slice's own story, console unreachable: Settings > Updates cuts it to two sentences.
+    // The slice's own story, console unreachable: Settings > Updates gets all of it.
     answer = { state: "nothing this build knows" };
     const parts = "Some parts of 0.3.238 are already in place; nothing of yours was lost.";
     writeFileSync(join(dir, "story.json"), JSON.stringify({ state: "failed", version: "0.3.238", headline: "The update stopped",
       sentences: ["Your piercloud runs version 0.3.235.", "The update to 0.3.238 didn't finish.", "It was a fault in it.", parts] }));
     got = await read();
     eq("the slice's own story is not told twice", got.card?.filter((line: string) => /in place/.test(line)), [parts]);
-    eq("... and the sentence Settings > Updates would have cut is kept", got.settings.includes(parts), true);
+    eq("... and Settings > Updates gets the story's last sentence too", got.settings.includes(parts), true);
     rmSync(join(dir, "story.json"));
     // ONE ACCOUNT, ONE RELEASE: a partial of another release is not put under this one.
     pass("0.3.237");
@@ -16984,9 +17008,10 @@ cases.updateStoryOneAccount = async () => {
   // only holder of the withdrawn line -- so the pane was silent about a stopped update exactly
   // when the console could not be reached, while the card beside it drew the slice's own record.
   // The slice's decider story is the ONE such account the card already draws (app.ts updateStory),
-  // so the projection publishes its first THREE sentences -- what stopped, why, what is kept -- and
-  // never a withdrawal line, which only the console can compose. The pane then prints these
-  // without knowing which of the two composers spoke.
+  // so the projection publishes ALL of its sentences, the last one included: it says whether the
+  // person has anything to do (user walk run 323, tutto). It never publishes a withdrawal line,
+  // which only the console can compose. The pane then prints these without knowing which of the
+  // two composers spoke.
   const ownStory = {
     state: "failed", version: "0.3.221",
     headline: "The update to version 0.3.221 did not finish.",
@@ -17007,7 +17032,7 @@ cases.updateStoryOneAccount = async () => {
   // twice (updateStoryRestatesRuns drops it from either composer's list).
   eq("offline, the projection prints the slice's own sentences",
     server.updateReleaseFacts(offline).story,
-    [ownStory.sentences[0]]);
+    [ownStory.sentences[0], ownStory.sentences[2]]);
   eq("... and the console's account wins where the console composed one",
     server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, printed);
   eq("... and a slice with no story of its own stays silent, as every page before this one read it",
