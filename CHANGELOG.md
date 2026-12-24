@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.100] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+The home card says when the offer above it was checked, and it no longer hands you a press made from an answer it is not reading. The offer a person approves is not read by this card: it is your piercloud's own snapshot of the platform's answer, written by the updater's check when it runs, so the card could name an update and never say whether that check was a minute or an hour ago. It now draws the same dated check line the Updates page has always drawn, from that check's own instant. And where the card's read of your piercloud failed, the last answer it knew still stands -- it now says so, dates it, and draws no button: a control that acts should not stand on an answer the page is not reading live. The window's two controls also keep one row at 1280 again: "Save window" and "Remove window" had wrapped one above the other beside the fields. And an update that stopped partway says so on every page: the piercloud's own record knew that part of the failed version may be in place, while home, the card and Settings > Updates drew an account that cannot know it. Now each of them carries that sentence whenever the record does.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The home card dates the offer it names and presses only from a live answer (closes #574)
+- No account of a stopped update loses the fact that part of it may be in place (closes #579)
+
+
 ## [0.2.99] - 2026-12-23
 
 <!-- USER-EDITABLE SECTION START -->
