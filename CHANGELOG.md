@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - A computer access lasts while the page is open (closes #581)
+- A message waits for a stalled agent and runs once (closes #583)
 
 
 ## [0.2.100] - 2026-12-24
