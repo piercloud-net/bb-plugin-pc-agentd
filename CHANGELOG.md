@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.113] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+Only the owner answers another app's question: an approval that reaches your piercloud from
+another app is accepted for the owner alone, and its record names the account that answered.
+A new piercloud's setup guide no longer claims the agent is ready before a model key works, and
+Settings says the missing key once instead of twice. The Updates card no longer prints the
+Security updates heading over an empty line: when nothing is waiting it says so.
+v0.2.112 was tagged with no files attached and is left as it is; this is the release that carries
+the files.
+<!-- USER-EDITABLE SECTION END -->
+
+
 ## [0.2.112] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
