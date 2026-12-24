@@ -10900,9 +10900,12 @@ cases.machinesUsable = async () => {
     eq("a stored name still comes first, and a stored name is what a row is called",
       [loaded.machineRowLine(named), loaded.machineShownName(noName), loaded.machineShownName(named)],
       ["the-laptop: your computer", "your computer", "the-laptop"]);
+    // ONE CLOCK, read once: the sentence floors the minutes it has left, so a second
+    // Date.now() between building the document and drawing it read 4 on CI (2026-12-24).
+    const at = Date.now();
     eq("... and the window's sentence names an unnamed machine in the same words, never a dash",
-      loaded.windowHeadline({ state: "open", node: noName.node, expires: new Date(Date.now() + 300000).toISOString() },
-        loaded.windowMachineName({ state: "open", node: noName.node }, [noName]), Date.now()),
+      loaded.windowHeadline({ state: "open", node: noName.node, expires: new Date(at + 300000).toISOString() },
+        loaded.windowMachineName({ state: "open", node: noName.node }, [noName]), at),
       "Agents can use your computer: 5 minutes left.");
     const unnamedPage = text(page([noName, noNameServer]));
     check("the page names no machine by the uuid the cluster made",
