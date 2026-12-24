@@ -59,9 +59,13 @@ function describe(status: any = undefined) {
   if (status.kv_version > 0) parts.push("version " + status.kv_version);
   if (!status.store_ok) parts.push("the secret store is not reachable");
   if (status.last_upstream_status > 0) parts.push("last upstream status " + status.last_upstream_status);
-  // No record yet: the provider is "", and a bare ": no key is set." read as a
-  // broken line (the first live slice, 2026-12-14). Say what to do instead.
-  if (!status.provider) return "No model key is set yet: pick a provider below and paste its key. Until then the agent cannot answer.";
+  // No record yet: the provider is "". This line is the DETAIL line under the
+  // page's title; what to do about a missing key is noKeyLine's sentence, drawn
+  // above the choices by connectLines. It used to repeat it here in a second
+  // wording, and gen1create's walk (0.3.243, 2026-12-24) read "No model key is
+  // set yet" twice, one under the other, on the page it had been sent to.
+  // Nothing to add above the form while that sentence is already on screen.
+  if (!status.provider) return "";
   return labelFor(status, status.provider) + ": " + parts.join(", ") + ".";
 }
 
@@ -188,8 +192,11 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     }
   };
 
+  // One read of the detail line, so an empty answer is asked once and the page
+  // draws nothing where it used to repeat the sentence above the choices.
+  const detail = describe(status);
   return h("div", { className: "flex flex-col gap-3 text-sm" },
-    h("p", { className: "text-muted-foreground" }, describe(status)),
+    detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     h("form", { onSubmit: submit, className: "flex flex-col gap-2" },
       h("select", {
         name: "provider",
