@@ -59,9 +59,13 @@ function describe(status: any = undefined) {
   if (status.kv_version > 0) parts.push("version " + status.kv_version);
   if (!status.store_ok) parts.push("the secret store is not reachable");
   if (status.last_upstream_status > 0) parts.push("last upstream status " + status.last_upstream_status);
-  // No record yet: the provider is "", and a bare ": no key is set." read as a
-  // broken line (the first live slice, 2026-12-14). Say what to do instead.
-  if (!status.provider) return "No model key is set yet: pick a provider below and paste its key. Until then the agent cannot answer.";
+  // No record yet: the provider is "". This line is the DETAIL line under the
+  // page's title; what to do about a missing key is noKeyLine's sentence, drawn
+  // above the choices by connectLines. It used to repeat it here in a second
+  // wording, and gen1create's walk (0.3.243, 2026-12-24) read "No model key is
+  // set yet" twice, one under the other, on the page it had been sent to.
+  // Nothing to add above the form while that sentence is already on screen.
+  if (!status.provider) return "";
   return labelFor(status, status.provider) + ": " + parts.join(", ") + ".";
 }
 
@@ -188,8 +192,11 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     }
   };
 
+  // One read of the detail line, so an empty answer is asked once and the page
+  // draws nothing where it used to repeat the sentence above the choices.
+  const detail = describe(status);
   return h("div", { className: "flex flex-col gap-3 text-sm" },
-    h("p", { className: "text-muted-foreground" }, describe(status)),
+    detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     h("form", { onSubmit: submit, className: "flex flex-col gap-2" },
       h("select", {
         name: "provider",
@@ -3083,6 +3090,13 @@ export const UPDATE_COPY: Record<string, any> = {
   // which names it), and the piercloud's own check has its own sentence
   // (releaseCheck, dated from the document's generated_at).
   patchSecondary: "System patches install by themselves.",
+  // AND WHEN THERE IS NOTHING TO SAY, THE HEADING DOES NOT STAND ALONE (user walk 331,
+  // 330-A, test 2026-12-24 17:45Z): with a run stamp this page CAN vouch for and a pass
+  // timer it can read, the zero arm pushed neither sentence, so the card read
+  // "Security updates" straight into the kernel line. The 2026-12-24 ruling removed
+  // patchUpToDate from that arm (the pass has its own dated line) and left nothing in its
+  // place; this is that sentence, and it claims the counts and nothing about a schedule.
+  patchNone: "No security updates are waiting.",
   // ... AND WHEN, FROM THE MACHINE'S OWN TIMER (main's ruling 2026-12-24; lane updates-words,
   // user walk 299-B). The sentence above is true and undated, and it sat under the window's
   // "every day at 04:00 for 1 h" as if the two were one schedule. The packages install in
@@ -5072,6 +5086,9 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
       // bottom of the block says that it happened and that its time is gone.
       if (patch.last_success === "" && !lastRunUnknown) lines.push(UPDATE_COPY.patchUpToDate);
       else if (passText === "") lines.push(UPDATE_COPY.patchSecondary);
+      // The third shape: a run this page can vouch for and a timer it can read. Saying
+      // nothing here left the heading alone over the kernel line (330-A).
+      else lines.push(UPDATE_COPY.patchNone);
       lines.push(...waiting);
     }
     const parts = severityParts(patch.severity_counts);
