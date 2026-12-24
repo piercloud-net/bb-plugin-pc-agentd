@@ -10882,6 +10882,34 @@ cases.machinesUsable = async () => {
     eq("... and a usable row is never dropped, whatever it shares",
       uuids([named, { ...named, node: "0f5f0a9c-5555-4a1a-8a1a-555555555555" }]),
       [named.node, "0f5f0a9c-5555-4a1a-8a1a-555555555555"]);
+
+    // A MACHINE THE PIERCLOUD STORES NO NAME FOR (the plugin's #613, pier 2026-12-24). The
+    // page read "81e21fa0-...-b9cbc78816f1: your computer"; nobody knows their computer by
+    // that. The verb prints "-" where it was told nothing, so that is no name too, and two
+    // unnamed machines are still told apart in words because Remove acts on one of them.
+    const noName = { node: "0f5f0a9c-4444-4a1a-8a1a-444444444444", name: "-", host_id: "host-4",
+      addr: "100.64.0.7:3022", machine: "computer", usable: "yes" };
+    const noNameServer = { ...noName, node: "0f5f0a9c-9999-4a1a-8a1a-999999999999", host_id: "host-9",
+      addr: "100.64.0.6:3022", machine: "server", usable: "yes" };
+    eq("an unnamed machine is called what it is, with the address the door has, never by its id",
+      [loaded.machineRowLine(noName), loaded.machineRowLine(noNameServer)],
+      ["Your computer (100.64.0.7)", "Your server (100.64.0.6)"]);
+    eq("... and with no address it is just what it is",
+      [loaded.machineRowLine({ ...noName, addr: "-" }), loaded.machineRowLine({ ...noNameServer, addr: "" })],
+      ["Your computer", "Your server"]);
+    eq("a stored name still comes first, and a stored name is what a row is called",
+      [loaded.machineRowLine(named), loaded.machineShownName(noName), loaded.machineShownName(named)],
+      ["the-laptop: your computer", "your computer", "the-laptop"]);
+    // ONE CLOCK, read once: the sentence floors the minutes it has left, so a second
+    // Date.now() between building the document and drawing it read 4 on CI (2026-12-24).
+    const at = Date.now();
+    eq("... and the window's sentence names an unnamed machine in the same words, never a dash",
+      loaded.windowHeadline({ state: "open", node: noName.node, expires: new Date(at + 300000).toISOString() },
+        loaded.windowMachineName({ state: "open", node: noName.node }, [noName]), at),
+      "Agents can use your computer: 5 minutes left.");
+    const unnamedPage = text(page([noName, noNameServer]));
+    check("the page names no machine by the uuid the cluster made",
+      !/[0-9a-f]{8}-[0-9a-f]{4}/.test(unnamedPage), unnamedPage);
   } finally {
     globalThis.fetch = realFetch;
     rmSync(dir, { recursive: true, force: true });

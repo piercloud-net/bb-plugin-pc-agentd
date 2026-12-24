@@ -8674,6 +8674,11 @@ export const MACHINES_COPY: Record<string, any> = {
   lineBody: "Nothing is reachable until the machine appears below.",
   kindComputer: "your computer",
   kindServer: "a server",
+  // A MACHINE THE PIERCLOUD STORES NO NAME FOR (the plugin's #613, pier 2026-12-24: the
+  // page read "81e21fa0-3eaf-43e5-87ec-b9cbc78816f1: your computer", and nobody knows
+  // their computer by that). The row's own line, so it starts a sentence.
+  unnamedComputer: "Your computer",
+  unnamedServer: "Your server",
   changeToComputer: "Change it to my computer",
   changeToServer: "Change it to a server",
   changeComputerWarn: "A computer's access ends when this page closes, and two minutes after. Change it?",
@@ -8695,17 +8700,48 @@ export function machineKindWhy(kind: any) {
   return kind === "server" ? MACHINES_COPY.serverWhy : MACHINES_COPY.computerWhy;
 }
 
+/** The name the piercloud stored for a machine, or "". The verb prints "-" where it was
+ * told nothing, so that is no name too; whitespace is nobody's name either. */
+export function machineStoredName(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const name = typeof doc.name === "string" ? doc.name.trim() : "";
+  return name === "-" ? "" : name;
+}
+
+/** The address the door prints for a machine, without its port, or "" (it prints "-"
+ * where it knows nothing). Two unnamed machines are still told apart by it. */
+export function machineAddr(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const addr = typeof doc.addr === "string" ? doc.addr.trim() : "";
+  if (addr === "" || addr === "-") return "";
+  return addr.split(":")[0].trim();
+}
+
+/** What this page calls a machine in a sentence: the name the piercloud stored, and
+ * otherwise what it is. NEVER the id the cluster made (the plugin's #613): an id is not a
+ * name a person knows their own computer by. */
+export function machineShownName(row: any = undefined) {
+  const doc = row !== null && typeof row === "object" ? row : {};
+  const stored = machineStoredName(row);
+  if (stored !== "") return stored;
+  return machineKindWord(doc.machine);
+}
+
 /** A machine's row as one line: the name it registered and what it is. The name is what
- * the machine says about itself, so it is display only; a row with no name falls back
- * to the id the cluster made, never to a guess. */
+ * the machine says about itself, so it is display only.
+ *
+ * A ROW WITH NO NAME IS CALLED WHAT IT IS, NEVER BY ITS ID (the plugin's #613): "Your
+ * computer", or "Your server", and the address it registered in brackets when the door
+ * has one, so two unnamed rows are still told apart in words (Remove acts on one of them). */
 export function machineRowLine(row: any = undefined) {
   const doc = row !== null && typeof row === "object" ? row : {};
-  const name = typeof doc.name === "string" && doc.name !== "" && doc.name !== "-"
-    ? doc.name
-    : (typeof doc.node === "string" ? doc.node : "");
+  const stored = machineStoredName(row);
   // A colon, not a dash: the copy rule (V10) bans an em dash in a string literal, and this
   // line is the one this page draws most.
-  return name + ": " + machineKindWord(doc.machine);
+  if (stored !== "") return stored + ": " + machineKindWord(doc.machine);
+  const which = doc.machine === "server" ? MACHINES_COPY.unnamedServer : MACHINES_COPY.unnamedComputer;
+  const addr = machineAddr(row);
+  return addr === "" ? which : which + " (" + addr + ")";
 }
 
 /** Whether this page may draw a button at all: the door's own answer about the
@@ -8857,7 +8893,9 @@ export function windowMachineName(doc: any = undefined, rows: any = undefined) {
   const d = doc !== null && typeof doc === "object" ? doc : {};
   const list = Array.isArray(rows) ? rows : [];
   const match = list.find((row: any) => row !== null && typeof row === "object" && row.node === d.node);
-  return match !== undefined && typeof match.name === "string" ? match.name : "";
+  // The same words the row uses: an unnamed machine is "your computer" here too, and a
+  // stored "-" is no name (the plugin's #613: this sentence read "Agents can use -: ...").
+  return match === undefined ? "" : machineShownName(match);
 }
 
 /** The tab's own marker: the uuid of the machine whose window THIS tab opened, or "".

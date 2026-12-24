@@ -4980,6 +4980,9 @@ const TURN_WATCH_MUTANTS = ([
 const MACHINE_USABLE_CLAIM = "an unusable machine says why before the press, in the owner's words, and its row offers only the presses that work";
 const MACHINE_AGAIN_CLAIM = "a machine that connected again drops its old row by itself, on the read that follows the join, with no route invented for it";
 const MACHINE_NO_CLI_CLAIM = "no verb name is on the machines page";
+// The plugin's #613 (pier, 2026-12-24): the page read "81e21fa0-...: your computer", and
+// nobody knows their computer by the id the cluster made.
+const MACHINE_NAME_CLAIM = "a machine is called by the name the piercloud stored, and otherwise by what it is, never by the id the cluster made";
 const WINDOW_BEAT_CLAIM = "the tab that opened a window keeps its marker until the slice says no window is open";
 const MACHINE_USABLE_MUTANTS = ([
   [MACHINE_USABLE_CLAIM, "the unusable row offers the window press anyway, which is the one that dead-ends", "src/app.ts", '  return machineUsable(row) === "yes";', "  return true;", "machinesUsable"],
@@ -4989,6 +4992,8 @@ const MACHINE_USABLE_MUTANTS = ([
   [WINDOW_BEAT_CLAIM, "a beat the slice took clears the marker, so the window ends two minutes in", "src/app.ts", '    await windowPress({ mode: "beat" });', '    await windowPress({ mode: "beat" }); holderClear(node);', "windowBeat"],
   [WINDOW_BEAT_CLAIM, "any refusal clears the marker", "src/app.ts", 'error.status === 409) holderClear(node)', 'error.status !== 0) holderClear(node)', "windowBeat"],
   [MACHINE_AGAIN_CLAIM, "only the hostname ties two rows, so a machine whose host id is the same keeps its old entry", "src/app.ts", '  const hostId = typeof doc.host_id === "string" ? doc.host_id.trim() : "";', '  const hostId = "";', "machinesUsable"],
+  [MACHINE_NAME_CLAIM, "the row falls back to the id the cluster made, which is the id nobody knows their computer by", "src/app.ts", '  return addr === "" ? which : which + " (" + addr + ")";', '  return typeof doc.node === "string" ? doc.node + ": " + machineKindWord(doc.machine) : which;', "machinesUsable"],
+  [MACHINE_NAME_CLAIM, "the window's own sentence names the machine by a dash", "src/app.ts", '  return match === undefined ? "" : machineShownName(match);', '  return match === undefined ? "" : String(match.name ?? "");', "machinesUsable"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
