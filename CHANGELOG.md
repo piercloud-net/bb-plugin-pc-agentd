@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.111] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+Settings > Updates no longer explains how its check is made: it says what you can do with it. Your piercloud checks once an hour, the page says when it last refreshed, and a new version is one your piercloud installs from a release. Where the first line used to end in one of eight reasons our own check had failed, it says one sentence instead. An agent you start in bb that your piercloud runs as a fork of another chat stays in that chat: its watch, its place in bb and every message you send afterwards follow it to the conversation it runs in, including when the first answer never arrived.
+<!-- USER-EDITABLE SECTION END -->
+
+
 ## [0.2.110] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
