@@ -17008,9 +17008,10 @@ cases.updateStoryOneAccount = async () => {
   // only holder of the withdrawn line -- so the pane was silent about a stopped update exactly
   // when the console could not be reached, while the card beside it drew the slice's own record.
   // The slice's decider story is the ONE such account the card already draws (app.ts updateStory),
-  // so the projection publishes its first THREE sentences -- what stopped, why, what is kept -- and
-  // never a withdrawal line, which only the console can compose. The pane then prints these
-  // without knowing which of the two composers spoke.
+  // so the projection publishes ALL of its sentences, the last one included: it says whether the
+  // person has anything to do (user walk run 323, tutto). It never publishes a withdrawal line,
+  // which only the console can compose. The pane then prints these without knowing which of the
+  // two composers spoke.
   const ownStory = {
     state: "failed", version: "0.3.221",
     headline: "The update to version 0.3.221 did not finish.",
@@ -17031,7 +17032,7 @@ cases.updateStoryOneAccount = async () => {
   // twice (updateStoryRestatesRuns drops it from either composer's list).
   eq("offline, the projection prints the slice's own sentences",
     server.updateReleaseFacts(offline).story,
-    [ownStory.sentences[0]]);
+    [ownStory.sentences[0], ownStory.sentences[2]]);
   eq("... and the console's account wins where the console composed one",
     server.updateReleaseFacts({ ...consoleWithStory, story: ownStory }).story, printed);
   eq("... and a slice with no story of its own stays silent, as every page before this one read it",
