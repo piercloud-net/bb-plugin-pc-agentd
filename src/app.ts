@@ -3123,7 +3123,7 @@ export const UPDATE_COPY: Record<string, any> = {
     // back on. A timer this build could not READ draws the old sentence: "cannot tell" is
     // not "off", and silence there would be this card guessing.
     if (passOff === true) {
-      return head + " " + (one ? "It waits" : "They wait") + " until the daily install pass is turned back on.";
+      return head + " Automatic installs are turned off on this piercloud, so nothing installs " + (one ? "it" : "them") + ".";
     }
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself.";
   },
