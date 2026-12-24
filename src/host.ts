@@ -2092,8 +2092,17 @@ function relayStatus() {
           resolve(doc !== null && typeof doc === "object" ? doc : null);
         } catch { resolve(null); }
       });
+      // A BODY THAT STOPS MIDWAY IS NOT AN ANSWER EITHER (a reader's finding,
+      // 2026-12-24: a stalled or cut body left this pending, and the caller then
+      // waited out its own timeout). 'close' fires for a finished body, a
+      // destroyed socket and a timeout alike, so it is the one place that always
+      // settles; a resolve() after one has already happened is a no-op.
+      res.on("close", () => resolve(null));
     });
-    req.on("timeout", () => req.destroy());
+    req.on("timeout", () => {
+      resolve(null);
+      req.destroy();
+    });
     req.on("error", () => resolve(null));
     req.end();
   });
@@ -2111,9 +2120,10 @@ function relayStatus() {
 //   no relay answer          unknown          bb cannot say, and does not
 //   store not open           unknown          a read that failed is not an empty
 //   no credential            unauthenticated  no key, no sign-in: add one
-//   a classifier-only row    unauthenticated  no chat row is set
+//   keys held, none chosen   unauthenticated  a key is there; no provider is
+//   local / classifier row   unauthenticated  the row the agent cannot spend
 //   held, last answer 2xx    ready            proven by a real turn
-//   held, last answer 401/403 expired        the provider refused the key
+//   held, last answer 401/403 expired          the provider refused the key
 //   held, nothing sent yet   unauthenticated  a key is set, nothing proved it
 //   held, last answer NNN    unauthenticated  a key is set; the provider said NNN
 //
@@ -2127,9 +2137,11 @@ function relayStatus() {
 //
 // A held credential is key_set alone: it is the relay's own "the record a new
 // conversation starts on is servable", true for a pasted key AND for a plan
-// sign-in, and false for a key whose binding no longer matches its row (so
-// keys[], which ignores servable, is not consulted). "local" is the other
-// servable shape: a keyless row on the person's own machine. The numbers and
+// sign-in, and false for a key whose binding no longer matches its row. keys[]
+// is every account the slice holds, each with its own servable flag, so it is
+// not the same question: a person whose default was cleared (the last key of
+// the row in use deleted, store.go) still has keys[] and no row to start on.
+// A local row is neither: the agent's socket refuses it. The numbers and
 // ids read here are the relay's own fields, never free text from a provider,
 // and no key or token is in this document to begin with.
 function providerHealth(status: any = undefined) {
@@ -2164,20 +2176,28 @@ function providerHealth(status: any = undefined) {
   }
   // key_set IS the relay's "the record a new conversation starts on is
   // servable": true for a pasted key AND for a plan sign-in, false for a key
-  // whose binding no longer matches its row. So an account the relay lists in
-  // keys[] but cannot serve is never counted (a reader's finding: keys[]
-  // ignores servable, and a refused key plus an older 200 answered "ready").
-  // "local" is the other servable shape: a keyless row on the person's own
-  // machine, which needs no credential at all.
+  // whose binding no longer matches its row. keys[] is NOT the credential: it
+  // lists every account the slice holds, each with its own servable flag, and a
+  // person whose default was cleared while other keys remain has keys[] non
+  // empty and no row a new conversation starts on -- a state with its own
+  // sentence below, never "ready" and never "no key".
   const held = status.key_set === true
     // Belt and braces, not a second rule: the relay sets key_set for a servable
     // record of EITHER kind (relay.go: keySet := reason == ""), so a
-    // subscription document answers key_set true. This clause keeps a
+    // subscription document answers key_set true too. This clause keeps a
     // sign-in counted if a relay ahead of this plugin ever reports the
     // subscription and not the boolean.
-    || (status.auth === "subscription" && typeof status.account === "string" && status.account !== "")
-    || reason === "local";
+    || (status.auth === "subscription" && typeof status.account === "string" && status.account !== "");
   if (!held) {
+    if (reason === "local") {
+      // A model running on the person's own machine. It is not a missing key and
+      // it is not readiness: the agent's socket refuses a local row.
+      return {
+        ...base,
+        status: "unauthenticated",
+        statusMessage: "Your piercloud's model relay is set to a model on this machine, which your agent cannot use. Choose a model provider in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
+      };
+    }
     if (reason === "classifier") {
       // The active row answers classification calls only and never a chat: not a
       // missing key, and not a load failure either.
@@ -2187,14 +2207,21 @@ function providerHealth(status: any = undefined) {
         statusMessage: "Your piercloud's model relay is set to a row that only classifies, so your agent cannot answer a turn. Choose a model provider in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
       };
     }
+    // NO PROVIDER CHOSEN IS NOT THE SAME AS NO KEY (a reader's finding, 2026-12-24):
+    // deleting the last key of the provider in use clears the default while other
+    // providers' keys remain (store.go's own rule), and answering "No model key is
+    // set" there sends a person to re-enter a key they already have.
+    const keys = Array.isArray(status.keys) ? status.keys : [];
     return {
       ...base,
       status: "unauthenticated",
-      // main's ruling (2026-12-24): the sentence names WHERE to add one, in the
+      // main's ruling (2026-12-24): the sentence names WHERE to set it, in the
       // words the home banner uses for the same page ("Settings -> Pi (durable) ->
       // Configuration -> Model"): the walk found "Model key" names a row the page
       // never shows.
-      statusMessage: "No model key is set on this piercloud yet, so your agent cannot answer a turn. Add one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
+      statusMessage: keys.length > 0
+        ? "This piercloud holds a model key but no provider is chosen, so your agent cannot answer a turn. Choose one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model."
+        : "No model key is set on this piercloud yet, so your agent cannot answer a turn. Add one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
     };
   }
   const last = Number.isInteger(status.last_upstream_status) ? status.last_upstream_status : 0;

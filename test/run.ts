@@ -20501,10 +20501,23 @@ cases.health = async () => {
   const classifier = health({ key_set: false, reason: "classifier", store_ok: true, keys: [], last_upstream_status: 0 });
   check("a classifier-only row is not called a missing key",
     classifier.status !== "ready" && !/no model key/i.test(String(classifier.statusMessage)));
-  // A local, keyless row IS servable: a person running a model on their own
-  // machine needs no credential at all.
+  // A local row is one the agent's own socket refuses (relay.go's row.Local &&
+  // !cli answers 403) and one that can never be the default: a model on the
+  // person's own machine is not a model this agent answers with, whatever a
+  // relay-wide 200 says about some other account.
   const local = health({ key_set: false, reason: "local", store_ok: true, keys: [], last_upstream_status: 200 });
-  check("a local keyless row that answered is ready", local.status === "ready");
+  check("a local row is not called ready", local.status !== "ready");
+  check("and the line says the agent cannot use it",
+    typeof local.statusMessage === "string" && /cannot use/i.test(local.statusMessage));
+
+  // KEYS BUT NO CHOICE (a reader's finding): deleting the last key of the
+  // provider in use clears the default while other keys remain, and "No model
+  // key is set" there sends a person to re-enter a key they already have.
+  const choices = health({ key_set: false, reason: "none", store_ok: true, keys: [{ slot: "openai", provider: "acct_1", servable: true }], last_upstream_status: 0 });
+  check("keys held with no provider chosen is not `ready`", choices.status !== "ready");
+  check("and it says no provider is chosen, not that no key is set",
+    typeof choices.statusMessage === "string" && /no provider is chosen/i.test(choices.statusMessage)
+    && !/no model key is set/i.test(choices.statusMessage));
 
   // EVERY answer is one bb's schema accepts, which is what "the page drew
   // nothing" vs "bb refused the answer" hangs on.
@@ -20540,7 +20553,9 @@ cases.healthWiring = async () => {
     const ask = async (id: number) => {
       host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "provider/health", params: {} }));
       await waitFor("provider/health " + id, () => out.messages.some((m: any) => m.id === id));
-      return out.messages.find((m: any) => m.id === id).result.health;
+      const message = out.messages.find((m: any) => m.id === id);
+      check("provider/health " + id + " answered with a result", message !== undefined && message.result !== undefined, JSON.stringify(message));
+      return message.result.health;
     };
     const fresh = await ask(1);
     check("a relay with no key is not ready through the real request", fresh.status === "unauthenticated");
@@ -20551,15 +20566,56 @@ cases.healthWiring = async () => {
     const proven = await ask(2);
     check("a key the provider answered is ready through the real request", proven.status === "ready");
 
+    // AN ANSWER TOO BIG TO READ IS STILL AN ANSWER (a reader's finding): the read
+    // used to leave its promise pending, so this request waited out bb's own
+    // timeout. The document here is over the 64 KB the read accepts.
+    relay.state.status = { provider: "mistral", key_set: true, store_ok: true, keys: [], last_upstream_status: 200, pad: "x".repeat(70_000) };
+    const startedAt = Date.now();
+    const big = await Promise.race([
+      ask(4),
+      new Promise((resolve) => setTimeout(() => resolve(null), 6_000)),
+    ]);
+    check("an over-size answer still answers", big !== null);
+    check("and it is not called ready", big !== null && big.status !== "ready");
+    check("and it answers well inside a caller's patience", Date.now() - startedAt < 4_000);
+    relay.state.status = { provider: "mistral", key_set: true, store_ok: true, keys: [], last_upstream_status: 200 };
+
+    // A RELAY THAT STOPS MIDWAY (a reader's finding): headers, then a body that
+    // never comes. The read used to leave its promise pending until the caller's
+    // own timeout; it must settle, and settle inside a caller's patience.
+    const stallDir = tempSocketDir("bb-health-stall-");
+    const stallSocket = join(stallDir, "admin.sock");
+    const stall = createNetServer((socket) => {
+      socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"key_set\":");
+      // ...and nothing more, ever. The socket is closed by the client's timeout.
+    });
+    await new Promise<void>((resolve) => stall.listen(stallSocket, resolve));
+    process.env.PC_MODEL_ADMIN_SOCKET = stallSocket;
+    const stallHost = await loadHost(undefined);
+    stallHost.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data3"), tempDir: dir });
+    const stallStartedAt = Date.now();
+    stallHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 6, method: "provider/health", params: {} }));
+    let stalled: any = null;
+    try {
+      await waitFor("provider/health against a stalled relay", () => out.messages.some((m: any) => m.id === 6), 8_000);
+      stalled = out.messages.find((m: any) => m.id === 6);
+    } catch {
+      stalled = null;
+    }
+    check("a relay that stops midway is still answered", stalled !== null && stalled.result !== undefined);
+    check("and it is not called ready", stalled !== null && stalled.result.health.status !== "ready");
+    check("and it answers within the read's own bound", Date.now() - stallStartedAt < 6_000);
+    stall.close();
+
     // A relay that cannot be reached at all, on the request this document is
     // about: never the old unconditional ready. A second module load, because
     // the socket path is a constant of that module.
     process.env.PC_MODEL_ADMIN_SOCKET = join(dir, "nothing.sock");
     const darkHost = await loadHost(undefined);
     darkHost.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data2"), tempDir: dir });
-    darkHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "provider/health", params: {} }));
-    await waitFor("provider/health with no relay", () => out.messages.some((m: any) => m.id === 4));
-    const dark = out.messages.find((m: any) => m.id === 4).result.health;
+    darkHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 5, method: "provider/health", params: {} }));
+    await waitFor("provider/health with no relay", () => out.messages.some((m: any) => m.id === 5));
+    const dark = out.messages.find((m: any) => m.id === 5).result.health;
     check("an unreachable relay is never ready", dark.status !== "ready");
   } finally {
     out.restore();
