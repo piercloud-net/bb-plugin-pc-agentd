@@ -364,7 +364,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   // The apps list travels the same way: app.ts registers it in bb's own sidebar footer
   // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
-  cpSync(join(pluginDir, "src", "apps.ts"), join(dir, "apps.ts"));
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -414,7 +414,7 @@ cases.protocol = async () => {
     // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
     // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
     // bb's own children and their states, or the sentence that says why not.
-    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "question", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -3231,7 +3231,8 @@ cases.app = async () => {
     // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
     // more app overlay, mounted once per window and drawing nothing, whose whole work is the
     // beat that keeps an access on a computer alive while its own tab is open.
-    eq("the app registers twelve slots", app.slots.length, 12);
+    // Thirteen since the questions of the other apps (src/other-apps.ts): one more overlay.
+    eq("the app registers thirteen slots", app.slots.length, 13);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -5122,7 +5123,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
