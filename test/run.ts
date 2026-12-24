@@ -1585,6 +1585,68 @@ cases.timeout = async () => {
   }
 };
 
+// cases.stalledMessage: pc-agentd waits for its own store (a disk stall, 2026-12-24) and answers
+// nothing for longer than one request's bound. The message is tried again with its own requestId, so
+// it is shown once, runs once and is never reported as failed; a Stop gives it up.
+cases.stalledMessage = async () => {
+  for (const stall of ["lost", "taken"]) {
+    const options: any = { stall, keepWatch: true };
+    const agent = fakeAgentd(options);
+    await agent.listen();
+    const host = await loadHost(agent.socketPath);
+    const out = captureStdout();
+    const send = (id: number, method: string, params: any) =>
+      host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params: { threadId: "thr_stall", ...params } }));
+    const submits = () => agent.state.frames.filter((f: any) => f.op === "submit");
+    try {
+      send(1, "thread/start", { cwd: "/", options: {}, instructionMode: "default" });
+      await waitFor("the thread", () => out.messages.some((m: any) => m.id === 1));
+      send(2, "turn/start", { clientRequestId: "turn-stall", input: [{ type: "text", text: "go" }], options: {} });
+      await waitFor("the first try", () => submits().length === 1);
+      await waitFor("the first try's bound", () => agent.state.closed >= 1, 8000);
+      options.stall = undefined;
+      await waitFor("the turn's close (" + stall + ")", () => deltasFor(out.messages, "thr_stall").some((d: any) => d.kind === "turn.boundary"), 10000);
+      eq("every try carries the message's own requestId (" + stall + ")", [...new Set(submits().map((f: any) => f.requestId))], ["turn-stall"]);
+      eq("... and it was tried twice", submits().length, 2);
+      const answer = out.messages.find((m: any) => m.id === 2);
+      eq("the message is not reported as failed (" + stall + ")", answer?.error, undefined);
+      eq("the turn ran once (" + stall + ")",
+        deltasFor(out.messages, "thr_stall").filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
+
+      eq("the chat says that it waits, once (" + stall + ")",
+        deltasFor(out.messages, "thr_stall").filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary), [host.messageWaitsWords()]);
+
+      if (stall === "taken") {
+        // The second message is taken and its whole turn is drawn by the stream the chat already
+        // has; its answer and then that stream are lost. The second try must not draw it again.
+        options.stall = "taken";
+        // Until the second try is answered and asks where its turn began, so that no stream comes
+        // back on its own before that.
+        options.refuseWatch = () => submits().length < 4 || agent.state.frames.slice(agent.state.frames.indexOf(submits()[3])).every((f: any) => f.op !== "list");
+        send(3, "turn/start", { clientRequestId: "turn-drawn", input: [{ type: "text", text: "go" }], options: {} });
+        await waitFor("the second message's answer", () => out.messages.some((m: any) => m.id === 3), 10000);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        eq("a turn the chat has drawn is not drawn again by the second try",
+          deltasFor(out.messages, "thr_stall").filter((d: any) => d.kind === "item.close" || d.kind === "turn.open").length, 4);
+        eq("... and nothing says that it waits",
+          deltasFor(out.messages, "thr_stall").filter((d: any) => d.kind === "provider.warning").length, 1);
+        continue;
+      }
+      options.stall = "lost";
+      send(3, "turn/start", { clientRequestId: "turn-stopped", input: [{ type: "text", text: "go" }], options: {} });
+      await waitFor("the stopped message's first try", () => submits().length === 3);
+      send(4, "thread/stop", { intent: "interrupt" });
+      await waitFor("the stopped message's answer", () => out.messages.some((m: any) => m.id === 3), 10000);
+      options.stall = undefined;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      eq("a stopped message is not tried again", submits().length, 3);
+    } finally {
+      out.restore();
+      await agent.close();
+    }
+  }
+};
+
 cases.refuseBadFrame = async () => {
   const agent = fakeAgentd({ badFrame: true });
   await agent.listen();

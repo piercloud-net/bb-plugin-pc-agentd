@@ -101,7 +101,7 @@ export function listResult(state: any = undefined) {
       // pi.live document says (a run present while busy, gone when idle).
       const states = (record.events ?? []).filter((frame: any) => frame.event?.type === "state");
       const running = states.length > 0 && states[states.length - 1].event.state === "running";
-      // The live turn's seq: the newest turn.started, exactly the daemon's rule.
+      // The newest turn.started, running or ended, exactly the daemon's rule.
       let turn: string | undefined;
       let turnSeq: number | undefined;
       for (let index = (record.events ?? []).length - 1; index >= 0; index -= 1) {
@@ -116,7 +116,7 @@ export function listResult(state: any = undefined) {
         thread: record.thread,
         lastSeq: record.lastSeq,
         running,
-        ...(running ? { turn, turnSeq } : {}),
+        ...(turn === undefined ? {} : { turn, turnSeq }),
       };
     }),
   };
@@ -728,7 +728,11 @@ export function fakeAgentd(options: any = {}) {
         if (state.requestIds.has(frame.conversation + "\u001f" + frame.requestId)) {
           return reply(socket, id, { accepted: true, duplicate: true, seq: record.lastSeq });
         }
+        // A daemon waiting for its own store: the frame is read and not answered.
+        // "taken" is the half that was admitted all the same.
+        if (options.stall === "lost") return;
         state.requestIds.add(frame.conversation + "\u001f" + frame.requestId);
+        if (options.stall === "taken") { setImmediate(() => turn(frame.conversation, frame.requestId)); return; }
         reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq });
         // noTurnStart is the daemon half of the wedge this file's turnStart case
         // reproduces: the submit is accepted and the run never begins, so no
@@ -747,6 +751,7 @@ export function fakeAgentd(options: any = {}) {
         const key = frame.conversation + "\u001f" + frame.requestId;
         if (state.steerIds.has(key)) return reply(socket, id, { accepted: true, duplicate: true });
         state.steerIds.add(key);
+        if (options.stall === "taken") return;
         reply(socket, id, { accepted: true, duplicate: false });
         // A steer joins the run that is live, so a held turn lets go and
         // finishes as the run that was steered would: what the steered text
@@ -783,6 +788,7 @@ export function fakeAgentd(options: any = {}) {
       case "watch": {
         const record = state.conversations.get(frame.conversation);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
+        if (options.refuseWatch?.() === true) return refuse(socket, id, "internal", "internal error");
         record.watchId = id;
         reply(socket, id, { watching: true });
         record.watchers.add(socket);

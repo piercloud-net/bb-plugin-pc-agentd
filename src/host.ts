@@ -96,6 +96,14 @@ class AgentTimeout extends Error {
   }
 }
 
+// How long a message waits for an agent that does not answer, by why it did not. pc-agentd waits up
+// to 60 s for its own store (a disk stall, 2026-12-24) and then starts again, so a message that gave
+// up at REQUEST_TIMEOUT_MS was shown as failed and answered anyway, and sending it again doubled it.
+const MESSAGE_PATIENCE_MS: Record<string, number> = { "agent-timeout": 75000, "agent-unreachable": 30000 };
+const MESSAGE_RETRY_MS = 1000;
+// How long a message waits before the chat says so.
+const MESSAGE_WAIT_SAID_MS = 1500;
+
 // The caps protocol/pc-agent-1.json puts on a request's string fields (the
 // schema's maxLength on create.thread, submit.conversation / requestId / text,
 // watch.conversation and abort.conversation), which pc-agentd's own decoder
@@ -432,7 +440,7 @@ class AgentClient {
   exchange(id: any = undefined, frame: any = undefined) {
     return new Promise((resolve, reject) => {
       const socket = this.socket;
-      if (socket === null) { reject(new Error("pc-agentd connection closed")); return; }
+      if (socket === null) { reject(agentUnreachable("the agent's connection closed")); return; }
       // The socket is recorded with the pending request: an expiry then knows
       // which connection owed the answer, and can leave any other one alone.
       this.pending.set(id, { resolve, reject, socket });
@@ -610,6 +618,9 @@ const state: any = {
   // with the promise a turn/start waits on.
   staged: new Map(), // staged conversation -> { from, at, workspace }
   choices: new Map(), // threadId -> { settled: Promise<void> }
+  // How often a person pressed Stop, by thread: a message still waiting for the
+  // agent (sendMessage) is given up by the Stop that came after it.
+  stops: new Map(),
   // The model-catalog probe and its last answer (lane bb-model-choice). mode is
   // null before the first probe, "catalog" on a daemon and relay that can list
   // the slice's models, and "legacy" on one that cannot (an older pc-agentd
@@ -2010,7 +2021,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, backWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, backWords, messageWaitsWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -2110,6 +2121,9 @@ function watchRecord(threadId: any = undefined, record: any = undefined, fromSeq
 async function openWatch(threadId: any = undefined, record: any = undefined, fromSeq: any = undefined) {
   let watch = state.watches.get(threadId);
   if (watch !== undefined && (watch.stopped || watch.failed)) {
+    // What the old stream already drew is not drawn again: a message that was sent twice asks for
+    // its turn from the start, and this chat may have shown part of it, or all of it.
+    if (watch.record?.conversation === record?.conversation && watch.lastSeq > fromSeq) fromSeq = watch.lastSeq;
     state.watches.delete(threadId);
     watch = undefined;
   }
@@ -5737,6 +5751,50 @@ const CAPABILITIES = {
   commands: { list: false },
 };
 
+// sendMessage() writes a submit or a steer until the agent answers it, for as long as
+// MESSAGE_PATIENCE_MS says. Every try carries the SAME requestId, and pc-agentd admits a requestId
+// once per conversation, in its store: a try that was taken without an answer is answered as the
+// duplicate it is, and never runs twice.
+async function sendMessage(op: "submit" | "steer", threadId: any, frame: any): Promise<any> {
+  const stops = state.stops.get(threadId);
+  const since: Record<string, number> = {};
+  // One line per outage: the watch's own (sayAway) is not said on top of this one.
+  let spokeFor: any;
+  const saying = setTimeout(() => {
+    const watch = state.watches.get(threadId);
+    if (watch?.said === true) return;
+    // Taken after all, and its turn is on the page: only the answer to the submit is missing.
+    const turn = state.turns.get(threadId);
+    if (op === "submit" && (turn === undefined || turn.turn !== null || turn.boundarySent)) return;
+    if (watch !== undefined) { watch.said = true; watch.saidAt = Date.now(); spokeFor = watch; }
+    sayWarning(threadId, messageWaitsWords());
+  }, MESSAGE_WAIT_SAID_MS);
+  if (typeof saying.unref === "function") saying.unref();
+  try {
+    for (;;) {
+      const began = Date.now();
+      try {
+        return await state.client.request(op, frame);
+      } catch (error: any) {
+        const code = String(error?.code);
+        const patience = MESSAGE_PATIENCE_MS[code];
+        since[code] ??= began;
+        if (patience === undefined || Date.now() - since[code] >= patience) throw error;
+        await new Promise((resolve) => setTimeout(resolve, MESSAGE_RETRY_MS));
+        if (state.stops.get(threadId) !== stops) throw error;
+      }
+    }
+  } finally {
+    clearTimeout(saying);
+    // A stream that never broke has no reopening to clear this for the next outage.
+    if (spokeFor?.live === true) { spokeFor.said = false; spokeFor.saidAt = undefined; }
+  }
+}
+
+function messageWaitsWords() {
+  return "Your piercloud's agent is not answering at the moment. Your message is kept and is sent again by itself; you don't need to do anything.";
+}
+
 // submitTurn() opens one durable turn for a bb clientRequestId: the input
 // acceptance, the submit and the thread's watch. turn/start and a drained steer
 // take this same path, so steered text runs exactly like typed text, and the
@@ -5752,7 +5810,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   // must not outlive it and fail the turn the person just sent.
   clearStartGuard(state.turns.get(threadId));
   if (state.turns.has(threadId)) failHeldTurn(threadId, state.turns.get(threadId));
-  state.turns.set(threadId, {
+  const own: any = {
     turn: null,
     itemOpen: false,
     itemKey: null,
@@ -5774,17 +5832,21 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     stepSaid: false,
     noticeTimer: undefined,
     startTimer: undefined,
-  });
+  };
+  state.turns.set(threadId, own);
   let result;
   try {
-    result = await state.client.request("submit", submit);
+    result = await sendMessage("submit", threadId, submit);
   } catch (error: any) {
     // The submit was never written, so the record this call set is not a live
     // turn and a steer must not queue behind it; the caller reports the
-    // refusal, and no acceptance was ever claimed for it.
-    state.turns.delete(threadId);
+    // refusal, and no acceptance was ever claimed for it. A message sent while
+    // this one waited has a record of its own, which stays.
+    if (state.turns.get(threadId) === own) state.turns.delete(threadId);
     throw error;
   }
+  // The start bound counts from the answer, not from the wait for the agent.
+  own.submittedAt = Date.now();
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
   // the stream it missed instead of a turn that never reports. A watch that
   // fails to open leaves the record: the turn is live and the caller reports.
@@ -5803,7 +5865,14 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     const run = (await daemonRuns()).find((candidate) => candidate.conversation === String(record.conversation));
     if (run !== undefined && run.fromSeq !== undefined) from = Math.max(0, run.fromSeq - 1);
   }
-  await openWatch(threadId, record, from);
+  try {
+    await openWatch(threadId, record, from);
+  } catch (error: any) {
+    // The message is taken: an agent that went quiet since is the watch's own
+    // outage, tried again until it is back, and never this message's failure.
+    if (MESSAGE_PATIENCE_MS[String(error?.code)] === undefined) throw error;
+    resumeWatch(threadId);
+  }
   // The bound starts once the watch is live: a turn that began before it is the
   // replayed stream's business, and a timer armed over a dead watch would blame
   // the harness for the bridge's own silence. A DUPLICATE submit is never
@@ -6128,7 +6197,7 @@ async function dispatch(message: any = undefined) {
         return;
       }
       try {
-        await state.client.request("steer", steer);
+        await sendMessage("steer", threadId, steer);
       } catch (error: any) {
         // The daemon refuses a steer with no run to join as "conflict", which is
         // this same staleTurn answer: bb starts the text as a turn instead. Any
@@ -6153,7 +6222,10 @@ async function dispatch(message: any = undefined) {
       // A person's Stop is recorded before the abort goes out: rule 3 of the
       // wake op says a stopped thread is not started again by a wake that was
       // already queued, and this file is the only place that knows it happened.
-      if (params.intent === "interrupt") noteThreadStop(params.threadId);
+      if (params.intent === "interrupt") {
+        noteThreadStop(params.threadId);
+        state.stops.set(params.threadId, (state.stops.get(params.threadId) ?? 0) + 1);
+      }
       // A stop withdraws what the run had not placed yet: pi-durable settles a
       // queued steer unanswered on abort, so the bridge holds nothing to drop.
       try {
