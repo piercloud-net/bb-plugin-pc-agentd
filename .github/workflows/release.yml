@@ -102,7 +102,7 @@ jobs:
           # AND IT MUST BE THIS COMMIT'S: a release whose tag does not point at the
           # commit this run built would attach the wrong bytes again, so the tag
           # is asked for its own commit and compared with the run's SHA.
-          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].tagName')"
+          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].tag_name')"
           [ -n "$tag" ] || { echo "::error::no release was published by this run"; exit 1; }
           tagged="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq .sha)"
           if [ "${tagged}" != "${GITHUB_SHA}" ]; then
