@@ -87,8 +87,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$(gh release view --json tagName --jq .tagName)"
+          # THE NEWEST RELEASE, PRE-RELEASE OR NOT, IS THIS RUN'S (2026-12-24).
+          # `gh release view` answers the latest release GitHub calls "latest",
+          # which skips pre-releases and drafts. This action tags a PRE-release on
+          # any push where a stable one already exists, so the step pointed at the
+          # last STABLE tag and the job re-attached a tarball built from THE OLD
+          # TAG'S bytes to that stable release: measured after #654 merged
+          # (16:41Z), the run at 16:43Z re-attached v0.2.111's tarball while the
+          # tag it had just published was v0.2.111-20261224.1, so a consumer
+          # reading "latest stable" got bytes without the fix. The list endpoint
+          # is ordered by creation, pre-releases included, so [0] is the one this
+          # run made; the check below the read is the same fail-closed guard.
+          #
+          # AND IT MUST BE THIS COMMIT'S: a release whose tag does not point at the
+          # commit this run built would attach the wrong bytes again, so the tag
+          # is asked for its own commit and compared with the run's SHA.
+          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].tagName')"
           [ -n "$tag" ] || { echo "::error::no release was published by this run"; exit 1; }
+          tagged="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq .sha)"
+          if [ "${tagged}" != "${GITHUB_SHA}" ]; then
+            echo "::error::the newest release (${tag}) is commit ${tagged}, not this run's ${GITHUB_SHA}"
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - name: Build the release tarball (git archive of the tag)
