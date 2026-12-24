@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult } from "./fakes.ts";
+import { QUESTION_CONTRACT, QUESTION_COPY, openQuestions, questionFrom } from "../src/question.ts";
 import { askEverywhere, lostCard, shownFrame } from "../src/questions.ts";
 import {
   BB_DEFAULT_REASONING_LEVEL,
@@ -364,7 +365,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   // The apps list travels the same way: app.ts registers it in bb's own sidebar footer
   // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
-  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "question.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -414,7 +415,8 @@ cases.protocol = async () => {
     // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
     // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
     // bb's own children and their states, or the sentence that says why not.
-    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "question", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    // approval-answer is the press on a question to piercloud (src/question.ts).
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "approval-answer", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "question", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -2883,7 +2885,7 @@ cases.server = async () => {
     ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
-      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "questions.answer", "questions.list", "seen.status", "sidechat.open",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "question.answer", "questions.answer", "questions.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
       "updates.setWindow",
       "updates.status"]);
@@ -5171,7 +5173,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts", "question.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
@@ -20113,6 +20115,28 @@ cases.questions = async () => {
   const lost = async (state: string) => (await lostCard(async () => ({ questions: [{ record: "apr-1", state, expiresAt: Date.now() + 1000 }] }), "apr-1", "install")).outcome;
   eq("a yes given while bb restarted counts", await lost("answered"), "submitted");
   eq("a question taken back while bb restarted does not", await lost("withdrawn"), "cancelled");
+};
+
+// question.ts: a question to piercloud is drawn whole or not at all, and a press names the text it answers.
+cases.piercloudQuestion = async () => {
+  const event = {
+    type: "pc.question-request", turn: "1", requestId: "pq_1", conversation: "2", subject: "My storage page says 0 GB", message: "Line one\n\nLine two",
+    slice: "slice-0a1b2c3d4e5f", gen: "1", release: "0.3.241", fingerprint: "f".repeat(64), expiresAt: 5_000,
+  };
+  const question: any = questionFrom(event);
+  eq("the text keeps its line breaks", question.message, event.message);
+  for (const field of ["subject", "message", "slice", "gen", "release", "fingerprint"]) {
+    eq("a question without its " + field + " is not drawn", questionFrom({ ...event, [field]: "" }), null);
+  }
+  const facts = QUESTION_COPY.facts(question);
+  check("the card says what goes with the text", [event.slice, event.gen, event.release].every((fact) => facts.includes(fact)), facts);
+  eq("a question that ran out is not drawn", openQuestions({ questions: [event] }, 5_000), []);
+  eq("one that waits is", openQuestions({ questions: [event] }, 4_999).length, 1);
+  const input = QUESTION_CONTRACT["question.answer"].input["~standard"];
+  const press = { conversation: "2", requestId: "pq_1", decision: "yes", fingerprint: event.fingerprint };
+  check("a press with the text's fingerprint is taken", "value" in input.validate(press));
+  check("a press without it is refused", "issues" in input.validate({ ...press, fingerprint: "" }));
+  check("a press can only be yes or no", "issues" in input.validate({ ...press, decision: "later" }));
 };
 
 let instrumented = 0;
