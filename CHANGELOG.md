@@ -12,9 +12,11 @@ A question your agent asks in bb also shows in Pi Roam, and one asked in Pi Roam
 
 - The window schedules a new version, and the packages install in their own pass on the machine's clock (closes #603)
 - The priority lines stop promising a seven-day install nothing runs (closes #607)
-- Admin access: a button after a reset, and the truth about a switched-off door (closes #609) ([#610](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/610))
-- Questions asked in bb can be answered in Pi Roam, and the other way round (closes #601) ([#602](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/602))
 - The agent's question to piercloud waits above the composer (closes #611) ([#614](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/614))
+
+### 🧪 Testing
+
+- Judge the stalled message's second try by its watch frame (closes #617) ([#618](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/618))
 
 
 ## [0.2.104] - 2026-12-24
