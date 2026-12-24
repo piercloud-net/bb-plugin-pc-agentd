@@ -20,6 +20,12 @@ export type Account = {
   email: string;
   number: number;
   kind: "subscription" | "key";
+  /** WHICH WALLET A CALL ON THIS ACCOUNT SPENDS, as the relay answers it (pc-tenant
+   * marks.go budgetOf): "plan" for the subscription the person already pays for, "api"
+   * for pay per use, "" when nobody answered (an older relay, or a billing document
+   * that did not read). IT IS NOT the kind: every Mistral account is a pasted key, and
+   * half of them spend the Le Chat plan (owner, 2026-12-24). */
+  budget: "plan" | "api" | "";
   /** False when the relay can't serve it any more: it needs a new sign-in or key. */
   usable: boolean;
   /** Epoch ms this piercloud tries the account again, or 0 when it isn't resting. */
@@ -349,6 +355,7 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       email: label(held.account) || (Object.hasOwn(emails, held.provider) ? label(emails[held.provider]) : ""),
       number: Number.isInteger(held.number) && held.number > 0 ? held.number : 1,
       kind: held.auth === "subscription" ? "subscription" : "key",
+      budget: held.budget === "plan" || held.budget === "api" ? held.budget : "",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
       why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",

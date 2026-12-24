@@ -18820,6 +18820,19 @@ cases.accountsPage = async () => {
     check("no account id is on the page", !/anthropic-2|anthropic(?!\w)/.test(said), said);
     check("a resting account shows when it is back", said.includes("At its limit until 17:00."), said);
     check("use it anyway says what may happen", said.includes("Use it anyway") && said.includes("It may be refused until 17:00."), said);
+    // THE WALLET, WHICH THE KIND CANNOT SAY (owner, 2026-12-24; pc-tenant #6902). Two
+    // Mistral accounts are both pasted keys and spend different wallets; the relay's own
+    // `budget` is the only thing that tells them apart, and an account nobody answered
+    // for keeps the line it always had.
+    const mistral = { ...row, row: "mistral", label: "Mistral", login: false,
+      accounts: [account("mistral-2-ucd", 2, { kind: "key", budget: "plan" }), account("mistral-2-api", 2, { kind: "key", budget: "api" }), account("mistral-3-lab", 3, { kind: "key" })] };
+    const wallets = text(draw({ row: mistral }));
+    check("a plan account says Subscription", wallets.includes("Subscription \u00b7 API key"), wallets);
+    check("an API account says Pay per use", wallets.includes("Pay per use \u00b7 API key"), wallets);
+    // DRAWN ALONE: in the row above, "API key" is also on the two accounts that DO carry a
+    // wallet, so that check passed whatever the third one said (maintainer loop, 2026-12-24).
+    const alone = text(draw({ row: { ...mistral, accounts: [account("mistral-3-lab", 3, { kind: "key" })] } }));
+    check("an account nobody answered for keeps its one line", alone.includes("API key") && !alone.includes("Subscription") && !alone.includes("Pay per use"), alone);
     // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
     // balance is too low", and this line read "At its limit until 06:25" — a limit
     // nobody stated, and our own hour of pause shown as the provider's reset.
