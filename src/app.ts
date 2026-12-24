@@ -3088,7 +3088,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // (unattended-upgrades, which pc-tenant's baseline enables); the others are not
   // security fixes, and nothing installs them by itself. With automatic updates
   // off, the pledge is not made here: DETAILS draws patchUnattendedOff.
-  patchWaiting: (count: any, security: any, unattended: any) => {
+  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false) => {
     const one = count === 1;
     const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
     if (!security) {
@@ -3105,7 +3105,27 @@ export const UPDATE_COPY: Record<string, any> = {
         : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
     }
     if (unattended === false) return head;
-    return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
+    // ... AND WHEN, INSTEAD OF "USUALLY WITHIN A DAY" (main, 2026-12-24, after pier read
+    // "17 security updates are waiting. Your piercloud installs them by itself, usually
+    // within a day" minutes after a pass that left all 17 behind). "Usually within a day" is
+    // a rate, and a reader standing on the exception reads it as a fault. The window is
+    // known -- it is the same daily pass whose clock this card already prints, turned into
+    // the NEXT occurrence, in the reader's own zone (installNextText) -- so the sentence
+    // names the run instead of promising an average. With no readable timer it makes no
+    // promise at all: "by itself" is the fact, the hour is not invented.
+    if (typeof nextRun === "string" && nextRun !== "") {
+      return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
+    }
+    // ... AND THE PASS THAT IS OFF IS NOT A PASS THAT WILL COME (main's package-door-reader,
+    // 2026-12-24): with the timer disabled or masked, "Your piercloud installs them by
+    // itself" promised an install that nothing on the machine would make. The count stays,
+    // the promise goes, and the sentence names what is true -- they wait for the pass to be
+    // back on. A timer this build could not READ draws the old sentence: "cannot tell" is
+    // not "off", and silence there would be this card guessing.
+    if (passOff === true) {
+      return head + " Automatic installs are turned off on this piercloud, so nothing installs " + (one ? "it" : "them") + ".";
+    }
+    return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself.";
   },
   // The severity of the pending security updates (an earlier fix, owner answer
   // F2/B1 2026-12-09): Canonical's own words for what each one fixes.
@@ -3126,7 +3146,13 @@ export const UPDATE_COPY: Record<string, any> = {
     ? "1 update is not on Ubuntu's priority list."
     : String(count) + " updates are not on Ubuntu's priority list."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
-  patchLastRun: (when: any) => "The last system patch run finished " + when + ".",
+  // ... AND WHAT IT DID (main, 2026-12-24): a pass that may only download is not a patch
+  // run, and a run that installed nothing is not a fault either -- but a card that dates it
+  // without saying which it was leaves the reader to guess, and the guess beside a waiting
+  // count is "it failed". The pass's own history says which (server.js
+  // install_found_nothing), and only then is the clause drawn.
+  patchLastRun: (when: any, foundNothing: any = false) => "The last system patch run finished " + when
+    + (foundNothing === true ? " and found nothing to install." : "."),
   // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run
   // 4/3/2217, 9:05:30 AM" and "The last automatic update run finished 4/3/2217,
   // 9:05:30 AM"). A wrapped clock takes the instant away, never the fact: the
@@ -4845,11 +4871,19 @@ export function patchRebootClaim(patch: any = undefined, inFlight: any = false, 
 // the pill and the card cannot drift apart again, and the numbers stay the document's
 // (the security archive's own count and every upgradable package, never a sum this
 // file invents).
-export function patchWaitingLines(patch: any = undefined) {
+export function patchWaitingLines(patch: any = undefined, now: any = undefined) {
   if (patch === null || typeof patch !== "object") return [];
   const lines: string[] = [];
   const security = patch.pending_security;
-  if (Number.isInteger(security) && security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended));
+  // The next run is the security updates' own sentence: it is the pass that installs THEM
+  // (see patchWaiting's comment). The other packages are installed by nothing, so they get
+  // no window. The zone travels with the schedule itself (server.js puts the document's own
+  // window zone beside the hour), so every surface that draws these words says them in the
+  // tenant's zone and no caller has to carry one.
+  const next = installNextText(patch.install_pass, now);
+  if (Number.isInteger(security) && security > 0) {
+    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true));
+  }
   const pending = patch.pending;
   if (Number.isInteger(security) && Number.isInteger(pending) && pending > security) {
     lines.push(UPDATE_COPY.patchWaiting(pending - security, false, patch.unattended));
@@ -4884,6 +4918,57 @@ export function installPassText(installPass: any = undefined) {
   return "every day at " + at + " UTC, up to " + wait + " later";
 }
 
+// installNextText turns the pass's clock (install_pass: "07:30" and its jitter, read from
+// the machine's own timer) into the NEXT run, in the tenant's own zone: "tomorrow between
+// 08:30 and 09:00". "" means this build cannot tell, and the caller then claims no hour.
+// The instants are UTC (systemd timers on a slice follow its clock, and a slice's is UTC);
+// only the WORDS are in the tenant's zone, which is why the two are kept apart.
+export function installNextText(installPass: any = undefined, now: any = undefined, zone: any = "") {
+  if (installPass === null || typeof installPass !== "object") return "";
+  const at = typeof installPass.at === "string" ? /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(installPass.at) : null;
+  if (at === null) return "";
+  const jitter = Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 ? installPass.jitter_minutes : 0;
+  const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
+  const current = new Date(clockNow);
+  let from = Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate(),
+    Number(at[1]), Number(at[2]), 0, 0);
+  // The pass runs once a day: today's instant has passed (or is passing) means tomorrow's.
+  if (from <= clockNow) from += 24 * 3600 * 1000;
+  // A daily pass is never more than a day out; a schedule further away is not the next run.
+  if (from - clockNow > 25 * 3600 * 1000) return "";
+  const to = from + jitter * 60 * 1000;
+  // The tenant's own zone travels with the schedule the server read from the machine
+  // (install_pass.zone); a document that names none is read in UTC, like the timers are.
+  const carried = typeof installPass.zone === "string" && installPass.zone !== "" ? installPass.zone : "";
+  const z = typeof zone === "string" && zone !== "" ? zone : carried !== "" ? carried : "UTC";
+  const dayOf = (ms: any) => {
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+    } catch {
+      return "";
+    }
+  };
+  const clockOf = (ms: any) => {
+    try {
+      return new Intl.DateTimeFormat("en-GB", { timeZone: z, hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+    } catch {
+      return "";
+    }
+  };
+  const fromClock = clockOf(from);
+  const toClock = clockOf(to);
+  const today = dayOf(clockNow);
+  const runDay = dayOf(from);
+  if (fromClock === "" || toClock === "" || today === "" || runDay === "") return "";
+  const dayWord = runDay === today
+    ? "today"
+    : runDay === dayOf(clockNow + 24 * 3600 * 1000) ? "tomorrow"
+      : "on " + new Intl.DateTimeFormat("en-GB", { timeZone: z, weekday: "long", day: "numeric", month: "long" }).format(new Date(from));
+  // One instant, not two, when this timer has no jitter.
+  if (fromClock === toClock) return dayWord + " at " + fromClock;
+  return dayWord + " between " + fromClock + " and " + toClock;
+}
+
 // patchLines is the sentences PatchLines draws, as sentences: the words are the
 // page's own claim, so they are buildable (and testable) without a renderer.
 // Everything a reader sees under "Security updates" comes from here.
@@ -4898,8 +4983,14 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
   // the time is not known" for everything else -- including a document from a tool that
   // predates last_success_untrusted and carries the wrapped instant anyway, which
   // updateWhen refuses here.
-  const lastRun = patch.last_success === "" ? "" : updateWhen(patch.last_success);
-  const lastRunUnknown = patch.last_success_untrusted === true || (patch.last_success !== "" && lastRun === "");
+  // THE RUN THIS LINE DATES IS THE INSTALL PASS (main, 2026-12-24): the stamp the pass that
+  // may install leaves when it ends, and only for a document that does not carry it (an
+  // older tool) the newest of apt's stamps, which is what this line used to date -- the
+  // refresh half's --download-only run included, and that pass installs nothing by design.
+  const runStamp = typeof patch.install_last === "string" && patch.install_last !== "" ? patch.install_last : patch.last_success;
+  const lastRun = runStamp === "" ? "" : updateWhen(runStamp);
+  const lastRunUnknown = (runStamp === patch.last_success && patch.last_success_untrusted === true)
+    || (runStamp !== "" && lastRun === "");
   // ONE INSTALL, ONE SENTENCE, ONE CLOCK (main's ruling 2026-12-24): the packages' pass is its
   // own line with its own timer (patchPass, drawn beside the run it dates below), so the
   // up-to-date arm may not also say "They install by themselves" over it as if the window's
@@ -4953,7 +5044,7 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
   // 04:00, which belongs to a new version of the piercloud.
   if (passText !== "") lines.push(UPDATE_COPY.patchPass(passText));
   if (lastRunUnknown) lines.push(UPDATE_COPY.patchLastRunUnknown);
-  else if (patch.last_success !== "") lines.push(UPDATE_COPY.patchLastRun(lastRun));
+  else if (runStamp !== "") lines.push(UPDATE_COPY.patchLastRun(lastRun, patch.install_found_nothing === true));
   return lines;
 }
 

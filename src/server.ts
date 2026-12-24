@@ -20,7 +20,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { request } from "node:http";
 import { connect } from "node:net";
-import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
@@ -1114,8 +1114,21 @@ function updateSeverity(raw: any = undefined) {
 // machine actually has, the vendor's first and then every drop-in in name order exactly as
 // systemd orders them (an empty OnCalendar= clears the list -- systemd.timer(5)), and a timer
 // this build cannot read answers null, so the card states the pass and gives it no time.
-const APT_INSTALL_TIMER = "/usr/lib/systemd/system/apt-daily-upgrade.timer";
-const APT_INSTALL_TIMER_DROPIN = "/etc/systemd/system/apt-daily-upgrade.timer.d";
+// Each of these can be pointed at a copy of the machine's own files (PC_APT_*), the same
+// way every other reader in this file can: production sets none of them.
+const APT_INSTALL_TIMER = process.env.PC_APT_INSTALL_TIMER || "/usr/lib/systemd/system/apt-daily-upgrade.timer";
+const APT_INSTALL_TIMER_DROPIN = process.env.PC_APT_INSTALL_TIMER_DROPIN || "/etc/systemd/system/apt-daily-upgrade.timer.d";
+// Where systemd looks for the link that makes it start the timer, and the one path that
+// takes it away: "systemctl enable" writes <target>.wants/<unit>, "systemctl mask" writes
+// <unit> -> /dev/null. systemd reads all three of /etc, /run and /usr/lib, in that order.
+const APT_INSTALL_TIMER_WANTS = process.env.PC_APT_INSTALL_TIMER_WANTS
+  ? [process.env.PC_APT_INSTALL_TIMER_WANTS]
+  : [
+    "/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer",
+    "/run/systemd/system/timers.target.wants/apt-daily-upgrade.timer",
+    "/usr/lib/systemd/system/timers.target.wants/apt-daily-upgrade.timer",
+  ];
+const APT_INSTALL_TIMER_MASK = process.env.PC_APT_INSTALL_TIMER_MASK || "/etc/systemd/system/apt-daily-upgrade.timer";
 const INSTALL_TIMER_MAX = 64 * 1024;
 
 // timerSeconds is a systemd time span in seconds: "30m", "1h", "90s", or a bare number of
@@ -1131,8 +1144,123 @@ function timerSeconds(value: any = "") {
   }
 }
 
+// THE PASS THAT INSTALLS, NOT THE PASS THAT MAY ONLY DOWNLOAD (lane patch-truth,
+// 2026-12-24, pier's own card). The run this card dated was the newest of apt's three
+// periodic stamps, and the newest is unattended-upgrades-stamp: written by ANY
+// invocation, including the refresh half's --download-only run (06:14 that morning) and
+// even a --dry-run a person typed. That pass may install nothing by design, so it kept
+// the card looking fresh while the pass that CAN install had finished at 07:03 and left
+// 17 security updates behind -- the reader's own words: "usually within a day" beside a
+// run that left them. So the run the card dates is the install pass's OWN stamp, and
+// whether it installed anything is read from apt's own history rather than assumed.
+const APT_INSTALL_STAMP = process.env.PC_APT_INSTALL_STAMP || "/var/lib/apt/periodic/upgrade-stamp";
+const APT_HISTORY_LOG = process.env.PC_APT_HISTORY_LOG || "/var/log/apt/history.log";
+const APT_HISTORY_MAX = 512 * 1024;
+
+// readSliceFile is one bounded read of a file the slice owns, or "" when it cannot be
+// read: both readers below answer "cannot tell" rather than throwing into a page that
+// has three other facts to draw.
+function readSliceFile(path: any, max: any) {
+  try {
+    if (typeof path !== "string" || path === "") return "";
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size > max) return "";
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+// installPassFinished is the instant the install pass last FINISHED: apt's daily script
+// stamps upgrade-stamp after the half that may install has run, so the file's own mtime
+// is that run's ending, and a run that installed nothing still dates itself (which is
+// the honest fact a reader wants: the pass ran).
+export function installPassFinished() {
+  try {
+    const info = lstatSync(APT_INSTALL_STAMP);
+    if (!info.isFile()) return "";
+    return new Date(info.mtimeMs).toISOString();
+  } catch {
+    return "";
+  }
+}
+
+// installPassFoundNothing answers "did that run install anything" from apt's own
+// history, or null when it cannot tell. A transaction is an install unless its
+// Commandline says --dry-run; unattended-upgrade writes one only when it changes
+// something. The claim is made only when the newest install transaction ENDED well CLEAR
+// of the stamp (an hour before it), and it is apt's own End-Date, never the start plus a
+// guess: a pass of 70 minutes begins an hour before it ends, so a start-based clearance
+// called a run that had just installed "found nothing". Silence when the log cannot tell,
+// and the card then dates the run and says nothing more.
+export function installPassFoundNothing(finished: any) {
+  if (finished === "") return null;
+  const stamp = Date.parse(finished);
+  if (!Number.isFinite(stamp)) return null;
+  const text = readSliceFile(APT_HISTORY_LOG, APT_HISTORY_MAX);
+  if (text === "") return null;
+  // One entry is "Start-Date:" plus the lines under it, and a later entry never erases an
+  // earlier one: the dry-run pass at 06:14 came after the install pass at 06:03 and must
+  // not hide a real install, nor invent one.
+  let newest = NaN;
+  let start = NaN;
+  let end = NaN;
+  let dryRun = false;
+  // apt writes its log in the machine's own zone; every slice runs UTC.
+  const at = (found: any) => Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3]), Number(found[4]), Number(found[5]), Number(found[6]));
+  const commit = () => {
+    if (!Number.isFinite(start) || dryRun) return;
+    // An entry with no End-Date has not finished and is not counted; the newest FINISHED
+    // transaction is what answers the question.
+    if (!Number.isFinite(end)) return;
+    if (!Number.isFinite(newest) || end > newest) newest = end;
+  };
+  for (const line of text.split("\n")) {
+    const entry = /^Start-Date:\s+(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(line);
+    if (entry !== null) {
+      commit();
+      start = at(entry);
+      end = NaN;
+      dryRun = false;
+      continue;
+    }
+    const done = /^End-Date:\s+(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(line);
+    if (done !== null) {
+      end = at(done);
+      continue;
+    }
+    const command = /^Commandline:\s*(.*)$/.exec(line);
+    if (command !== null && command[1].includes("--dry-run")) dryRun = true;
+  }
+  commit();
+  if (!Number.isFinite(newest)) return null;
+  return newest < stamp - 3600 * 1000;
+}
+
+// installTimerWanted answers "will systemd start this timer at all": a timer runs because a
+// target wants it -- the link "systemctl enable" writes -- and a mask keeps it from starting
+// whatever its calendar says. Main's finding, 2026-12-24: the sentence hung on apt.conf.d's
+// 20auto-upgrades flag, which says the pass MAY install and never that an hour is coming.
+function installTimerWanted() {
+  try {
+    if (readlinkSync(APT_INSTALL_TIMER_MASK) === "/dev/null") return false;
+  } catch { /* not masked: the usual slice carries no unit there at all */ }
+  for (const link of APT_INSTALL_TIMER_WANTS) {
+    try {
+      lstatSync(link);
+      return true;
+    } catch { /* not wanted here; keep looking */ }
+  }
+  return false;
+}
+
 // installPassSchedule is that timer's one daily instant and its jitter, in minutes; null when
-// no unit could be read or the calendar is not the one daily form this card can date.
+// no unit could be read or the calendar is not the one daily form this card can date. "off" is
+// the other half of the answer: the units were read and systemd is not wanted to start this
+// timer (see installTimerWanted), so there is no hour AND no install coming until it is turned
+// back on -- two different things a card may not say with one blank. systemd's own next elapse
+// is not on disk (it lives on D-Bus and moves with every activation), so the next occurrence is
+// drawn from the link, the mask and the calendar.
 export function installPassSchedule() {
   const files = [APT_INSTALL_TIMER];
   try {
@@ -1168,10 +1296,14 @@ export function installPassSchedule() {
   if (!read) return null;
   const at = /^\*-\*-\*\s+([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/.exec(calendar);
   if (at === null || Number(at[1]) > 23) return null;
-  return { at: String(Number(at[1])).padStart(2, "0") + ":" + at[2], jitter_minutes: Math.round(jitter / 60) };
+  return {
+    at: String(Number(at[1])).padStart(2, "0") + ":" + at[2],
+    jitter_minutes: Math.round(jitter / 60),
+    off: !installTimerWanted(),
+  };
 }
 
-function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null) {
+function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
   if (apt === null || typeof apt !== "object" || Array.isArray(apt)) return null;
   const plain = (value: any) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
   const pending = plain(apt.pending);
@@ -1202,8 +1334,12 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
       at: installPass.at,
       jitter_minutes: Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 && installPass.jitter_minutes < 1440
         ? installPass.jitter_minutes : 0,
+      off: installPass.off === true,
     }
     : null;
+  // Read once: both answers below are about the same run, and the history log is a bounded
+  // half-megabyte read.
+  const installFinished = installPassFinished();
   return {
     unattended: updateFlag(apt.unattended),
     kernel_blacklist: ["release-owned", "absent", "other"].includes(apt.kernel_blacklist) ? apt.kernel_blacklist : "",
@@ -1234,7 +1370,16 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     // The daily package pass, when this build could read the machine's timer: its instant and
     // the jitter the timer itself carries. null is "no clock this card can state", and the
     // card then says what the packages do and gives no time.
-    install_pass: pass,
+    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
+    // ... AND WHETHER THE PASS IS COMING AT ALL: true only when this build READ the units and
+    // systemd is not wanted to start them. A unit it could not read says false (not "off"),
+    // because "cannot tell" must never become "nothing will install them".
+    install_pass_off: pass !== null && pass.off === true,
+    // ... AND THE RUN ITSELF: when the install pass last finished, and whether it
+    // installed anything. "" / null is "this machine cannot tell", and the line then
+    // falls back to the newest of apt's stamps, which is what it always dated.
+    install_last: updateStamp(installFinished),
+    install_found_nothing: installPassFoundNothing(installFinished),
   };
 }
 
@@ -2316,7 +2461,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),
-    patch: updatePatch(doc.apt, doc.patch_restart, installPassSchedule()),
+    patch: updatePatch(doc.apt, doc.patch_restart, installPassSchedule(), (updateWindow(doc.window) || { timezone: "" }).timezone),
     // The root tool's own word that an approved update is owed but waits for
     // the piercloud's start-up work to end (pc-tenant one-approval-update):
     // the card says it waits instead of claiming an install that is not
