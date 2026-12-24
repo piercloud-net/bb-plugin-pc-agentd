@@ -316,6 +316,8 @@ export function fakeAgentd(options: any = {}) {
     // fake a daemon that has learned the marker, so the bridge is measured against
     // both answers — with the word (thread-result) and without it (the alias).
     features: Array.isArray(options.features) ? options.features : null,
+    // Agents here are forks: true, or "lost" (see submit).
+    forkAgents: options.forkAgents,
     // The list this turn asked for (the ListAgents tool, lane bb-agents): the
     // bridge answers with the agent-list-result op.
     agentList: options.agentList ?? null,
@@ -721,24 +723,34 @@ export function fakeAgentd(options: any = {}) {
         return reply(socket, id, { conversation, thread: frame.thread, lastSeq: 0, created: true, summarized: frame.summary !== undefined && left > 0, left });
       }
       case "submit": {
-        const record = state.conversations.get(frame.conversation);
+        // An agent that is a fork (forkAgents): its first message runs in a conversation made here, named in the
+        // answer. forkAgents "lost" makes it and fails before the message is in it.
+        let at = frame.conversation;
+        if (state.forkAgents !== undefined && frame.agent_request !== undefined) {
+          at = "conv-fork-" + frame.agent_request;
+          state.byThread.set(state.conversations.get(frame.conversation).thread, at);
+          if (!state.conversations.has(at)) state.conversations.set(at, { thread: state.conversations.get(frame.conversation).thread, lastSeq: 0, events: [], watchers: new Set() });
+          if (state.forkAgents === "lost") return refuse(socket, id, "internal", "stopped before the message was in");
+        }
+        const record = state.conversations.get(at);
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
         if (options.refuseSubmit) return refuse(socket, id, "internal", "the harness is not accepting turns");
         if (options.refuseSubmitMessage) return refuse(socket, id, options.refuseSubmitCode ?? "conflict", options.refuseSubmitMessage);
-        if (state.requestIds.has(frame.conversation + "\u001f" + frame.requestId)) {
-          return reply(socket, id, { accepted: true, duplicate: true, seq: record.lastSeq });
+        const elsewhere = at === frame.conversation ? {} : { conversation: at };
+        if (state.requestIds.has(at + "\u001f" + frame.requestId)) {
+          return reply(socket, id, { accepted: true, duplicate: true, seq: record.lastSeq, ...elsewhere });
         }
         // A daemon waiting for its own store: the frame is read and not answered.
         // "taken" is the half that was admitted all the same.
         if (options.stall === "lost") return;
-        state.requestIds.add(frame.conversation + "\u001f" + frame.requestId);
-        if (options.stall === "taken") { setImmediate(() => turn(frame.conversation, frame.requestId)); return; }
-        reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq });
+        state.requestIds.add(at + "\u001f" + frame.requestId);
+        if (options.stall === "taken") { setImmediate(() => turn(at, frame.requestId)); return; }
+        reply(socket, id, { accepted: true, duplicate: false, seq: record.lastSeq, ...elsewhere });
         // noTurnStart is the daemon half of the wedge this file's turnStart case
         // reproduces: the submit is accepted and the run never begins, so no
         // turn.started is ever committed for it.
         if (state.noTurnStart === true) return;
-        setImmediate(() => turn(frame.conversation, frame.requestId));
+        setImmediate(() => turn(at, frame.requestId));
         return;
       }
       case "steer": {

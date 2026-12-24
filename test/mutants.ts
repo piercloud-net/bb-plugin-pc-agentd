@@ -30,6 +30,7 @@ const protocolPath = resolve(join(here, ".."), "protocol", "pc-agent-1.json");
 const INSTRUMENT_EXIT = 97;
 const INSTRUMENT_WORD = "INSTRUMENT";
 
+const AGENT_FORK_CLAIM = "an agent that is a fork runs in its own conversation, never in an empty chat with every tool";
 const REQUEST_ID_CLAIM = "a retried turn never runs twice (the requestId is bb's turn id)";
 const KEY_CLAIM = "the model key is never echoed back";
 const DECODE_CLAIM = "pc-agentd frames are strictly decoded (a duplicate key is refused)";
@@ -1797,6 +1798,22 @@ const allMutants = [
     from: "No blocked requests in the last 30 days.",
     to: "No blocked requests \u2014 in the last 30 days.",
     case: "app",
+  },
+  {
+    claim: AGENT_FORK_CLAIM,
+    name: "the chat stays in the empty conversation",
+    file: "src/host.ts",
+    from: "  followConversation(threadId, record, result.conversation);",
+    to: "",
+    case: "agentForkFollowsItsConversation",
+  },
+  {
+    claim: AGENT_FORK_CLAIM,
+    name: "a fork whose first message failed is not found again",
+    file: "src/host.ts",
+    from: "  followConversation(threadId, record, now.conversation);",
+    to: "",
+    case: "agentForkFollowsItsConversation",
   },
   {
     claim: REQUEST_ID_CLAIM,

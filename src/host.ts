@@ -297,6 +297,9 @@ function decodeFrame(body: any = undefined) {
 
 /** The word both halves say in hello for the agent request a chat's first submit names. */
 const AGENT_REQUEST_FEATURE = "agent-request";
+/** And the word for a fork: its first submit is answered with another conversation than the one named, and this half
+ * goes on there (followConversation). */
+const AGENT_FORK_FEATURE = "agent-fork";
 
 class AgentClient {
   declare socketPath: any;
@@ -455,7 +458,7 @@ class AgentClient {
         // chat could not name its request would run without its own limits.
         if (this.takesAgentRequest()) {
           const said = this.nextId++;
-          await this.exchange(said, { v: PROTOCOL, id: said, op: "hello", features: [AGENT_REQUEST_FEATURE] });
+          await this.exchange(said, { v: PROTOCOL, id: said, op: "hello", features: [AGENT_REQUEST_FEATURE, AGENT_FORK_FEATURE].filter((word) => this.features.includes(word)) });
         }
         this.handshaked = true;
         if (this.onReady) this.onReady();
@@ -883,6 +886,16 @@ function acceptedAgainst(threadId: any = undefined, providerTurnId: any = undefi
 function sendThreadIdentity(threadId: any = undefined, providerThreadId: any = undefined) {
   state.open.add(threadId);
   notify("thread/identity", { threadId, providerThreadId, sessionRestorable: true });
+}
+
+/** An agent that is a fork of its parent runs in a conversation pc-agentd makes when it takes the chat's first message,
+ * not in the empty one the chat was opened with. */
+function followConversation(threadId: any = undefined, record: any = undefined, conversation: any = undefined) {
+  if (typeof conversation !== "string" || conversation === "" || conversation === record.conversation) return;
+  stopWatch(threadId);
+  record.conversation = conversation;
+  record.providerThreadId = conversation;
+  sendThreadIdentity(threadId, conversation);
 }
 
 // an earlier fix: a thread with no project gets bb's personal workspace —
@@ -5230,6 +5243,8 @@ async function unstartedAgentRequest(threadId: any = undefined, record: any = un
   // Asked again here: a first message whose answer was lost may have been taken after all.
   const now = await state.client.request("create", { thread: threadId, workspace: record.workspace });
   if (now.conversation === record.conversation && now.lastSeq === 0) return request;
+  // A fork's own conversation: it holds the agent's limits since it was made, whether its first message got there or not.
+  followConversation(threadId, record, now.conversation);
   record.unstarted = false;
   dropUnstartedAgent(request);
   return undefined;
@@ -5875,6 +5890,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     if (state.turns.get(threadId) === own) state.turns.delete(threadId);
     throw error;
   }
+  followConversation(threadId, record, result.conversation);
   record.unstarted = false;
   if (request !== undefined) dropUnstartedAgent(request);
   // The start bound counts from the answer, not from the wait for the agent.

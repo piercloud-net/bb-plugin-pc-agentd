@@ -2370,6 +2370,68 @@ cases.agentRequestOnSubmit = async () => {
   }
 };
 
+// AN AGENT THAT IS A FORK runs in the conversation its first submit's answer names. The chat follows it there: its watch,
+// its identity and every later message. Staying behind would send the second message to an empty chat with every tool.
+cases.agentForkFollowsItsConversation = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-fork-"));
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  const out = captureStdout();
+  let id = 0;
+  const call = async (bridge: any, method: string, params: any) => {
+    const mine = ++id;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: mine, method, params }));
+    await waitFor(method, () => out.messages.some((m: any) => m.id === mine));
+    return out.messages.find((m: any) => m.id === mine);
+  };
+  const say = (bridge: any, threadId: string, turn: string, input: any) => call(bridge, "turn/start", { threadId, clientRequestId: turn, input, options: {} });
+  const first = (request: string) => [{ type: "text", text: "Look." }, { type: "text", text: "pc-agent-request:" + request, visibility: "agent-only" }];
+  const submits = (agent: any) => agent.state.frames.filter((f: any) => f.op === "submit");
+  const identity = (threadId: string) => out.messages.filter((m: any) => m.method === "thread/identity" && m.params.threadId === threadId).at(-1)?.params.providerThreadId;
+  const answers = (threadId: string) => out.messages.filter((m: any) => m.method === "thread/delta" && m.params.threadId === threadId)
+    .flatMap((m: any) => m.params.deltas).filter((d: any) => d.kind === "item.close" && d.item?.text === "Hello world").length;
+  const agent = fakeAgentd({ keepWatch: true, features: ["agent-request", "agent-fork"], forkAgents: true });
+  try {
+    for (const thread of ["thr_fork", "thr_cut"]) {
+      api.state.threadParents[thread] = "thr_parent";
+      api.state.threadStatus[thread] = "idle";
+    }
+    await agent.listen();
+    const bridge = (await loadHost(agent.socketPath)).experimental_providerBridge;
+    const dataDir = join(dir, "data");
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    await call(bridge, "thread/start", { threadId: "thr_fork", cwd: "/", options: {}, instructionMode: "default" });
+    const taken = await say(bridge, "thr_fork", "turn-1", first("ag_21"));
+    check("the first message is taken", taken.error === undefined, JSON.stringify(taken));
+    eq("the bridge says both words", agent.state.frames.filter((f: any) => f.op === "hello").at(-1).features, ["agent-request", "agent-fork"]);
+    eq("the chat is the fork's conversation now", identity("thr_fork"), "conv-fork-ag_21");
+    await waitFor("the fork's answer shows in the chat", () => answers("thr_fork") === 1);
+    await say(bridge, "thr_fork", "turn-2", [{ type: "text", text: "Go on." }]);
+    eq("a later message goes to the fork", submits(agent).at(-1).conversation, "conv-fork-ag_21");
+    await waitFor("and its answer shows too", () => answers("thr_fork") === 2);
+
+    // The fork was made and its first message failed: a plain message goes to the fork, never to the empty chat.
+    agent.state.forkAgents = "lost";
+    const unstarted = join(dataDir, "unstarted-agents", "ag_22.json");
+    mkdirSync(dirname(unstarted), { recursive: true });
+    writeFileSync(unstarted, JSON.stringify({ request: "ag_22", parent: "thr_parent" }));
+    await call(bridge, "thread/start", { threadId: "thr_cut", cwd: "/", options: {}, instructionMode: "default" });
+    const failed = await say(bridge, "thr_cut", "turn-3", first("ag_22"));
+    check("a first message that did not get in fails its turn", failed.error !== undefined, JSON.stringify(failed));
+    await say(bridge, "thr_cut", "turn-4", [{ type: "text", text: "Go on." }]);
+    eq("the next message goes to the fork", submits(agent).at(-1).conversation, "conv-fork-ag_22");
+    eq("and so does the chat", identity("thr_cut"), "conv-fork-ag_22");
+    await waitFor("its answer shows", () => answers("thr_cut") === 1);
+  } finally {
+    out.restore();
+    for (const fake of [agent, api]) {
+      try { await fake.close(); } catch { /* it was already closed, or never listened */ }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // ListAgents (lane bb-agents, piece 2): the rows are bb's OWN children of the
 // thread that asked, read through the plugin SDK, and nothing is inferred here —
 // the name, the description and the words for a state are the daemon's reading of
