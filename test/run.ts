@@ -1620,7 +1620,9 @@ cases.stalledMessage = async () => {
         // The second message is taken and its whole turn is drawn by the stream the chat already
         // has; its answer and then that stream are lost. The second try must not draw it again.
         options.stall = "taken";
-        options.refuseWatch = () => submits().length < 4;
+        // Until the second try is answered and asks where its turn began, so that no stream comes
+        // back on its own before that.
+        options.refuseWatch = () => submits().length < 4 || agent.state.frames.slice(agent.state.frames.indexOf(submits()[3])).every((f: any) => f.op !== "list");
         send(3, "turn/start", { clientRequestId: "turn-drawn", input: [{ type: "text", text: "go" }], options: {} });
         await waitFor("the second message's answer", () => out.messages.some((m: any) => m.id === 3), 10000);
         await new Promise((resolve) => setTimeout(resolve, 500));
