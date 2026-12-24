@@ -4719,14 +4719,26 @@ cases.app = async () => {
     { id: "crtsh", state: "blind", detail: "refused: the source answered 404" },
   ];
   eq("the logs the check read are the read line", loaded.sourcesRead(splitLogs),
-    "Certificate logs read this check: certspotter.");
+    "Certificate logs read this check: Cert Spotter.");
   eq("... and the one it could not read is the unread list's own row",
-    loaded.sourcesUnread(splitLogs), ["crtsh: refused: the source answered 404."]);
+    loaded.sourcesUnread(splitLogs), ["crt.sh: it did not answer the question (error 404)."]);
+  eq("... and one outage met by two questions is said once",
+    loaded.sourcesUnread([splitLogs[0], { id: "crtsh", state: "blind", detail: "refused: the source answered 502; refused: the source answered 502" }]),
+    ["crt.sh: it has a fault of its own right now (error 502)."]);
+  // A certificate the piercloud made itself is no trouble: one calm entry for all of them.
+  const ownNames = ["notes-a.demo.piercloud.net", "notes-b.demo.piercloud.net"];
+  const ownStatus = { names: ["demo.piercloud.net", "*.demo.piercloud.net"], own_certificates: ownNames };
+  eq("the addresses with the piercloud's own certificate are one entry",
+    [loaded.ownCertificateNote(ownStatus)?.title, loaded.ownCertificateNote(ownStatus)?.names, loaded.ownCertificateNote(ownStatus)?.href],
+    ["Your piercloud made its own certificate for 2 addresses", ownNames.join(", "), "https://id.demo.piercloud.net/pca/"]);
+  eq("... one address is named in the title", loaded.ownCertificateNote({ ...ownStatus, own_certificates: [ownNames[0]] })?.title,
+    "Your piercloud made its own certificate for notes-a.demo.piercloud.net");
+  eq("... and none is no entry", [loaded.ownCertificateNote({ names: [] }), loaded.ownCertificateNote(null)], [null, null]);
   eq("no log read leaves the read line empty", loaded.sourcesRead([{ id: "crtsh", state: "blind" }]), "");
   eq("... and the consequence is said once, before the reasons",
     loaded.sourcesUnread([{ id: "crtsh", state: "blind" }]),
     ["No certificate log could be read this check, so a new certificate for these names would not show here yet.",
-      "crtsh: no read has succeeded recently"]);
+      "crt.sh: no read has succeeded recently"]);
   // The card's date line: "Checked" where everything printed was read, the RUN when
   // something was not, and never an instant out of nothing.
   eq("a fully read check dates itself",
@@ -4826,13 +4838,13 @@ cases.app = async () => {
       { id: "crtsh", state: "blind", detail: "no-coverage: the source listed no certificate at all for names this piercloud holds certificates for" },
     ]), [
       "No certificate log could be read this check, so a new certificate for these names would not show here yet.",
-      "certspotter: rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it. It is read again after " + loaded.when("2026-12-17T18:20:00Z") + ".",
-      "crtsh: no-coverage: the source listed no certificate at all for names this piercloud holds certificates for.",
+      "Cert Spotter: it allows only so many reads an hour, and they are used up. Your piercloud asks it again " + loaded.when("2026-12-17T18:20:00Z") + " or later.",
+      "crt.sh: it has no certificates on record for these names, though there are some.",
     ]);
   eq("one log read names it and still says why the other did not",
     loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "delayed", detail: "timeout: the source did not answer within 75 seconds" }]), [
-      "Certificate logs read this check: certspotter.",
-      "crtsh: timeout: the source did not answer within 75 seconds.",
+      "Certificate logs read this check: Cert Spotter.",
+      "crt.sh: it took too long to answer.",
     ]);
   eq("every log read is one sentence and nothing else",
     loaded.sourcesLines([{ id: "certspotter", state: "ok" }, { id: "crtsh", state: "ok" }]),
@@ -5673,6 +5685,7 @@ cases.certificates = async () => {
     eq("a CAA record is narrowed to flag, tag and value", Object.keys(status.caa[0]?.records[0] ?? {}), ["flag", "tag", "value"]);
     eq("the findings are capped at twenty", status.findings.length, 20);
     eq("an unknown finding class reads as ledger-gap", status.findings[1]?.class, "ledger-gap");
+    eq("no own certificate, no name in that list", status.own_certificates, []);
     eq("a 10 000-character finding detail is bounded", status.findings[0]?.detail.length, 400);
     eq("ntfy topic_set is true only when it is exactly true", status.ntfy.topic_set, false);
     eq("the subscribe view carries the link and nothing else", Object.keys(view.subscribe ?? {}), ["url"]);
@@ -5685,6 +5698,14 @@ cases.certificates = async () => {
     check("the answer satisfies the contract's output schema",
       registered.contract["certificates.status"].output["~standard"].validate(view).issues === undefined);
     eq("the card asks the relay for nothing", relay.state.requests.length, 0);
+
+    // A certificate the piercloud made itself is listed by name, and is no finding.
+    const own = (name: string) => ({ class: "private-leaf", key: name, detail: "d", names: [name] });
+    writeFileSync(statusPath, JSON.stringify({ ...doc, findings: [own("a.x"), findings[0], own("b.x"), own("a.x")] }));
+    const ownView = (await read({})).status;
+    eq("own certificates are names, each once", ownView.own_certificates, ["a.x", "b.x"]);
+    eq("... and never a finding", ownView.findings.map((row: any) => row.class), ["foreign-cert"]);
+    writeFileSync(statusPath, JSON.stringify(doc));
 
     // Freshness is the witness's own bound judged on the slice's clock
     // (r3: STALE-HEADLINE + CARD-CLOCK-SKEW): a stamp inside the bound is
@@ -15883,7 +15904,7 @@ cases.recordRowsOneClock = async () => {
       "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
     eq("... and on the wait a source named",
       app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
-      "crtsh: rate-limited. It is read again after " + app.loaded.when(stamp) + ".");
+      "crtsh: rate-limited. Your piercloud asks it again " + app.loaded.when(stamp) + " or later.");
     eq("... and on the two clauses whose instant sits beside a label",
       [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
       ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
