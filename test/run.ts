@@ -5181,6 +5181,14 @@ cases.app = async () => {
   check("the package pass is its own sentence, with its own clock",
     passLines.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later."),
     JSON.stringify(passLines));
+  // 330-A (user walk 331, test 2026-12-24 17:45Z): the card printed the heading
+  // "Security updates" and went straight to the kernel line. This is that card's own
+  // document -- a run this page can vouch for AND a timer it can read, which is the one
+  // shape the zero arm used to fill with nothing.
+  check("... and with nothing waiting the card says so, instead of a heading over nothing",
+    passLines.includes(loaded.UPDATE_COPY.patchNone), JSON.stringify(passLines));
+  check("... the sentence is about the counts and promises no schedule",
+    loaded.UPDATE_COPY.patchNone === "No security updates are waiting.", loaded.UPDATE_COPY.patchNone);
   check("... and with no timer this build can read it states the pass and no hour",
     loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes(loaded.UPDATE_COPY.patchSecondary)
     && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("every day at"),
