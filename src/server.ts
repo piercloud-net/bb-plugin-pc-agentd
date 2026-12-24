@@ -1259,7 +1259,10 @@ export function installPassFailed(finished: any) {
     const start = APT_RUN_START.exec(line);
     if (start !== null) {
       // A new try opens a new block; the previous block's verdict dies with it.
-      newest = Date.UTC(Number(start[1]), Number(start[2]) - 1, Number(start[3]), Number(start[4]), Number(start[5]), Number(start[6]));
+      // apt's log writes the MACHINE's own local time (Python's logging, no zone in the line), and
+      // this build runs on that machine, so its own local clock reads it back correctly. Date.UTC
+      // was wrong for a slice in any zone but UTC, which put a try near midnight on the wrong day.
+      newest = new Date(Number(start[1]), Number(start[2]) - 1, Number(start[3]), Number(start[4]), Number(start[5]), Number(start[6])).getTime();
       failed = false;
       continue;
     }

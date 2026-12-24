@@ -3132,11 +3132,15 @@ export const UPDATE_COPY: Record<string, any> = {
     if (passOff === true) {
       return head + " Automatic installs are turned off on this piercloud, so nothing installs " + (one ? "it" : "them") + ".";
     }
+    // ... AND NOTHING FASTER IS PROMISED (patch-hour-reader, 2026-12-24, measured). The first
+    // cut ended "or sooner if your piercloud restarts", which is false: systemd advances the
+    // TIMER's own stamp to the trigger time even when the service failed, a restart reads that
+    // stamp (not apt's upgrade-stamp), and a restart plus a stop-and-start each ran the pass
+    // zero more times. So a failed try is retried at the next elapse and nowhere sooner, and
+    // the sentence says exactly that: the try that did not finish, then the ordinary next run.
     if (typeof failedText === "string" && failedText !== "") {
       return head + " " + failedText
-        + (typeof nextRun === "string" && nextRun !== ""
-          ? " The next one is " + nextRun + ", or sooner if your piercloud restarts."
-          : " It is tried again the next time your piercloud starts.");
+        + (typeof nextRun === "string" && nextRun !== "" ? " The next one is " + nextRun + "." : "");
     }
     if (typeof nextRun === "string" && nextRun !== "") {
       return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
@@ -4962,7 +4966,9 @@ export function failedTryText(at: any = undefined, now: any = undefined, zone: a
   };
   const day = dayOf(when);
   if (day === "") return "";
-  if (day === dayOf(clockNow)) return "This morning's try didn't finish.";
+  // "This morning's" would be a lie about a try that started at 20:00 (the reader measured the
+  // comparison as days, not mornings), so the words say the DAY and the day is named after it.
+  if (day === dayOf(clockNow)) return "Today's try didn't finish.";
   try {
     const named = new Intl.DateTimeFormat("en-GB", { timeZone: z, weekday: "long", day: "numeric", month: "long" }).format(new Date(when));
     return "The try on " + named + " didn't finish.";
