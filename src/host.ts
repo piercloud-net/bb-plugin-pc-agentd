@@ -4753,12 +4753,22 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     maxConcurrent: request.maxConcurrent,
   };
   if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  // A daemon with the feature wrote down what this agent may do; an older one wrote nothing, and its agents go on as
+  // they always did. That is a fact of this call, so a spawn that waits in the line keeps it: whether the daemon can
+  // still read the record is asked when the chat starts (agentRequestFields).
   if (state.client.takesAgentRequest()) input.carryRequest = true;
   // The model and level its type's file names, so bb shows them on the chat and sends the same ones on every later
-  // turn. A bridge in legacy mode has no catalog to name a model from; the record pc-agentd holds decides the first turn.
+  // turn. One bb can't spell is said, never left out: the chat would run on its parent's model without a word.
+  const level = bbLevelOf(request.level);
+  const wrong = request.model !== "" && !MODEL_ID.test(request.model) ? "the model " + JSON.stringify(request.model)
+    : request.level !== "" && level === undefined ? "the thinking level " + JSON.stringify(request.level)
+    : undefined;
+  if (wrong !== undefined) {
+    return { thread: "", refused: "Agent type " + JSON.stringify(request.type) + " asks for " + wrong + ", which bb doesn't know. Nothing was started; check its agent file.", queued: false };
+  }
+  // A bridge in legacy mode has no catalog to name a model from; the record pc-agentd holds decides the first turn.
   if ((request.model !== "" || request.level !== "") && (await ensureChoiceMode()) === "catalog") {
-    if (MODEL_ID.test(request.model)) input.model = request.model;
-    const level = bbLevelOf(request.level);
+    if (request.model !== "") input.model = request.model;
     if (level !== undefined) input.reasoningLevel = level;
   }
   const dir = state.tempDir || tmpdir();
@@ -5146,7 +5156,9 @@ async function agentRequestFields(threadId: any = undefined, request: any = unde
     throw new Error("This piercloud's agent can't read what this agent may do, so it was not started. Update the piercloud, then ask for the agent again.");
   }
   const parent = String((await threadRow(threadId))?.parentThreadId ?? "");
-  if (parent === "") throw new Error("bb did not say which chat asked for this agent, so it was not started. Ask for it again.");
+  // The schema's own bounds on both ids: pc-agentd ends the connection on a frame outside them.
+  if (request === "" || request.length > MAX_ID_CHARS) throw new Error("This chat doesn't say which agent it was opened for, so it was not started. Ask for the agent again.");
+  if (parent === "" || parent.length > MAX_ID_CHARS) throw new Error("bb did not say which chat asked for this agent, so it was not started. Ask for it again.");
   return { agent_request: request, agent_parent: parent };
 }
 
