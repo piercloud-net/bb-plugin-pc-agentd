@@ -18875,6 +18875,7 @@ cases.reattach = async () => {
     try {
       bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 80, method: "thread/resume", params: { threadId: "thr_rt", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await waitFor("the run taken back", () => deltasFor(out.messages, "thr_rt").some((d: any) => d.kind === "turn.open"), 4000);
       const drawn = deltasFor(out.messages, "thr_rt");
       check("the run was ASKED FOR, not remembered: the new life called list",
@@ -18915,6 +18916,52 @@ cases.reattach = async () => {
   } finally {
     await agent.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// cases.ownRuns: A CHAT SHOWS ITS OWN WORK AND NO OTHER CHAT'S (2026-12-24, tutto). bb runs a bridge for each folder
+// and writes a row of a chat it has no session for into the one chat that bridge serves. The bridge of a new chat
+// took back every run the daemon named, so the new chat showed another chat's work and its own message got no answer.
+cases.ownRuns = async () => {
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  const line = (bridge: any, id: number, method: string, params: any) => bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+  const chat = (threadId: string) => ({ threadId, cwd: "/", options: {}, instructionMode: "default" });
+  const first = (await loadHost(agent.socketPath)).experimental_providerBridge;
+  const other = (await loadHost(agent.socketPath)).experimental_providerBridge;
+  const out1 = captureStdout();
+  try {
+    line(first, 1, "thread/start", chat("thr_busy"));
+    await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+    line(first, 2, "turn/start", { threadId: "thr_busy", clientRequestId: "turn-busy", input: [{ type: "text", text: "go" }], options: {} });
+    await waitFor("the call that keeps it busy", () => deltasFor(out1.messages, "thr_busy").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+  } finally {
+    out1.restore();
+  }
+  const out = captureStdout();
+  try {
+    // Another folder's bridge: a new chat in it, and then an idle one bb opens again.
+    line(other, 1, "initialize", { protocolVersion: 1, client: { name: "test", version: "0" } });
+    line(other, 2, "thread/start", chat("thr_new"));
+    await waitFor("the new chat", () => out.messages.some((m: any) => m.id === 2));
+    line(other, 3, "thread/resume", { ...chat("thr_new"), providerThreadId: "conv-2" });
+    await waitFor("the chat opened again", () => out.messages.some((m: any) => m.id === 3));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    eq("the bridge of another folder says nothing about the busy chat",
+      out.messages.filter((m: any) => m.params?.threadId === "thr_busy").map((m: any) => m.method), []);
+    eq("... and watches only what it serves",
+      agent.state.frames.filter((f: any) => f.op === "watch").map((f: any) => f.conversation), ["conv-1"]);
+    line(other, 4, "turn/start", { threadId: "thr_new", clientRequestId: "turn-new", input: [{ type: "text", text: "hi" }], options: {} });
+    await waitFor("the new chat's own turn", () => deltasFor(out.messages, "thr_new").some((d: any) => d.kind === "turn.open"));
+    eq("the new chat's message is submitted to its own conversation",
+      agent.state.frames.filter((f: any) => f.op === "submit" && f.requestId === "turn-new").map((f: any) => f.conversation), ["conv-2"]);
+    eq("... and the busy chat is still not drawn here",
+      out.messages.filter((m: any) => m.params?.threadId === "thr_busy").map((m: any) => m.method), []);
+  } finally {
+    out.restore();
+    first.onClose();
+    other.onClose();
+    await agent.close();
   }
 };
 
@@ -18959,6 +19006,7 @@ cases.keptWorking = async () => {
     try {
       bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 81, method: "thread/resume", params: { threadId: "thr_kw", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await waitFor("the run taken back", () => deltasFor(out.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
       const drawn = deltasFor(out.messages, "thr_kw");
       eq("the reconnect says the agent kept working",
@@ -18975,6 +19023,7 @@ cases.keptWorking = async () => {
       // bb asks initialize again -- a reload of the provider host, a second
       // initialize in one life -- and the person is not told twice.
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 82, method: "thread/resume", params: { threadId: "thr_kw", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await new Promise((resolve) => setTimeout(resolve, 120));
       eq("... and a second initialize in the same life says nothing more",
         deltasFor(out.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning").length, 1);
@@ -18986,6 +19035,7 @@ cases.keptWorking = async () => {
       try {
         sibling.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
         sibling.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        sibling.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 83, method: "thread/resume", params: { threadId: "thr_kw", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
         await waitFor("the sibling took the run back",
           () => deltasFor(siblingOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
         eq("a second bridge in the same life of bb does not say it again",
@@ -19003,6 +19053,7 @@ cases.keptWorking = async () => {
       try {
         later.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
         later.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+        later.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 84, method: "thread/resume", params: { threadId: "thr_kw", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
         await waitFor("a later life took the run back",
           () => deltasFor(laterOut.messages, "thr_kw").some((d: any) => d.kind === "turn.open"), 4000);
         eq("a later life of bb says it again: that is what a reconnection is",
@@ -19034,6 +19085,7 @@ cases.keptWorking = async () => {
     try {
       quiet.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
       quiet.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      quiet.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 85, method: "thread/resume", params: { threadId: "thr_kw", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await new Promise((resolve) => setTimeout(resolve, 250));
       eq("a run that is over is not adopted, and nothing is said about it",
         deltasFor(out3.messages, "thr_kw").filter((d: any) => d.kind === "provider.warning" || d.kind === "turn.open"), []);
@@ -19087,6 +19139,7 @@ cases.startQueued = async () => {
     try {
       bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 86, method: "thread/resume", params: { threadId: "thr_q", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await waitFor("the run taken back", () => deltasFor(out.messages, "thr_q").some((d: any) => d.kind === "turn.open"), 4000);
       // The person's message, taken by the daemon and queued behind that run. The
       // fake's noTurnStart is the daemon half of it: accepted, nothing starts.
@@ -19232,6 +19285,7 @@ cases.oldDaemon = async () => {
     try {
       bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 87, method: "thread/resume", params: { threadId: "thr_old", cwd: "/", providerThreadId: "conv-1", options: {}, instructionMode: "default" } }));
       await new Promise((resolve) => setTimeout(resolve, 400));
       check("the daemon was asked", agent.state.frames.filter((f: any) => f.op === "list").length >= 1,
         JSON.stringify(agent.state.frames.map((f: any) => f.op)));

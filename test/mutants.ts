@@ -4937,9 +4937,9 @@ const KEPT_WORKING_CLAIM = "the reconnect that took a live run back says the age
 const WAKE_CLAIM = "a chat the daemon is still running is woken by every life of bb, whatever bb calls its status, once per life, and a chat that failed for any other reason is never woken";
 const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
 const TURN_REATTACH_MUTANTS = ([
-  [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  for (const run of await runningRuns()) {", "  for (const run of [] as any[]) {", "reattach"],
-  [REATTACH_CLAIM, "the new life never looks at what the daemon answered", "src/host.ts", "  if (state.reattached === true) return;", "  if (true) return;", "reattach"],
-  [REATTACH_CLAIM, "the thread is taken back without its journal, so the cut call and the answer are lost", "src/host.ts", "  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));", "  await openWatch(threadId, record, Number.MAX_SAFE_INTEGER);", "reattach"],
+  [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  const run = (await runningRuns()).find(", "  const run = ([] as any[]).find(", "reattach"],
+  [REATTACH_CLAIM, "any run that is going is taken into the chat bb opened", "src/host.ts", "candidate.threadId === threadId && candidate.conversation === String(record.conversation)", "true", "ownRuns"],
+  [REATTACH_CLAIM, "the thread is taken back without its journal, so the cut call and the answer are lost", "src/host.ts", "  await openWatch(threadId, record, Math.max(0, Number(run.fromSeq) - 1));", "  await openWatch(threadId, record, Number.MAX_SAFE_INTEGER);", "reattach"],
   [ONE_TOOL_ROW_CLAIM, "a settled call opens a second row under the same key", "src/host.ts", '        ...(drawn === null ? [{ kind: "item.open", key, item, providerTurnId: event.turn }] : []),', '        { kind: "item.open", key, item, providerTurnId: event.turn },', "reattach"],
   [QUEUED_CLAIM, "a message queued behind a live step is failed as a wedge", "src/host.ts", "    if (step && bounded) {", "    if (false) {", "startQueued"],
   [QUEUED_CLAIM, "the bound guesses instead of asking the daemon about a run it has no entry for", "src/host.ts", "    if (!step && bounded) step = (await runningRuns()).some((run) => run.threadId === threadId);", "    if (false) step = runInFlight(threadId);", "queuedNoRecord"],
