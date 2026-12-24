@@ -20449,14 +20449,62 @@ cases.health = async () => {
 
   // A plan someone signed in to has no pasted key and IS ready to work: the
   // relay renews that credential, and key_set is false for it.
-  const plan = health({ provider: "anthropic", key_set: false, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 200 });
+  const plan = health({ provider: "anthropic", key_set: true, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 200 });
   check("a sign-in with a plan is a credential", plan.status === "ready");
-  const planUnused = health({ provider: "anthropic", key_set: false, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 0 });
+  // The same sign-in as a relay ahead of this plugin could report it: the
+  // subscription named, the boolean absent.
+  const planOnly = health({ provider: "anthropic", auth: "subscription", account: "pier@example.com", last_upstream_status: 200 });
+  check("a subscription named without the boolean still counts", planOnly.status === "ready");
+  const planUnused = health({ provider: "anthropic", key_set: true, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 0 });
   check("a sign-in nothing has used yet is not ready", planUnused.status !== "ready");
 
-  // An account held under another provider's slot is still a credential.
-  const heldAccount = health({ provider: "mistral", key_set: false, auth: "", account: "", keys: [{ slot: "openai", provider: "acct_1" }], last_upstream_status: 200 });
-  check("a held account is a credential", heldAccount.status === "ready");
+  // AN ACCOUNT IN keys[] IS NOT A CREDENTIAL BY ITSELF (a reader's finding,
+  // 2026-12-24): keys[] carries no servable flag, so a key whose binding no
+  // longer matches its row is listed there and cannot serve. key_set is the
+  // relay's own answer to that question for the row a new conversation starts
+  // on, and the case above already holds the unservable shape. What this holds
+  // is the consequence: the list alone never makes the agent ready.
+  const listedOnly = health({ provider: "mistral", key_set: false, auth: "", account: "", keys: [{ slot: "openai", provider: "acct_1", servable: true }], last_upstream_status: 200 });
+  check("an account listed in keys[] without key_set is not called ready", listedOnly.status !== "ready");
+
+  // A STORE THAT COULD NOT BE READ IS NOT AN EMPTY STORE (fault 312-A): the
+  // relay says store_ok false and reason "store" while the key may be there.
+  for (const doc of [
+    { key_set: false, store_ok: false, reason: "store", keys: [] },
+    { key_set: true, store_ok: false, reason: "store", keys: [] },
+    { key_set: false, store_ok: true, reason: "store", keys: [] },
+  ]) {
+    const unread = health(doc);
+    check("an unread store is not called a missing key", unread.status !== "unauthenticated");
+    check("and it is not called ready either", unread.status !== "ready");
+    check("and the line is about the store",
+      typeof unread.statusMessage === "string" && !/no model key/i.test(unread.statusMessage));
+  }
+
+  // A refusal from the provider is a credential that no longer works, and it
+  // says so with the code -- not a load failure the person cannot act on.
+  for (const code of [401, 403]) {
+    const refused = health({ key_set: true, reason: "", store_ok: true, last_upstream_status: code });
+    check("a " + code + " is a credential that stopped working", refused.status === "expired");
+    check("and it names the code and where to add a new one",
+      typeof refused.statusMessage === "string" && refused.statusMessage.includes(String(code))
+      && /add a new one/i.test(refused.statusMessage));
+  }
+
+  // A key the relay cannot serve is not held, whatever keys[] lists: keys[]
+  // carries no servable flag, so counting it was a reader's finding (a revoked
+  // key plus an older 200 answered "ready").
+  const unservable = health({ key_set: false, reason: "", store_ok: true, keys: [{ slot: "openai", provider: "acct_1", servable: false }], last_upstream_status: 200 });
+  check("a key the relay cannot serve is not a credential", unservable.status === "unauthenticated");
+
+  // A row that only classifies is set up wrong, not missing a key.
+  const classifier = health({ key_set: false, reason: "classifier", store_ok: true, keys: [], last_upstream_status: 0 });
+  check("a classifier-only row is not called a missing key",
+    classifier.status !== "ready" && !/no model key/i.test(String(classifier.statusMessage)));
+  // A local, keyless row IS servable: a person running a model on their own
+  // machine needs no credential at all.
+  const local = health({ key_set: false, reason: "local", store_ok: true, keys: [], last_upstream_status: 200 });
+  check("a local keyless row that answered is ready", local.status === "ready");
 
   // EVERY answer is one bb's schema accepts, which is what "the page drew
   // nothing" vs "bb refused the answer" hangs on.
@@ -20469,6 +20517,53 @@ cases.health = async () => {
     for (const field of ["accountEmail", "planLabel", "installedVersion", "minimumSupportedVersion", "loginCommand"]) {
       check(field + " is null or a string", answer[field] === null || typeof answer[field] === "string");
     }
+  }
+};
+
+// THE WIRING, NOT JUST THE FUNCTION (a reader's finding, 2026-12-24): a case
+// that only calls providerHealth passes while provider/health still answers a
+// constant, which is the defect this change exists to fix. So this one drives
+// the real request through the bridge with a real relay document behind it.
+cases.healthWiring = async () => {
+  const relay = fakeAdminRelay({ status: { provider: "mistral", upstream: "https://api.mistral.ai", key_set: false, store_ok: true, kv_version: 1, requests: {}, last_upstream_status: 0, providers: [], keys: [] } });
+  await relay.listen();
+  const dir = mkdtempSync(join(tmpdir(), "bb-health-"));
+  const out = captureStdout();
+  // THE SOCKET PATH IS ONE MODULE CONSTANT (host.ts: const MODEL_ADMIN_SOCKET =
+  // process.env...), read when the module loads: naming it after loadHost would
+  // leave every read pointed at the slice's own path and this case would pass
+  // against a relay it never talked to.
+  process.env.PC_MODEL_ADMIN_SOCKET = relay.socketPath;
+  const host = await loadHost(undefined);
+  try {
+    host.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
+    const ask = async (id: number) => {
+      host.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "provider/health", params: {} }));
+      await waitFor("provider/health " + id, () => out.messages.some((m: any) => m.id === id));
+      return out.messages.find((m: any) => m.id === id).result.health;
+    };
+    const fresh = await ask(1);
+    check("a relay with no key is not ready through the real request", fresh.status === "unauthenticated");
+    check("and the answer carries the sentence", typeof fresh.statusMessage === "string" && fresh.statusMessage !== "");
+
+    // The same relay, now holding a key the provider has answered 200 for.
+    relay.state.status = { provider: "mistral", upstream: "https://api.mistral.ai", key_set: true, store_ok: true, kv_version: 2, requests: {}, last_upstream_status: 200, providers: [], keys: [] };
+    const proven = await ask(2);
+    check("a key the provider answered is ready through the real request", proven.status === "ready");
+
+    // A relay that cannot be reached at all, on the request this document is
+    // about: never the old unconditional ready. A second module load, because
+    // the socket path is a constant of that module.
+    process.env.PC_MODEL_ADMIN_SOCKET = join(dir, "nothing.sock");
+    const darkHost = await loadHost(undefined);
+    darkHost.experimental_providerBridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data2"), tempDir: dir });
+    darkHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "provider/health", params: {} }));
+    await waitFor("provider/health with no relay", () => out.messages.some((m: any) => m.id === 4));
+    const dark = out.messages.find((m: any) => m.id === 4).result.health;
+    check("an unreachable relay is never ready", dark.status !== "ready");
+  } finally {
+    out.restore();
+    await relay.close();
   }
 };
 

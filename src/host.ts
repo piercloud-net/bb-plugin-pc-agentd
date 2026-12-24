@@ -2073,7 +2073,16 @@ function relayStatus() {
       let size = 0;
       res.on("data", (chunk) => {
         size += chunk.length;
-        if (size > 64 * 1024) { req.destroy(); return; }
+        if (size > 64 * 1024) {
+          // destroy() alone never settles this promise (a reader's finding,
+          // 2026-12-24: an over-size answer left it pending for ever, and every
+          // caller then waits for its own timeout with a socket already gone).
+          // The answer is unusable, so say so now, with the same null every
+          // other unusable answer gives.
+          resolve(null);
+          req.destroy();
+          return;
+        }
         chunks.push(chunk);
       });
       res.on("end", () => {
@@ -2099,17 +2108,30 @@ function relayStatus() {
 // claim is true only when a credential is HELD and the relay's last answer from
 // the provider was a success:
 //
-//   no relay answer        unknown          bb cannot say, and does not
-//   no credential          unauthenticated  no key, no sign-in: add one
-//   held, last answer 2xx  ready            proven by a real turn
-//   held, nothing sent yet unknown          a key is set; nothing has used it
-//   held, last answer NNN  unknown          a key is set; the provider said NNN
+//   no relay answer          unknown          bb cannot say, and does not
+//   store not open           unknown          a read that failed is not an empty
+//   no credential            unauthenticated  no key, no sign-in: add one
+//   a classifier-only row    unauthenticated  no chat row is set
+//   held, last answer 2xx    ready            proven by a real turn
+//   held, last answer 401/403 expired        the provider refused the key
+//   held, nothing sent yet   unauthenticated  a key is set, nothing proved it
+//   held, last answer NNN    unauthenticated  a key is set; the provider said NNN
 //
-// A held credential is a pasted key (key_set), a sign-in the relay renews
-// (auth "subscription" with its account label), or any account in keys[]: a
-// person who signed in with a plan has no pasted key and IS ready to work. The
-// numbers and ids read here are the relay's own fields, never free text from a
-// provider, and no key or token is in this document to begin with.
+// WHICH WORD, AND WHY NOT "unknown" (a reader's finding, 2026-12-24): bb draws
+// "unknown" as a LOAD FAILURE -- with one agent it is "Couldn't load agent" plus
+// a Retry that cannot fix a provider's 500, and with no other agent the whole
+// list becomes "Couldn't load agents". "unauthenticated" draws a bare row,
+// which is what a key nothing has proven is: not a broken plugin. "unknown" is
+// kept for the two states that ARE reads failing (the socket, the store), the
+// ones a retry really answers.
+//
+// A held credential is key_set alone: it is the relay's own "the record a new
+// conversation starts on is servable", true for a pasted key AND for a plan
+// sign-in, and false for a key whose binding no longer matches its row (so
+// keys[], which ignores servable, is not consulted). "local" is the other
+// servable shape: a keyless row on the person's own machine. The numbers and
+// ids read here are the relay's own fields, never free text from a provider,
+// and no key or token is in this document to begin with.
 function providerHealth(status: any = undefined) {
   const base = {
     accountEmail: null,
@@ -2127,11 +2149,44 @@ function providerHealth(status: any = undefined) {
       statusMessage: "Your piercloud's model relay did not answer just now, so bb cannot say yet whether your agent can answer a turn.",
     };
   }
-  const keys = Array.isArray(status.keys) ? status.keys : [];
+  const reason = typeof status.reason === "string" ? status.reason : "";
+  if (status.store_ok === false || reason === "store") {
+    // A STORE THAT COULD NOT BE READ IS NOT "THERE IS NO KEY" (fault 312-A, the
+    // relay's own rule): the status says store_ok with the reason "store", so
+    // this asks it instead of reading key_set === false as an empty store. A
+    // reader's finding, 2026-12-24: without this, a relay that restarted before
+    // its store answered told every person they had no key.
+    return {
+      ...base,
+      status: "unknown",
+      statusMessage: "Your piercloud has not opened its model key store yet, so bb cannot say whether a key is set. It tries again by itself.",
+    };
+  }
+  // key_set IS the relay's "the record a new conversation starts on is
+  // servable": true for a pasted key AND for a plan sign-in, false for a key
+  // whose binding no longer matches its row. So an account the relay lists in
+  // keys[] but cannot serve is never counted (a reader's finding: keys[]
+  // ignores servable, and a refused key plus an older 200 answered "ready").
+  // "local" is the other servable shape: a keyless row on the person's own
+  // machine, which needs no credential at all.
   const held = status.key_set === true
+    // Belt and braces, not a second rule: the relay sets key_set for a servable
+    // record of EITHER kind (relay.go: keySet := reason == ""), so a
+    // subscription document answers key_set true. This clause keeps a
+    // sign-in counted if a relay ahead of this plugin ever reports the
+    // subscription and not the boolean.
     || (status.auth === "subscription" && typeof status.account === "string" && status.account !== "")
-    || keys.length > 0;
+    || reason === "local";
   if (!held) {
+    if (reason === "classifier") {
+      // The active row answers classification calls only and never a chat: not a
+      // missing key, and not a load failure either.
+      return {
+        ...base,
+        status: "unauthenticated",
+        statusMessage: "Your piercloud's model relay is set to a row that only classifies, so your agent cannot answer a turn. Choose a model provider in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
+      };
+    }
     return {
       ...base,
       status: "unauthenticated",
@@ -2148,11 +2203,25 @@ function providerHealth(status: any = undefined) {
     // provider's own answer to a request the relay really made.
     return { ...base, status: "ready", statusMessage: null };
   }
+  if (last === 401 || last === 403) {
+    // The provider refused the credential this piercloud holds: the honest word
+    // is a credential that no longer works, and bb draws no control for it.
+    return {
+      ...base,
+      status: "expired",
+      statusMessage: "The model provider refused the key this piercloud holds (it answered " + last + "), so your agent cannot answer a turn. Add a new one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
+    };
+  }
+  // A credential nobody has proven yet: nothing has used it, or the provider's
+  // last answer was a failure that is not about the key. bb draws nothing for
+  // this status, which is the point: "ready" was a claim nothing had checked,
+  // and "unknown" draws bb's load failure ("Couldn't load agent" with a Retry
+  // that cannot help a 500 from the provider).
   return {
     ...base,
-    status: "unknown",
+    status: "unauthenticated",
     statusMessage: last === 0
-      ? "A model key is set on this piercloud, and no message has used it yet."
+      ? "A model key is set on this piercloud, and no message has used it yet, so bb cannot say that it works until one does."
       : "A model key is set on this piercloud, and the model provider's last answer was " + last + ".",
   };
 }
