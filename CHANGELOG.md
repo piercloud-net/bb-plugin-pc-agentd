@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.107] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The update page now dates the pass that actually installs packages, not the one that only downloads them, and says so when a pass found nothing to install. It names the next run only when your piercloud will really start it, and says plainly when automatic installs are turned off.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
