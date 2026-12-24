@@ -1166,6 +1166,13 @@ function timerSeconds(value: any = "") {
 const APT_INSTALL_STAMP = process.env.PC_APT_INSTALL_STAMP || "/var/lib/apt/periodic/upgrade-stamp";
 const APT_HISTORY_LOG = process.env.PC_APT_HISTORY_LOG || "/var/log/apt/history.log";
 const APT_HISTORY_MAX = 512 * 1024;
+// The pass's own log, which is the only place a FAILED try leaves a word: apt's daily script
+// stamps upgrade-stamp only when the install half SUCCEEDED ("if unattended-upgrade ...; then
+// update_stamp ..."), so a failed try advances nothing and would otherwise read as "it has not
+// run yet" -- true of the stamp, wrong about the machine, and the card then promises the next
+// 08:30-09:00 as if nothing had happened (pc-tenant #6798).
+const APT_UNATTENDED_LOG = process.env.PC_APT_UNATTENDED_LOG || "/var/log/unattended-upgrades/unattended-upgrades.log";
+const APT_RUN_START = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2}),\d+\s+INFO\s+Starting unattended upgrades script/;
 
 // readSliceFile is one bounded read of a file the slice owns, or "" when it cannot be
 // read: both readers below answer "cannot tell" rather than throwing into a page that
@@ -1247,6 +1254,38 @@ export function installPassFoundNothing(finished: any) {
   return newest < stamp - 3600 * 1000;
 }
 
+// installPassFailed answers "did the newest try FAIL", or null when it cannot tell. Two facts
+// have to agree, because either alone lies: the pass's own log shows a try that started AFTER
+// the instant the stamp dates (so the stamp did not advance), and that try's own block carries
+// apt's error word. A try still running has no error word yet, so it is not called a failure;
+// a log this build cannot read answers null, and the card then says nothing about a failure.
+export function installPassFailed(finished: any) {
+  const stamp = typeof finished === "string" && finished !== "" ? Date.parse(finished) : NaN;
+  const text = readSliceFile(APT_UNATTENDED_LOG, APT_HISTORY_MAX);
+  if (text === "") return null;
+  let newest = NaN;
+  let failed = false;
+  for (const line of text.split("\n")) {
+    const start = APT_RUN_START.exec(line);
+    if (start !== null) {
+      // A new try opens a new block; the previous block's verdict dies with it.
+      // apt's log writes the MACHINE's own local time (Python's logging, no zone in the line), and
+      // this build runs on that machine, so its own local clock reads it back correctly. Date.UTC
+      // was wrong for a slice in any zone but UTC, which put a try near midnight on the wrong day.
+      newest = new Date(Number(start[1]), Number(start[2]) - 1, Number(start[3]), Number(start[4]), Number(start[5]), Number(start[6])).getTime();
+      failed = false;
+      continue;
+    }
+    if (Number.isFinite(newest) && /\bERROR\b/.test(line)) failed = true;
+  }
+  if (!Number.isFinite(newest)) return null;
+  // The stamp is the authority on success: a try that started after the instant it dates left
+  // nothing behind, and this log's own error word says why. The instant travels with the answer
+  // because the card must name WHICH try it is talking about ("this morning's" is a lie about
+  // an older one).
+  if (Number.isFinite(stamp) && newest <= stamp) return { failed: false, at: "" };
+  return failed ? { failed: true, at: new Date(newest).toISOString() } : { failed: false, at: "" };
+}
 // installTimerWanted answers "will systemd start this timer at all": a timer runs because a
 // target wants it -- the link "systemctl enable" writes -- and a mask keeps it from starting
 // whatever its calendar says. Main's finding, 2026-12-24: the sentence hung on apt.conf.d's
@@ -1350,6 +1389,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
   // Read once: both answers below are about the same run, and the history log is a bounded
   // half-megabyte read.
   const installFinished = installPassFinished();
+  const failedPass = installPassFailed(installFinished);
   return {
     unattended: updateFlag(apt.unattended),
     kernel_blacklist: ["release-owned", "absent", "other"].includes(apt.kernel_blacklist) ? apt.kernel_blacklist : "",
@@ -1390,6 +1430,11 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     // falls back to the newest of apt's stamps, which is what it always dated.
     install_last: updateStamp(installFinished),
     install_found_nothing: installPassFoundNothing(installFinished),
+    // ... AND WHETHER THE NEWEST TRY FAILED, which apt's stamp cannot say (it is written only
+    // when a try succeeds), with the instant that try started. null is "this build cannot tell",
+    // and the card then promises nothing.
+    install_failed: failedPass === null ? null : failedPass.failed === true,
+    install_failed_at: failedPass === null ? "" : failedPass.at,
   };
 }
 
