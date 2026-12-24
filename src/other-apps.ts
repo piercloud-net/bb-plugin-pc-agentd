@@ -4,7 +4,7 @@ import { createElement as h, useCallback, useEffect, useState } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 
 const LOOK_EVERY_MS = 5000;
-const NOTE_FOR_MS = 6000;
+const NOTE_FOR_MS = 4000;
 const APP_NAMES: Record<string, string> = { roam: "Pi Roam" };
 
 export function OtherAppsQuestions() {
@@ -71,25 +71,32 @@ export function OtherAppsQuestions() {
   const shown = questions.filter((question: any) => !later.includes(question.record));
   if (shown.length === 0 && note === "") return null;
   const button = "rounded-md border border-border px-3 py-2 text-sm";
-  return h("div", {
-    role: "region",
-    "aria-label": "Questions from your other apps",
-    style: { position: "fixed", right: 16, bottom: 16, zIndex: 40, width: "min(24rem, calc(100vw - 32px))", maxHeight: "70vh", overflowY: "auto" },
-    className: "flex flex-col gap-2",
-  },
-    shown.map((question: any) => h("div", {
+  // One card at a time: with a second one below it, its buttons were off a phone's screen.
+  const question = shown[0];
+  const more = shown.length - 1;
+  return h("div", { role: "region", "aria-label": "Questions from your other apps" },
+    question === undefined ? null : h("div", {
       key: question.record,
+      style: { position: "fixed", right: 16, bottom: 16, zIndex: 40, width: "min(24rem, calc(100vw - 32px))", maxHeight: "70vh" },
       className: "flex flex-col gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg",
     },
-      h("p", { className: "text-xs text-muted-foreground" }, "An agent in " + (APP_NAMES[question.app] ?? "another app") + " asks"),
+      h("p", { className: "text-xs text-muted-foreground" }, "An agent in " + (APP_NAMES[question.app] ?? "another app") + " asks"
+        + (more === 0 ? "" : ". " + more + (more === 1 ? " more question waits" : " more questions wait") + " after this one.")),
       h("p", { className: "break-words font-medium" }, question.subject),
-      question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line)),
+      // The text scrolls, the buttons stay in sight.
+      h("div", { style: { minHeight: 0, overflowY: "auto" }, className: "flex flex-col gap-3" },
+        question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line))),
       h("div", { className: "flex flex-row gap-2" },
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "no") }, "Decline"),
         h("button", { type: "button", disabled: busy !== "", className: "px-3 py-2 text-sm text-muted-foreground", onClick: () => putAway(question) }, "Later"),
       ),
-    )),
-    note === "" ? null : h("p", { role: "status", className: "rounded-lg border border-border bg-background p-4 text-sm shadow-lg" }, note),
+    ),
+    // At the top, and a press goes through it: the message box and its button are at the bottom.
+    note === "" ? null : h("p", {
+      role: "status",
+      style: { position: "fixed", right: 16, top: 56, zIndex: 40, maxWidth: "calc(100vw - 32px)", pointerEvents: "none" },
+      className: "rounded-lg border border-border bg-background p-3 text-sm shadow-lg",
+    }, note),
   );
 }
