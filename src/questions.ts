@@ -57,6 +57,9 @@ export function shownFrame(question: Question): any {
   };
 }
 
+/** Why bb's card ended without an answer: the person put it away. */
+export const refusedCard = (reason: unknown) => reason === "user" || reason === "dismiss" || reason === "dismissed";
+
 const INTERRUPTED: CardAnswer = { outcome: "cancelled", reason: "interrupted" };
 
 /** What the queue's row means for the card, or null while nobody answered. */
@@ -130,7 +133,8 @@ async function follow(card: Promise<CardAnswer>, close: AbortController, call: A
 
   const mine = pressed as CardAnswer;
   const yes = mine.outcome === "submitted" && mine.value?.decision === question.approve;
-  const no = mine.outcome === "submitted" && !yes;
+  // "Not now" is a no as well: a yes that comes later in the other app must not undo it.
+  const no = mine.outcome === "submitted" ? !yes : refusedCard(mine.reason);
   const until = yes ? question.expiresAt + LOOK_EVERY_MS : Math.min(question.expiresAt, Date.now() + TELL_FOR_MS);
   while (true) {
     try {

@@ -25,7 +25,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
-import { askEverywhere, lostCard } from "./questions.ts";
+import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
+import { queueCaller } from "./queue-link.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
 import { MAX_MODEL_ORDER, MODEL_ENTRY, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
@@ -4146,7 +4147,7 @@ async function piPackageCardFor(bb: any = undefined, requestId: any = undefined)
     // answer, so it is answered as exactly that — and never raised again.
     // An answer given in another app before that still counts.
     card.epoch = PI_PACKAGE_EPOCH;
-    settlePiPackageCard(bb, requestId, card, card.record ? await lostCard(agentRequest, card.record, "install") : { outcome: "cancelled", reason: "interrupted" });
+    settlePiPackageCard(bb, requestId, card, card.record ? await lostCard(askQueue, card.record, "install") : { outcome: "cancelled", reason: "interrupted" });
   }
   piPackageCards.set(requestId, card);
   return card;
@@ -4167,7 +4168,7 @@ function settlePiPackageCard(bb: any = undefined, requestId: any = undefined, ca
     const raw = String(answer?.reason ?? "cancelled");
     card.state = "cancelled";
     card.decision = "";
-    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";
   }
   void persistPiPackageCard(bb, requestId, card);
 }
@@ -4179,7 +4180,7 @@ function settlePiPackageCard(bb: any = undefined, requestId: any = undefined, ca
  * transport the host cannot read. */
 function askPiPackageCard(bb: any = undefined, spec: any = undefined, question: any = undefined) {
   try {
-    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), agentRequest, question);
+    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), askQueue, question);
   } catch (error: any) {
     process.stderr.write("pi package card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
     return null;
@@ -4469,7 +4470,7 @@ async function modelRouteCardFor(bb: any = undefined, requestId: any = undefined
     // answer, so it is answered as exactly that and never raised again.
     // An answer given in another app before that still counts.
     card.epoch = MODEL_ROUTE_EPOCH;
-    settleModelRouteCard(bb, requestId, card, card.record ? await lostCard(agentRequest, card.record, "approve") : { outcome: "cancelled", reason: "interrupted" });
+    settleModelRouteCard(bb, requestId, card, card.record ? await lostCard(askQueue, card.record, "approve") : { outcome: "cancelled", reason: "interrupted" });
   }
   modelRouteCards.set(requestId, card);
   return card;
@@ -4490,7 +4491,7 @@ function settleModelRouteCard(bb: any = undefined, requestId: any = undefined, c
     const raw = String(answer?.reason ?? "cancelled");
     card.state = "cancelled";
     card.decision = "";
-    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";
   }
   void persistModelRouteCard(bb, requestId, card);
 }
@@ -4501,7 +4502,7 @@ function settleModelRouteCard(bb: any = undefined, requestId: any = undefined, c
  * transport the host cannot read. */
 function askModelRouteCard(bb: any = undefined, spec: any = undefined, question: any = undefined) {
   try {
-    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), agentRequest, question);
+    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), askQueue, question);
   } catch (error: any) {
     process.stderr.write("model route card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
     return null;
@@ -5068,6 +5069,9 @@ function agentRequest(op: string, params: any = {}): Promise<any> {
   });
 }
 
+/** The queue of questions every app reads (questions.ts). */
+const askQueue = queueCaller(AGENT_SOCKET);
+
 const NOTICES_SHOWN_KEY = "notices:shown";
 const NOTICES_SHOWN_KEPT = 500;
 /** One at a time: two notices that read the list together would each write it without the other. */
@@ -5325,7 +5329,7 @@ function handlers(bb: any = undefined) {
           title: (value && value.decision === "install" ? "Approved " : "Declined ") + '"' + input.name + '"',
           detail: approvalHeadline(input),
         }),
-      }, { signal }), agentRequest, {
+      }, { signal }), askQueue, {
         conversation: input.conversation ?? "",
         requestId: input.requestId,
         kind: "bb-plugin",
@@ -5842,14 +5846,14 @@ function handlers(bb: any = undefined) {
     // The accounts block (accounts.ts): who the relay holds, joined with the
     // order, the switch and the rests the harness holds.
     "questions.list": async () => {
-      const answer: any = await agentRequest("question", { do: "list" });
+      const answer: any = await askQueue("question", { do: "list" });
       return answer === null ? { supported: false, questions: [] } : { supported: true, questions: answer.questions };
     },
     "questions.answer": async (input: any) => {
-      const asked = (await agentRequest("question", { do: "look", record: input.record }))?.questions?.[0];
+      const asked = (await askQueue("question", { do: "look", record: input.record }))?.questions?.[0];
       // bb's own questions are answered on bb's own cards, and an answer counts only for the words that were read.
       if (asked === undefined || asked.app === "bb" || asked.state !== "open" || asked.fingerprint !== input.fingerprint) return { taken: false };
-      const after = (await agentRequest("question", { do: input.decision, record: input.record }))?.questions?.[0];
+      const after = (await askQueue("question", { do: input.decision, record: input.record }))?.questions?.[0];
       return { taken: after?.state === (input.decision === "yes" ? "answered" : "declined") };
     },
     "accounts.list": async () => ({ rows: await accountsView(bb) }),

@@ -20036,13 +20036,14 @@ cases.questions = async () => {
       signal.addEventListener("abort", () => { closed = true; resolve({ outcome: "cancelled", reason: "interrupted" }); });
     }), call, question);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    act(row, (decision) => press(decision === null ? { outcome: "cancelled", reason: "dismissed" } : { outcome: "submitted", value: { decision } }));
+    act(row, (decision) => press(decision === null ? { outcome: "cancelled", reason: "user" } : { outcome: "submitted", value: { decision } }));
     const end = await answer;
     return [end.value?.decision ?? end.reason, row.state, closed];
   };
   eq("a press in bb is the queue's answer", await run((_row, press) => press("install")), ["install", "answered", false]);
   eq("a decline in bb reaches the queue", await run((_row, press) => press("decline")), ["decline", "declined", false]);
-  eq("Not now takes the question back", await run((_row, press) => press(null)), ["dismissed", "withdrawn", false]);
+  eq("Not now takes the question back", await run((_row, press) => press(null)), ["user", "declined", false]);
+  eq("Not now stands against a yes elsewhere", await run((row, press) => { row.state = "answered"; press(null); }), ["user", "failed", false]);
   eq("a yes elsewhere closes bb's card and counts", await run((row) => { row.state = "answered"; }), ["install", "answered", true]);
   eq("a no elsewhere closes bb's card and counts", await run((row) => { row.state = "declined"; }), ["decline", "declined", true]);
   eq("a no elsewhere beats a later press in bb", await run((row, press) => { row.state = "declined"; press("install"); }), ["decline", "declined", false]);

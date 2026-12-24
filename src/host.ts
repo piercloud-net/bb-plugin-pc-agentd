@@ -2979,7 +2979,7 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
       // a decline: nobody was asked, and the status it names is the verb's own
       // answer (#1888).
       const settled = answer.status === "uninstalled" || answer.status === "disabled" ? answer.status : null;
-      return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled };
+      return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled, interrupted: answer.reason === "interrupted" };
     }
     return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined"), record: answer.record };
   } catch (error: any) {
@@ -3015,6 +3015,20 @@ async function tellOutcome(decision: any, worked: boolean, text: string) {
     record: decision.record,
     text: said !== "" ? said : worked ? "Done." : "It did not work.",
   }).catch(() => undefined);
+}
+
+/** The card that is up for this question, or the one `raise` puts up. A card can end because the request it was raised for
+ * is over (the agent asked again, and only the newer request counts): whoever joined it then asks on a card of its own. */
+async function oneCard(key: string, raise: () => Promise<any>): Promise<any> {
+  for (let up = state.cards.get(key); up !== undefined; up = state.cards.get(key)) {
+    const decision: any = await up;
+    if (decision.interrupted !== true) return decision;
+  }
+  const card = raise().finally(() => {
+    if (state.cards.get(key) === card) state.cards.delete(key);
+  });
+  state.cards.set(key, card);
+  return card;
 }
 
 /** Run the action bb's plugin API performs, once the owner has said Install.
@@ -3299,14 +3313,7 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     // its own. The owner answered a question, not a request, so both requests
     // read that one answer.
     const cardKey = [threadId, request.action, request.name, tree === null ? "" : tree.hash].join("\u0000");
-    let card = state.cards.get(cardKey);
-    if (card === undefined) {
-      card = askOwner(threadId, request, tree).finally(() => {
-        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
-      });
-      state.cards.set(cardKey, card);
-    }
-    const decision = await card;
+    const decision = await oneCard(cardKey, () => askOwner(threadId, request, tree));
     if (!decision.approved) {
       // Nothing was installed, so THIS REQUEST'S pending copy has no reader and
       // is removed. An approved tree for the same bytes is never touched: it is
@@ -3319,15 +3326,15 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
           + " bb's plugin table, so the card resolved itself and nothing was asked");
         return;
       }
-      await answer("declined", "", decision.reason === "cancelled"
-        ? "the card was cancelled or ran out unanswered"
-        : "they chose Decline on the card");
+      await answer("declined", "", /^declined?$/.test(decision.reason)
+        ? "they chose Decline on the card"
+        : "the card was cancelled or ran out unanswered");
       return;
     }
     // The owner said Install: one rename makes the approved bytes the tree bb
     // installs. An existing tree for the same fingerprint is kept as it is.
-    if (tree !== null) (tree as any).installed = promote(tree);
     try {
+      if (tree !== null) (tree as any).installed = promote(tree);
       await execute(request, tree);
     } catch (error: any) {
       await tellOutcome(decision, false, String(error?.message ?? error));
@@ -4199,6 +4206,7 @@ async function askModelRouteOwner(threadId: any = undefined, request: any = unde
         return {
           approved: false,
           reason: reason === "expired" || reason === "timeout" ? "the card expired unanswered" : "the card was closed unanswered: " + reason,
+          interrupted: reason === "interrupted",
         };
       }
       if (cardState === "unknown-request") {
@@ -4317,21 +4325,14 @@ async function handleModelRouteRequest(threadId: any = undefined, event: any = u
     // bytes reads the card already up instead of stacking another (the plugin
     // card's rule, #1888). The owner answered a question, not a request.
     const cardKey = [threadId, request.action, request.fingerprint].join("\u0000");
-    let card = state.cards.get(cardKey);
-    if (card === undefined) {
-      card = askModelRouteOwner(threadId, request, {
-        rowText,
-        host,
-        previousHost,
-        exists,
-        holds: dry.doc.holds_key === true,
-        clears: dry.doc.clears_key === true,
-      }).finally(() => {
-        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
-      });
-      state.cards.set(cardKey, card);
-    }
-    const decision = await card;
+    const decision = await oneCard(cardKey, () => askModelRouteOwner(threadId, request, {
+      rowText,
+      host,
+      previousHost,
+      exists,
+      holds: dry.doc.holds_key === true,
+      clears: dry.doc.clears_key === true,
+    }));
     if (!decision.approved) {
       // A decline, an expiry and a refusal write nothing, and each says so in
       // its own words.
