@@ -869,7 +869,9 @@ const TENANT_HOME =
   (process.env.PC_TENANT_HOME ?? "").trim() ||
   (process.env.HOME ?? "").trim() ||
   "/home/" + ((process.env.PC_TENANT_USER ?? "").trim() || "pc");
-const PERSONAL_WORKSPACE_ZONE = TENANT_HOME + "/projects/.threads";
+// Where new work goes. The unit names it (PC_BB_PROJECTS): the folder has moved once already.
+const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
+const PERSONAL_WORKSPACE_ZONE = PROJECTS_ROOT + "/.threads";
 
 function threadWorkspace(cwd: any = undefined) {
   if (typeof cwd !== "string") return cwd;
@@ -2472,7 +2474,6 @@ const RUNTIME = process.env.PC_BB_SERVER_URL === undefined ? bbRuntime() : undef
 const BB_SERVER_URL = process.env.PC_BB_SERVER_URL || RUNTIME?.url || "http://127.0.0.1:38886";
 const BB_DATA_DIR = process.env.PC_BB_DATA_DIR || RUNTIME?.dataDir || "/var/lib/pc-bb";
 const STAGED_ROOT = process.env.PC_BB_STAGED_PLUGINS || join(BB_DATA_DIR, "staged-plugins");
-const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
 // dev-zone-home ADR 2026-12-10: bb plugin and UI work is routed to ~/.bb, so a
 // tree there may be staged too (pc-agentd's plugin.ts PLUGIN_ROOTS, the same
 // list). Both are in the tenant home, which pc-bb reads through group pc.
@@ -4477,7 +4478,7 @@ function sideChatFolder(folder: any = undefined, create: any = undefined) {
       // tenant and the zone their access inside it.
       mkdirSync(folder, { recursive: true, mode: 0o2770 });
     } catch (error: any) {
-      return { refusal: "bb could not create " + folder + " (" + String(error?.code ?? error?.message ?? error) + "). Ask them to create it, or pick a folder inside ~/projects, ~/personal/github or ~/open-source/github." };
+      return { refusal: "bb could not create " + folder + " (" + String(error?.code ?? error?.message ?? error) + "). Ask them to create it, or pick a folder inside ~/personal or ~/open-source." };
     }
   }
   let real;
