@@ -968,7 +968,7 @@ async function ensureConversation(threadId: any = undefined, workspace: any = un
   const existing = threadRecord(threadId);
   if (existing) return existing;
   const result = await state.client.request("create", { thread: threadId, workspace: threadWorkspace(workspace) });
-  const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: threadWorkspace(workspace) };
+  const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: threadWorkspace(workspace), unstarted: result.lastSeq === 0 };
   state.threads.set(threadId, record);
   return record;
 }
@@ -5153,6 +5153,35 @@ function splitAgentRequest(input: any = undefined) {
   return { input: parts.filter((part: any) => !isAgentRequestPart(part)), request: marked.text.slice(AGENT_REQUEST_MARKER.length).trim() };
 }
 
+/** The request id of an agent's chat that has no turn yet, for a message that doesn't carry it. When an agent's first
+ * start fails, the next message is an ordinary one (a person's, or its parent's), and without the id it would run as
+ * an ordinary chat, with every tool. bb's own first message of the chat still has the id. Undefined for a chat that
+ * was not opened for an agent, and for one that has a turn: its limits are in its conversation. */
+async function unstartedAgentRequest(threadId: any = undefined, record: any = undefined) {
+  if (record?.unstarted !== true) return undefined;
+  const url = "/api/v1/threads/" + encodeURIComponent(String(threadId)) + "/events?types=client%2Fturn%2Frequested&order=asc&limit=1";
+  let rows: any;
+  for (let tries = 0; tries < 3 && !Array.isArray(rows); tries += 1) {
+    if (tries > 0) await sleep(200);
+    try {
+      rows = await bbReadJson(url, 3000);
+    } catch (error: any) {
+      debugLine("agent request " + threadId + ": " + String(error?.message ?? error));
+    }
+  }
+  if (!Array.isArray(rows)) {
+    if (!(await threadRow(threadId))?.parentThreadId) return undefined;
+    throw new Error("bb did not say which agent this chat was opened for, so your message was not sent. Send it again in a moment.");
+  }
+  const { request } = splitAgentRequest(rows[0]?.data?.input);
+  if (request === undefined) return undefined;
+  // Asked again here: a first message whose answer was lost may have been taken after all.
+  const now = await state.client.request("create", { thread: threadId, workspace: record.workspace });
+  if (now.conversation === record.conversation && now.lastSeq === 0) return request;
+  record.unstarted = false;
+  return undefined;
+}
+
 /** What the first submit of an agent's chat adds: the request, and the chat bb itself holds as this one's parent. */
 async function agentRequestFields(threadId: any = undefined, request: any = undefined) {
   if (request === undefined) return {};
@@ -5746,7 +5775,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   if (hasChoiceOption(options)) await ensureChoiceMode();
   const submit = {
     conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options),
-    ...(await agentRequestFields(threadId, agentRequest)),
+    ...(await agentRequestFields(threadId, agentRequest ?? await unstartedAgentRequest(threadId, record))),
   };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
@@ -5790,6 +5819,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     if (state.turns.get(threadId) === own) state.turns.delete(threadId);
     throw error;
   }
+  record.unstarted = false;
   // The start bound counts from the answer, not from the wait for the agent.
   own.submittedAt = Date.now();
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
@@ -6026,7 +6056,7 @@ async function dispatch(message: any = undefined) {
           stopWatch(params.threadId);
           state.turns.delete(params.threadId);
         }
-        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace };
+        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace, unstarted: result.lastSeq === 0 };
         state.threads.set(params.threadId, record);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
