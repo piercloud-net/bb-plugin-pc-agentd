@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The last patch run is the install pass, and the waiting count names the next one (closes #623)
+
+
 ## [0.2.106] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
