@@ -2400,7 +2400,11 @@ export const UPDATE_COPY: Record<string, any> = {
   // asked them for something they had already done. A description of a pane may not be an
   // address to the reader at all: it names what the pane is for, and the card below says what
   // is happening to this piercloud right now.
-  sectionDescription: "Your piercloud's updates, and the window in which they install by themselves.",
+  // ... AND THE WINDOW IS ABOUT A NEW VERSION, NOT ABOUT EVERY UPDATE (main's ruling
+  // 2026-12-24; lane updates-words, user walk 299-B). "the window in which they install by
+  // themselves" read as one promise over the Security updates block beside it, whose packages
+  // install in a pass of their own (patchPass, from the machine's own timer).
+  sectionDescription: "Your piercloud's updates, and the window in which a new version installs by itself.",
   loading: "Checking for updates…",
   // ... AND THE CHECKING LINE IS A WINDOW, NOT A STATE (user-walk run 51, NW51-2, on a hosted
   // slice, 2026-12-20 18:18Z): the first open of the Updates page drew this one line over the
@@ -2823,7 +2827,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // the card says what happened, in the reader's own words, and at most ONE of these two lines is
   // drawn: the news when the card can prove the install took, this when it cannot.
   restartedNews: (version: any, when: any) => "Restarted to finish version " + version + " " + when + ".",
-  windowTitle: "When updates install by themselves",
+  windowTitle: "When a new version installs by itself",
   // THE FORM OVER A DOCUMENT THIS BUILD COULD NOT READ (user-walk run 58, NEW-58-1, tutto):
   // "We cannot show your piercloud's updates right now" stood over a LIVE Save-window form --
   // Every day 03:00, 1 h, Europe/Rome, an enabled Save -- with no version line and no check
@@ -2845,7 +2849,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // that paint, and it is not a promise about anybody's next update: this sentence says it,
   // and says when the form comes back, so the section reads as a section in every state.
   windowNoneInstalling: "No window is set. You can set one when this update finishes.",
-  windowSet: (text: any) => "Updates install by themselves " + text + ".",
+  // ONE SUBJECT, ONE SENTENCE (main's ruling 2026-12-24; lane updates-words, user walk 299-B
+  // on pier, 2026-12-24). This line read "Updates install by themselves every day at 04:00 for
+  // 1 h (Europe/Rome)" beside "17 security updates are waiting. Your piercloud installs them
+  // by itself, usually within a day" and "The last system patch run finished today at 07:03":
+  // a reader takes one promise from the first and the third, and the two installs are
+  // different things (a piercloud version, inside the owner's window; system packages, in the
+  // machine's own daily pass). The window's sentence names its subject, and patchPass names
+  // the other, with a clock read from the machine's timer -- never a constant.
+  windowSet: (text: any) => "A new piercloud version installs by itself " + text + ".",
   // ... AND THE SAME SENTENCE, WITH THE WINDOW THE PAGE READ BEFORE THE READ STOPPED ANSWERING
   // (NEW-256-A): the state sentence first, then the schedule it could read, so the section
   // says what it cannot do and what it knows in the same breath.
@@ -3049,6 +3061,15 @@ export const UPDATE_COPY: Record<string, any> = {
   // which names it), and the piercloud's own check has its own sentence
   // (releaseCheck, dated from the document's generated_at).
   patchSecondary: "System patches install by themselves.",
+  // ... AND WHEN, FROM THE MACHINE'S OWN TIMER (main's ruling 2026-12-24; lane updates-words,
+  // user walk 299-B). The sentence above is true and undated, and it sat under the window's
+  // "every day at 04:00 for 1 h" as if the two were one schedule. The packages install in
+  // their own daily pass, and its clock is the slice's: server.js reads the
+  // apt-daily-upgrade.timer units (pc-tenant #6468's drop-in is 07:30 UTC with a 30 minute
+  // jitter; a slice before it keeps the distro's 06:00 with an hour), so the words are the
+  // document's own schedule and never a constant in this file. installPassText is the one
+  // place the clock becomes words, and the sentence below is the one place it is drawn.
+  patchPass: (text: any) => "System packages install by themselves " + text + ".",
   // ONE FACT, ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop slice, 2026-12-21
   // 14:58:38Z). This line said "System patches install by themselves. It has run, but the time
   // of the last run is not known." and, four lines under it, patchLastRunUnknown said "The last
@@ -3086,13 +3107,23 @@ export const UPDATE_COPY: Record<string, any> = {
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
   },
   // The severity of the pending security updates (an earlier fix, owner answer
-  // F2/B1 2026-12-09): Canonical's own words, and the sentence that says which
-  // updates carry the safe default instead of one.
+  // F2/B1 2026-12-09): Canonical's own words for what each one fixes.
+  //
+  // THE CAP IS NOT IN THE COPY (main's ruling 2026-12-24; lane updates-words, the same family
+  // as the window sentence). These lines used to end "so each update installs within the safe
+  // default of 7 days" / "so they keep the safe default of 7 days", and no seven days a person
+  // can feel ever ran: the cap is a PROJECTION the slice publishes (pc-tenant's
+  // scripts/pc-release-update, security_cap_at, counted on unlocked running time), pc-control's
+  // patchladder turns it into a quarantine date, and the executor that would act on that date
+  // is pc-host #261, which has no code. The packages install in the daily unattended pass
+  // whatever Canonical's priority says; the priority only made the projected cap stricter. So
+  // the sentence states the fact the feed gives and stops, and the packages' own clock is
+  // patchPass's, below.
   patchSeverity: (parts: any) => "By Ubuntu's own priority: " + parts + ".",
-  patchSeverityUnread: "We could not get Ubuntu's priority list today, so each update installs within the safe default of 7 days.",
+  patchSeverityUnread: "We could not read Ubuntu's priority list today, so this page cannot say how urgent these updates are.",
   patchSeverityUnnamed: (count: any) => (count === 1
-    ? "1 update is not on Ubuntu's priority list, so it keeps the safe default of 7 days."
-    : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
+    ? "1 update is not on Ubuntu's priority list."
+    : String(count) + " updates are not on Ubuntu's priority list."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
   patchLastRun: (when: any) => "The last system patch run finished " + when + ".",
   // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run
@@ -4839,6 +4870,19 @@ export function patchCountsKnown(patch: any = undefined) {
     && Number.isInteger(patch.pending) && Number.isInteger(patch.pending_security);
 }
 
+// installPassText is the daily package pass's clock in words, from the timer the machine
+// actually carries (server.js's installPassSchedule). "" when this build could not read the
+// timer, and the card then draws patchSecondary's sentence and states no time.
+export function installPassText(installPass: any = undefined) {
+  if (installPass === null || typeof installPass !== "object") return "";
+  const at = typeof installPass.at === "string" ? installPass.at : "";
+  if (at === "") return "";
+  const jitter = Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes > 0 ? installPass.jitter_minutes : 0;
+  if (jitter === 0) return "every day at " + at + " UTC";
+  const wait = jitter === 60 ? "an hour" : jitter === 1 ? "a minute" : jitter + " minutes";
+  return "every day at " + at + " UTC, up to " + wait + " later";
+}
+
 // patchLines is the sentences PatchLines draws, as sentences: the words are the
 // page's own claim, so they are buildable (and testable) without a renderer.
 // Everything a reader sees under "Security updates" comes from here.
@@ -4855,6 +4899,11 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
   // updateWhen refuses here.
   const lastRun = patch.last_success === "" ? "" : updateWhen(patch.last_success);
   const lastRunUnknown = patch.last_success_untrusted === true || (patch.last_success !== "" && lastRun === "");
+  // ONE INSTALL, ONE SENTENCE, ONE CLOCK (main's ruling 2026-12-24): the packages' pass is its
+  // own line with its own timer (patchPass, drawn beside the run it dates below), so the
+  // up-to-date arm may not also say "They install by themselves" over it as if the window's
+  // clock were theirs. "" when this build could not read the machine's timer.
+  const passText = installPassText(patch.install_pass);
   if (Number.isInteger(security)) {
     // This is the one surface that says whether the security patches install by
     // themselves: the home draws a single line now (day/bb-section), so the sentence
@@ -4868,7 +4917,8 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
       // The unknown time is the RUN's line and only that one (NEW-113-A): with a stamp this
       // page cannot vouch for, this says what the patches do and the run's own line at the
       // bottom of the block says that it happened and that its time is gone.
-      lines.push(patch.last_success === "" && !lastRunUnknown ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);
+      if (patch.last_success === "" && !lastRunUnknown) lines.push(UPDATE_COPY.patchUpToDate);
+      else if (passText === "") lines.push(UPDATE_COPY.patchSecondary);
       lines.push(...waiting);
     }
     const parts = severityParts(patch.severity_counts);
@@ -4897,6 +4947,10 @@ export function patchLines(patch: any = undefined, inFlight: any = false, window
       ? UPDATE_COPY.patchRestartFailed(updateWhen(restart.at))
       : UPDATE_COPY.patchRestart(restart.kind, updateWhen(restart.at)));
   }
+  // THE PASS'S OWN CLOCK, BESIDE THE RUN IT DATES (main's ruling 2026-12-24): one sentence,
+  // its subject named, and the instant the machine's timer carries -- never the window's
+  // 04:00, which belongs to a new version of the piercloud.
+  if (passText !== "") lines.push(UPDATE_COPY.patchPass(passText));
   if (lastRunUnknown) lines.push(UPDATE_COPY.patchLastRunUnknown);
   else if (patch.last_success !== "") lines.push(UPDATE_COPY.patchLastRun(lastRun));
   return lines;

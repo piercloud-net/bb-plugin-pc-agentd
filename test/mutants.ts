@@ -2938,8 +2938,8 @@ const allMutants = [
     // The line moved with NEW-113-A: the security line neither dates the run nor says its time is
     // unknown, and the one that does is patchLastRunUnknown. The mutant is the same claim: a run
     // this card cannot date drawn as the up-to-date verdict.
-    from: '      lines.push(patch.last_success === "" && !lastRunUnknown ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);',
-    to: '      lines.push(patch.last_success === "" ? UPDATE_COPY.patchUpToDate : UPDATE_COPY.patchSecondary);',
+    from: '      if (patch.last_success === "" && !lastRunUnknown) lines.push(UPDATE_COPY.patchUpToDate);\n      else if (passText === "") lines.push(UPDATE_COPY.patchSecondary);',
+    to: '      if (patch.last_success === "") lines.push(UPDATE_COPY.patchUpToDate);\n      else if (passText === "") lines.push(UPDATE_COPY.patchSecondary);',
     case: "updatesClock",
   },
   {
