@@ -53,7 +53,9 @@
             "select",
             "environment.close",
             "model-catalog",
-            "accounts"
+            "accounts",
+            "question",
+            "approval-answer"
           ]
         }
       },
@@ -1346,6 +1348,139 @@
             "op"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "One question of the piercloud's shared approval queue, for bb's own plugins (hello's features say \"question\" when the daemon has it). show writes the card bb raised as a question every app can answer, for a request this conversation made and nobody settled, until expiresAt; look reads it; yes and no are a person's press in bb; close takes it back; done and failed say what came of a yes; list reads the questions other apps are asking.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "question"
+            },
+            "do": {
+              "enum": [
+                "show",
+                "look",
+                "yes",
+                "no",
+                "close",
+                "done",
+                "failed",
+                "list"
+              ]
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "subject": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "lines": {
+              "type": "array",
+              "maxItems": 24,
+              "items": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
+            "yes": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "fingerprint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "record": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "op",
+            "do"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The person's answer to one queued approval request (the shared approval queue): yes commits an approved marker naming the fingerprint and proof, for the host to act on; no commits the tool's declined result. A request that already has a result or an approved marker is answered duplicate=true and changes nothing.",
+          "properties": {
+            "v": {
+              "const": "pc-agent/1"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "op": {
+              "const": "approval-answer"
+            },
+            "conversation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "requestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "decision": {
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "fingerprint": {
+              "description": "The fingerprint the answer approves: the staged tree or tarball digest, the canonical model row sha256, or a site class/host hash. Empty is allowed for no; a yes requires it and the daemon verifies it against the committed request.",
+              "type": "string",
+              "maxLength": 256
+            },
+            "proof": {
+              "description": "Proof of who answered (empty today; room for a passkey assertion).",
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "op",
+            "conversation",
+            "requestId",
+            "decision",
+            "fingerprint"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -2281,6 +2416,84 @@
           }
         },
         "additionalProperties": false
+      },
+      "question": {
+        "type": "object",
+        "required": [
+          "questions"
+        ],
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "record",
+                "app",
+                "kind",
+                "subject",
+                "lines",
+                "yes",
+                "fingerprint",
+                "state",
+                "name",
+                "text",
+                "expiresAt"
+              ],
+              "properties": {
+                "record": {
+                  "type": "string"
+                },
+                "app": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "yes": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "open",
+                    "answered",
+                    "declined",
+                    "expired",
+                    "withdrawn",
+                    "done",
+                    "failed"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
       }
     },
     "event": {
@@ -3168,6 +3381,106 @@
                 "type",
                 "line",
                 "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "A question to piercloud's people the agent wants to send (the ask_piercloud tool), derived from the conversation's own pc.question-request journal entry. The fields are everything that would leave the slice, for the card. bb answers with approval-answer, whose yes carries fingerprint back; the daemon sends the question and tells the chat what came of it.",
+              "properties": {
+                "type": {
+                  "const": "pc.question-request"
+                },
+                "turn": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "slice": {
+                  "type": "string"
+                },
+                "gen": {
+                  "type": "string"
+                },
+                "release": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "expiresAt": {
+                  "description": "When this request expires unanswered (epoch milliseconds), written by the shared approval queue (approvals.ts).",
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "type",
+                "turn",
+                "requestId",
+                "subject",
+                "message",
+                "slice",
+                "gen",
+                "release",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The person said yes to a queued approval request: the host acts on this fingerprint and later reports the outcome through its tool result op. Turn-independent: the answer may arrive while no turn runs.",
+              "properties": {
+                "type": {
+                  "const": "approval.approved"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "maxLength": 256
+                }
+              },
+              "required": [
+                "type",
+                "requestId",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "A queued approval request settled (answered no, expired, withdrawn or replaced). silent results (withdrawn, replaced) send no follow-up message; every other settled result also opens a turn with the outcome message. Turn-independent. code is the settled result's own code when it has one (withdrawn, expired, replaced, declined, dismissed, not_shown), which is what a card that closes on it says.",
+              "properties": {
+                "type": {
+                  "const": "approval.settled"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string"
+                },
+                "silent": {
+                  "type": "boolean"
+                },
+                "code": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "requestId",
+                "outcome",
+                "silent"
               ],
               "additionalProperties": false
             }

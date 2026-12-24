@@ -42,7 +42,10 @@ import {
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
+import { providerSummaryLines } from "./provider-summary.ts";
+import { OtherAppsQuestions } from "./other-apps.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -93,61 +96,9 @@ export function describeRow(rows: any = undefined, provider: any = undefined) {
     + ")." + where + role + account;
 }
 
-// --- a provider row, in the owner's words (lane classifier-models, 2026-12-18)
-//
-// One row means a handful of facts to a person, and the sentences below are THE
-// place they are spelled: the agent's card (ModelRouteCard, below) and the Models
-// form's editor both render them, from the same view object (server.ts's
-// providerRowView), so the tenant reads exactly the same words whether an agent
-// asked or they did. Nothing here can carry a key: the view has no field for one.
-//
-// The egress line is first and it is the point of the card: approving a row adds
-// a destination this piercloud sends the person's key to.
+export { providerSummaryLines };
 const MODEL_SETTINGS_PLACE = "Settings → Pi (durable) → Model";
 
-export function providerSummaryLines(view: any = undefined) {
-  if (view === null || typeof view !== "object") return [];
-  const host = typeof view.host === "string" ? view.host : "";
-  const upstream = typeof view.upstream === "string" ? view.upstream : "";
-  const scheme = typeof view.scheme === "string" ? view.scheme : "";
-  const path = typeof view.path === "string" ? view.path : "";
-  const lines = [];
-  // Verbatim, and the reason the card exists. An edit that keeps the destination
-  // is not new egress, and says so.
-  lines.push(view.starts_sending === false
-    ? "Your piercloud already sends requests to " + host
-    : "Your piercloud will start sending requests to " + host);
-  lines.push("Upstream: " + (scheme === "" ? upstream : scheme + "://" + host + path));
-  if (scheme !== "" && scheme !== "https") {
-    lines.push("This row is local to your piercloud, so it may speak plain " + scheme + ".");
-  }
-  if (typeof view.api === "string" && view.api !== "") lines.push("Wire kind: " + view.api);
-  lines.push(view.role === "classifier"
-    ? "Role: Classifier: a row that only answers classification. Keying it does not change the chat model your conversations run on."
-    : "Role: Chat: the row your conversations run on.");
-  const header = typeof view.auth_header === "string" ? view.auth_header : "";
-  const prefix = typeof view.auth_prefix === "string" ? view.auth_prefix : "";
-  lines.push("Key header: " + (header === ""
-    ? "none: this row takes no key"
-    : header + (prefix === "" ? ", with no prefix" : ", with the prefix " + JSON.stringify(prefix))));
-  const models = Array.isArray(view.models) ? view.models.filter((id: any) => typeof id === "string") : [];
-  if (models.length > 0) lines.push("Models: " + models.join(", "));
-  const headers = Array.isArray(view.headers) ? view.headers : [];
-  if (headers.length > 0) {
-    lines.push("Extra headers: " + headers
-      .filter((entry: any) => entry !== null && typeof entry === "object")
-      .map((entry: any) => String(entry.name) + ": " + String(entry.value))
-      .join(", "));
-  }
-  lines.push("Key name: " + String(view.key_name ?? "") + (view.holds_key === true ? " (a key is held)" : " (no key is set)"));
-  if (view.clears_key === true) {
-    lines.push("Your saved key for this provider will be removed, because it would now go somewhere else");
-  }
-  if (view.account_required === true) {
-    lines.push("You will enter its account id with the key");
-  }
-  return lines;
-}
 
 // keyFields names the inputs the key form shows for a row. A row whose upstream
 // carries the provider's account placeholder takes the account id WITH the key —
@@ -3157,13 +3108,23 @@ export const UPDATE_COPY: Record<string, any> = {
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
   },
   // The severity of the pending security updates (an earlier fix, owner answer
-  // F2/B1 2026-12-09): Canonical's own words, and the sentence that says which
-  // updates carry the safe default instead of one.
+  // F2/B1 2026-12-09): Canonical's own words for what each one fixes.
+  //
+  // THE CAP IS NOT IN THE COPY (main's ruling 2026-12-24; lane updates-words, the same family
+  // as the window sentence). These lines used to end "so each update installs within the safe
+  // default of 7 days" / "so they keep the safe default of 7 days", and no seven days a person
+  // can feel ever ran: the cap is a PROJECTION the slice publishes (pc-tenant's
+  // scripts/pc-release-update, security_cap_at, counted on unlocked running time), pc-control's
+  // patchladder turns it into a quarantine date, and the executor that would act on that date
+  // is pc-host #261, which has no code. The packages install in the daily unattended pass
+  // whatever Canonical's priority says; the priority only made the projected cap stricter. So
+  // the sentence states the fact the feed gives and stops, and the packages' own clock is
+  // patchPass's, below.
   patchSeverity: (parts: any) => "By Ubuntu's own priority: " + parts + ".",
-  patchSeverityUnread: "We could not get Ubuntu's priority list today, so each update installs within the safe default of 7 days.",
+  patchSeverityUnread: "We could not read Ubuntu's priority list today, so this page cannot say how urgent these updates are.",
   patchSeverityUnnamed: (count: any) => (count === 1
-    ? "1 update is not on Ubuntu's priority list, so it keeps the safe default of 7 days."
-    : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
+    ? "1 update is not on Ubuntu's priority list."
+    : String(count) + " updates are not on Ubuntu's priority list."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
   patchLastRun: (when: any) => "The last system patch run finished " + when + ".",
   // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run
@@ -8353,6 +8314,18 @@ export const ACCESS_COPY: Record<string, any> = {
   replaceGo: "Replace my passkey",
   cancel: "Cancel",
   doorDown: "Admin access is not running on your piercloud right now. It starts again by itself.",
+  // A door the person switched off does not come back by itself, and nothing here starts it.
+  doorOff: "Admin access is switched off on your piercloud. It stays off until you ask the agent to switch it on.",
+  // The door's own data is gone, so its guard keeps it down until the owner accepts a new
+  // start. The press is that acceptance (pc-teleport-door, state "reset"), and the first start
+  // makes new certificates, which is the wait.
+  resetHeadline: "Your admin access was reset.",
+  resetBody: "Its data is gone from your piercloud, so your earlier passkeys no longer sign in. Set it up again to make a new one. This can take a minute or two.",
+  resetGo: "Set it up again",
+  // One press at a time: the page that pressed, another one, and a second press all read this.
+  settingUp: "Terminal and admin access is being set up. This can take a minute or two, and there is nothing to press meanwhile.",
+  resetFailed: (why: string) => "That did not work. Your piercloud says: " + why,
+  homeReset: "Terminal and admin access was reset. Your earlier passkeys no longer sign in.",
   unreadable: "We cannot show your admin access right now. Reload this page in a minute.",
   failed: "That did not work. Try again in a minute.",
   // The door admits one call per five seconds, so a double tap is answered 429
@@ -8386,6 +8359,8 @@ async function accessEnroll(mode: any = undefined) {
   if (!res.ok) {
     const busy: any = new Error(String(res.status));
     busy.status = res.status;
+    const said = await res.json().catch(() => null);
+    busy.why = said !== null && typeof said === "object" && typeof said.why === "string" ? said.why : "";
     throw busy;
   }
   return res.json();
@@ -8481,7 +8456,7 @@ function useAdminAccess() {
   // slowly otherwise, and at once when this tab regains focus.
   const state = view === null ? "loading" : view.state;
   useEffect(() => {
-    const every = state === "pending" ? 2500 : 30000;
+    const every = state === "pending" || state === "starting" ? 2500 : 30000;
     const id = setInterval(() => { void refresh(); }, every);
     const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus);
@@ -8526,7 +8501,9 @@ function useAdminAccess() {
     } catch (err: any) {
       tab.close();
       setMessage(err !== null && typeof err === "object" && err.status === 429
-        ? ACCESS_COPY.slowDown : ACCESS_COPY.failed);
+        ? ACCESS_COPY.slowDown
+        : err !== null && typeof err === "object" && typeof err.why === "string" && err.why !== ""
+          ? ACCESS_COPY.resetFailed(err.why) : ACCESS_COPY.failed);
     } finally {
       setBusy(false);
     }
@@ -8540,7 +8517,7 @@ function useAdminAccess() {
 // that mints one, wearing the same words, so there is never a claim about a
 // page this code opened.
 function AccessOpen(props: any = undefined) {
-  const { busy, invite, start } = props;
+  const { busy, invite, start, label } = props;
   if (invite !== "") {
     return h("a", {
       href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY,
@@ -8549,19 +8526,22 @@ function AccessOpen(props: any = undefined) {
   return h("button", {
     type: "button", disabled: busy, className: ACCESS_PRIMARY,
     onClick: () => { void start("first"); },
-  }, busy ? ACCESS_COPY.starting : ACCESS_COPY.openAgain);
+  }, busy ? ACCESS_COPY.starting : label || ACCESS_COPY.openAgain);
 }
 
 // The home's needs-action line: draws only while a passkey is waiting to be
-// made, and carries the same control as the panel's pending state (the link
-// once the invitation exists, the tap that mints it until then).
+// made or the access was reset (the alert for that sends the person here), and
+// carries the same control as the panel's pending state (the link once the
+// invitation exists, the tap that mints it until then).
 export function AdminAccessHomeLine() {
-  const { state, busy, message, invite, start } = useAdminAccess();
-  if (state !== "pending") return null;
+  const { view, state, busy, message, invite, start } = useAdminAccess();
+  const reset = state === "reset" && view.held !== true;
+  if (state === "starting" || (reset && busy)) return h("p", { className: "text-sm" }, ACCESS_COPY.settingUp);
+  if (state !== "pending" && !reset) return null;
   return h("div", { className: "flex flex-col gap-2 text-sm" },
     h("div", { className: "flex flex-wrap items-center gap-2" },
-      h("p", { className: "flex-1" }, ACCESS_COPY.homeLine),
-      h(AccessOpen, { busy, invite, start })),
+      h("p", { className: "flex-1" }, reset ? ACCESS_COPY.homeReset : ACCESS_COPY.homeLine),
+      h(AccessOpen, { busy, invite, start, label: reset ? ACCESS_COPY.resetGo : "" })),
     message === "" ? null : h("p", { className: "text-muted-foreground" }, message));
 }
 
@@ -8576,8 +8556,16 @@ export function AdminAccessPanel() {
 
   if (state === "loading") {
     body.push(muted(ACCESS_COPY.loading, "loading"));
+  } else if ((state === "door_down" || state === "reset") && view.held === true) {
+    body.push(muted(ACCESS_COPY.doorOff, "held"));
   } else if (state === "door_down") {
     body.push(muted(ACCESS_COPY.doorDown, "down"));
+  } else if (state === "starting" || (state === "reset" && busy)) {
+    body.push(muted(ACCESS_COPY.settingUp, "starting"));
+  } else if (state === "reset") {
+    body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.resetHeadline));
+    body.push(muted(ACCESS_COPY.resetBody, "b"));
+    body.push(h(AccessOpen, { key: "open", busy, invite, start, label: ACCESS_COPY.resetGo }));
   } else if (state === "unreadable") {
     body.push(muted(ACCESS_COPY.unreadable, "unreadable"));
   } else if (state === "off") {
@@ -10100,6 +10088,60 @@ function RewindBanner() {
   );
 }
 
+// THE AGENT'S QUESTION TO PIERCLOUD, above the composer and not in its place: it can wait for days, and the person goes on
+// talking to their agent meanwhile. The whole text is here, because the whole text is what a press sends. bb keeps the
+// thread's state and hands it to every page, so an answer given on one screen takes the card away on the others.
+function QuestionBanner() {
+  const composer = useComposer();
+  const scope = composer && composer.scope ? composer.scope : null;
+  return scope === null || scope.kind !== "thread" ? null : h(QuestionCard, { key: scope.threadId, threadId: scope.threadId });
+}
+
+function QuestionCard({ threadId }: any) {
+  const rpc: any = useRpc();
+  const state = experimental_useThreadExtensionState(threadId, QUESTION_NAME);
+  const [pressed, setPressed] = useState("");
+  const [said, setSaid]: any = useState(null);
+  const waiting = openQuestions(state, Date.now());
+  const question = waiting[0];
+  const id = question?.requestId ?? "";
+  useEffect(() => { setPressed(""); setSaid(null); }, [id]);
+  if (question === undefined) return null;
+  const busy = pressed !== "";
+  const press = (decision: "yes" | "no") => {
+    if (busy) return;
+    setPressed(decision);
+    setSaid(null);
+    const { conversation, requestId, fingerprint } = question;
+    rpc.call("question.answer", { conversation, requestId, fingerprint, decision }).then(
+      // A taken answer keeps its word on the button until the agent takes the card away.
+      (answer: any) => { if (answer?.state !== "taken") { setPressed(""); setSaid(answer?.state === "closed" ? "closed" : "away"); } },
+      () => { setPressed(""); setSaid("away"); },
+    );
+  };
+  const button = "rounded-md px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ";
+  return h("section", {
+    "aria-label": QUESTION_COPY.title,
+    "data-pc-question": id,
+    className: "mx-3 mb-2 flex flex-col gap-3 rounded-md border border-border bg-card p-3 text-sm",
+  },
+    h("p", { className: "font-medium" }, QUESTION_COPY.title),
+    h("div", { tabIndex: 0, className: "flex max-h-64 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-background p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring" },
+      h("p", { className: "break-words font-medium" }, question.subject),
+      h("p", { className: "whitespace-pre-wrap break-words" }, question.message),
+    ),
+    h("p", { className: "text-xs text-muted-foreground" }, QUESTION_COPY.facts(question)),
+    said === null ? null : h("p", { role: "status" }, said === "closed" ? QUESTION_COPY.closed : QUESTION_COPY.away),
+    said === "closed" ? null : h("div", { className: "flex flex-col gap-2 sm:flex-row" },
+      h("button", { type: "button", disabled: busy, onClick: () => press("yes"), className: button + "bg-primary font-medium text-primary-foreground" },
+        pressed === "yes" ? QUESTION_COPY.sending : QUESTION_COPY.send),
+      h("button", { type: "button", disabled: busy, onClick: () => press("no"), className: button + "border border-border text-foreground" },
+        pressed === "no" ? QUESTION_COPY.declining : QUESTION_COPY.decline),
+    ),
+    waiting.length > 1 ? h("p", { className: "text-xs text-muted-foreground" }, QUESTION_COPY.more(waiting.length - 1)) : null,
+  );
+}
+
 // rewindBody is the card's text, drawn by both surfaces: the summary the agent
 // continues from, or — when the call's own words did not survive the frame cap — the
 // answer the tool gave, which pc-tenant composed. null when there is nothing to say.
@@ -10201,7 +10243,11 @@ export default definePluginApp((app: any) => {
     app.composer.customize({
       id: "rewind",
       scopes: ["thread"],
-      banners: [{ id: "rewind", chrome: "bare", component: RewindBanner }],
+      // What waits for the person stands next to the message box.
+      banners: [
+        { id: "rewind", chrome: "bare", component: RewindBanner },
+        { id: "question", chrome: "bare", component: QuestionBanner },
+      ],
     });
   }
   // THE APPS BUTTON (owner, 2026-12-23, decision C: "only bb's official sidebar-footer
@@ -10221,6 +10267,7 @@ export default definePluginApp((app: any) => {
   if (typeof app.slots.experimental_appOverlay === "function") {
     app.slots.experimental_appOverlay({ id: "whoami", component: NameChip });
     app.slots.experimental_appOverlay({ id: "accounts-zone", component: ZoneReporter });
+    app.slots.experimental_appOverlay({ id: "other-apps-questions", component: OtherAppsQuestions });
     // The tab that opened a window on a computer says it is still there (lane machine-kind,
     // 2026-12-23): mounted once per window and outliving every route, which is exactly what
     // a beat is. It draws nothing, and it beats only where THIS tab wrote the marker.

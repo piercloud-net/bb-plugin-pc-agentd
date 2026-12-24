@@ -23,8 +23,12 @@ import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
+import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
+import { queueCaller } from "./queue-link.ts";
+import { providerSummaryLines } from "./provider-summary.ts";
 import { MAX_MODEL_ORDER, MODEL_ENTRY, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
@@ -235,7 +239,8 @@ function declaration() {
     // The KEY is the kind's own name — bb refuses anything but /^[a-z0-9-]+$/ there and
     // namespaces it with this plugin's id itself, so the item kind the host artifact
     // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
-    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema } },
+    // The questions to piercloud are a state alone: they are drawn above the composer, never as a row.
+    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema }, [QUESTION_NAME]: { state: questionStateSchema } },
     composerActions: [],
   };
 }
@@ -3315,12 +3320,13 @@ const okOutput = objectSchema((value: any) => {
 const approvalInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["threadId", "requestId", "action", "name", "files", "bytes", "hash"].includes(key)) {
+    if (!["threadId", "conversation", "requestId", "action", "name", "files", "bytes", "hash"].includes(key)) {
       return "unknown field " + JSON.stringify(key);
     }
   }
   if (typeof value.threadId !== "string" || value.threadId === "") return "threadId must be a non-empty string";
   if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (value.conversation !== undefined && typeof value.conversation !== "string") return "conversation must be a string";
   if (!APPROVAL_ACTIONS.includes(value.action)) return "action must be one of " + APPROVAL_ACTIONS.join(", ");
   if (typeof value.name !== "string" || value.name === "") return "name must be a non-empty string";
   for (const key of ["files", "bytes"]) {
@@ -3333,6 +3339,7 @@ const approvalInput = objectSchema((value: any) => {
 const approvalOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null) return "expected an object";
   if (value.outcome !== "submitted" && value.outcome !== "cancelled") return "outcome must be submitted or cancelled";
+  if (value.record !== undefined && typeof value.record !== "string") return "record must be a string";
   if (value.outcome === "submitted" && value.decision !== "install" && value.decision !== "decline") {
     return "decision must be install or decline";
   }
@@ -4162,7 +4169,10 @@ function piPackageCardAnswer(requestId: any = undefined, card: any = undefined) 
     state: card.state,
     expiresAt: Number.isInteger(card.expiresAt) && card.expiresAt > 0 ? card.expiresAt : 0,
   };
-  if (card.state === "submitted") answer.decision = card.decision === "install" ? "install" : "decline";
+  if (card.state === "submitted") {
+    answer.decision = card.decision === "install" ? "install" : "decline";
+    if (card.record) answer.record = card.record;
+  }
   if (card.state === "cancelled" || card.state === "refused") {
     answer.reason = PI_PACKAGE_CLOSED_REASONS.includes(card.reason) ? card.reason : "interrupted";
   }
@@ -4174,6 +4184,7 @@ async function persistPiPackageCard(bb: any = undefined, requestId: any = undefi
   if (kv === null) return;
   try {
     await kv.set(PI_PACKAGE_CARD_KEY + requestId, {
+      record: card.record,
       state: card.state,
       reason: card.reason,
       decision: card.decision,
@@ -4206,6 +4217,7 @@ async function piPackageCardFor(bb: any = undefined, requestId: any = undefined)
       if (row !== undefined && row !== null && typeof row === "object" && typeof row.state === "string") {
         card = {
           state: PI_PACKAGE_CARD_STATES.includes(row.state) ? row.state : "cancelled",
+          record: typeof row.record === "string" ? row.record : "",
           reason: typeof row.reason === "string" ? row.reason : "",
           decision: typeof row.decision === "string" ? row.decision : "",
           expiresAt: Number.isInteger(row.expiresAt) ? row.expiresAt : 0,
@@ -4218,11 +4230,9 @@ async function piPackageCardFor(bb: any = undefined, requestId: any = undefined)
   if (card.state === "pending" && card.epoch !== PI_PACKAGE_EPOCH) {
     // Raised by a generation that is gone. The card existed and closed with no
     // answer, so it is answered as exactly that — and never raised again.
-    card.state = "cancelled";
-    card.reason = "interrupted";
-    card.decision = "";
+    // An answer given in another app before that still counts.
     card.epoch = PI_PACKAGE_EPOCH;
-    await persistPiPackageCard(bb, requestId, card);
+    settlePiPackageCard(bb, requestId, card, card.record ? await lostCard(askQueue, card.record, "install") : { outcome: "cancelled", reason: "interrupted" });
   }
   piPackageCards.set(requestId, card);
   return card;
@@ -4243,7 +4253,7 @@ function settlePiPackageCard(bb: any = undefined, requestId: any = undefined, ca
     const raw = String(answer?.reason ?? "cancelled");
     card.state = "cancelled";
     card.decision = "";
-    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";
   }
   void persistPiPackageCard(bb, requestId, card);
 }
@@ -4253,9 +4263,9 @@ function settlePiPackageCard(bb: any = undefined, requestId: any = undefined, ca
  * server that refuses the request) — the one refusal the host may report as "no
  * card was shown", and it is answered as a state, never thrown through a
  * transport the host cannot read. */
-function askPiPackageCard(bb: any = undefined, spec: any = undefined) {
+function askPiPackageCard(bb: any = undefined, spec: any = undefined, question: any = undefined) {
   try {
-    return Promise.resolve(bb.ui.requestInput(spec));
+    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), askQueue, question);
   } catch (error: any) {
     process.stderr.write("pi package card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
     return null;
@@ -4265,13 +4275,14 @@ function askPiPackageCard(bb: any = undefined, spec: any = undefined) {
 const piPackageApprovalInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["threadId", "requestId", "name", "version", "integrity", "tarball_sha256", "bytes", "tarball"].includes(key)) {
+    if (!["threadId", "conversation", "requestId", "name", "version", "integrity", "tarball_sha256", "bytes", "tarball"].includes(key)) {
       return "unknown field " + JSON.stringify(key);
     }
   }
   if (typeof value.threadId !== "string" || value.threadId === "") return "threadId must be a non-empty string";
   if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
   if (typeof value.name !== "string" || value.name === "") return "name must be a non-empty string";
+  if (value.conversation !== undefined && typeof value.conversation !== "string") return "conversation must be a string";
   if (typeof value.version !== "string" || value.version === "") return "version must be a non-empty string";
   // The digest the card shows IS the approval: a card without one is a card
   // about a name, which is the thing this flow exists not to be.
@@ -4302,10 +4313,11 @@ const piPackageStateOutput = objectSchema((value: any) => piPackageCardProblem(v
 function piPackageCardProblem(value: any = undefined, allowUnknown: any = false) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["requestId", "state", "expiresAt", "decision", "reason"].includes(key)) return "unknown field " + JSON.stringify(key);
+    if (!["requestId", "state", "expiresAt", "decision", "reason", "record"].includes(key)) return "unknown field " + JSON.stringify(key);
   }
   if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
   if (!Number.isInteger(value.expiresAt) || value.expiresAt < 0) return "expiresAt must be a non-negative integer";
+  if (value.record !== undefined && (value.state !== "submitted" || typeof value.record !== "string")) return "only a submitted card names its question";
   const states = allowUnknown ? PI_PACKAGE_CARD_STATES.concat(["unknown-request"]) : PI_PACKAGE_CARD_STATES;
   if (!states.includes(value.state)) return "state must be one of " + states.join(", ");
   if (value.state === "submitted") {
@@ -4481,7 +4493,10 @@ function modelRouteCardAnswer(requestId: any = undefined, card: any = undefined)
     state: card.state,
     expiresAt: Number.isInteger(card.expiresAt) && card.expiresAt > 0 ? card.expiresAt : 0,
   };
-  if (card.state === "submitted") answer.decision = card.decision === "approve" ? "approve" : "decline";
+  if (card.state === "submitted") {
+    answer.decision = card.decision === "approve" ? "approve" : "decline";
+    if (card.record) answer.record = card.record;
+  }
   if (card.state === "cancelled" || card.state === "refused") {
     answer.reason = MODEL_ROUTE_CLOSED_REASONS.includes(card.reason) ? card.reason : "interrupted";
   }
@@ -4493,6 +4508,7 @@ async function persistModelRouteCard(bb: any = undefined, requestId: any = undef
   if (kv === null) return;
   try {
     await kv.set(MODEL_ROUTE_CARD_KEY + requestId, {
+      record: card.record,
       state: card.state,
       reason: card.reason,
       decision: card.decision,
@@ -4524,6 +4540,7 @@ async function modelRouteCardFor(bb: any = undefined, requestId: any = undefined
       if (row !== undefined && row !== null && typeof row === "object" && typeof row.state === "string") {
         card = {
           state: MODEL_ROUTE_CARD_STATES.includes(row.state) ? row.state : "cancelled",
+          record: typeof row.record === "string" ? row.record : "",
           reason: typeof row.reason === "string" ? row.reason : "",
           decision: typeof row.decision === "string" ? row.decision : "",
           expiresAt: Number.isInteger(row.expiresAt) ? row.expiresAt : 0,
@@ -4536,11 +4553,9 @@ async function modelRouteCardFor(bb: any = undefined, requestId: any = undefined
   if (card.state === "pending" && card.epoch !== MODEL_ROUTE_EPOCH) {
     // Raised by a generation that is gone: the card existed and closed with no
     // answer, so it is answered as exactly that and never raised again.
-    card.state = "cancelled";
-    card.reason = "interrupted";
-    card.decision = "";
+    // An answer given in another app before that still counts.
     card.epoch = MODEL_ROUTE_EPOCH;
-    await persistModelRouteCard(bb, requestId, card);
+    settleModelRouteCard(bb, requestId, card, card.record ? await lostCard(askQueue, card.record, "approve") : { outcome: "cancelled", reason: "interrupted" });
   }
   modelRouteCards.set(requestId, card);
   return card;
@@ -4561,7 +4576,7 @@ function settleModelRouteCard(bb: any = undefined, requestId: any = undefined, c
     const raw = String(answer?.reason ?? "cancelled");
     card.state = "cancelled";
     card.decision = "";
-    card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";
+    card.reason = raw === "timeout" || raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";
   }
   void persistModelRouteCard(bb, requestId, card);
 }
@@ -4570,9 +4585,9 @@ function settleModelRouteCard(bb: any = undefined, requestId: any = undefined, c
  * null when no card could be raised at all — the one refusal the host may report
  * as "no card was shown", and it is answered as a state, never thrown through a
  * transport the host cannot read. */
-function askModelRouteCard(bb: any = undefined, spec: any = undefined) {
+function askModelRouteCard(bb: any = undefined, spec: any = undefined, question: any = undefined) {
   try {
-    return Promise.resolve(bb.ui.requestInput(spec));
+    return askEverywhere((signal) => bb.ui.requestInput(spec, { signal }), askQueue, question);
   } catch (error: any) {
     process.stderr.write("model route card: the card for " + String(spec?.payload?.requestId ?? "") + " was not raised: " + String(error?.message ?? error) + "\n");
     return null;
@@ -4879,12 +4894,13 @@ async function providerDelete(id: any = undefined) {
 const modelRouteApprovalInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["threadId", "requestId", "action", "row", "fingerprint", "host", "previous_host", "exists", "holds_key", "clears_key"].includes(key)) {
+    if (!["threadId", "conversation", "requestId", "action", "row", "fingerprint", "host", "previous_host", "exists", "holds_key", "clears_key"].includes(key)) {
       return "unknown field " + JSON.stringify(key);
     }
   }
   if (typeof value.threadId !== "string" || value.threadId === "") return "threadId must be a non-empty string";
   if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
+  if (value.conversation !== undefined && typeof value.conversation !== "string") return "conversation must be a string";
   if (value.action !== "add" && value.action !== "edit") return "action must be add or edit";
   if (typeof value.row !== "string" || value.row === "" || value.row.length > MODEL_ROUTE_ROW_MAX) return "row must be the row's canonical JSON";
   if (typeof value.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(value.fingerprint)) return "fingerprint must be 64 lower-case hex digits";
@@ -4901,10 +4917,11 @@ const modelRouteApprovalInput = objectSchema((value: any) => {
 function modelRouteCardProblem(value: any = undefined, allowUnknown: any = false) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["requestId", "state", "expiresAt", "decision", "reason"].includes(key)) return "unknown field " + JSON.stringify(key);
+    if (!["requestId", "state", "expiresAt", "decision", "reason", "record"].includes(key)) return "unknown field " + JSON.stringify(key);
   }
   if (typeof value.requestId !== "string" || value.requestId === "") return "requestId must be a non-empty string";
   if (!Number.isInteger(value.expiresAt) || value.expiresAt < 0) return "expiresAt must be a non-negative integer";
+  if (value.record !== undefined && (value.state !== "submitted" || typeof value.record !== "string")) return "only a submitted card names its question";
   const states = allowUnknown ? MODEL_ROUTE_CARD_STATES.concat(["unknown-request"]) : MODEL_ROUTE_CARD_STATES;
   if (!states.includes(value.state)) return "state must be one of " + states.join(", ");
   if (value.state === "submitted") {
@@ -5010,6 +5027,19 @@ const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ACCOUNTS_ZONE_KEY = "accounts:zone";
 const ACCOUNTS_EMAILS_KEY = "accounts:emails";
 const ACCOUNTS_SIGNED_OUT_KEY = "accounts:signed-out";
+
+const questionsOutput = objectSchema((value: any) =>
+  (typeof value !== "object" || value === null || !Array.isArray(value.questions) ? "expected {questions}" : null));
+const questionAnswerInput = objectSchema((value: any) => {
+  const problem = exactKeys(value, ["record", "fingerprint", "decision"]);
+  if (problem !== null) return problem;
+  if (typeof value.record !== "string" || !/^apr-[0-9a-f]{32}$/.test(value.record)) return "record must be a question's id";
+  if (typeof value.fingerprint !== "string" || value.fingerprint === "") return "fingerprint must be what the card showed";
+  if (value.decision !== "yes" && value.decision !== "no") return "decision must be yes or no";
+  return null;
+});
+const questionAnswerOutput = objectSchema((value: any) =>
+  (typeof value !== "object" || value === null || typeof value.taken !== "boolean" ? "expected {taken}" : null));
 
 const accountsOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || !Array.isArray(value.rows)) return "expected {rows}";
@@ -5123,6 +5153,9 @@ function agentRequest(op: string, params: any = {}): Promise<any> {
     });
   });
 }
+
+/** The queue of questions every app reads (questions.ts). */
+const askQueue = queueCaller(AGENT_SOCKET);
 
 const NOTICES_SHOWN_KEY = "notices:shown";
 const NOTICES_SHOWN_KEPT = 500;
@@ -5276,6 +5309,9 @@ const contract = {
   "login.cancel": { input: loginIdInput, output: okOutput },
   // A provider's accounts: the list, one row's order / switch / "use it anyway",
   // a removal, the browser's time zone, and the chat line host.ts asks for.
+  // The questions agents ask in the piercloud's other apps, and the person's answer to one (other-apps.ts).
+  "questions.list": { input: emptyInput, output: questionsOutput },
+  "questions.answer": { input: questionAnswerInput, output: questionAnswerOutput },
   "accounts.list": { input: emptyInput, output: accountsOutput },
   "accounts.models": { input: accountsModelsInput, output: modelsOutput },
   "accounts.set": { input: accountsSetInput, output: accountsOutput },
@@ -5293,6 +5329,7 @@ const contract = {
   // read the host polls, beside the three row verbs the Models form writes
   // through. The agent reaches none of them: its row arrives as a committed
   // request, and the owner's tap is what turns one into a write.
+  ...QUESTION_CONTRACT,
   "model.route.approval": { input: modelRouteApprovalInput, output: modelRouteApprovalOutput },
   "model.route.approvalState": { input: modelRouteStateInput, output: modelRouteStateOutput },
   "provider.dryrun": { input: providerRowInput, output: providerDryrunOutput },
@@ -5334,8 +5371,32 @@ const contract = {
   "fork.choice": { input: choiceInput, output: choiceOutput },
 };
 
+/** The press on a question to piercloud, handed to the host artifact: pc-agentd's socket is on that side. A computer the
+ * person connected is a host too and has no pc-agentd, so the first host that reached one has the answer. */
+async function questionAnswer(bb: any = undefined, input: any = undefined) {
+  const hosts = bb?.hosts ?? bb?.experimental?.hosts;
+  try {
+    const client = hosts.experimental_client({ contract: QUESTION_CONTRACT });
+    for (const host of await pluginSdk(bb).hosts.list()) {
+      if (host.status !== "connected") continue;
+      try {
+        const answer = await client.call("question.answer", input, { hostId: host.id, timeoutMs: QUESTION_ANSWER_TIMEOUT_MS });
+        if (answer.state !== "away") return answer;
+      } catch (error: any) {
+        bb.log?.warn?.("question to piercloud: host " + host.id + ": " + String(error?.message ?? error));
+      }
+    }
+  } catch (error: any) {
+    bb.log?.warn?.("question to piercloud: " + String(error?.message ?? error));
+  }
+  return { state: "away" };
+}
+
+const QUESTION_ANSWER_TIMEOUT_MS = 15_000;
+
 function handlers(bb: any = undefined) {
   return {
+    "question.answer": (input: any) => questionAnswer(bb, input),
     // The card. bb.ui.requestInput resolves from bb's UI only, so assistant text
     // and tool calls cannot answer it; a cancelled card (the owner dismissed it,
     // or the ten-minute bound ran out) is a decline, never an approval.
@@ -5364,7 +5425,7 @@ function handlers(bb: any = undefined) {
         }).catch(() => undefined);
       }, PREMISE_POLL_MS);
       if (typeof (poll as any).unref === "function") (poll as any).unref();
-      const answer = await bb.ui.requestInput({
+      const answer: any = await askEverywhere((signal) => bb.ui.requestInput({
         threadId: input.threadId,
         rendererId: APPROVAL_RENDERER,
         title: "Your agent asks about a plugin",
@@ -5378,7 +5439,16 @@ function handlers(bb: any = undefined) {
           title: (value && value.decision === "install" ? "Approved " : "Declined ") + '"' + input.name + '"',
           detail: approvalHeadline(input),
         }),
-      }, { signal: withdrawn.signal }).finally(() => { clearInterval(poll); });
+      }, { signal }), askQueue, {
+        conversation: input.conversation ?? "",
+        requestId: input.requestId,
+        kind: "bb-plugin",
+        headline: approvalHeadline(input),
+        lines: [approvalPayload(input).body, ...(input.hash === "" ? [] : ["The fingerprint of its files is " + input.hash + "."])],
+        yes: approvalPayload(input).install,
+        approve: "install",
+        expiresAt: Date.now() + APPROVAL_TIMEOUT_MS,
+      }, withdrawn.signal).finally(() => { clearInterval(poll); });
       if (settledWhileWaiting !== null) return { outcome: "cancelled", reason: "already-done", status: settledWhileWaiting };
       if (answer === null || typeof answer !== "object" || answer.outcome !== "submitted") {
         return { outcome: "cancelled", reason: String(answer?.reason ?? "cancelled") };
@@ -5386,7 +5456,7 @@ function handlers(bb: any = undefined) {
       const decision = answer.value !== null && typeof answer.value === "object" && answer.value.decision === "install"
         ? "install"
         : "decline";
-      return { outcome: "submitted", decision };
+      return { outcome: "submitted", decision, ...(answer.record ? { record: answer.record } : {}) };
     },
     // The pi package card, raised and RETURNED: the answer comes from bb's UI
     // only, the card lives on its own clock, and this handler has answered
@@ -5417,6 +5487,16 @@ function handlers(bb: any = undefined) {
           title: (value && value.decision === "install" ? "Approved " : "Declined ") + '"' + input.name + '" ' + input.version,
           detail: headline,
         }),
+      }, {
+        conversation: input.conversation ?? "",
+        requestId: input.requestId,
+        kind: "pi-package",
+        headline,
+        lines: [piPackagePayload(input).body],
+        yes: "Install",
+        approve: "install",
+        expiresAt: card.expiresAt,
+        shown: (record: string) => { card.record = record; void persistPiPackageCard(bb, input.requestId, card); },
       });
       if (pending === null) {
         // No card exists and none was raised. This answer — a state, not a
@@ -5827,6 +5907,16 @@ function handlers(bb: any = undefined) {
           title: (value && value.decision === "approve" ? "Approved " : "Declined ") + view.label + " (" + view.id + ")",
           detail: modelRouteHeadline(view),
         }),
+      }, {
+        conversation: input.conversation ?? "",
+        requestId: input.requestId,
+        kind: "model-provider",
+        headline: modelRouteHeadline(view),
+        lines: [...providerSummaryLines(view), "You can set its key in bb's settings afterwards."],
+        yes: "Approve",
+        approve: "approve",
+        expiresAt: card.expiresAt,
+        shown: (record: string) => { card.record = record; void persistModelRouteCard(bb, input.requestId, card); },
       });
       if (pending === null) {
         // No card exists and none was raised: the only answer the host may read
@@ -5865,6 +5955,17 @@ function handlers(bb: any = undefined) {
     },
     // The accounts block (accounts.ts): who the relay holds, joined with the
     // order, the switch and the rests the harness holds.
+    "questions.list": async () => {
+      const answer: any = await askQueue("question", { do: "list" });
+      return answer === null ? { supported: false, questions: [] } : { supported: true, questions: answer.questions };
+    },
+    "questions.answer": async (input: any) => {
+      const asked = (await askQueue("question", { do: "look", record: input.record }))?.questions?.[0];
+      // bb's own questions are answered on bb's own cards, and an answer counts only for the words that were read.
+      if (asked === undefined || asked.app === "bb" || asked.state !== "open" || asked.fingerprint !== input.fingerprint) return { taken: false };
+      const after = (await askQueue("question", { do: input.decision, record: input.record }))?.questions?.[0];
+      return { taken: after?.state === (input.decision === "yes" ? "answered" : "declined") };
+    },
     "accounts.list": async () => ({ rows: await accountsView(bb) }),
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the

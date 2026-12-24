@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 // The rewind card's one sentence and its two readers (see that file: the words are
 // Pi Roam's, and bb takes them from the one place they live).
 import { REWIND_KIND, rewindAnswer, rewindCall, rewindRefusal, rewindTitle } from "./rewind.ts";
+import { QUESTION_CONTRACT, QUESTION_COPY, QUESTION_KIND, openQuestions, questionFrom } from "./question.ts";
 
 /** The row's own header while the rewind runs and after it lands: bb draws the label,
  * the glyph and the title (the presentation contract), this plugin draws the body. */
@@ -160,6 +161,7 @@ const FIELD_CAPS: Record<string, any> = {
   // are empty on an answer that named nothing (a request refused before the row
   // was read), which is why they are listed as allowed to be empty below.
   "model-route-result": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, outcome: 16, provider: 64, host: 256, reason: 512 },
+  "approval-answer": { conversation: MAX_ID_CHARS, requestId: MAX_ID_CHARS, fingerprint: 256 },
 };
 
 // respond is the one frame whose 'hash' may be empty (disable, uninstall and a
@@ -602,6 +604,8 @@ const state: any = {
   // exactly what a person does when a card does not appear — are one question,
   // so the second waits on the first card instead of stacking another.
   cards: new Map(),
+  // The questions to piercloud a thread waits on, by thread (src/question.ts); on disk too (questionsFile).
+  questions: new Map(),
   tempDir: null, // this process's own temp dir, from start()
   dataDir: null, // this plugin's persistent data dir, from start()
   // The skills last announced by skills/configure, in the daemon's `skills`
@@ -1867,6 +1871,15 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       });
       break;
     }
+    case "pc.question-request":
+      // The agent wrote to piercloud and the person has not said yes. The daemon keeps the question and carries out the
+      // answer; this only draws it.
+      drawQuestion(threadId, event);
+      break;
+    case "approval.approved":
+    case "approval.settled":
+      closeQuestion(threadId, event.requestId);
+      break;
     case "model.route-request": {
       // The agent asked the owner to add or edit one of their own model provider
       // rows (lane classifier-models). Off this event's stack, like a plugin
@@ -2960,6 +2973,7 @@ function alreadySettled(action: string, name: string, rows: any[] | null): strin
 async function askOwner(threadId: any = undefined, request: any = undefined, tree: any = undefined) {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     action: request.action,
     name: request.name,
@@ -2978,9 +2992,9 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
       // a decline: nobody was asked, and the status it names is the verb's own
       // answer (#1888).
       const settled = answer.status === "uninstalled" || answer.status === "disabled" ? answer.status : null;
-      return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled };
+      return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled, interrupted: answer.reason === "interrupted" };
     }
-    return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined") };
+    return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined"), record: answer.record };
   } catch (error: any) {
     // Whatever went wrong, the agent's whole view of it is this message: no transport detail is
     // dressed up as an answer about the plugin.
@@ -3003,6 +3017,31 @@ async function bbApi(method: any = undefined, url: any = undefined, body: any = 
   const text = await response.text();
   if (!response.ok) throw new Error("bb API " + method + " " + url + " answered " + response.status + ": " + text.slice(0, 200));
   try { return JSON.parse(text); } catch { return text; }
+}
+
+/** How an approved act ended, for the queue every app reads (questions.ts). Best effort: the agent gets its own answer. */
+async function tellOutcome(decision: any, worked: boolean, text: string) {
+  if (typeof decision.record !== "string" || decision.record === "") return;
+  const said = reasonText(text).slice(0, 512);
+  await state.client.request("question", {
+    do: worked ? "done" : "failed",
+    record: decision.record,
+    text: said !== "" ? said : worked ? "Done." : "It did not work.",
+  }).catch(() => undefined);
+}
+
+/** The card that is up for this question, or the one `raise` puts up. A card can end because the request it was raised for
+ * is over (the agent asked again, and only the newer request counts): whoever joined it then asks on a card of its own. */
+async function oneCard(key: string, raise: () => Promise<any>): Promise<any> {
+  for (let up = state.cards.get(key); up !== undefined; up = state.cards.get(key)) {
+    const decision: any = await up;
+    if (decision.interrupted !== true) return decision;
+  }
+  const card = raise().finally(() => {
+    if (state.cards.get(key) === card) state.cards.delete(key);
+  });
+  state.cards.set(key, card);
+  return card;
 }
 
 /** Run the action bb's plugin API performs, once the owner has said Install.
@@ -3240,7 +3279,7 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
   // In flight until the answer is committed, so the sweep in stage() keeps this
   // request's pending copy and drops every copy with no live card.
   state.pluginInFlight.add(request.requestId);
-  let tree = null;
+  let tree: any = null;
   try {
     if (refused(request.name)) {
       await answer("refused", "", "the id " + request.name + " is one the release manages or disables, so bb asks them about none of them");
@@ -3287,14 +3326,7 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     // its own. The owner answered a question, not a request, so both requests
     // read that one answer.
     const cardKey = [threadId, request.action, request.name, tree === null ? "" : tree.hash].join("\u0000");
-    let card = state.cards.get(cardKey);
-    if (card === undefined) {
-      card = askOwner(threadId, request, tree).finally(() => {
-        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
-      });
-      state.cards.set(cardKey, card);
-    }
-    const decision = await card;
+    const decision = await oneCard(cardKey, () => askOwner(threadId, request, tree));
     if (!decision.approved) {
       // Nothing was installed, so THIS REQUEST'S pending copy has no reader and
       // is removed. An approved tree for the same bytes is never touched: it is
@@ -3307,15 +3339,21 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
           + " bb's plugin table, so the card resolved itself and nothing was asked");
         return;
       }
-      await answer("declined", "", decision.reason === "cancelled"
-        ? "the card was cancelled or ran out unanswered"
-        : "they chose Decline on the card");
+      await answer("declined", "", /^declined?$/.test(decision.reason)
+        ? "they chose Decline on the card"
+        : "the card was cancelled or ran out unanswered");
       return;
     }
     // The owner said Install: one rename makes the approved bytes the tree bb
     // installs. An existing tree for the same fingerprint is kept as it is.
-    if (tree !== null) (tree as any).installed = promote(tree);
-    await execute(request, tree);
+    try {
+      if (tree !== null) (tree as any).installed = promote(tree);
+      await execute(request, tree);
+    } catch (error: any) {
+      await tellOutcome(decision, false, String(error?.message ?? error));
+      throw error;
+    }
+    await tellOutcome(decision, true, "Done.");
     await answer(STATUS_FOR_ACTION[request.action] ?? "installed", tree === null ? "" : tree.hash, "they approved the card");
   } catch (error: any) {
     const message = String((error && error.message) || error);
@@ -3599,6 +3637,7 @@ function piSleep(ms: number = 0) {
 async function askPiPackageOwner(threadId: string = "", request: any = undefined, resolved: any = undefined, staged: string = "") {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     name: request.name,
     version: request.version,
@@ -3626,7 +3665,7 @@ async function askPiPackageOwner(threadId: string = "", request: any = undefined
       const cardState = String(answer.state ?? "");
       if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
       if (cardState === "submitted") {
-        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline") };
+        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline"), record: answer.record };
       }
       if (cardState === "cancelled") return { approved: false, reason: "the card was closed unanswered: " + String(answer.reason ?? "interrupted") };
       if (cardState === "unknown-request") {
@@ -3795,6 +3834,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // install, which is also the sentence the agent needs to act on.
     const helper = piHelperProblem();
     if (helper !== null) {
+      await tellOutcome(decision, false, helper);
       await answer("refused", resolved.integrity, helper);
       return;
     }
@@ -3802,6 +3842,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // helper's, and this side only carries the answer back. The document is the
     // card's five fields and nothing else.
     const installed = await runPiHelper(request, resolved.integrity);
+    await tellOutcome(decision, installed.ok, installed.reason);
     if (!installed.ok) {
       await answer("refused", resolved.integrity, installed.reason);
       return;
@@ -4137,6 +4178,7 @@ function modelRouteRowProblem(row: any = undefined) {
 async function askModelRouteOwner(threadId: any = undefined, request: any = undefined, facts: any = undefined) {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     action: request.action,
     row: facts.rowText,
@@ -4166,7 +4208,7 @@ async function askModelRouteOwner(threadId: any = undefined, request: any = unde
       if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
       if (cardState === "submitted") {
         return answer.decision === "approve"
-          ? { approved: true, reason: "they approved the card" }
+          ? { approved: true, reason: "they approved the card", record: answer.record }
           : { approved: false, reason: "they chose Decline on the card" };
       }
       if (cardState === "cancelled") {
@@ -4177,6 +4219,7 @@ async function askModelRouteOwner(threadId: any = undefined, request: any = unde
         return {
           approved: false,
           reason: reason === "expired" || reason === "timeout" ? "the card expired unanswered" : "the card was closed unanswered: " + reason,
+          interrupted: reason === "interrupted",
         };
       }
       if (cardState === "unknown-request") {
@@ -4295,21 +4338,14 @@ async function handleModelRouteRequest(threadId: any = undefined, event: any = u
     // bytes reads the card already up instead of stacking another (the plugin
     // card's rule, #1888). The owner answered a question, not a request.
     const cardKey = [threadId, request.action, request.fingerprint].join("\u0000");
-    let card = state.cards.get(cardKey);
-    if (card === undefined) {
-      card = askModelRouteOwner(threadId, request, {
-        rowText,
-        host,
-        previousHost,
-        exists,
-        holds: dry.doc.holds_key === true,
-        clears: dry.doc.clears_key === true,
-      }).finally(() => {
-        if (state.cards.get(cardKey) === card) state.cards.delete(cardKey);
-      });
-      state.cards.set(cardKey, card);
-    }
-    const decision = await card;
+    const decision = await oneCard(cardKey, () => askModelRouteOwner(threadId, request, {
+      rowText,
+      host,
+      previousHost,
+      exists,
+      holds: dry.doc.holds_key === true,
+      clears: dry.doc.clears_key === true,
+    }));
     if (!decision.approved) {
       // A decline, an expiry and a refusal write nothing, and each says so in
       // its own words.
@@ -4319,6 +4355,8 @@ async function handleModelRouteRequest(threadId: any = undefined, event: any = u
     // Approved: exactly the bytes that were fingerprinted, against the version
     // the owner's card was raised at.
     const write = await relayRowAnswer("PUT", "/v1/providers?rows_version=" + String(version), rowText);
+    await tellOutcome(decision, write.status === 200, write.status === 200 ? "Done."
+      : write.status === 409 ? "The provider rows changed while you were asked." : write.message);
     if (write.status === 409) {
       await answer("refused", "the provider rows changed while you were asked; ask again");
       return;
@@ -6426,6 +6464,63 @@ function markAnswered(requestId: any = undefined) {
   }
 }
 
+/** The questions a thread waits on, in a file of its own: a bridge that starts again must still know the ones it drew, or
+ * the next question would take their card away. */
+function questionsFile(threadId: any = undefined) {
+  return state.dataDir === null ? null : join(state.dataDir, "questions", encodeURIComponent(String(threadId)) + ".json");
+}
+
+function questionsOf(threadId: any = undefined) {
+  const held = state.questions.get(threadId);
+  if (held !== undefined) return held;
+  const file = questionsFile(threadId);
+  try {
+    return file === null ? [] : openQuestions(JSON.parse(readFileSync(file, "utf8")), Date.now());
+  } catch {
+    return []; // none were kept
+  }
+}
+
+function setQuestions(threadId: any = undefined, questions: any = undefined) {
+  state.questions.set(threadId, questions);
+  const file = questionsFile(threadId);
+  if (file !== null) {
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      if (questions.length === 0) rmSync(file, { force: true });
+      else {
+        const temp = file + "." + randomBytes(6).toString("hex");
+        writeFileSync(temp, JSON.stringify({ questions }), { mode: 0o600 });
+        renameSync(temp, file);
+      }
+    } catch (error: any) {
+      debugLine("questions " + threadId + ": " + String(error?.message ?? error));
+    }
+  }
+  sendDeltas(threadId, [{ kind: "extension.state", extensionKind: QUESTION_KIND, payload: { questions } }]);
+}
+
+/** Put one question on the thread's card. A watch that opens again replays the chat, so a question that is there, or that
+ * was answered, is not drawn again. */
+function drawQuestion(threadId: any = undefined, event: any = undefined) {
+  const question = questionFrom({ ...event, conversation: threadRecord(threadId)?.conversation });
+  if (question === null || answered(question.requestId)) return;
+  const open = questionsOf(threadId);
+  if (open.some((row: any) => row.requestId === question.requestId)) return;
+  setQuestions(threadId, [...open, question]);
+  // Best effort: without the notifications plugin the question waits in its chat all the same.
+  void pluginRpc("push-notifications", "notifications.send", { title: QUESTION_COPY.title, body: question.subject, thread: threadId }, 10_000)
+    .catch((error) => debugLine("question notification: " + String(error?.message ?? error)));
+}
+
+/** The question was answered, withdrawn, replaced, or ran out: its card goes. */
+function closeQuestion(threadId: any = undefined, requestId: any = undefined) {
+  const open = questionsOf(threadId);
+  if (!open.some((row: any) => row.requestId === requestId)) return;
+  markAnswered(requestId);
+  setQuestions(threadId, open.filter((row: any) => row.requestId !== requestId));
+}
+
 function shutdown() {
   state.noticesWatch?.close();
   for (const turn of state.turns.values()) { clearStartGuard(turn); clearAccountHold(turn); }
@@ -6434,10 +6529,33 @@ function shutdown() {
   state.pluginRequests.clear();
   state.pluginInFlight.clear();
   state.cards.clear();
+  state.questions.clear();
   state.client.close();
 }
 
-export default { experimental_apiVersion: 1, contract: { name: "provider-pi-durable-host" }, handlers: {} };
+/** The person's press, on its way to pc-agentd. bb runs this in a process of its own, beside the bridges: it asks over its
+ * own connection, and the bridge that watches the chat hears the outcome from the daemon. */
+async function answerQuestion(input: any = undefined) {
+  try {
+    await state.client.request("approval-answer", {
+      conversation: input.conversation,
+      requestId: input.requestId,
+      decision: input.decision,
+      fingerprint: input.fingerprint,
+    });
+    return { state: "taken" };
+  } catch (error: any) {
+    debugLine("question " + input.requestId + ": " + String(error?.code ?? "") + " " + String(error?.message ?? error));
+    return { state: ["settled", "conflict", "not-found"].includes(error?.code) ? "closed" : "away" };
+  }
+}
+
+export default {
+  experimental_apiVersion: 1,
+  contract: QUESTION_CONTRACT,
+  handlers: { "question.answer": answerQuestion },
+  dispose: () => state.client.close(),
+};
 export const experimental_providerBridge = {
   experimental_apiVersion: 1,
   handleLine,
