@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.110] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+The times on the Updates card are now on your own clock, and the card says once which time zone that is. The update window keeps your piercloud's time zone, and names it when yours is different. Settings > Updates shows everything your piercloud says about its last update, up to six sentences: whether you need to do anything, when it tries again, and when the last good backup was. It used to stop after two. On the Accounts page, the second line of an account says whether it spends a subscription or pays per use, where your piercloud knows it.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The second line says which wallet a call spends (closes #639) ([#640](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/640))
+
+
 ## [0.2.109] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
