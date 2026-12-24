@@ -5425,14 +5425,33 @@ cases.app = async () => {
   const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   eq("the card dates the piercloud's own version check, from the document",
     loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
-    "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + " (1 hour ago).");
+    "Checked for a new piercloud version " + loaded.updateCheckWhen(checkedAt) + " (1 hour ago).");
   // ... AND HOW LONG AGO THAT WAS (NEW-67-A): a stamp with no reference read as a fresh check
   // to the person opening the card, and the check is the one thing on it that can have stopped.
   const exactNow = Date.parse("2026-12-20T23:41:00Z");
   eq("the check says how old it is, in the words a person uses for it",
     loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-20T23:00:01Z" }, exactNow),
-    "Checked for a new piercloud version " + loaded.updateWhen("2026-12-20T23:00:01Z")
+    "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-20T23:00:01Z")
       + " (40 minutes ago).");
+  // THE DAY WORD IS FOR A CHECK A PERSON COULD HAVE LOST TRACK OF (main, 2026-12-24; user walk run
+  // 350-A): test's home read "Checked for a new piercloud version yesterday at 23:27 (37 minutes
+  // ago)." -- true, and wrong at half past midnight. Under twelve hours the clock is the date and
+  // the age says how fresh it is; from twelve hours the day is named as every other instant is.
+  {
+    const justPastMidnight = Date.parse("2026-12-21T00:04:00Z");
+    const lateLastNight = "2026-12-20T23:27:00Z";
+    const local = new Date(lateLastNight);
+    const clock = String(local.getHours()).padStart(2, "0") + ":" + String(local.getMinutes()).padStart(2, "0");
+    eq("... under twelve hours the check names its clock and no day",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: lateLastNight }, justPastMidnight),
+      "Checked for a new piercloud version " + clock + " (37 minutes ago).");
+    // ... and a check older than twelve hours keeps the day it happened on, in the card's one style.
+    const yesterdayMorning = "2026-12-20T09:00:00Z";
+    eq("... past twelve hours it names its day, as every other instant here does",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: yesterdayMorning }, justPastMidnight),
+      "Checked for a new piercloud version " + loaded.updateWhen(yesterdayMorning, justPastMidnight)
+        + " (15 hours ago).");
+  }
   eq("... an age in hours once it is hours", loaded.updateAge("2026-12-20T21:41:00Z", exactNow), "2 hours ago");
   eq("... and in days once it is days", loaded.updateAge("2026-12-17T23:41:00Z", exactNow), "3 days ago");
   eq("a check under a minute old adds no second word",
@@ -14569,7 +14588,7 @@ cases.updatesCheckStamp = async () => {
     wall("2026-12-21T08:18:01Z");
     const onScreen1 = card(first);
     eq("the card says when it checked, in the walk's own words",
-      onScreen1.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:17:48Z") + ".");
+      onScreen1.check, "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T08:17:48Z") + ".");
     eq("... and its one control is the retry (the platform recorded the attempt on 0.3.188)",
       [onScreen1.pressLabel, onScreen1.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
 
@@ -14615,7 +14634,7 @@ cases.updatesCheckStamp = async () => {
     eq("a fresh answer dates a fresh check", answered.checked_at, "2026-12-21T08:23:17Z");
     const onScreen3 = card(answered);
     eq("... which the card draws as the check it is",
-      onScreen3.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:23:17Z") + ".");
+      onScreen3.check, "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T08:23:17Z") + ".");
     eq("... with the same one name on the same one press",
       [onScreen3.pressLabel, onScreen3.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
     // THE WHOLE SEQUENCE, ONCE: the instant only moves forward, and the press never renames itself.
@@ -15790,10 +15809,10 @@ cases.updatesOneRecord = async () => {
     const now = Date.parse("2026-12-21T00:23:31Z");
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
-      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z") + " (1 minute ago).");
+      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:22:31Z") + " (1 minute ago).");
     eq("... a card with no answer of its own keeps the document's own check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z") + " (23 minutes ago).");
+      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:00:04Z") + " (23 minutes ago).");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
@@ -15936,7 +15955,7 @@ cases.updatesOneClock = async () => {
     eq("every instant the card draws is that one style", app.loaded.updateWhen(stamp, now), expected);
     eq("... the check the card dates", app.loaded.releaseCheckLine(
       { state: "up_to_date", running: "0.3.193", offers: [], generated_at: "", checked_at: stamp }, now),
-      "Checked for a new piercloud version " + expected + ".");
+      "Checked for a new piercloud version " + app.loaded.updateCheckWhen(stamp, now) + ".");
     check("... and the page's own read, in one sentence with no doubled preposition",
       /^Last refreshed (today|yesterday) at \d\d:\d\d\.$/
         .test(app.loaded.pageReadLine({ read_at: Date.parse(stamp) })),
