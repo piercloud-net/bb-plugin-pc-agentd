@@ -4959,11 +4959,14 @@ const TURN_WATCH_MUTANTS = ([
 const MACHINE_USABLE_CLAIM = "an unusable machine says why before the press, in the owner's words, and its row offers only the presses that work";
 const MACHINE_AGAIN_CLAIM = "a machine that connected again drops its old row by itself, on the read that follows the join, with no route invented for it";
 const MACHINE_NO_CLI_CLAIM = "no verb name is on the machines page";
+const WINDOW_BEAT_CLAIM = "the tab that opened a window keeps its marker until the slice says no window is open";
 const MACHINE_USABLE_MUTANTS = ([
   [MACHINE_USABLE_CLAIM, "the unusable row offers the window press anyway, which is the one that dead-ends", "src/app.ts", '  return machineUsable(row) === "yes";', "  return true;", "machinesUsable"],
   [MACHINE_USABLE_CLAIM, "the row says nothing before the press", "src/app.ts", '  againSentence: "Connect this machine again to use it",', '  againSentence: "This machine needs attention.",', "machinesUsable"],
   [MACHINE_NO_CLI_CLAIM, "the row's sentence carries the verb name the owner refused", "src/app.ts", '        usable ? null : muted(MACHINES_COPY.againSentence, "again-" + row.node),', '        usable ? null : muted(MACHINES_COPY.againSentence + " (pc-teleport-node join mints it)", "again-" + row.node),', "machinesUsable"],
   [MACHINE_AGAIN_CLAIM, "the old row stays after the machine it belongs to is on a usable row", "src/app.ts", '  return list.filter((row: any) => machineUsable(row) === "yes"\n    || !machineIdentity(row).some((key: any) => named.has(key)));', "  return list.slice();", "machinesUsable"],
+  [WINDOW_BEAT_CLAIM, "a beat the slice took clears the marker, so the window ends two minutes in", "src/app.ts", '    await windowPress({ mode: "beat" });', '    await windowPress({ mode: "beat" }); holderClear(node);', "windowBeat"],
+  [WINDOW_BEAT_CLAIM, "any refusal clears the marker", "src/app.ts", 'error.status === 409) holderClear(node)', 'error.status !== 0) holderClear(node)', "windowBeat"],
   [MACHINE_AGAIN_CLAIM, "only the hostname ties two rows, so a machine whose host id is the same keeps its old entry", "src/app.ts", '  const hostId = typeof doc.host_id === "string" ? doc.host_id.trim() : "";', '  const hostId = "";', "machinesUsable"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
