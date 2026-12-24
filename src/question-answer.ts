@@ -56,7 +56,15 @@ export function registerQuestionsAnswerRoute(
   const http = bb !== null && typeof bb === "object" ? bb.http : null;
   if (http === null || typeof http !== "object" || typeof http.route !== "function") return false;
   const settings = options !== null && typeof options === "object" ? options : {};
-  const recordPath = typeof settings.recordPath === "string" && settings.recordPath !== "" ? settings.recordPath : undefined;
+  // THE SAME THREE PLACES WHOAMI READS IT FROM (whoami.ts registerWhoamiRoute): the caller's setting, then
+  // PC_TENANT_RECORD, then the slice's own /etc/pc/tenant.json. Without the middle one a slice whose record sits
+  // anywhere else — a sandbox, a test, a second product on one image — refuses EVERY session, the owner's included,
+  // and the two surfaces of this plugin would disagree about which file says who the owner is.
+  const recordPath = typeof settings.recordPath === "string" && settings.recordPath !== ""
+    ? settings.recordPath
+    : (typeof process.env.PC_TENANT_RECORD === "string" && process.env.PC_TENANT_RECORD !== "")
+      ? process.env.PC_TENANT_RECORD
+      : undefined;
   const shape: AnswerShape = typeof settings.shape === "function" ? settings.shape : () => null;
   http.route(
     "POST",
