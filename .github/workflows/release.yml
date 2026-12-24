@@ -99,16 +99,23 @@ jobs:
           # is ordered by creation, pre-releases included, so [0] is the one this
           # run made; the check below the read is the same fail-closed guard.
           #
-          # AND IT MUST BE THIS COMMIT'S: a release whose tag does not point at the
-          # commit this run built would attach the wrong bytes again, so the tag
-          # is asked for its own commit and compared with the run's SHA.
-          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" --jq '.[0].tagName')"
-          [ -n "$tag" ] || { echo "::error::no release was published by this run"; exit 1; }
-          tagged="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq .sha)"
-          if [ "${tagged}" != "${GITHUB_SHA}" ]; then
-            echo "::error::the newest release (${tag}) is commit ${tagged}, not this run's ${GITHUB_SHA}"
-            exit 1
-          fi
+          # ASK THE COMMIT, NOT THE CLOCK (2026-12-24, second attempt at this step).
+          # "The newest release" is not a well-defined thing here: the list endpoint
+          # is ordered by when a release OBJECT was created, and this action creates
+          # one object per base version and adds pre-release tags to it over the day,
+          # so after #663's own push the newest object was still v0.2.112 while the
+          # tag the run had just made was v0.2.112-20261224.0 -- the guard refused it,
+          # correctly, and the job could never run. The tag this run published IS the
+          # one pointing at this commit: the checkout is full (fetch-depth 0), every
+          # tag is local, and the newest version among those on HEAD is that one.
+                    # AND THE TAGS MUST BE HERE: actions/checkout with fetch-depth 0 fetches the
+          # history but NOT the tags (fetch-tags defaults to false), so the first run of
+          # this step found none and refused its own release. Measured 17:55Z.
+          git fetch --tags --force --quiet
+          tag="$(git tag --points-at "${GITHUB_SHA}" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+' | sort -V | tail -1)"
+          [ -n "${tag}" ] || { echo "::error::no tag points at ${GITHUB_SHA}, so no release was published by this run"; exit 1; }
+          gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null \
+            || { echo "::error::tag ${tag} points at this run's commit but carries no release"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - name: Build the release tarball (git archive of the tag)
