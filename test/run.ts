@@ -5431,7 +5431,7 @@ cases.app = async () => {
   const exactNow = Date.parse("2026-12-20T23:41:00Z");
   eq("the check says how old it is, in the words a person uses for it",
     loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-20T23:00:01Z" }, exactNow),
-    "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-20T23:00:01Z")
+    "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-20T23:00:01Z", exactNow)
       + " (40 minutes ago).");
   // THE DAY WORD IS FOR A CHECK A PERSON COULD HAVE LOST TRACK OF (main, 2026-12-24; user walk run
   // 350-A): test's home read "Checked for a new piercloud version yesterday at 23:27 (37 minutes
@@ -15809,10 +15809,10 @@ cases.updatesOneRecord = async () => {
     const now = Date.parse("2026-12-21T00:23:31Z");
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
-      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:22:31Z") + " (1 minute ago).");
+      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:22:31Z", now) + " (1 minute ago).");
     eq("... a card with no answer of its own keeps the document's own check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:00:04Z") + " (23 minutes ago).");
+      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:00:04Z", now) + " (23 minutes ago).");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
