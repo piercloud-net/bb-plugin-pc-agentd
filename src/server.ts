@@ -23,6 +23,7 @@ import { connect } from "node:net";
 import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
 import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
@@ -238,7 +239,8 @@ function declaration() {
     // The KEY is the kind's own name — bb refuses anything but /^[a-z0-9-]+$/ there and
     // namespaces it with this plugin's id itself, so the item kind the host artifact
     // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
-    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema } },
+    // The questions to piercloud are a state alone: they are drawn above the composer, never as a row.
+    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema }, [QUESTION_NAME]: { state: questionStateSchema } },
     composerActions: [],
   };
 }
@@ -5327,6 +5329,7 @@ const contract = {
   // read the host polls, beside the three row verbs the Models form writes
   // through. The agent reaches none of them: its row arrives as a committed
   // request, and the owner's tap is what turns one into a write.
+  ...QUESTION_CONTRACT,
   "model.route.approval": { input: modelRouteApprovalInput, output: modelRouteApprovalOutput },
   "model.route.approvalState": { input: modelRouteStateInput, output: modelRouteStateOutput },
   "provider.dryrun": { input: providerRowInput, output: providerDryrunOutput },
@@ -5368,8 +5371,32 @@ const contract = {
   "fork.choice": { input: choiceInput, output: choiceOutput },
 };
 
+/** The press on a question to piercloud, handed to the host artifact: pc-agentd's socket is on that side. A computer the
+ * person connected is a host too and has no pc-agentd, so the first host that reached one has the answer. */
+async function questionAnswer(bb: any = undefined, input: any = undefined) {
+  const hosts = bb?.hosts ?? bb?.experimental?.hosts;
+  try {
+    const client = hosts.experimental_client({ contract: QUESTION_CONTRACT });
+    for (const host of await pluginSdk(bb).hosts.list()) {
+      if (host.status !== "connected") continue;
+      try {
+        const answer = await client.call("question.answer", input, { hostId: host.id, timeoutMs: QUESTION_ANSWER_TIMEOUT_MS });
+        if (answer.state !== "away") return answer;
+      } catch (error: any) {
+        bb.log?.warn?.("question to piercloud: host " + host.id + ": " + String(error?.message ?? error));
+      }
+    }
+  } catch (error: any) {
+    bb.log?.warn?.("question to piercloud: " + String(error?.message ?? error));
+  }
+  return { state: "away" };
+}
+
+const QUESTION_ANSWER_TIMEOUT_MS = 15_000;
+
 function handlers(bb: any = undefined) {
   return {
+    "question.answer": (input: any) => questionAnswer(bb, input),
     // The card. bb.ui.requestInput resolves from bb's UI only, so assistant text
     // and tool calls cannot answer it; a cancelled card (the owner dismissed it,
     // or the ten-minute bound ran out) is a decline, never an approval.

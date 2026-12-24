@@ -85,6 +85,9 @@ export function OtherAppsQuestions() {
       h("p", { className: "break-words font-medium" }, question.subject),
       // The text scrolls, the buttons stay in sight. Where more text follows, the last line fades.
       h("div", { style: { minHeight: 0, overflowY: "auto", paddingBottom: 20, maskImage: "linear-gradient(to bottom, black calc(100% - 20px), transparent)" }, className: "flex flex-col gap-3" },
+        // A text somebody wrote, whole and with its own line breaks (a question to piercloud). An older daemon sends none.
+        typeof question.body !== "string" || question.body === "" ? null
+          : h("p", { className: "break-words", style: { whiteSpace: "pre-wrap" } }, question.body),
         question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line))),
       h("div", { className: "flex flex-row gap-2" },
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
