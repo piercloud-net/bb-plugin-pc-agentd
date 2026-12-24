@@ -2,10 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.115] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The Certificates and names tab says one calm sentence for all the addresses that have your
+piercloud's own certificate, with the link to get it, where it drew the same alarm for each of them.
+A certificate log that could not be read is named once, with the reason in plain words. The line about
+a subscribe link that never came is gone.
 <!-- USER-EDITABLE SECTION END -->
 
 
