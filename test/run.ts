@@ -4790,7 +4790,16 @@ cases.app = async () => {
     "Your piercloud runs version 0.3.135, the current release. Operating system packages are a separate thing.");
   eq("a waiting security count names what it is",
     loaded.UPDATE_COPY.patchWaiting(121, true, true),
-    "121 security updates are waiting. Your piercloud installs them by itself, usually within a day.");
+    "121 security updates are waiting. Your piercloud installs them by itself.");
+  // ... AND A PASS THAT IS OFF IS NOT A PASS THAT WILL COME (main's package-door-reader,
+  // 2026-12-24): systemd will not start the timer, so nothing on the machine installs them,
+  // and the sentence may not say it will. "Cannot tell" keeps the sentence above.
+  eq("with the daily pass turned off the count promises no install, and says why",
+    loaded.UPDATE_COPY.patchWaiting(121, true, true, "", true),
+    "121 security updates are waiting. Automatic installs are turned off on this piercloud, so nothing installs them.");
+  eq("... and one update reads as one there too",
+    loaded.UPDATE_COPY.patchWaiting(1, true, true, "", true),
+    "1 security update is waiting. Automatic installs are turned off on this piercloud, so nothing installs it.");
   eq("a waiting other count names what it is too",
     loaded.UPDATE_COPY.patchWaiting(39, false, true),
     "39 other updates are waiting. They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
@@ -5020,6 +5029,10 @@ cases.app = async () => {
     loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes(loaded.UPDATE_COPY.patchSecondary)
     && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("every day at"),
     JSON.stringify(loaded.patchLines({ ...passPatch, install_pass: null }, false, null)));
+  check("... and a pass systemd will not start is not promised to the waiting count",
+    loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17, install_pass: null, install_pass_off: true }, false, null)
+      .includes("17 security updates are waiting. Automatic installs are turned off on this piercloud, so nothing installs them."),
+    JSON.stringify(loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17, install_pass: null, install_pass_off: true }, false, null)));
   const passWaiting = loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17 }, false, null);
   check("... a waiting count and the pass are two sentences, never one promise",
     passWaiting.some((line: string) => /^17 security updates are waiting/.test(line))
