@@ -20,7 +20,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { request } from "node:http";
 import { connect } from "node:net";
-import { closeSync, fsyncSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
@@ -1098,7 +1098,75 @@ function updateSeverity(raw: any = undefined) {
   return counts;
 }
 
-function updatePatch(apt: any = undefined, restart: any = undefined) {
+// THE DAILY PACKAGE PASS'S OWN CLOCK, READ FROM THIS MACHINE'S TIMER (main's ruling
+// 2026-12-24; lane updates-words, off user walk 299-B on pier). The card promised "Updates
+// install by themselves every day at 04:00 for 1 h" -- the RELEASE window pc-release-update
+// owns -- in the same pane as the security-updates block, and a reader takes one promise from
+// the two. The packages install in their own pass, and its clock is the slice's: pc-tenant's
+// slice_baseline writes the drop-in 50-pc-after-refresh.conf on a slice that carries #6468
+// (OnCalendar= 07:30, RandomizedDelaySec= 30m), and a slice that does not keeps the distro's
+// timer (06:00 with an hour's jitter). NEITHER NUMBER IS TYPED HERE: this reads the units the
+// machine actually has, the vendor's first and then every drop-in in name order exactly as
+// systemd orders them (an empty OnCalendar= clears the list -- systemd.timer(5)), and a timer
+// this build cannot read answers null, so the card states the pass and gives it no time.
+const APT_INSTALL_TIMER = "/usr/lib/systemd/system/apt-daily-upgrade.timer";
+const APT_INSTALL_TIMER_DROPIN = "/etc/systemd/system/apt-daily-upgrade.timer.d";
+const INSTALL_TIMER_MAX = 64 * 1024;
+
+// timerSeconds is a systemd time span in seconds: "30m", "1h", "90s", or a bare number of
+// seconds. Anything else is 0, which reads as "no jitter".
+function timerSeconds(value: any = "") {
+  const match = /^([0-9]+)\s*(s|sec|m|min|h|hr)?$/.exec(String(value).trim().toLowerCase());
+  if (match === null) return 0;
+  const n = Number(match[1]);
+  switch (match[2]) {
+    case "m": case "min": return n * 60;
+    case "h": case "hr": return n * 3600;
+    default: return n;
+  }
+}
+
+// installPassSchedule is that timer's one daily instant and its jitter, in minutes; null when
+// no unit could be read or the calendar is not the one daily form this card can date.
+export function installPassSchedule() {
+  const files = [APT_INSTALL_TIMER];
+  try {
+    for (const name of readdirSync(APT_INSTALL_TIMER_DROPIN).sort()) {
+      if (name.endsWith(".conf")) files.push(APT_INSTALL_TIMER_DROPIN + "/" + name);
+    }
+  } catch { /* no drop-in directory: the distro's own timer is the whole schedule */ }
+  let calendar = "";
+  let jitter = 0;
+  let read = false;
+  for (const file of files) {
+    let text = "";
+    try {
+      const info = statSync(file);
+      if (!info.isFile() || info.size > INSTALL_TIMER_MAX) continue;
+      text = readFileSync(file, "utf8");
+    } catch { continue; }
+    read = true;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+      const set = /^OnCalendar\s*=\s*(.*)$/.exec(line);
+      if (set !== null) {
+        const value = set[1].trim();
+        if (value === "") calendar = "";
+        else if (calendar === "") calendar = value;
+        continue;
+      }
+      const delay = /^RandomizedDelaySec\s*=\s*(.*)$/.exec(line);
+      if (delay !== null) jitter = timerSeconds(delay[1]);
+    }
+  }
+  if (!read) return null;
+  const at = /^\*-\*-\*\s+([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/.exec(calendar);
+  if (at === null || Number(at[1]) > 23) return null;
+  return { at: String(Number(at[1])).padStart(2, "0") + ":" + at[2], jitter_minutes: Math.round(jitter / 60) };
+}
+
+function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null) {
   if (apt === null || typeof apt !== "object" || Array.isArray(apt)) return null;
   const plain = (value: any) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
   const pending = plain(apt.pending);
@@ -1120,6 +1188,17 @@ function updatePatch(apt: any = undefined, restart: any = undefined) {
   // a date?). The run happened in both.
   const lastSuccessUntrusted = apt.last_success_untrusted === true
     || (lastSuccess === "" && updateStamp(apt.last_success) !== "");
+  // THE PASS THIS CARD MAY DATE: the schedule read from the machine's timer, normalized here
+  // like every other fact (a clock this build cannot vouch for is null, never a guessed hour),
+  // and drawn by patchLines in one sentence of its own (installPassText).
+  const pass = installPass !== null && typeof installPass === "object"
+    && typeof installPass.at === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(installPass.at)
+    ? {
+      at: installPass.at,
+      jitter_minutes: Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 && installPass.jitter_minutes < 1440
+        ? installPass.jitter_minutes : 0,
+    }
+    : null;
   return {
     unattended: updateFlag(apt.unattended),
     kernel_blacklist: ["release-owned", "absent", "other"].includes(apt.kernel_blacklist) ? apt.kernel_blacklist : "",
@@ -1147,6 +1226,10 @@ function updatePatch(apt: any = undefined, restart: any = undefined) {
     severity_counts: updateSeverity(severity.counts),
     severity_feed: UPDATE_SEVERITY_FEEDS.includes(severity.feed) ? severity.feed : "",
     severity_unresolved: updateCount(severity.unresolved),
+    // The daily package pass, when this build could read the machine's timer: its instant and
+    // the jitter the timer itself carries. null is "no clock this card can state", and the
+    // card then says what the packages do and gives no time.
+    install_pass: pass,
   };
 }
 
@@ -2228,7 +2311,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),
-    patch: updatePatch(doc.apt, doc.patch_restart),
+    patch: updatePatch(doc.apt, doc.patch_restart, installPassSchedule()),
     // The root tool's own word that an approved update is owed but waits for
     // the piercloud's start-up work to end (pc-tenant one-approval-update):
     // the card says it waits instead of claiming an install that is not
