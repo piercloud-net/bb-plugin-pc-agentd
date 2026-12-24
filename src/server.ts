@@ -25,6 +25,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
+import { PACKAGE_COPY, PACKAGE_NAME, packageFactLines, packageFactsFrom, packageLinesSchema } from "./package-card.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
 import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
 import { queueCaller } from "./queue-link.ts";
@@ -240,7 +241,16 @@ function declaration() {
     // namespaces it with this plugin's id itself, so the item kind the host artifact
     // emits and the app's renderer matches is "<pluginId>/rewind" (REWIND_KIND).
     // The questions to piercloud are a state alone: they are drawn above the composer, never as a row.
-    extensionKinds: { [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema }, [QUESTION_NAME]: { state: questionStateSchema } },
+    //
+    // AND SO IS WHAT CAME OF A PI PACKAGE'S PRESS (2026-12-24). bb replaces the composer only WHILE a card is pending, so
+    // the card is gone the instant the person presses; the line that says "installing", then what came of it, is thread
+    // state under this kind. A kind a plugin does not DECLARE here is refused at ingest — measured in the sandbox on
+    // 2026-12-24: "plugin \"provider-pi-durable\" declares no extension kind \"pi-package\"", and the line drew nowhere.
+    extensionKinds: {
+      [REWIND_NAME]: { item: rewindItemSchema, state: rewindStateSchema },
+      [QUESTION_NAME]: { state: questionStateSchema },
+      [PACKAGE_NAME]: { state: packageLinesSchema },
+    },
     composerActions: [],
   };
 }
@@ -4104,34 +4114,31 @@ const PI_PACKAGE_CARD_KEY = "pi-package-card/";
 const PI_PACKAGE_CARD_STATES = ["pending", "submitted", "cancelled", "refused"];
 const PI_PACKAGE_CLOSED_REASONS = ["expired", "dismissed", "interrupted", "refused"];
 
-/** The owner's copy: one sentence naming what would be installed, and what a pi
- * package IS — an extension the agent loads in every session, running as the
- * person. The digest is shown short on the headline and whole in the body, so
- * the card can be compared with a receipt without a second screen. */
+/** The owner's copy: the same question and the same facts Pi Roam's package card shows, from the one place the
+ * two apps' words live (src/package-card.ts), which is also where the digest is spelled out for a person.
+ *
+ * NOTHING HERE IS COMPUTED. The size, the publisher, how many packages come with it, what it replaces and the
+ * fingerprint are all pc-acts' answer (src/acts.ts' package-check, read off npm by the side that can read it), so
+ * the card cannot promise bytes nobody has looked at: this artifact has not touched the registry since 2026-12-24. */
 function piPackageHeadline(input: any = undefined) {
-  return 'Your agent wants to install the pi package "' + input.name + '" ' + input.version + ' into your own pi.';
-}
-
-function piPackageIntegrityShort(input: any = undefined) {
-  const integrity = typeof input.integrity === "string" ? input.integrity : "";
-  const body = integrity.startsWith("sha512-") ? integrity.slice("sha512-".length) : integrity;
-  return body.length <= 16 ? body : body.slice(0, 16);
+  return PACKAGE_COPY.ask(String(input.name ?? ""), String(input.version ?? ""));
 }
 
 function piPackagePayload(input: any = undefined) {
+  const facts = packageFactsFrom(input);
   return {
     requestId: input.requestId,
     name: input.name,
     version: input.version,
     integrity: input.integrity,
-    integrity_short: piPackageIntegrityShort(input),
-    tarball_sha256: input.tarball_sha256,
-    bytes: input.bytes,
-    headline: piPackageHeadline(input),
-    body: "A pi package is an extension your agent loads in every session: it runs as you and can read your files. "
-      + "This one is " + String(input.bytes) + " bytes, and its sha512 is " + String(input.integrity) + ".",
-    install: "Install",
-    decline: "Decline",
+    title: PACKAGE_COPY.title,
+    ask: piPackageHeadline(input),
+    // The card's body: Pi Roam's three facts, in its own sentences (size and publisher, what it may do once it is
+    // loaded, the fingerprint of these bytes and of nothing else).
+    facts: facts === null ? [] : packageFactLines(facts),
+    install: PACKAGE_COPY.install,
+    decline: PACKAGE_COPY.decline,
+    notNow: PACKAGE_COPY.notNow,
   };
 }
 
@@ -4275,7 +4282,7 @@ function askPiPackageCard(bb: any = undefined, spec: any = undefined, question: 
 const piPackageApprovalInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["threadId", "conversation", "requestId", "name", "version", "integrity", "tarball_sha256", "bytes", "tarball"].includes(key)) {
+    if (!["threadId", "conversation", "requestId", "name", "version", "integrity", "bytes", "needs", "by", "replaces"].includes(key)) {
       return "unknown field " + JSON.stringify(key);
     }
   }
@@ -4289,11 +4296,12 @@ const piPackageApprovalInput = objectSchema((value: any) => {
   if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {
     return "integrity must be the registry's sha512 integrity string";
   }
-  if (typeof value.tarball_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.tarball_sha256)) {
-    return "tarball_sha256 must be 64 lowercase hex digits";
-  }
+  // THE REST OF THE FACTS ARE pc-acts' (its package-check answer), not this artifact's: it is the side that read
+  // them off npm. A card is drawn with what the door said or it is not drawn at all.
   if (!Number.isInteger(value.bytes) || value.bytes <= 0) return "bytes must be a positive integer";
-  if (typeof value.tarball !== "string" || value.tarball === "") return "tarball must be the staged tarball's path";
+  if (!Number.isInteger(value.needs) || value.needs < 0) return "needs must be a count";
+  if (typeof value.by !== "string" || value.by.length > 64) return "by must be at most 64 characters (may be empty)";
+  if (typeof value.replaces !== "string" || value.replaces.length > 64) return "replaces must be at most 64 characters (may be empty)";
   return null;
 });
 
@@ -5465,6 +5473,7 @@ function handlers(bb: any = undefined) {
     "pi.package.approval": async (input: any) => {
       const known = await piPackageCardFor(bb, input.requestId);
       if (known !== null) return piPackageCardAnswer(input.requestId, known);
+      const payload = piPackagePayload(input);
       const headline = piPackageHeadline(input);
       const card: any = {
         state: "pending",
@@ -5476,8 +5485,8 @@ function handlers(bb: any = undefined) {
       const pending = askPiPackageCard(bb, {
         threadId: input.threadId,
         rendererId: PI_PACKAGE_RENDERER,
-        title: "Your agent asks to install a pi package",
-        payload: piPackagePayload(input),
+        title: payload.title,
+        payload,
         timeoutMs: PI_PACKAGE_TIMEOUT_MS,
         presentation: {
           label: { pending: "Waiting for your answer", completed: "Answered" },
@@ -5492,8 +5501,8 @@ function handlers(bb: any = undefined) {
         requestId: input.requestId,
         kind: "pi-package",
         headline,
-        lines: [piPackagePayload(input).body],
-        yes: "Install",
+        lines: payload.facts,
+        yes: payload.install,
         approve: "install",
         expiresAt: card.expiresAt,
         shown: (record: string) => { card.record = record; void persistPiPackageCard(bb, input.requestId, card); },

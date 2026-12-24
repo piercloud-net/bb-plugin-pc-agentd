@@ -11,10 +11,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult } from "./fakes.ts";
+import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult, tempSocketDir } from "./fakes.ts";
 import { QUESTION_CONTRACT, QUESTION_COPY, openQuestions, questionFrom } from "../src/question.ts";
 import { askEverywhere, lostCard, shownFrame } from "../src/questions.ts";
 import {
@@ -365,7 +366,9 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   // The apps list travels the same way: app.ts registers it in bb's own sidebar footer
   // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
-  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "question.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
+  // The pi package card's own file travels too: the card's words and facts and the line above the composer
+  // both read src/package-card.ts (2026-12-24).
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "question.ts", "package-card.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -5196,7 +5199,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts", "question.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts", "question.ts", "package-card.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
@@ -6186,7 +6189,13 @@ function manifestOf(root: any = undefined) {
  * a pending card carries its expiry, a closed one carries the reason. */
 function packageCardAnswer(requestId: any = undefined, card: any = undefined) {
   const answer: any = { requestId, state: card.state, expiresAt: Number.isInteger(card.expiresAt) ? card.expiresAt : 0 };
-  if (card.state === "submitted") answer.decision = card.decision === "install" ? "install" : "decline";
+  if (card.state === "submitted") {
+    answer.decision = card.decision === "install" ? "install" : "decline";
+    // The approval queue's own record id, written when the card was raised (the real server artifact's
+    // askPiPackageCard carries it back through "shown"). pc-acts reads THAT record: the install frame names it and
+    // nothing else, so a press cannot install something the card did not ask about.
+    if (card.record) answer.record = card.record;
+  }
   if (card.state === "cancelled" || card.state === "refused") answer.reason = String(card.reason ?? "interrupted");
   return answer;
 }
@@ -6265,6 +6274,48 @@ function fakeRegistry() {
 // names, and the manifest it records is taken before that build. state.failNext
 // makes the next call answer 500 once: a non-2xx is the only honest failure
 // shape the verbs have left, and the case asserts it is never a silent success.
+// A fake pc-acts (2026-12-24): the door the pi package card asks, one frame in and one answer out. It is a SOCKET
+// and not a function because everything this side claims about the door is about a real connection — the socket the
+// kernel's own report names, PC_ACTS_SOCKET as the sandbox's seam, and an answer that arrives as one line of JSON.
+// state.answer is a function of the frame, so a case can answer the check and the install differently (which is
+// exactly what the two ops are).
+function fakePcActs() {
+  const dir = tempSocketDir("j4c-acts-");
+  const socketPath = join(dir, "sock");
+  const state: any = { received: [], answer: null };
+  const server = createNetServer((connection: any) => {
+    let buffer = "";
+    connection.on("data", (chunk: any) => {
+      buffer += String(chunk);
+      const newline = buffer.indexOf("\n");
+      if (newline === -1) return;
+      const frame = JSON.parse(buffer.slice(0, newline));
+      state.received.push(frame);
+      const answer = typeof state.answer === "function" ? state.answer(frame) : state.answer;
+      if (answer === null || answer === undefined) {
+        connection.destroy();
+        return;
+      }
+      connection.end(JSON.stringify(answer) + "\n");
+    });
+  });
+  return {
+    dir,
+    socketPath,
+    state,
+    // What the next frame is answered with (a function of the frame, an object, or null for a door that says
+    // nothing at all). One property, read by the socket handler above.
+    get answer() { return state.answer; },
+    set answer(value: any) { state.answer = value; },
+    listen: () => new Promise<void>((resolve) => server.listen(socketPath, resolve)),
+    // A door closed twice is closed: a cleanup that never settles would leave the case waiting on nothing.
+    close: () => new Promise<void>((resolve) => {
+      if (!server.listening) return resolve();
+      server.close(() => resolve());
+    }),
+  };
+}
+
 function fakeBbApi(logPath: any = undefined) {
   // The plugin table bb answers on GET /api/v1/plugins (#1888): the approval
   // card's own premise is read from it, so a scenario sets the ids bb has. The
@@ -6403,6 +6454,8 @@ function fakeBbApi(logPath: any = undefined) {
             return;
           }
           const card: any = { state: "pending", decision: "", reason: "", expiresAt: Date.now() + 600000 };
+          // The queue's own record id, as the real artifact's "shown" callback writes it.
+          card.record = "apr_" + requestId;
           state.packageCards.set(requestId, card);
           void answerApprovalCard(body).then((result) => {
             if (result !== null && typeof result === "object" && result.outcome === "submitted") {
@@ -6570,14 +6623,17 @@ cases.piPackageCard = async () => {
     name: "@scope/thing",
     version: "1.2.3",
     integrity,
-    tarball_sha256: "b".repeat(64),
     bytes: 4096,
-    tarball: "/var/lib/pc-bb/staged-packages/pp_1/@scope-thing-1.2.3.tgz",
+    // The rest of the facts are pc-acts' (its package-check answer): the card is drawn with what the door said,
+    // and this artifact has not touched the registry since 2026-12-24.
+    needs: 1,
+    by: "someone",
+    replaces: "",
   };
   const validate = (verb: string, value: any) => registered.contract[verb].input["~standard"].validate(value).issues?.length ?? 0;
   // The digest IS the approval: a card without one is a card about a name.
   eq("the card's input refuses an integrity that is not sha512", validate("pi.package.approval", { ...input, integrity: "md5-abc" }), 1);
-  eq("the card's input refuses a tarball digest that is not 64 hex digits", validate("pi.package.approval", { ...input, tarball_sha256: "abc" }), 1);
+  eq("the card's input refuses a count of packages that is not a count", validate("pi.package.approval", { ...input, needs: -1 }), 1);
   eq("the card's input refuses a byte count of zero", validate("pi.package.approval", { ...input, bytes: 0 }), 1);
   eq("the card's input refuses an unknown field", validate("pi.package.approval", { ...input, extra: 1 }), 1);
   eq("the card's input takes the resolved package", validate("pi.package.approval", input), 0);
@@ -6594,13 +6650,21 @@ cases.piPackageCard = async () => {
   eq("one raise is one card", asked.length, 1);
   eq("the card is raised in the requesting thread", asked[0]?.threadId, "thr_1");
   eq("the card names a renderer the app registers", asked[0]?.rendererId, "pi-package-approval");
-  eq("the headline names the package and the exact version",
-    asked[0]?.payload?.headline, 'Your agent wants to install the pi package "@scope/thing" 1.2.3 into your own pi.');
+  // The question and the facts are Pi Roam's package card's, sentence for sentence (src/package-card.ts): a person
+  // who reads this in bb reads what they would read in Pi Roam.
+  eq("the card's title is the same one Pi Roam's card carries", asked[0]?.payload?.title, "Install a package");
+  eq("the card's question names the package and the exact version",
+    asked[0]?.payload?.ask, 'Install "@scope/thing" 1.2.3 for pi in the terminal?');
   eq("the card carries the whole digest the receipt will pin", asked[0]?.payload?.integrity, integrity);
-  check("the body repeats the digest whole, so a receipt can be compared with it",
-    String(asked[0]?.payload?.body ?? "").includes(integrity));
-  check("the body names the size the card is about", String(asked[0]?.payload?.body ?? "").includes("4096 bytes"));
+  const facts: string[] = asked[0]?.payload?.facts ?? [];
+  eq("the card shows Pi Roam's three facts", facts.length, 3);
+  check("the first fact names npm and the publisher", /^It comes from npm, the public package library, where someone published it\. It is 4 KB\. It names another package to come with it/.test(facts[0] ?? ""));
+  eq("the second fact says what the package may do once it is loaded",
+    facts[1], "pi loads it the next time you start pi in the terminal. It then runs as you: it can read and change your files.");
+  check("the third is the fingerprint of these bytes only",
+    /^Fingerprint [A-Za-z0-9+/]{16}, of this package only\. npm picks the versions of what it brings when it is installed\.$/.test(facts[2] ?? ""));
   eq("the card's buttons are the owner's words", [asked[0]?.payload?.install, asked[0]?.payload?.decline], ["Install", "Decline"]);
+  eq("and the button that puts it away without an answer", asked[0]?.payload?.notNow, "Not now");
   check("the card has a bound", typeof asked[0]?.timeoutMs === "number" && asked[0].timeoutMs > 0);
   eq("the description names the approval", asked[0].describeSubmission({ decision: "install" }).title, 'Approved "@scope/thing" 1.2.3');
 
@@ -6667,48 +6731,43 @@ cases.piPackageCard = async () => {
 // respond — with a fake bb CLI (the card's rpc), a fake bb HTTP API (the verbs,
 // #450) and a fake pc-agentd. Every claim the design makes about this half is
 // asserted here, and mutants.ts breaks one at a time.
-// cases.piPackage: the whole t875 path on the host side — validate again,
-// resolve the exact version, stage the tarball, ask on the card (raise and
-// return, then poll), and answer with the pi-package-result op. Nothing installs:
-// the install is the root helper's, and a piercloud without it says so.
+// cases.piPackage: the whole t875 path on the host side, THROUGH THE DOOR (2026-12-24) — ask pc-acts what a yes
+// would install, raise the card and poll it, press the door for that answered record, and answer with the
+// pi-package-result op. The bytes are pc-acts' (pc-tenant files/pc-acts), so what is asserted here is what this
+// side owes the person and the agent: the facts it shows are the door's, the sentence it says is the door's
+// answer in words, and a piercloud with no door asks nobody anything.
 cases.piPackage = async () => {
   const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
   const { validate } = await import("./schema.ts");
   const dir = mkdtempSync(join(tmpdir(), "j4c-pipkg-"));
-  const registry = fakeRegistry();
-  await registry.listen();
   const cli = fakeBbCli(dir);
   const api = fakeBbApi(cli.log);
   await api.listen();
-  const stagedRoot = join(dir, "staged-packages");
   process.env.PC_BB_CLI = cli.path;
   process.env.PC_BB_SERVER_URL = api.url;
   process.env.PC_BB_DATA_DIR = join(dir, "data");
-  process.env.PC_BB_STAGED_PACKAGES = stagedRoot;
-  process.env.PC_PI_REGISTRY = registry.url;
-  // The helper is NOT on this test's piercloud: the approved card answers with
-  // the sentence that says so, which is piece 2's whole answer to a click.
-  process.env.PC_PI_PACKAGE_HELPER = join(dir, "no-such-helper");
   process.env.FAKE_BB_LOG = cli.log;
   const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
   const decline = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "decline" }); };
   approve();
   const raiseCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
     && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approval$/.test(String(call.api?.path ?? "")));
-  const pollCalls = () => cli.calls().filter((call: any) => call.api?.method === "POST"
-    && /^\/api\/v1\/plugins\/[^/]+\/rpc\/pi\.package\.approvalState$/.test(String(call.api?.path ?? "")));
-  const stagedEntries = () => (existsSync(stagedRoot) ? readdirSync(stagedRoot) : []);
+  const integrity = "sha512-" + createHash("sha512").update("a pi package's tarball bytes\n").digest("base64");
+  // The door, as pc-acts answers: the facts are ITS answer (it is the side that read them off npm).
+  const facts = { ok: true, name: "dino-pkg", version: "1.2.3", integrity, bytes: 4096, needs: 1, by: "someone", replaces: "" };
   const agent = fakeAgentd({});
   await agent.listen();
   const host = await loadHost(agent.socketPath);
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
+  const acts = fakePcActs();
+  await acts.listen();
+  process.env.PC_ACTS_SOCKET = acts.socketPath;
   try {
     bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
-    let nextTurn = 6000;
+    let nextTurn = 7000;
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_pkg", cwd: "/", options: {}, instructionMode: "default" } }));
     await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
-    // ask drives one pi.package-request to its pi-package-result answer.
     const ask = async (request: any, label: any) => {
       const before = agent.state.packages.length;
       agent.state.piPackageRequest = request;
@@ -6717,275 +6776,103 @@ cases.piPackage = async () => {
       await agent.packagesAtLeast(before + 1);
       return agent.state.packages[before];
     };
-    const bytes = Buffer.from("a pi package's tarball bytes\n");
-    const published = registry.publish("dino-pkg", "1.2.3", bytes);
+    const doorFrames = () => acts.state.received;
 
-    // --- approved, and the helper is not there ------------------------------
-    const installed = await ask({ requestId: "pp_install", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p1");
-    eq("the answer is the pi-package-result op's outcome", installed.outcome, "refused");
+    // --- a piercloud with NO DOOR asks nothing ------------------------------
+    // pc-acts is laid by the slice's Pi Roam role today, so a slice without Pi Roam has none. A question whose yes
+    // could do nothing is worse than no question: one sentence, and no card.
+    delete process.env.PC_ACTS_SOCKET;
+    const noDoor = await ask({ requestId: "pp_nodoor", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p0");
+    eq("no door is a refusal", noDoor.outcome, "refused");
+    check("and it says this piercloud cannot install packages yet",
+      /^This piercloud can't install packages yet, so nothing was installed\. An update brings it/.test(String(noDoor.reason)));
+    eq("no door shows no card", raiseCalls().length, 0);
+    process.env.PC_ACTS_SOCKET = acts.socketPath;
+
+    // --- the door refuses a package pi could not load, BEFORE any card ------
+    acts.answer = () => ({ ok: false, code: "not_a_pi_package" });
+    const notPi = await ask({ requestId: "pp_notpi", source: "is-windows@1.0.2", name: "is-windows", version: "1.0.2" }, "p1");
+    eq("a tarball pi loads nothing out of is refused", notPi.outcome, "refused");
+    check("and the sentence is the one Pi Roam's card says",
+      /^"is-windows" is not a package pi can use, so nothing was installed\. pi loads a package's extensions, skills, prompts and themes/.test(String(notPi.reason)));
+    eq("nothing was shown on a card", raiseCalls().length, 0);
+    eq("the door was asked what a yes would install, and nothing else",
+      [doorFrames().length, doorFrames()[0]?.op, doorFrames()[0]?.source], [1, "package-check", "is-windows@1.0.2"]);
+
+    // --- approved: the facts are the door's, the install names the record ---
+    acts.answer = (frame: any) => (frame.op === "package-check"
+      ? facts
+      : { ok: true, name: "dino-pkg", version: "1.2.3" });
+    const installed = await ask({ requestId: "pp_install", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p2");
+    eq("an approved card installs", installed.outcome, "installed");
     eq("the answer names the package", installed.name, "dino-pkg");
     eq("the answer names the exact version", installed.version, "1.2.3");
-    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
-    check("an approved card with no helper says so, in the helper's own words",
-      /the install helper .* is not on this piercloud yet, so nothing was installed/.test(String(installed.reason)));
+    eq("the answer carries the digest the card showed", installed.integrity, integrity);
+    check("the sentence is the one a person reads on their own pi",
+      /^"dino-pkg" 1\.2\.3 is installed\. pi loads it the next time it starts in the terminal\.$/.test(String(installed.reason)));
     eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
-    // The card was raised over bb's own loopback route, with the resolved
-    // digest, the tarball's own sha256 and its size — never a name alone.
+    // The card was raised with the door's facts and Pi Roam's words.
     const raised = raiseCalls()[0]?.api?.body;
-    eq("the card names the package", [raised?.name, raised?.version], ["dino-pkg", "1.2.3"]);
-    eq("the card names the registry's integrity", raised?.integrity, published.digest);
-    eq("the card names the tarball's own sha256", raised?.tarball_sha256, createHash("sha256").update(bytes).digest("hex"));
-    eq("the card names the bytes it is about", raised?.bytes, bytes.length);
-    // The staged tarball existed WHEN THE CARD WAS RAISED and held those bytes:
-    // the digest the owner saw is the bytes on the disk, not a string from a
-    // document.
-    const stagedAtRaise = raiseCalls()[0]?.api?.stagedTarball;
-    check("a tarball was staged before the card", stagedAtRaise !== null && stagedAtRaise !== undefined);
-    eq("the staged tarball is the resolved bytes", stagedAtRaise?.sha256, createHash("sha256").update(bytes).digest("hex"));
-    eq("the staged tarball's size is the card's size", stagedAtRaise?.bytes, bytes.length);
-    // Nothing installs, so no verb was driven at all.
-    eq("an approved card installed nothing", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
-    // Nothing after the answer can read the bytes, so the copy is dropped once
-    // the result is committed (the answer reaches the fake before this process
-    // has finished its own cleanup, so the wait is on the directory).
-    await waitFor("the answered request's staged tarball to be dropped", () => stagedEntries().length === 0);
-    eq("an answered request leaves no staged tarball behind", stagedEntries().length, 0);
+    eq("the card names the package and version the door resolved", [raised?.name, raised?.version], ["dino-pkg", "1.2.3"]);
+    eq("the card carries the door's digest", raised?.integrity, integrity);
+    eq("the card carries the door's size", raised?.bytes, 4096);
+    eq("the card carries the door's count of packages coming with it", raised?.needs, 1);
+    eq("the card names the publisher the door read", raised?.by, "someone");
+    // THE INSTALL FRAME NAMES THE RECORD AND NOTHING ELSE: pc-acts reads that record from the approval queue itself,
+    // as root, so this side cannot say what to install — only which answer was given.
+    const installFrames = doorFrames().filter((frame: any) => frame.op === "package-install");
+    eq("one press is one install frame", installFrames.length, 1);
+    eq("the install frame is the record and nothing else", installFrames[0], { op: "package-install", record: "apr_pp_install" });
 
-    // --- the source rules, refused before anything is fetched --------------
-    const hitsBefore = registry.state.hits.length;
-    const raisesBefore = raiseCalls().length;
-    const ranged = await ask({ requestId: "pp_range", source: "dino-pkg@^1.2.3", name: "dino-pkg", version: "^1.2.3" }, "p2");
-    eq("a range is refused", ranged.outcome, "refused");
-    check("the refusal says the version has to be exact", /never a range, a tag or 'latest'/.test(String(ranged.reason)));
-    eq("a refused source is never fetched", registry.state.hits.length, hitsBefore);
-    eq("a refused source shows no card", raiseCalls().length, raisesBefore);
-    const platform = await ask({ requestId: "pp_platform", source: "@cad0p/pi-napkin@1.2.3", name: "@cad0p/pi-napkin", version: "1.2.3" }, "p3");
-    eq("a package the release installs is refused", platform.outcome, "refused");
-    check("and the refusal says where it comes from instead",
-      /piercloud itself installs from its signed release/.test(String(platform.reason)));
-    eq("the release's own package is never fetched either", registry.state.hits.length, hitsBefore);
-    const upper = await ask({ requestId: "pp_upper", source: "Dino-Pkg@1.2.3", name: "Dino-Pkg", version: "1.2.3" }, "p4");
-    eq("an upper-case name is refused", upper.outcome, "refused");
-    check("and the refusal names npm's grammar", /is not an npm package name/.test(String(upper.reason)));
-
-    // --- the resolve's own refusals ----------------------------------------
-    // A document whose advertised integrity is not the bytes it serves: the
-    // registry and its tarball disagree, so nothing is staged and no card is shown.
-    const wrong = registry.publish("liar-pkg", "2.0.0", Buffer.from("real bytes\n"), { integrity: "sha512-" + Buffer.alloc(64, 7).toString("base64") });
-    const raisesBeforeLiar = raiseCalls().length;
-    const liar = await ask({ requestId: "pp_liar", source: "liar-pkg@2.0.0", name: "liar-pkg", version: "2.0.0" }, "p5");
-    eq("a document that does not match its bytes is refused", liar.outcome, "refused");
-    check("the refusal says the bytes are not the declared ones",
-      /is not the bytes the registry's document declares/.test(String(liar.reason)));
-    eq("nothing was staged for a digest that did not match", stagedEntries().length, 0);
-    eq("and no card was shown", raiseCalls().length, raisesBeforeLiar);
-    const missing = await ask({ requestId: "pp_missing", source: "ghost-pkg@9.9.9", name: "ghost-pkg", version: "9.9.9" }, "p6");
+    // --- a version npm does not have: the door's word, in a person's words --
+    acts.answer = () => ({ ok: false, code: "not_found" });
+    const missing = await ask({ requestId: "pp_missing", source: "ghost-pkg@9.9.9", name: "ghost-pkg", version: "9.9.9" }, "p3");
     eq("a version the registry does not have is refused", missing.outcome, "refused");
-    check("the refusal names the registry's own answer", /answered 404/.test(String(missing.reason)));
-    // pc-bb can reach this slice's loopback: a document that points the tarball
-    // anywhere but the registry's own origin is refused, never fetched.
-    registry.publish("elsewhere-pkg", "1.0.0", Buffer.from("bytes\n"), { tarball: "http://127.0.0.1:38886/api/v1/plugins" });
-    const elsewhere = await ask({ requestId: "pp_elsewhere", source: "elsewhere-pkg@1.0.0", name: "elsewhere-pkg", version: "1.0.0" }, "p7");
-    eq("a tarball on another origin is refused", elsewhere.outcome, "refused");
-    check("the refusal names the origin rule", /names a tarball this piercloud will not fetch/.test(String(elsewhere.reason)));
-    eq("and it was never fetched", registry.state.hits.filter((hit: any) => /plugins/.test(hit)).length, 0);
+    check("the refusal says npm has no such package in that version",
+      /^npm has no "ghost-pkg" in that version, so nothing was installed\. Check the name and the version\.$/.test(String(missing.reason)));
+    eq("and no card was shown for it", raiseCalls().length, 1);
 
-    // --- declined ---------------------------------------------------------
+    // --- an install cut half way is not 'nothing happened' -----------------
+    acts.answer = (frame: any) => (frame.op === "package-check" ? facts : { ok: false, code: "install_partial" });
+    const partial = await ask({ requestId: "pp_partial", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p4");
+    eq("a cut install is a refusal", partial.outcome, "refused");
+    check("and the sentence says pi ran, so a part of it may be in pi's folder",
+      /^"dino-pkg" did not install as you approved it\. pi ran, so part of it may be in pi's folder, and none of it counts as approved\. Remove it with pi remove npm:dino-pkg before you ask again\.$/.test(String(partial.reason)));
+
+    // --- declined: the door is never asked to install ----------------------
     decline();
-    const declined = await ask({ requestId: "pp_declined", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p8");
+    const installsBefore = doorFrames().filter((frame: any) => frame.op === "package-install").length;
+    const declined = await ask({ requestId: "pp_declined", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p5");
     eq("a declined card declines", declined.outcome, "declined");
-    eq("a decline still names the bytes that were resolved", declined.integrity, published.digest);
+    eq("a decline still names the bytes that were resolved", declined.integrity, integrity);
     check("the decline is the owner's answer, in words", /they chose Decline on the card/.test(String(declined.reason)));
-    await waitFor("the declined request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    eq("a decline asks the door to install nothing",
+      doorFrames().filter((frame: any) => frame.op === "package-install").length, installsBefore);
     approve();
 
-    // --- a cancelled card stands for no answer -----------------------------
-    process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "cancelled", reason: "timeout" });
-    const expired = await ask({ requestId: "pp_expired", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p9");
-    eq("an expired card installs nothing", expired.outcome, "declined");
-    check("and the answer says the card closed unanswered", /the card was closed unanswered: expired/.test(String(expired.reason)));
-    approve();
+    // --- a door that answers with no facts: no card, an honest sentence ----
+    acts.answer = () => ({ ok: true, name: "dino-pkg", version: "1.2.3" });
+    const noFacts = await ask({ requestId: "pp_nofacts", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p6");
+    eq("an answer without the five fields asks nobody", noFacts.outcome, "refused");
+    check("and says why", /could not say what that package is, so nothing was installed and you were asked nothing/.test(String(noFacts.reason)));
 
-    // --- one request is one answer, however many times it is replayed ------
-    const replaysBefore = agent.state.packages.length;
-    const raisesBeforeReplay = raiseCalls().length;
-    agent.state.piPackageRequest = { requestId: "pp_replay", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
-    nextTurn += 1;
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p10", input: [{ type: "text", text: "go" }], options: {} } }));
-    await agent.packagesAtLeast(replaysBefore + 1);
-    nextTurn += 1;
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p11", input: [{ type: "text", text: "again" }], options: {} } }));
-    await waitFor("the replay's turn to end", () => out.messages.filter((message: any) => message.method === "thread/delta").length > 0);
-    await new Promise((resolve: any) => setTimeout(resolve, 300));
-    eq("a replayed request raises no second card", raiseCalls().length, raisesBeforeReplay + 1);
-    eq("and answers once", agent.state.packages.filter((frame: any) => frame.requestId === "pp_replay").length, 1);
-
-    // --- the card is RAISED AND RETURNED, then polled ----------------------
-    // A held card proves the shape the plugin card had to be rebuilt for
-    // (#54): the raise answers at once, and the wait is a series of short polls,
-    // never one request held open for ten minutes.
-    const hold = join(dir, "hold");
-    mkdirSync(hold, { recursive: true });
-    process.env.FAKE_BB_HOLD = hold;
-    const pollsBefore = pollCalls().length;
-    const requestId = "pp_held";
-    const heldRaise = raiseCalls().length;
-    const heldTurn = agent.state.packages.length;
-    agent.state.piPackageRequest = { requestId, source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" };
-    nextTurn += 1;
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_pkg", clientRequestId: "turn-p12", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("the held card's ask file", () => existsSync(join(hold, requestId + ".asked")));
-    eq("the raise did not wait for the owner: the answer is not in yet", agent.state.packages.length, heldTurn);
-    await waitFor("the first poll of the held card", () => pollCalls().length > pollsBefore, 8000);
-    eq("the raise happened once, before the polls", raiseCalls().length, heldRaise + 1);
-    // Answer it: the poll that finds the tap is what settles the request.
-    const answerPath = join(hold, requestId + ".answer");
-    const written = answerPath + ".being-written";
-    writeFileSync(written, JSON.stringify({ outcome: "submitted", decision: "install" }) + "\n");
-    renameSync(written, answerPath);
-    await agent.packagesAtLeast(heldTurn + 1);
-    eq("the held card's answer arrives through the poll", agent.state.packages[heldTurn].integrity, published.digest);
-    delete process.env.FAKE_BB_HOLD;
-    await waitFor("the held request's staged tarball to be dropped", () => stagedEntries().length === 0);
+    // --- the door refuses this app's own user -----------------------------
+    // pc-acts' group and its peer list are the slice's: a piercloud that will not take pc-bb is a fault of the
+    // piercloud, and the sentence says so rather than blaming the request.
+    acts.answer = null;
+    await acts.close();
+    chmodSync(acts.dir, 0o700);
+    const refusedUser = await ask({ requestId: "pp_refused", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p7");
+    eq("a door that will not answer is a refusal", refusedUser.outcome, "refused");
+    check("and it says nothing was installed", /nothing was installed/.test(String(refusedUser.reason)));
   } finally {
     out.restore();
-    delete process.env.PC_BB_DATA_DIR;
-    delete process.env.PC_BB_STAGED_PACKAGES;
-    delete process.env.PC_PI_REGISTRY;
-    delete process.env.PC_PI_PACKAGE_HELPER;
-    delete process.env.FAKE_BB_HOLD;
+    delete process.env.PC_ACTS_SOCKET;
     delete process.env.FAKE_BB_DECISION;
-    delete process.env.PC_BB_MAX_PACKAGE_BYTES;
-    await agent.close();
+    // No swallow anywhere in this case: a cleanup that fails is a fact about the case.
+    await acts.close();
     await api.close();
-    await registry.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-// cases.piPackageExec: the execute leg (plan piece 4). The owner approved the
-// bytes; the install is the root helper's, reached through sudo with NO argv and
-// handed the card's five fields on stdin. This case runs a real fake helper and a
-// real fake sudo — both scripts, both spawned — because the three refusal paths
-// are about what those two processes say, and a stubbed spawn would prove
-// nothing about the contract either of them is held to.
-cases.piPackageExec = async () => {
-  const protocol = JSON.parse(readFileSync(protocolPath, "utf8"));
-  const { validate } = await import("./schema.ts");
-  const dir = mkdtempSync(join(tmpdir(), "j4c-pipexec-"));
-  const registry = fakeRegistry();
-  await registry.listen();
-  const cli = fakeBbCli(dir);
-  const api = fakeBbApi(cli.log);
-  await api.listen();
-  process.env.PC_BB_CLI = cli.path;
-  process.env.PC_BB_SERVER_URL = api.url;
-  process.env.PC_BB_DATA_DIR = join(dir, "data");
-  process.env.PC_BB_STAGED_PACKAGES = join(dir, "staged-packages");
-  process.env.PC_PI_REGISTRY = registry.url;
-  process.env.FAKE_BB_LOG = cli.log;
-  // The two processes the plugin actually runs. The helper records the document
-  // it was handed and its own argv; the fake sudo records its argv and then
-  // execs what it was told to, exactly as sudo's NOPASSWD path does.
-  const helperPath = join(dir, "fake-helper");
-  const helperStdin = join(dir, "helper-stdin.json");
-  const helperArgv = join(dir, "helper-argv.txt");
-  const sudoArgv = join(dir, "sudo-argv.txt");
-  writeFileSync(helperPath, [
-    "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > " + JSON.stringify(helperArgv),
-    "cat > " + JSON.stringify(helperStdin),
-    'case "$FAKE_HELPER_SAYS" in',
-    '  refuse) echo "refused: the tarball of dino-pkg@1.2.3 is not the approved bytes" >&2; exit 2 ;;',
-    '  *) echo "installed dino-pkg@1.2.3; receipt /var/lib/pc-pi/approved/pp_exec.json"; exit 0 ;;',
-    "esac",
-    "",
-  ].join("\n"), { mode: 0o755 });
-  const sudoPath = join(dir, "fake-sudo");
-  writeFileSync(sudoPath, [
-    "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > " + JSON.stringify(sudoArgv),
-    'if [ "$FAKE_SUDO_SAYS" = "refuse" ]; then echo "sudo: a password is required" >&2; exit 1; fi',
-    "shift",
-    'exec "$@"',
-    "",
-  ].join("\n"), { mode: 0o755 });
-  process.env.PC_PI_PACKAGE_HELPER = helperPath;
-  process.env.PC_PI_PACKAGE_SUDO = sudoPath;
-  const approve = () => { process.env.FAKE_BB_DECISION = JSON.stringify({ outcome: "submitted", decision: "install" }); };
-  approve();
-  delete process.env.FAKE_HELPER_SAYS;
-  delete process.env.FAKE_SUDO_SAYS;
-  const agent = fakeAgentd({});
-  await agent.listen();
-  const host = await loadHost(agent.socketPath);
-  const bridge = host.experimental_providerBridge;
-  const out = captureStdout();
-  let nextTurn = 9000;
-  try {
-    bridge.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_exec", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("thread", () => out.messages.some((m: any) => m.id === 1));
-    const ask = async (request: any, label: any) => {
-      const before = agent.state.packages.length;
-      agent.state.piPackageRequest = request;
-      nextTurn += 1;
-      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: nextTurn, method: "turn/start", params: { threadId: "thr_exec", clientRequestId: "turn-" + label, input: [{ type: "text", text: "go" }], options: {} } }));
-      await agent.packagesAtLeast(before + 1);
-      return agent.state.packages[before];
-    };
-    const bytes = Buffer.from("a pi package's tarball bytes\n");
-    const published = registry.publish("dino-pkg", "1.2.3", bytes);
-
-    // --- approved, the helper is there, the install runs --------------------
-    const installed = await ask({ requestId: "pp_exec", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e1");
-    eq("an approved card installs through the helper", installed.outcome, "installed");
-    eq("the answer carries the digest the card showed", installed.integrity, published.digest);
-    check("the answer is the helper's own line", /installed dino-pkg@1\.2\.3/.test(String(installed.reason)), installed.reason);
-    eq("the pi-package-result frame matches the schema", validate(protocol.frames.request, installed), []);
-    // The document is the card's five fields and nothing else: no path, no URL,
-    // no environment, no argv — the helper trusts none of those, so this side
-    // never sends them.
-    const handed = JSON.parse(readFileSync(helperStdin, "utf8"));
-    eq("the helper is handed the card's five fields", handed,
-      { v: "1", name: "dino-pkg", version: "1.2.3", integrity: published.digest, requestId: "pp_exec" });
-    eq("the helper is handed no path to the staged bytes", Object.keys(handed).sort(), ["integrity", "name", "requestId", "v", "version"]);
-    // sudo is told -n (never prompt) and the helper's path, and NOTHING else: the
-    // slice's grant names the command with "" and an argv would be refused there.
-    eq("sudo is given no argument beyond -n and the helper", readFileSync(sudoArgv, "utf8").trim().split("\n"), ["-n", helperPath]);
-    eq("the helper itself is given no arguments", readFileSync(helperArgv, "utf8").trim(), "");
-    // Nothing installs through bb's own verb: the install was the helper's.
-    eq("an approved card drove no bb install verb", cli.calls().filter((call: any) => call.api?.path === "/api/v1/plugins/install").length, 0);
-
-    // --- the helper's own refusal is the answer ----------------------------
-    process.env.FAKE_HELPER_SAYS = "refuse";
-    const refused = await ask({ requestId: "pp_exec_refuse", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e2");
-    eq("a helper that refuses answers refused", refused.outcome, "refused");
-    eq("the refusals sentence is the helper's own, passed through",
-      String(refused.reason), "the tarball of dino-pkg@1.2.3 is not the approved bytes");
-    delete process.env.FAKE_HELPER_SAYS;
-
-    // --- sudo's refusal is named as sudo's --------------------------------
-    process.env.FAKE_SUDO_SAYS = "refuse";
-    const notRoot = await ask({ requestId: "pp_exec_sudo", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "e3");
-    eq("a sudo that refuses answers refused", notRoot.outcome, "refused");
-    check("and the answer says the helper was not run as root, in sudo's words",
-      /the install helper was not run as root: sudo: a password is required/.test(String(notRoot.reason)), notRoot.reason);
-    delete process.env.FAKE_SUDO_SAYS;
-  } finally {
-    out.restore();
-    delete process.env.PC_BB_DATA_DIR;
-    delete process.env.PC_BB_STAGED_PACKAGES;
-    delete process.env.PC_PI_REGISTRY;
-    delete process.env.PC_PI_PACKAGE_HELPER;
-    delete process.env.PC_PI_PACKAGE_SUDO;
-    delete process.env.FAKE_HELPER_SAYS;
-    delete process.env.FAKE_SUDO_SAYS;
-    delete process.env.FAKE_BB_DECISION;
     await agent.close();
-    await api.close();
-    await registry.close();
-    rmSync(dir, { recursive: true, force: true });
   }
 };
 

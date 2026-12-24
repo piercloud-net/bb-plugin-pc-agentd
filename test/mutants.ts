@@ -480,11 +480,11 @@ const WINDOW_IS_THE_RESTART_CLAIM = "the window is when, the restart inside it f
 
 // t875 (owner ruling 2026-12-18): the pi install approval card. Four claims,
 // one for each way this half can lie to the person who clicked.
-const PI_RESOLVE_CLAIM = "the card shows the bytes this process read: the digest is computed from the tarball and must equal the registry's document";
-const PI_SOURCE_CLAIM = "a pi package source is one registry package at one exact version, refused before anything is fetched";
-const PI_HELPER_CLAIM = "an approved pi package installs through the root helper or installs nothing, and the answer says which";
+const PI_DOOR_CLAIM = "the facts a card shows are pc-acts' answer: the door is asked what a yes would install before anybody is asked, and a door that cannot answer asks nobody";
+const PI_RECORD_CLAIM = "the install names the answered record and nothing else: pc-acts reads that record from the approval queue itself, as root, so this side cannot say what to install";
+const PI_TRUTH_CLAIM = "what came of the press is said as the door said it — installed, refused, or pi ran and did not finish — and a decline asks the door to install nothing";
 const PI_CARD_CLAIM = "the pi package card is raised and returned, then polled in short calls, and one request is one card";
-const PI_EXECUTE_CLAIM = "the install helper is invoked the way the slice's grant is written: no argv, the card's five fields on stdin, and its own refusals passed through as they stand";
+const PI_FACTS_CLAIM = "the card's own words and facts are the one place the three artifacts share (src/package-card.ts), and a card without them is not drawn";
 // The model page's two sections (owner, 2026-12-20): the split is the wallet, so
 // a key billed per use is never filed under the plan a person already pays for.
 const CONNECT_SECTIONS_CLAIM = "the model page has two sections, and a card is under the wallet it spends from";
@@ -2260,98 +2260,63 @@ const allMutants = [
     to: "    } catch (error: any) {\n      if (process.env.PC_AGENT_DEBUG) process.stderr.write(\"branch summary",
     case: "forkChoice",
   },
-  // --- t875: the pi install approval card ---------------------------------
+  // --- t875: the pi install approval card, through pc-acts (2026-12-24) ---
   {
-    // The document's advertised digest is trusted instead of checked against the
-    // bytes: the owner would approve a string, not a tarball.
-    claim: PI_RESOLVE_CLAIM,
-    name: "the tarball is not checked against the digest the document declares",
+    // The door's answer decides whether anybody is asked. Without that rule a package pc-acts could not resolve (or
+    // one pi could not load) would be put to the person as a question whose yes does nothing.
+    claim: PI_DOOR_CLAIM,
+    name: "a card is asked even when the door could not answer",
     file: "src/host.ts",
-    from: "  if (digest !== integrity) {",
-    to: "  if (false) {",
+    from: "    if (looked.ok !== true) {",
+    to: "    if (false) {",
     case: "piPackage",
   },
   {
-    // An exact version is what the whole flow pins; without the rule a range
-    // reaches the registry, which resolves to other bytes tomorrow.
-    claim: PI_SOURCE_CLAIM,
-    name: "the version rule is weakened to a length check",
+    // The staging rule the door keeps is the one this side must not re-decide: a 0-byte answer, or a version npm
+    // does not have, reads to the person as the door's own sentence.
+    claim: PI_DOOR_CLAIM,
+    name: "a door that answers no facts asks nobody, and says so",
     file: "src/host.ts",
-    from: "  if (version.length > 64 || !PI_VERSION.test(version)) {",
-    to: "  if (version.length > 64) {",
+    from: "    if (facts === null) {",
+    to: "    if (false) {",
     case: "piPackage",
   },
   {
-    // The three packages the release installs are refused so a second, unpinned
-    // copy cannot exist; dropping the rule lets the card offer one.
-    claim: PI_SOURCE_CLAIM,
-    name: "the release's own packages are not refused",
+    // ONE id crosses: the answered record. Without it the door is handed a package, which is the opinion it exists
+    // not to trust.
+    claim: PI_RECORD_CLAIM,
+    name: "the install names the package instead of the answered record",
     file: "src/host.ts",
-    from: "  if (PI_PLATFORM_PACKAGES.includes(name)) {",
-    to: "  if (false) {",
+    from: "    const installed = await installPackage(String(decision.record ?? \"\"));",
+    to: "    const installed = await installPackage(facts.name + \"@\" + facts.version);",
     case: "piPackage",
   },
   {
-    // A missing helper is the sentence the agent acts on. Without it an approved
-    // card answers a sentence about this build, which is not the same fact.
-    claim: PI_HELPER_CLAIM,
-    name: "a missing install helper is not named",
+    // A decline is the owner's answer, not a reason to ask the door anything.
+    claim: PI_TRUTH_CLAIM,
+    name: "a declined card asks the door to install anyway",
     file: "src/host.ts",
-    from: "function piHelperProblem() {",
-    to: "function piHelperProblem() {\n  return null;",
+    from: "    if (!decision.approved) {",
+    to: "    if (false) {",
     case: "piPackage",
   },
   {
-    // The document IS the request: five fields, no path, no URL. Dropping the
-    // id makes the helper's own answer unanswerable -- it refuses an id it
-    // cannot name -- so the row that compares the document catches it.
-    claim: PI_EXECUTE_CLAIM,
-    name: "the helper is handed a document with no request id",
+    // An install that ran and did not finish is not "nothing happened": the sentence names what pi may now hold.
+    claim: PI_TRUTH_CLAIM,
+    name: "a failed install is answered as an install",
     file: "src/host.ts",
-    from: "    integrity,\n    requestId: request.requestId,\n  });",
-    to: "    integrity,\n    requestId: \"\",\n  });",
-    case: "piPackageExec",
-  },
-  {
-    // The grant names the command with "": an argv is refused by sudo before the
-    // helper ever runs, so this side must never add one.
-    claim: PI_EXECUTE_CLAIM,
-    name: "the helper is handed an argument",
-    file: "src/host.ts",
-    from: '      child = spawn(PI_SUDO, ["-n", PI_HELPER], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
-    to: '      child = spawn(PI_SUDO, ["-n", PI_HELPER, request.version], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });',
-    case: "piPackageExec",
-  },
-  {
-    // The helper's refusal names the rule that fired. Paraphrased by this side,
-    // the person reads a sentence nobody wrote and the rule stops being visible.
-    claim: PI_EXECUTE_CLAIM,
-    name: "the helper's own refusal is re-worded by this side",
-    file: "src/host.ts",
-    from: '      if (refusal !== undefined) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
-    to: '      if (refusal !== undefined && false) {\n        finish({ ok: false, reason: refusal.slice("refused: ".length) });\n        return;\n      }',
-    case: "piPackageExec",
-  },
-  {
-    // "The helper was not run as root" is a different sentence from "the helper
-    // ran and refused": without sudo's branch, a missing grant reads as a
-    // package problem and the person edits the wrong thing.
-    claim: PI_EXECUTE_CLAIM,
-    name: "sudo's refusal is answered as the helper's",
-    file: "src/host.ts",
-    from: '      if (/^sudo:/m.test(String(stderr)) || /a (?:terminal )?password is required|is not allowed to execute|no tty present/i.test(String(stderr))) {',
-    to: "      if (false) {",
-    case: "piPackageExec",
-  },
-  {
-    // The staged tarball IS the record of what the owner saw: staged empty, the
-    // bytes on the card and the bytes on the disk are different objects.
-    claim: PI_RESOLVE_CLAIM,
-    name: "the staged tarball is not the resolved bytes",
-    file: "src/host.ts",
-    from: "    writeFileSync(file, resolved.body, { mode: 0o600 });",
-    to: "    writeFileSync(file, Buffer.alloc(0), { mode: 0o600 });",
+    from: "    if (installed.ok !== true) {",
+    to: "    if (false) {",
     case: "piPackage",
+  },
+  {
+    // The facts are the door's. Composed by this side they would be a guess about bytes it has never read.
+    claim: PI_FACTS_CLAIM,
+    name: "the card is drawn without the door's facts",
+    file: "src/server.ts",
+    from: "  const facts = packageFactsFrom(input);",
+    to: "  const facts: any = null;",
+    case: "piPackageCard",
   },
   {
     // The poll is what makes a card's ten minutes survivable: re-raising instead
@@ -2359,7 +2324,7 @@ const allMutants = [
     claim: PI_CARD_CLAIM,
     name: "the poll re-raises the card instead of reading it",
     file: "src/host.ts",
-    from: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId: request.requestId }, PI_CARD_POLL_TIMEOUT_MS)',
+    from: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approvalState", { requestId }, PI_CARD_POLL_TIMEOUT_MS)',
     to: '        ? await pluginRpc(PLUGIN_ID, "pi.package.approval", input, PI_CARD_POLL_TIMEOUT_MS)',
     case: "piPackage",
   },
@@ -2407,8 +2372,8 @@ const allMutants = [
   },
   {
     // The digest IS the approval: a card about a name is the thing this flow
-    // exists not to be.
-    claim: PI_RESOLVE_CLAIM,
+    // exists not to be. (pc-acts read it; this is the contract that will not carry a card without one.)
+    claim: PI_FACTS_CLAIM,
     name: "the card takes any integrity string",
     file: "src/server.ts",
     from: '  if (typeof value.integrity !== "string" || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(value.integrity)) {',

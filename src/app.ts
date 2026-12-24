@@ -44,6 +44,7 @@ import {
 import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
+import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
 import { OtherAppsQuestions } from "./other-apps.ts";
 
@@ -1645,11 +1646,15 @@ function ApprovalCard({ interaction, submit, cancel }: any = undefined) {
 }
 
 
-// The pi package card (t875, owner ruling 2026-12-18). One question, two
-// buttons, and the digest: the owner approves BYTES, so the card shows the
-// sha512 the receipt will pin, short on the line and whole in the body the
-// server artifact already composed. Nothing here decides anything — a submit is
-// the owner's click and the backend reads it.
+// THE PI PACKAGE CARD (t875, owner ruling 2026-12-18; the door since 2026-12-24). One question, two buttons, and
+// the facts: the person approves BYTES, so the card shows what Pi Roam's card shows — where the package comes from,
+// what it may do once it is loaded, and the fingerprint of these bytes and of nobody else's. The words, the facts'
+// order and both choices are src/package-card.ts's, which is also where the server artifact composes the card: a
+// person who reads this in bb reads what they would read in Pi Roam, and there is no second copy to drift.
+//
+// NOTHING HERE DECIDES ANYTHING. A submit is the person's click and the backend reads it; the install is pc-acts'.
+// And the card only ever exists for a yes that CAN be carried out: the host artifact asks the door what this package
+// is, and a piercloud with no door answers the agent in one sentence instead of raising a card.
 function PiPackageCard({ interaction, submit, cancel }: any = undefined) {
   const payload = (interaction && interaction.payload) || {};
   const [busy, setBusy] = useState(false);
@@ -1658,42 +1663,42 @@ function PiPackageCard({ interaction, submit, cancel }: any = undefined) {
     setBusy(true);
     submit({ decision });
   };
-  const headline = typeof payload.headline === "string" && payload.headline !== ""
-    ? payload.headline
-    : "Your agent asks to install a pi package.";
-  const body = typeof payload.body === "string" ? payload.body : "";
-  const yes = typeof payload.install === "string" && payload.install !== "" ? payload.install : "Install";
-  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : "Decline";
-  const digest = typeof payload.integrity_short === "string" && payload.integrity_short !== ""
-    ? "sha512-" + payload.integrity_short + "…"
-    : "";
+  // No title of this plugin's: bb draws the card's own header from the interaction (the same words,
+  // src/package-card.ts's PACKAGE_COPY.title), and a second heading above the question read the sentence twice.
+  const ask = typeof payload.ask === "string" ? payload.ask : "";
+  // Stored text is a trust boundary: every line is drawn as a string, and only strings are drawn.
+  const facts = Array.isArray(payload.facts) ? payload.facts.filter((line: any) => typeof line === "string" && line !== "") : [];
+  const yes = typeof payload.install === "string" && payload.install !== "" ? payload.install : PACKAGE_COPY.install;
+  const no = typeof payload.decline === "string" && payload.decline !== "" ? payload.decline : PACKAGE_COPY.decline;
+  const notNow = typeof payload.notNow === "string" && payload.notNow !== "" ? payload.notNow : PACKAGE_COPY.notNow;
   return h("div", { className: "flex flex-col gap-3 text-sm" },
-    h("p", { className: "font-medium" }, headline),
-    body === "" ? null : h("p", { className: "text-muted-foreground" }, body),
-    digest === "" ? null : h("p", { className: "font-mono text-xs text-muted-foreground" }, digest),
+    ask === "" ? null : h("p", { className: "font-medium" }, ask),
+    ...facts.map((line: string, at: number) => h("p", {
+      key: at,
+      className: at === 0 ? "text-muted-foreground" : at === 1 ? "text-muted-foreground" : "font-mono text-xs text-muted-foreground",
+    }, line)),
     h("div", { className: "flex flex-col gap-2 sm:flex-row" },
       h("button", {
         type: "button",
         disabled: busy,
-        className: "rounded-md border border-border px-3 py-2 text-sm",
+        className: "rounded-md border border-border bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60",
         onClick: () => answer("install"),
       }, yes),
       h("button", {
         type: "button",
         disabled: busy,
-        className: "rounded-md border border-border px-3 py-2 text-sm",
+        className: "rounded-md border border-border px-3 py-2 text-sm disabled:opacity-60",
         onClick: () => answer("decline"),
       }, no),
       h("button", {
         type: "button",
         disabled: busy,
-        className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
+        className: "rounded-md px-3 py-2 text-sm text-muted-foreground disabled:opacity-60",
         onClick: () => { if (!busy) cancel(); },
-      }, "Not now"),
+      }, notNow),
     ),
   );
 }
-
 
 // The model route card (lane classifier-models). Your agent asked to add or
 // change one of your model provider rows; the harness dry-ran it against the
@@ -10135,6 +10140,32 @@ function QuestionBanner() {
   return scope === null || scope.kind !== "thread" ? null : h(QuestionCard, { key: scope.threadId, threadId: scope.threadId });
 }
 
+// WHAT CAME OF THE PRESS, above the composer. bb's pendingInteraction replaces the composer only WHILE an
+// interaction is pending (frontend-core-slots.md), so the card is gone the instant the person presses — and an install
+// takes as long as npm takes. This is where they read it: "Installing …", then the same sentence the agent is given,
+// which is the truth about what happened (installed, refused, or pi ran and did not finish). The lines come from the
+// host artifact's thread state (src/package-card.ts's PackageLine), so a second install replaces its own line and not
+// the other one; bb forgets them with the thread.
+function PackageLineBanner() {
+  const composer = useComposer();
+  const scope = composer && composer.scope ? composer.scope : null;
+  return scope === null || scope.kind !== "thread" ? null : h(PackageLines, { key: scope.threadId, threadId: scope.threadId });
+}
+
+function PackageLines({ threadId }: any) {
+  const state = experimental_useThreadExtensionState(threadId, PACKAGE_NAME);
+  const rows: any[] = Array.isArray(state?.lines) ? state.lines : [];
+  const lines = rows.map(packageLineFrom).filter((line: any) => line !== null);
+  if (lines.length === 0) return null;
+  return h("div", { className: "mx-3 mb-2 flex flex-col gap-2" }, ...lines.map((line: any) => h("div", {
+    key: line.requestId,
+    "data-pc-package-line": line.requestId,
+    "data-pc-package-stage": line.stage,
+    role: "status",
+    className: "rounded-md border border-border bg-card px-3 py-2 text-sm " + (line.stage === "installing" ? "text-muted-foreground" : "text-foreground"),
+  }, line.sentence)));
+}
+
 function QuestionCard({ threadId }: any) {
   const rpc: any = useRpc();
   const state = experimental_useThreadExtensionState(threadId, QUESTION_NAME);
@@ -10285,6 +10316,7 @@ export default definePluginApp((app: any) => {
       banners: [
         { id: "rewind", chrome: "bare", component: RewindBanner },
         { id: "question", chrome: "bare", component: QuestionBanner },
+        { id: "pi-package", chrome: "bare", component: PackageLineBanner },
       ],
     });
   }
