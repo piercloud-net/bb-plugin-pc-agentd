@@ -2307,11 +2307,11 @@ cases.agentRequestOnSubmit = async () => {
   const input = [{ type: "text", text: "Look." }, { type: "text", text: "pc-agent-request:ag_12", visibility: "agent-only" }];
   const out = captureStdout();
   let id = 0;
-  const open = async (bridge: any, threadId: string) => {
+  const open = async (bridge: any, threadId: string, words: any = input) => {
     const [start, turn] = [++id, ++id];
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: start, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
     await waitFor("the chat", () => out.messages.some((m: any) => m.id === start));
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: turn, method: "turn/start", params: { threadId, clientRequestId: "turn-" + threadId, input, options: {} } }));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: turn, method: "turn/start", params: { threadId, clientRequestId: "turn-" + threadId, input: words, options: {} } }));
     await waitFor("the turn's answer", () => out.messages.some((m: any) => m.id === turn));
     return out.messages.find((m: any) => m.id === turn);
   };
@@ -2331,6 +2331,22 @@ cases.agentRequestOnSubmit = async () => {
     const orphan = await open(bridge, "thr_orphan");
     check("a chat bb holds no parent for is refused in words", /which chat asked for this agent/.test(orphan.error?.message ?? ""), JSON.stringify(orphan));
     eq("and nothing of it was sent", submits(knows).length, 1);
+
+    // An agent whose first start failed gets an ordinary message: it runs with its request, never as an ordinary chat.
+    const dataDir = join(dir, "data");
+    bridge.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    const unstarted = join(dataDir, "unstarted-agents", "ag_13.json");
+    mkdirSync(dirname(unstarted), { recursive: true });
+    writeFileSync(unstarted, JSON.stringify({ request: "ag_13", parent: "thr_parent", thread: "thr_late" }));
+    for (const thread of ["thr_late", "thr_plain"]) {
+      api.state.threadParents[thread] = "thr_parent";
+      api.state.threadStatus[thread] = "idle";
+      await open(bridge, thread, [{ type: "text", text: "Go on." }]);
+    }
+    const [, late, plain] = submits(knows);
+    eq("a plain first message of an agent's chat names its request", [late.agent_request, late.agent_parent, late.text], ["ag_13", "thr_parent", "Go on."]);
+    eq("another chat of the same parent stays an ordinary one", "agent_request" in plain, false);
+    check("a started agent is no longer kept", !existsSync(unstarted));
 
     await old.listen();
     const refused = await open((await loadHost(old.socketPath)).experimental_providerBridge, "thr_agent");
