@@ -45,6 +45,7 @@ const RESUME_CLAIM = "a dropped pc-agentd connection is resumed from the last se
 // Lane turn-watch (2026-12-22): the chat a pc-agentd restart froze. User walk 175,
 // NEW-175-A, and the same shape with a real model on this laptop.
 const REWATCH_CLAIM = "a watch outlives the daemon's absence: it says so in plain words, keeps trying while bb runs, and draws the resumed run once";
+const STALL_CLAIM = "a message sent while the agent is stalled waits, says so, runs once and is drawn once";
 const ACCEPT_OPEN_CLAIM = "an acceptance is never the first thing bb hears about its turn (its post opens the turn first)";
 const PROVIDER_CLAIM = "the set input's provider is validated before it reaches the socket";
 const LIST_CLAIM = "provider.list carries only the allowlisted row fields (no auth material)";
@@ -839,7 +840,7 @@ const allMutants = [
     claim: STEER_CLAIM,
     name: "the steer is acknowledged and never sent",
     file: "src/host.ts",
-    from: "        await state.client.request(\"steer\", steer);",
+    from: "        await sendMessage(\"steer\", threadId, steer);",
     to: "        void steer;",
     case: "steer",
   },
@@ -849,7 +850,7 @@ const allMutants = [
     claim: STEER_CLAIM,
     name: "the steer is replayed as a turn",
     file: "src/host.ts",
-    from: "        await state.client.request(\"steer\", steer);",
+    from: "        await sendMessage(\"steer\", threadId, steer);",
     to: "        await submitTurn(threadId, record, params.clientRequestId, text);",
     case: "steer",
   },
@@ -4949,6 +4950,10 @@ const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
   [REWATCH_CLAIM, "an absent daemon is sat out under a bare Working...", "src/host.ts", "  if (slow) sayAway(threadId, watch);", "  if (false) sayAway(threadId, watch);", "daemonAway"],
   [REWATCH_CLAIM, "the outage's line is never closed, so its present tense stands over a tool that works again", "src/host.ts", "      if (wasAway) {", "      if (false) {", "daemonAway"],
+  [STALL_CLAIM, "the message gives up at the first try's bound", "src/host.ts", "      if (patience === undefined || Date.now()", "      if (true || patience === undefined || Date.now()", "stalledMessage"],
+  [STALL_CLAIM, "the chat says nothing while it waits", "src/host.ts", "    sayWarning(threadId, messageWaitsWords());", "    void messageWaitsWords;", "stalledMessage"],
+  [STALL_CLAIM, "a stopped message is sent again", "src/host.ts", "      if (state.stops.get(threadId) !== stops) throw error;", "      if (false) throw error;", "stalledMessage"],
+  [STALL_CLAIM, "the second try draws the turn again", "src/host.ts", "watch.lastSeq > fromSeq) fromSeq = watch.lastSeq;", "false) fromSeq = watch.lastSeq;", "stalledMessage"],
   [ACCEPT_OPEN_CLAIM, "the acceptance rides a turn bb may never have been told about", "src/host.ts", '    : [{ kind: "turn.open", providerTurnId }, acceptance];', "    : [acceptance];", "acceptNeedsOpen"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 // Lane machine-usable (2026-12-23, pc-tenant #5720): a machine joined before the slice
