@@ -816,7 +816,7 @@
                 "refused",
                 "failed"
               ],
-              "description": "A wake, a message and a stop answer with sent, stopped, refused or failed. A SPAWN answers here too since the fold (lane bb-fold), with started (the child chat exists, named in thread), queued (waiting for a free place, no chat yet, so thread is empty), refused or failed -- the same four words agent-spawn-result carries."
+              "description": "A wake, a message and a stop answer with sent, stopped, refused or failed. A SPAWN answers here too since the fold (lane bb-fold), with started (the child chat exists, named in thread), queued (waiting for a free place, no chat yet, so thread is empty), refused or failed -- the same four words agent-spawn-result carries. A message to a PATTERN answers sent when it reached at least one agent, queued when it only reached agents that have not begun, else refused; agents says it for each."
             },
             "thread": {
               "description": "The destination thread the new turn was started in when sent; the empty string otherwise.",
@@ -827,6 +827,51 @@
               "description": "The bridge's sentence for a refused or failed wake; the empty string when sent.",
               "type": "string",
               "maxLength": 1024
+            },
+            "agents": {
+              "description": "Optional, and only for an agent.send.request whose address is a pattern (voice-*, or * alone): one row for every running or queued agent of the asking chat's own tree. Sent only to a daemon whose hello says agent-send-many. delivered: the message goes into the run that agent is in. queued: it reads it when it begins. refused: nothing reached it, and reason says why. unmatched: the pattern did not mean it, and nothing was sent to it; the row is there so that the answer to a pattern that meant nobody can name who there was. An answer to a pattern without this field comes from a client that can't send to several.",
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "thread": {
+                    "description": "The agent's bb thread; the empty string for one that waits for a free place and has none yet.",
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "name": {
+                    "description": "The name it was given at spawn; the empty string without one.",
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "type": {
+                    "description": "Its agent type, when the client knows it; else the empty string, and the daemon's own record is used.",
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "outcome": {
+                    "enum": [
+                      "delivered",
+                      "queued",
+                      "refused",
+                      "unmatched"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "thread",
+                  "name",
+                  "type",
+                  "outcome",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [

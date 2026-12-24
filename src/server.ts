@@ -3791,9 +3791,12 @@ type AgentQueueEntry = {
   model?: string;
   reasoningLevel?: string;
   carryRequest?: true;
+  /** Messages for it that came while it waited: its first turn reads them after its task. */
+  messages?: AgentHeldMessage[];
   cap: number;
   at: number;
 };
+type AgentHeldMessage = { requestId: string; from: string; text: string };
 
 /** The optional fields of a spawn, the same for one that starts now and one that waited. */
 function agentOptions(row: any = undefined): Pick<AgentQueueEntry, "name" | "model" | "reasoningLevel" | "carryRequest"> {
@@ -3837,7 +3840,19 @@ function agentQueueEntry(row: any = undefined): AgentQueueEntry | null {
   if (requestId === "" || sourceThreadId === "" || root === "" || prompt === "" || description === "" || type === "") return null;
   if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CONCURRENCY_CEILING) return null;
   if (typeof at !== "number" || !Number.isFinite(at)) return null;
-  return { requestId, sourceThreadId, root, prompt, description, type, ...agentOptions(row), cap, at };
+  const messages: AgentHeldMessage[] = (Array.isArray(row.messages) ? row.messages : []).filter(
+    (kept: any) => typeof kept?.requestId === "string" && typeof kept.from === "string" && typeof kept.text === "string",
+  );
+  return { requestId, sourceThreadId, root, prompt, description, type, ...agentOptions(row), ...(messages.length > 0 ? { messages } : {}), cap, at };
+}
+
+/** One change of the line at a time: each is a read, then a write of the whole row, and a second one in between would
+ * be lost. A drain holds it for its whole pass, so a message is never kept for a spawn that is already on its way. */
+let agentQueueBusy: Promise<unknown> = Promise.resolve();
+function agentQueueLocked<T>(work: () => Promise<T>): Promise<T> {
+  const done = agentQueueBusy.then(work, work);
+  agentQueueBusy = done.catch(() => undefined);
+  return done;
 }
 
 async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
@@ -3855,17 +3870,55 @@ async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
   }
 }
 
-async function agentQueueWrite(bb: any = undefined, entries: AgentQueueEntry[] = []): Promise<void> {
+/** Whether the store took it. */
+async function agentQueueWrite(bb: any = undefined, entries: AgentQueueEntry[] = []): Promise<boolean> {
   const kv = agentQueueKv(bb);
   if (kv === null) {
     agentQueueMemory = entries.slice();
-    return;
+    return true;
   }
   try {
     await kv.set(AGENT_QUEUE_KEY, { v: 1, entries });
+    return true;
   } catch (error: any) {
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: the queue could not be written: " + String(error?.message ?? error) + "\n");
+    return false;
   }
+}
+
+/** The most the line's row may hold once a message is kept in it. bb takes 256 KB for one value, and the rest is for
+ * the spawns that still come. */
+const MAX_AGENT_QUEUE_BYTES = 180 * 1024;
+
+/** The waiting spawns that got their chat, with the messages kept for them: a message that comes in that moment goes to
+ * the chat. The newest hundred, in memory. */
+const agentStarted = new Map<string, { thread: string; messages: string[] }>();
+function noteAgentStarted(entry: AgentQueueEntry, thread: string) {
+  agentStarted.set(entry.requestId, { thread, messages: (entry.messages ?? []).map((kept) => kept.requestId) });
+  if (agentStarted.size > 100) agentStarted.delete(agentStarted.keys().next().value as string);
+}
+
+/** Keep one message for an agent that waits for a free place. Once per request. */
+function agentHold(bb: any, input: { requestId: string; sourceThreadId: string; waiting: string; text: string }): Promise<{ held: boolean; thread: string; reason: string }> {
+  return agentQueueLocked(async () => {
+    const queue = await agentQueueRead(bb);
+    const entry = queue.find((row) => row.requestId === input.waiting);
+    if (entry === undefined) {
+      const started = agentStarted.get(input.waiting);
+      if (started?.messages.includes(input.requestId)) return { held: true, thread: "", reason: "" };
+      if (started !== undefined) return { held: false, thread: started.thread, reason: "" };
+      return { held: false, thread: "", reason: "it is not waiting any more, and bb can't tell whether the message reached it. Check with ListAgents before you send it again." };
+    }
+    const kept = entry.messages ?? [];
+    if (kept.some((message) => message.requestId === input.requestId)) return { held: true, thread: "", reason: "" };
+    const messages = [...kept, { requestId: input.requestId, from: input.sourceThreadId, text: input.text }];
+    const next = queue.map((row) => (row === entry ? { ...entry, messages } : row));
+    if (Buffer.byteLength(JSON.stringify(next)) > MAX_AGENT_QUEUE_BYTES) {
+      return { held: false, thread: "", reason: "it has not started, and bb has no room to keep a message this long for it. Send it once it runs, or send a shorter one." };
+    }
+    if (!(await agentQueueWrite(bb, next))) return { held: false, thread: "", reason: "it has not started, and bb could not keep the message for it." };
+    return { held: true, thread: "", reason: "" };
+  });
 }
 
 /** The main chat of a thread's tree: the top of its parent chain. That is the
@@ -3949,6 +4002,82 @@ async function agentDescendants(sdk: any, root: string): Promise<any[]> {
     level = next;
   }
   return found;
+}
+
+/** Whether a chat is an agent's: started by the chat above it and owned by it. A chat a person nested or forked there
+ * has the same parent and another owner, or none. */
+function isAgentRow(row: any): boolean {
+  return typeof row?.parentThreadId === "string" && row.parentThreadId !== "" && row.lifecycleOwnerThreadId === row.parentThreadId;
+}
+
+/** Whether a name is meant by a pattern. A copy of matchesPattern in the subagents package (src/shared/delivery-text.ts),
+ * because this plugin imports nothing from it: change both. */
+export function matchesPattern(pattern: string, name: string): boolean {
+  const asked = pattern.trim();
+  if (asked === "*") return true;
+  if (name === "") return false;
+  const said = name.toLowerCase();
+  const [first = "", ...rest] = asked.toLowerCase().split("*");
+  const last = rest.pop();
+  if (last === undefined) return said === first;
+  if (!said.startsWith(first)) return false;
+  let at = first.length;
+  for (const part of rest) {
+    const found = said.indexOf(part, at);
+    if (found === -1) return false;
+    at = found + part.length;
+  }
+  return said.length - last.length >= at && said.endsWith(last);
+}
+
+type AgentMatch = { thread: string; waiting: string; name: string; type: string; status: string; matched: boolean };
+
+/** SEVERAL AGENTS AT ONCE: every running or waiting agent of the asking chat's own tree, each with whether the pattern
+ * means it. The tree is one chat with the agents it started and theirs. Another chat of the person is never read, also
+ * not one that hangs under this one: the way up stops at the first chat that is no agent's, and the way down follows
+ * agents only. A read that fails throws, because a list with a hole would say nothing about the agents in it. */
+async function agentsMeant(bb: any, sourceThreadId: string, pattern: string): Promise<AgentMatch[]> {
+  const sdk = pluginSdk(bb);
+  const seen = new Set<string>();
+  let root = sourceThreadId;
+  for (;;) {
+    const row = await sdk.threads.get({ threadId: root });
+    if (row === null || typeof row !== "object") throw new Error("bb does not know the chat " + root);
+    if (!isAgentRow(row) || seen.has(root)) break;
+    seen.add(root);
+    root = row.parentThreadId;
+  }
+  const agents: any[] = [];
+  const inTree = new Set<string>([root]);
+  for (const id of inTree) {
+    for (let offset = 0; ; offset += AGENT_TREE_PAGE) {
+      const rows = await sdk.threads.list({ parentThreadId: id, limit: AGENT_TREE_PAGE, offset });
+      if (!Array.isArray(rows)) throw new Error("bb answered no list of the agents of " + id);
+      for (const row of rows) {
+        if (!isAgentRow(row) || row.parentThreadId !== id || typeof row.id !== "string" || inTree.has(row.id)) continue;
+        if ((row.archivedAt ?? null) !== null || (row.deletedAt ?? null) !== null) continue;
+        inTree.add(row.id);
+        agents.push(row);
+      }
+      if (rows.length < AGENT_TREE_PAGE) break;
+    }
+  }
+  const waiting = (await agentQueueRead(bb)).filter((entry) => inTree.has(entry.sourceThreadId));
+  // An agent whose turn is over but whose own agents still work is not finished: the CLI holds it running until they are.
+  const working = new Set<string>(waiting.map((entry) => entry.sourceThreadId));
+  for (const row of agents) if (AGENT_RUNNING_STATUSES.includes(String(row.status))) working.add(row.parentThreadId);
+  // From the deepest up: a parent stands before its children in this list.
+  for (const row of agents.slice().reverse()) if (working.has(row.id)) working.add(row.parentThreadId);
+  const meant = (id: string, name: string) => id !== sourceThreadId && matchesPattern(pattern, name);
+  return [
+    ...agents
+      .filter((row) => String(row.status) !== "stopping" && (AGENT_RUNNING_STATUSES.includes(String(row.status)) || working.has(row.id)))
+      .map((row) => {
+        const name = agentNameInTitle(row.title);
+        return { thread: row.id, waiting: "", name, type: "", status: String(row.status), matched: meant(row.id, name) };
+      }),
+    ...waiting.map((entry) => ({ thread: "", waiting: entry.requestId, name: entry.name ?? "", type: entry.type, status: "waiting", matched: meant("", entry.name ?? "") })),
+  ];
 }
 
 /** ANOTHER OF THE PERSON'S OWN CHATS, for SendMessage's `session:` arm and for a
@@ -4049,6 +4178,8 @@ async function spawnAgentThread(sdk: any, request: any = undefined): Promise<str
     // the request on the chat's first submit (src/host.ts, AGENT_REQUEST_MARKER).
     input: [
       { type: "text", text: request.prompt },
+      // What came while it waited, in the words bb puts above a message from another chat.
+      ...(request.messages ?? []).map((kept: AgentHeldMessage) => ({ type: "text", text: "[bb message from thread:" + kept.from + "]\n\n" + kept.text })),
       ...(request.carryRequest === true ? [{ type: "text", text: "pc-agent-request:" + request.requestId, visibility: "agent-only" }] : []),
     ],
   });
@@ -4063,8 +4194,12 @@ async function spawnAgentThread(sdk: any, request: any = undefined): Promise<str
  * said no to twice is a spawn bb will say no to again, and a line that never moves
  * is a line that never moves. */
 async function agentQueueDrain(bb: any = undefined): Promise<void> {
+  if ((await agentQueueRead(bb)).length === 0) return;
+  await agentQueueLocked(() => agentQueuePass(bb));
+}
+
+async function agentQueuePass(bb: any = undefined): Promise<void> {
   const entries = await agentQueueRead(bb);
-  if (entries.length === 0) return;
   const sdk = pluginSdk(bb);
   const running = new Map<string, number>();
   const blocked = new Set<string>();
@@ -4084,6 +4219,7 @@ async function agentQueueDrain(bb: any = undefined): Promise<void> {
     }
     try {
       const thread = await spawnAgentThread(sdk, entry);
+      noteAgentStarted(entry, thread);
       running.set(entry.root, count + 1);
       dropped = true;
       bb?.log?.info?.("agents: a queued agent started in " + thread + " (" + entry.description + ")");
@@ -4172,6 +4308,34 @@ const agentResolveOutput = objectSchema((value: any) => {
   if (thread === "" && refused === "") return "a resolve answers a thread or a refusal";
   if (typeof value.external !== "boolean") return "external must be true or false";
   if (refused !== "" && value.external === true) return "a refusal is never external: there is no chat to name";
+  return null;
+});
+
+/** The most agents one pattern may mean: pc-agent/1's MAX_AGENT_SEND_ROWS. */
+const MAX_AGENT_MATCHES = 200;
+
+/** What a SendMessage to a pattern would reach. Called by this plugin's host artifact only. */
+const agentMatchOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || typeof value.refused !== "string" || !Array.isArray(value.agents)) return "expected {agents, refused}";
+  for (const row of value.agents) {
+    for (const key of ["thread", "waiting", "name", "type", "status"]) if (typeof row?.[key] !== "string") return "an agent's " + key + " must be a string";
+    if ((row.thread === "") === (row.waiting === "")) return "an agent has a chat or waits for one, exactly one";
+    if (typeof row.matched !== "boolean") return "matched must be true or false";
+  }
+  return null;
+});
+
+const agentHoldInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) if (!["sourceThreadId", "requestId", "waiting", "text"].includes(key)) return "unknown field " + JSON.stringify(key);
+  for (const key of ["sourceThreadId", "requestId", "waiting"]) {
+    if (typeof value[key] !== "string" || value[key] === "" || value[key].length > 256) return key + " must be a non-empty string of at most 256 characters";
+  }
+  return typeof value.text === "string" && value.text !== "" ? null : "text must be a non-empty string";
+});
+
+const agentHoldOutput = objectSchema((value: any) => {
+  if (typeof value?.held !== "boolean" || typeof value.thread !== "string" || typeof value.reason !== "string") return "expected {held, thread, reason}";
   return null;
 });
 
@@ -5579,6 +5743,9 @@ const contract = {
   // it gave a child, an id or the start of one, or @parent. It reads and answers;
   // sending is the host's (the wake it already has).
   "agent.resolve": { input: agentResolveInput, output: agentResolveOutput },
+  // A pattern: the agents it means, and a message kept for one that has not started.
+  "agent.match": { input: agentResolveInput, output: agentMatchOutput },
+  "agent.hold": { input: agentHoldInput, output: agentHoldOutput },
   // The stop (TaskStop): the chat it names and the agents under it are stopped
   // through bb's own threads.stop, or the waiting spawn of that name is withdrawn
   // from this chat's line. Refusals are answers here, not throws.
@@ -5879,13 +6046,9 @@ function handlers(bb: any = undefined) {
     "agent.resolve": async (input: any) => {
       const sdk = pluginSdk(bb);
       const said = String(input.to ?? "").trim();
-      // A WILDCARD IS NOT A MESSAGE (lane bb-agents-3). The CLI's SendMessage takes
-      // one ("*", "voice-*") because one pi session can hold many named agents and
-      // the tool writes to all of them at once. In bb a wake is ONE chat's turn, and
-      // a fan-out the model did not ask for is not a message: refused before any
-      // read, in the words the tool's own text promises.
-      if (said.includes("*")) {
-        return { thread: "", refused: "A wildcard is not a message: name the one chat (a name, an id, or session:<name or id>) and call SendMessage once per chat.", external: false };
+      // This op answers ONE chat; a pattern is agent.match's. session: goes first, as in the CLI: it takes no pattern.
+      if (said.includes("*") && !/^session:/i.test(said)) {
+        return { thread: "", refused: "A pattern means several agents, and this names one chat. Nothing was sent.", external: false };
       }
       // main: the top chat of this tree. The CLI's "main session"; a bb chat's tree
       // has a top, and a nested agent cannot reach it through the tree rule (two
@@ -5939,6 +6102,21 @@ function handlers(bb: any = undefined) {
       if (peer.refused !== "") return { thread: "", refused: peer.refused, external: false };
       return { thread: peer.thread, refused: "", external: true };
     },
+    "agent.match": async (input: any) => {
+      let agents: AgentMatch[];
+      try {
+        agents = await agentsMeant(bb, input.sourceThreadId, input.to);
+      } catch (error: any) {
+        bb?.log?.warn?.("agents: the agents a message is for could not be read: " + String(error?.message ?? error));
+        return { agents: [], refused: "bb could not read this chat's agents just now, so nothing was sent. Try again." };
+      }
+      const meant = agents.filter((row) => row.matched);
+      if (meant.length > MAX_AGENT_MATCHES) {
+        return { agents: [], refused: "\"" + input.to + "\" means " + meant.length + " agents, and one message goes to " + MAX_AGENT_MATCHES + " at most. Nothing was sent. Use a narrower pattern." };
+      }
+      return { agents: [...meant, ...agents.filter((row) => !row.matched)].slice(0, MAX_AGENT_MATCHES), refused: "" };
+    },
+    "agent.hold": async (input: any) => agentHold(bb, input),
     "agent.stop": async (input: any) => {
       const sdk = pluginSdk(bb);
       const said = String(input.to ?? "").trim();
@@ -5947,11 +6125,13 @@ function handlers(bb: any = undefined) {
       // thread can be stopped: what a stop takes is the entry, and the name the
       // spawn was given is what addresses it. Only the main chat's own line is
       // looked at, because that is the queue the wait lives in.
-      const queue = await agentQueueRead(bb);
-      const waiting = queue.filter((entry) => entry.root === root && entry.name === said);
+      const waiting = await agentQueueLocked(async () => {
+        const queue = await agentQueueRead(bb);
+        const named = queue.filter((entry) => entry.root === root && entry.name === said);
+        if (named.length > 0) await agentQueueWrite(bb, queue.filter((entry) => !named.includes(entry)));
+        return named;
+      });
       if (waiting.length > 0) {
-        const kept = queue.filter((entry) => !(entry.root === root && entry.name === said));
-        await agentQueueWrite(bb, kept);
         bb?.log?.info?.("agents: withdrew the queued " + said + " from " + root + " (" + waiting.length + ")");
         return { thread: "", refused: "", message: "it was still waiting for a free place" };
       }
@@ -6067,7 +6247,8 @@ function handlers(bb: any = undefined) {
           cap: input.maxConcurrent,
           at: Date.now(),
         };
-        await agentQueueWrite(bb, [...queue, entry]);
+        const kept = await agentQueueLocked(async () => agentQueueWrite(bb, [...(await agentQueueRead(bb)), entry]));
+        if (!kept) return { thread: "", refused: "Every place for an agent is taken, and bb could not keep this one waiting. Nothing was started. Try again when an agent has finished.", queued: false };
         bb?.log?.info?.("agents: queued " + entry.requestId + " behind " + line.length + " in " + root + " (" + running + "/" + entry.cap + " running)");
         return { thread: "", refused: "", queued: true };
       }
