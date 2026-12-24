@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.106] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+A machine your piercloud stores no name for is called what it is in the Machines page, "Your computer" or "Your server", never the long id nobody recognises. And a chat no longer shows an error, or answers a message you never sent, when bb restarts while your agent is working: it picks the run up once and goes on.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A machine with no name is called what it is, never by its id (closes #613) ([#619](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/619))
+- The wake bb makes for a live run is answered with that run, never sent as a prompt (closes #612) ([#620](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/620))
+
+
 ## [0.2.105] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
