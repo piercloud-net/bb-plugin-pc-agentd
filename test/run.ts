@@ -3238,7 +3238,7 @@ cases.server = async () => {
   eq("rpc methods", Object.keys(registered.contract).sort(),
     // agent.stop is this lane's (TaskStop); accounts.models came with v0.2.91. Both,
     // because the pin is the surface and each lane added one door to it.
-    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.hold", "agent.list", "agent.match", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.hold", "agent.list", "agent.match", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.confirm", "login.confirmed", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       // questions.answer is NOT here any more (2026-12-24): an op is handed its input alone, so it could not tell the
@@ -5546,9 +5546,9 @@ cases.app = async () => {
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
   // Nineteen since the accounts block (pc-tenant #4485).
-  eq("the app calls only the twenty-one pinned rpc methods",
+  eq("the app calls only the twenty-three pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("question.answer"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.confirm"', 'rpc.call("login.confirmed"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("question.answer"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // AN AGENT CANNOT TURN THE WALK ON (owner ruling, 2026-12-23). The write is this
   // plugin's own settings page and nothing else: host.ts is the artifact the
   // agent's harness loads, and it names neither the verb nor the relay's. There is
@@ -16833,10 +16833,11 @@ cases.connectReadBound = async () => {
     const serverSource = readFileSync(join(pluginDir, "src", "server.ts"), "utf8");
     const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
     // The page's two reads, the accounts block's two of the same status, and the
-    // model walk's two (the list it shows and the rows it offers).
+    // model walk's two (the list it shows and the rows it offers). Two more with sign-ins on
+    // the gate: the free number of a new account, and what is there before a removal.
     eq("the settings reads carry a read's bound, not a write's",
       [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
-      [6, []]);
+      [8, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -19057,6 +19058,132 @@ cases.quietNotice = async () => {
 };
 
 // The page: what each control sends, and that Remove asks first.
+// Sign-ins on the secret gate (gatesignins.ts): the gate's door and the broker, faked by their own shapes
+// (pc-tenant gate/internal/signin/{door,start}.go, slice_secrets/files/pc-secrets).
+cases.gateSignIns = async () => {
+  const dir = tempSocketDir("pc-gate-signins-");
+  const signIn = (id: string, person: string, extra: any = {}) => ({ provider: "anthropic", id, account: person, secret: "SECRET_" + id, on: true, ended: false, ...extra });
+  const state = { kept: [signIn("anthropic-2-work", "work@example.com")] as any[], asked: [] as any[], broker: [] as any[], view: {} as any, refuse: "", gone: false, busy: false };
+  const id = "0123456789abcdef0123456789abcdef";
+  const door = createHttpServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      const say = (status: number, doc: any) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(doc)); };
+      if (req.url === "/v1/signins") return say(200, { signins: state.kept });
+      state.asked.push([req.method, req.url, body === "" ? null : JSON.parse(body)]);
+      if (state.refuse !== "") return say(400, { error: state.refuse });
+      if (state.gone) return say(404, { error: "This sign-in is over. Start again." });
+      if (req.method === "DELETE") return say(200, { cancelled: true });
+      if (req.url === "/v1/login") return say(200, { id, provider: "anthropic", flow: "paste", url: "https://claude.ai/oauth/authorize?x=1", status: "pending", on: false, expires_at: 1 });
+      return say(200, { id, provider: "anthropic", flow: "paste", url: "", expires_at: 1, on: false, status: "done", ...state.view });
+    });
+  });
+  const broker = createNetServer((socket) => {
+    socket.once("data", (data) => {
+      const ask = JSON.parse(String(data));
+      state.broker.push(ask);
+      if (state.busy) { socket.end(JSON.stringify({ ok: false, message: "Try again in a moment." }) + "\n"); return; }
+      if (ask.op === "delete") state.kept = state.kept.filter((one) => one.secret !== ask.name);
+      const on = state.kept.find((one) => one.secret === ask.name)?.on;
+      socket.end(JSON.stringify(ask.op === "delete" || on ? { ok: true, state: "on" } : { ok: true, state: "asks", id: "a1", page: "https://x.example/approve/a1" }) + "\n");
+    });
+  });
+  const relay = fakeAdminRelay({ status: accountsStatus([heldAccount("anthropic", 1), heldAccount("mistral", 1, { auth: "key", slot: "mistral" })],
+    { accounts: [{ provider: "mistral", order: ["mistral"], auto: true }, { provider: "anthropic", order: ["anthropic"], auto: true }] }) });
+  const agent = fakeAgentd({ accountRows: [] });
+  await relay.listen();
+  await agent.listen();
+  await new Promise<void>((resolve) => { door.listen(join(dir, "door"), () => resolve()); });
+  await new Promise<void>((resolve) => { broker.listen(join(dir, "broker"), () => resolve()); });
+  process.env.PC_AGENT_SOCKET = agent.socketPath;
+  process.env.PC_SIGNINS_SOCKET = join(dir, "door");
+  process.env.PC_SECRETS_ADMIN_SOCKET = join(dir, "broker");
+  try {
+    let registered: any;
+    (await loadServer(relay.socketPath)).default({
+      providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+    });
+    const call = (verb: string, input: any = {}) => registered.handlers[verb](input);
+    const failed = (verb: string, input: any = {}) => call(verb, input).then(() => "", (error: any) => error.message);
+    const claude = async () => (await call("accounts.list")).rows.find((row: any) => row.row === "anthropic").accounts;
+    const relayWrites = () => relay.state.requests.filter((ask: any) => ask.method !== "GET");
+    eq("the list has the relay's account and the gate's", (await claude()).map((one: any) => [one.id, one.nickname, one.email, one.usable]),
+      [["anthropic", "", "", true], ["anthropic-2-work", "work", "work@example.com", true]]);
+
+    const started = await call("login.start", { provider: "anthropic", account: "new", nickname: "home" });
+    eq("a new sign-in gets the first number free in both stores", state.asked.pop(), ["POST", "/v1/login", { provider: "anthropic", account: "anthropic-3-home", new: true }]);
+    state.kept.push(signIn("anthropic-3-home", "home@example.com", { on: false }));
+    state.view = { account: "home@example.com", secret: "SECRET_anthropic-3-home" };
+    const done = await call("login.finish", { id: started.id, code: " c0de " });
+    eq("the code is trimmed", state.asked.pop()[2], { code: "c0de" });
+    eq("a stored sign-in still needs the passkey", [done.status, done.confirm], ["done", "anthropic-3-home"]);
+    eq("... which its row says too", (await claude()).find((one: any) => one.id === "anthropic-3-home").confirm, true);
+    eq("the passkey is asked on the broker's page", await call("login.confirm", { account: "anthropic-3-home" }), { page: "https://x.example/approve/a1", on: false });
+    eq("... for that sign-in", state.broker.at(-1), { op: "allow", name: "SECRET_anthropic-3-home", mode: "standing" });
+    eq("not confirmed yet", await call("login.confirmed", { account: "anthropic-3-home" }), { on: false });
+    state.kept.at(-1).on = true;
+    eq("confirmed", await call("login.confirmed", { account: "anthropic-3-home" }), { on: true });
+
+    const twin = await call("login.start", { provider: "anthropic", account: "new" });
+    state.kept.push(signIn("anthropic-4", "WORK@example.com", { on: false }));
+    state.view = { account: "WORK@example.com", secret: "SECRET_anthropic-4" };
+    state.busy = true;
+    eq("a failed take-back is an error", await failed("login.finish", { id: twin.id, code: "x" }), "Try again in a moment.");
+    state.busy = false;
+    const refused = await call("login.finish", { id: twin.id, code: "x" });
+    eq("... that can be tried again: one person twice is taken back, in words", [refused.status, refused.message, state.kept.length],
+      ["failed", "You are already signed in as work@example.com (work), so nothing was added.", 2]);
+    const later = await call("login.start", { provider: "anthropic", account: "new" });
+    state.kept[0].on = false;
+    state.kept.push(signIn("anthropic-4", "work@example.com", { on: false }));
+    eq("... and one whose passkey step is left is named as that", (await call("login.poll", { id: later.id })).message,
+      "You already have an account for work@example.com (work). Finish signing in there. Nothing was added.");
+    state.kept[0].on = true;
+    const again = await call("login.start", { provider: "anthropic", account: "anthropic-3-home" });
+    eq("signing in again is not a new account", state.asked.pop()[2], { provider: "anthropic", account: "anthropic-3-home" });
+    state.view = { account: "work@example.com", secret: "SECRET_anthropic-3-home", on: true };
+    const other = await call("login.poll", { id: again.id });
+    eq("... and as somebody already here it is only said", [other.status, other.message, state.kept.length],
+      ["done", "work@example.com is also signed in as work, so both accounts use the same plan.", 2]);
+    state.gone = true;
+    eq("a sign-in the gate no longer holds has failed", (await call("login.poll", { id: again.id })).status, "failed");
+    state.gone = false;
+    await call("login.start", { provider: "mistral" });
+    eq("a sign-in never takes the name of a key", state.asked.pop()[2], { provider: "mistral", account: "mistral-2", new: true });
+
+    await call("model.set", { provider: "anthropic", key: "k-123456789", account: "new", nickname: "api" });
+    eq("a new key is numbered over both stores", JSON.parse(relayWrites().at(-1).body).nickname, "4-api");
+    await call("model.set", { provider: "anthropic", key: "k-123456789" });
+    eq("... and never takes the name of a sign-in", [JSON.parse(relayWrites().at(-1).body).slot, JSON.parse(relayWrites().at(-1).body).nickname], ["new", "4"]);
+    const before = [state.broker.length, relayWrites().length];
+    const changed = await call("accounts.remove", { id: "mistral", kind: "subscription" });
+    eq("an account of the other kind than the page showed is left alone", [changed.error, state.broker.length, relayWrites().length],
+      ["This account has changed, so nothing was removed. Look again.", ...before]);
+    await call("accounts.remove", { id: "anthropic-3-home", kind: "subscription" });
+    eq("removing one only the gate has asks the relay nothing", [state.broker.at(-1), relayWrites().at(-1).method], [{ op: "delete", name: "SECRET_anthropic-3-home" }, "PUT"]);
+    state.kept.push(signIn("anthropic", "pier@example.com"));
+    await call("accounts.remove", { id: "anthropic", kind: "subscription" });
+    eq("one the relay is signed in to as well leaves both", [state.broker.at(-1).name, relayWrites().at(-1).path], ["SECRET_anthropic", "/v1/model?provider=anthropic"]);
+
+    state.refuse = "Claude did not answer. Try again.";
+    eq("a refusal is the gate's sentence", await failed("login.start", { provider: "anthropic" }), "Claude did not answer. Try again.");
+    check("no sign-in went to the relay", !relay.state.requests.some((ask: any) => ask.path.startsWith("/v1/login")));
+    state.kept = [{ provider: "anthropic" }];
+    check("a list this build can't read is an error, not half a list", (await failed("accounts.list")) !== "");
+  } finally {
+    delete process.env.PC_SIGNINS_SOCKET;
+    delete process.env.PC_SECRETS_ADMIN_SOCKET;
+    delete process.env.PC_AGENT_SOCKET;
+    door.close();
+    broker.close();
+    await relay.close();
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.accountsPage = async () => {
   const { dir, loaded, captureKey } = await loadAppInTemp("j4c-accounts-", { captureTree: true });
   const elements = (node: any): any[] => {
@@ -19132,6 +19259,10 @@ cases.accountsPage = async () => {
     press("Sign in again", draw({ row: out }));
     press("Replace key", draw({ row: out }));
     eq("an account that cannot answer is renewed in place", sent.splice(0), [["renew", "anthropic-2-work"], ["renew", "anthropic-3"]]);
+    const waiting = { ...row, accounts: [account("anthropic", 1, { usable: false, confirm: true })] };
+    check("a sign-in without its passkey says so", text(draw({ row: waiting })).includes("Needs your passkey"));
+    press("Finish signing in", draw({ row: waiting }));
+    eq("... and can be finished from its row", sent.splice(0), [["renew", "anthropic"]]);
     const renewing = elements(draw({ row: out, renewing: "anthropic-3" })).find((node) => node.type === loaded.AddAccount);
     eq("... as itself", renewing?.props.account.id, "anthropic-3");
     const arrows = elements(tree).filter((node) => /^Move /.test(node.props?.["aria-label"] ?? ""));
