@@ -2287,8 +2287,8 @@ const allMutants = [
     claim: PI_RECORD_CLAIM,
     name: "the install names the package instead of the answered record",
     file: "src/host.ts",
-    from: "    const installed = await installPackage(String(decision.record ?? \"\"));",
-    to: "    const installed = await installPackage(facts.name + \"@\" + facts.version);",
+    from: "      : await installPackage(record);",
+    to: "      : await installPackage(facts.name + \"@\" + facts.version);",
     case: "piPackage",
   },
   {
