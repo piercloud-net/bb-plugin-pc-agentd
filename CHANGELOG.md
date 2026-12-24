@@ -2,15 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.116] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The Updates card stops naming a day for a check that is minutes old: under twelve hours it draws the
+clock alone ("Checked for a new piercloud version 23:27 (37 minutes ago)") and keeps the day word
+("yesterday at", "on 24 Dec 2026 at") for a check older than that. The console's card and the
+piercloud's own updates page now say it the same way.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
 - The check under twelve hours names its clock, not a day word (closes #680)
+- bb takes its sign-in from the piercloud's own secret gate, where the piercloud says so (closes #679); off in this release, and its piercloud's half is pc-tenant #7518
 
 
 ## [0.2.115] - 2026-12-24
