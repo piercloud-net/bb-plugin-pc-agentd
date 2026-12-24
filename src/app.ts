@@ -3545,6 +3545,38 @@ export function updateWhen(value: any = undefined, now: any = undefined) {
   return updateNewsWhen(parsed, clockNow);
 }
 
+// UPDATE_CHECK_DAY_MS is when the release check's own instant starts needing its day named.
+//
+// THE DAY WORD IS FOR A CHECK A PERSON COULD HAVE LOST TRACK OF, NOT FOR ONE AN HOUR OLD (main,
+// 2026-12-24; user walk run 350-A, test's home and 30-card at 00:04Z): the card read "Checked for a
+// new piercloud version yesterday at 23:27 (37 minutes ago)." Every word of it was true -- the
+// check was at 23:27 and it was yesterday -- and it reads wrong at half past midnight, where
+// "yesterday" is the same evening the reader is still in. Under twelve hours the clock IS the
+// date, and the age beside it (updateAge) is what says how fresh the look is; from twelve hours the
+// day is named the way every other instant on this card names it (updateNewsWhen).
+const UPDATE_CHECK_DAY_MS = 12 * 3600 * 1000;
+
+// updateCheckWhen is the instant the release check line draws, and it is the ONE composer for it:
+// "Checked for a new piercloud version 23:27 (37 minutes ago)." under twelve hours, and the day
+// word after that. The walls are updateWhen's, unchanged and read here rather than copied: an
+// instant this card may not print is refused before any naming, and a value with no instant gets
+// no clock.
+//
+// THE OTHER DRAWER OF THIS SENTENCE ALREADY SPEAKS THIS WAY (pc-tenant's Pi Roam updates page,
+// update_page.html's time(): "15:08" today, the day AND the clock on any other day, and no day
+// word at all). One sentence, one style, whichever page a person opens.
+export function updateCheckWhen(value: any = undefined, now: any = undefined) {
+  const when = updateWhen(value, now);
+  if (when === "") return "";
+  const parsed = updateInstant(value);
+  // updateWhen vouched for this instant (its own walls), so an unreadable one cannot reach here;
+  // where it somehow does, its words stand rather than a clock this file cannot draw.
+  if (!Number.isFinite(parsed)) return when;
+  const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
+  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return updateClock(new Date(parsed));
+  return when;
+}
+
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
 //
 // Pier opened this page fifteen minutes after his piercloud went 0.3.145001 ->
@@ -3877,7 +3909,7 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   const stamp = own !== "" ? own
     : view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
       ? view.generated_at : "";
-  const checked = stamp === "" ? "" : updateWhen(stamp);
+  const checked = stamp === "" ? "" : updateCheckWhen(stamp, now);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
 }
 
