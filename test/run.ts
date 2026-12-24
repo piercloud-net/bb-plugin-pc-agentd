@@ -19502,6 +19502,108 @@ cases.replayFinished = async () => {
   }
 };
 
+
+// cases.restartRetry: BB'S OWN RESTART-RESUME NEVER BECOMES A PROMPT (the plugin's #612,
+// pier 2026-12-24). After a bb restart the server half wakes each chat whose run pc-agentd
+// still holds with threads.retry, and bb's retry carries a turn of its own -- the run is
+// taken back on thread/resume, and then a turn/start arrives whose every block bb marked
+// agent-only (apps/server's retryInput). Submitting it put a second prompt into a run that
+// was already answering: "Command turn.submit failed" over a live run, or a model answering
+// a message nobody sent. The bridge answers that request with the run it has.
+//
+// THREE SHAPES, and the two negatives matter as much as the fix: a person's own message over
+// a live run is still submitted (cases.startQueued's rule), and an agent-only turn with NO
+// run of this thread taken back is submitted too (that is a retry of a message the daemon
+// never received, and running it is the point).
+cases.restartRetry = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-retry-"));
+  const agent = fakeAgentd({ display: true, awaitAnswer: true, keepWatch: true, script: ["one"] });
+  await agent.listen();
+  const submits = () => agent.state.frames.filter((f: any) => f.op === "submit");
+  try {
+    // --- the life that starts the turn and dies inside it.
+    const first = await loadHost(agent.socketPath);
+    const firstBridge = first.experimental_providerBridge;
+    const out1 = captureStdout();
+    let submittedFirstLife = 0;
+    try {
+      firstBridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_retry", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("thread", () => out1.messages.some((m: any) => m.id === 1));
+      firstBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "thr_retry", clientRequestId: "turn-retry", input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the live call", () => deltasFor(out1.messages, "thr_retry").some((d: any) => d.kind === "item.open" && d.item?.type === "tool"));
+      submittedFirstLife = submits().length;
+    } finally {
+      out1.restore();
+      firstBridge.onClose();
+    }
+    eq("the person's message was submitted once, in the life that started it", submittedFirstLife, 1);
+
+    // --- bb is back. Its wake calls threads.retry; the bridge takes the run back on
+    // thread/resume and the retry's turn arrives with bb's agent-only marks.
+    const second = await loadHost(agent.socketPath);
+    const bridge = second.experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/resume", params: { threadId: "thr_retry", cwd: "/" } }));
+      await waitFor("the resume", () => out.messages.some((m: any) => m.id === 2), 8000);
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: {
+        threadId: "thr_retry", clientRequestId: "turn-retry",
+        input: [{ type: "text", text: "Please continue.", mentions: [], visibility: "agent-only" }], options: {} } }));
+      await waitFor("the retry's answer", () => out.messages.some((m: any) => m.id === 3), 8000);
+      eq("bb's restart-resume is answered, not refused", out.messages.find((m: any) => m.id === 3)?.error, undefined);
+      eq("... and it wrote NO submit: the run it reached was already answering", submits().length, 1);
+
+      // A PERSON'S OWN MESSAGE over a live run is still the person's: it is submitted, and
+      // the daemon queues it behind the run exactly as cases.startQueued has it. Read HERE,
+      // while the run is live: after the run's end the question cannot be asked.
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "turn/start", params: {
+        threadId: "thr_retry", clientRequestId: "turn-person", input: [{ type: "text", text: "and one more thing" }], options: {} } }));
+      await waitFor("the person's turn", () => submits().length === 2, 8000);
+      eq("... a message with no agent-only mark is a person's, and it is submitted",
+        submits().map((f: any) => f.text), ["go", "and one more thing"]);
+
+      // The run then ends with nobody prompting anything, and the chat draws its own answer.
+      agent.resume("conv-1", "the answer the run had");
+      await waitFor("the run's own answer", () => deltasFor(out.messages, "thr_retry").some((d: any) => d.kind === "item.close" && d.item?.text === "the answer the run had"), 8000);
+      eq("the run's own answer is drawn once, and nothing was prompted for it",
+        deltasFor(out.messages, "thr_retry").filter((d: any) => d.kind === "item.close" && d.item?.type === "agentMessage").map((d: any) => d.item.text),
+        ["the answer the run had"]);
+      eq("... so the chat has one answer, and the retry prompted nothing", submits().length, 2);
+    } finally {
+      out.restore();
+      bridge.onClose();
+    }
+
+    // --- AND THE OTHER SIDE OF THE MARK: with no run taken back for this thread, an
+    // agent-only retry IS submitted. bb retries a turn the daemon never received, and the
+    // whole point of that retry is that the message runs.
+    const third = await loadHost(agent.socketPath);
+    const lost = third.experimental_providerBridge;
+    const out3 = captureStdout();
+    try {
+      lost.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
+      lost.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+      lost.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_lost", cwd: "/", options: {}, instructionMode: "default" } }));
+      await waitFor("the second thread", () => out3.messages.some((m: any) => m.id === 2));
+      lost.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: {
+        threadId: "thr_lost", clientRequestId: "turn-lost",
+        input: [{ type: "text", text: "what I typed", visibility: "agent-only" }], options: {} } }));
+      await waitFor("the retried message", () => submits().length === 3, 8000);
+      eq("... an agent-only turn with no run taken back here is still a submit, because that retry is a lost message",
+        submits().slice(2).map((f: any) => [f.conversation, f.text]), [["conv-2", "what I typed"]]);
+    } finally {
+      out3.restore();
+      lost.onClose();
+    }
+  } finally {
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.wake: A CHAT THE DAEMON IS STILL RUNNING IS WOKEN, AND NO OTHER CHAT EVER
 // IS (lane durable-shared). bb plans no resume for a SERVER restart
 // (planRestartResumes runs inside "if (replacedSession && !sameDaemonInstance)",
