@@ -4906,7 +4906,14 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const QUIET_NOTICE_MUTANTS = ([
-  [QUIET_NOTICE_CLAIM, "an agent's line never reaches the main chat", "src/host.ts", 'if (typeof place.main === "string" && typeof event.above === "string") sayWarning(place.main, event.above);', "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "an agent's line never reaches the main chat", "src/host.ts", 'if (typeof place.main !== "string" || typeof event.above !== "string") return;', "return;", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a resting main chat's line is drawn in the agent's chat", "src/host.ts", "if (state.open.has(place.main)) return sayWarning(place.main, above);", "return sayWarning(place.main, above);", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a stopped main chat counts as open", "src/host.ts", "      state.open.delete(params.threadId);\n      // A person's Stop", "      // A person's Stop", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a waiting line is said again", "src/host.ts", "      unlinkSync(join(root, name));\n", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a waiting line is said where its chat is not open", "src/host.ts", "      if (!state.open.has(threadId)) continue;\n", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a main chat in another bridge hears it only when it opens again", "src/host.ts", "{ persistent: false }, sayWaitingNotices)", "{ persistent: false }, () => {})", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a chat that opens does not look for its lines", "src/host.ts", "        sayWaitingNotices();\n", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "the main chat hears the agent's id and not its name", "src/host.ts", "event.above.replaceAll(threadId, () => place.name ?? threadId)", "event.above", "quietNotice"],
   [QUIET_NOTICE_CLAIM, "a line drawn before is drawn again", "src/host.ts", "if (place?.show !== true) return;", "", "quietNotice"],
   [QUIET_NOTICE_CLAIM, "a drawn line is not remembered", "src/server.ts", "await kv.set(NOTICES_SHOWN_KEY, [...shown, mark].slice(-NOTICES_SHOWN_KEPT));", "", "quietNotice"],
   [QUIET_NOTICE_CLAIM, "two at once lose one", "src/server.ts", "noticesTail = answer.catch(() => undefined);", "", "quietNotice"],

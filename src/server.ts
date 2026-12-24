@@ -3574,6 +3574,16 @@ async function agentMainChat(sdk: any, threadId: string): Promise<string> {
   return id;
 }
 
+/** An agent chat's title, empty when bb has none or does not answer. */
+async function agentTitle(sdk: any, threadId: string): Promise<string> {
+  try {
+    const row = await sdk.threads.get({ threadId });
+    return typeof row?.title === "string" ? row.title.slice(0, 100) : "";
+  } catch {
+    return "";
+  }
+}
+
 /** How many agents run in this chat's tree: its children and THEIR children,
  * counted by bb's own status word. An idle chat holds no slot — a parent waiting
  * on its own child has released its place, which is the CLI's rule too. */
@@ -5825,7 +5835,10 @@ function handlers(bb: any = undefined) {
     "notice.place": async (input: any) => {
       if (!(await firstNotice(bb, input.threadId, input.line))) return { show: false };
       const main = await agentMainChat(bb.sdk, input.threadId);
-      return main === input.threadId ? { show: true } : { show: true, main };
+      if (main === input.threadId) return { show: true };
+      const title = await agentTitle(bb.sdk, input.threadId);
+      const name = agentNameInTitle(title) || title;
+      return { show: true, main, ...(name === "" ? {} : { name }) };
     },
     // seen.status reads the card's file and nothing else: a missing file is
     // never_fetched, an unreadable one is unavailable, and a file older than
