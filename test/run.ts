@@ -1354,12 +1354,15 @@ cases.workspace = async () => {
   await agent.listen();
   const home = process.env.PC_TENANT_HOME;
   process.env.PC_TENANT_HOME = TENANT_FIXTURE;
+  // The unit names the work folder, and a chat without a project opens below it.
+  const work = process.env.PC_BB_PROJECTS;
+  process.env.PC_BB_PROJECTS = TENANT_FIXTURE + "/personal/pc";
   const host = await loadHost(agent.socketPath);
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
   try {
     const PREFIX = "/var/lib/pc-bb/plugins/environment-personal-workspace/host-data/workspaces";
-    const ZONE = TENANT_FIXTURE + "/projects/.threads";
+    const ZONE = TENANT_FIXTURE + "/personal/pc/.threads";
     // A personal-workspace thread: the slice-root path bb announces becomes the
     // hidden projects area the dev zone binds it to.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ws_personal", cwd: PREFIX + "/thr_ws_personal", options: {}, instructionMode: "default" } }));
@@ -1404,6 +1407,8 @@ cases.workspace = async () => {
     await agent.close();
     if (home === undefined) delete process.env.PC_TENANT_HOME;
     else process.env.PC_TENANT_HOME = home;
+    if (work === undefined) delete process.env.PC_BB_PROJECTS;
+    else process.env.PC_BB_PROJECTS = work;
   }
 };
 
