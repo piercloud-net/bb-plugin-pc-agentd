@@ -3266,7 +3266,7 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
   // In flight until the answer is committed, so the sweep in stage() keeps this
   // request's pending copy and drops every copy with no live card.
   state.pluginInFlight.add(request.requestId);
-  let tree = null;
+  let tree: any = null;
   try {
     if (refused(request.name)) {
       await answer("refused", "", "the id " + request.name + " is one the release manages or disables, so bb asks them about none of them");
