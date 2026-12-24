@@ -18804,7 +18804,10 @@ cases.accountsPage = async () => {
     const wallets = text(draw({ row: mistral }));
     check("a plan account says Subscription", wallets.includes("Subscription \u00b7 API key"), wallets);
     check("an API account says Pay per use", wallets.includes("Pay per use \u00b7 API key"), wallets);
-    check("an account nobody answered for keeps its one line", wallets.includes("API key") && !wallets.includes("undefined"), wallets);
+    // DRAWN ALONE: in the row above, "API key" is also on the two accounts that DO carry a
+    // wallet, so that check passed whatever the third one said (maintainer loop, 2026-12-24).
+    const alone = text(draw({ row: { ...mistral, accounts: [account("mistral-3-lab", 3, { kind: "key" })] } }));
+    check("an account nobody answered for keeps its one line", alone.includes("API key") && !alone.includes("Subscription") && !alone.includes("Pay per use"), alone);
     // MEASURED ON PIER, 2026-12-23: two Claude API keys answered 400 "Your credit
     // balance is too low", and this line read "At its limit until 06:25" — a limit
     // nobody stated, and our own hour of pause shown as the provider's reset.
