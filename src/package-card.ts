@@ -85,7 +85,11 @@ export function packageFactLines(facts: PackageFactsShape): string[] {
  *
  *  NOTHING NAMES A PERSON'S OWN PI AS THE PLACE TO LOOK WHEN IT CANNOT BE: the door is the slice's, and a
  *  piercloud that carries no door says exactly that instead of refusing the request. */
-export function packageRefusalText(answer: { readonly code?: string; readonly detail?: string }, name: string = ""): string {
+export function packageRefusalText(
+  answer: { readonly code?: string; readonly detail?: string },
+  name: string = "",
+  where: "check" | "install" = "check",
+): string {
   const code = typeof answer.code === "string" ? answer.code : "refused";
   const which = name === "" ? "That package" : '"' + name + '"';
   switch (code) {
@@ -102,10 +106,20 @@ export function packageRefusalText(answer: { readonly code?: string; readonly de
       return "npm, where packages come from, did not answer as it should, so nothing was installed. Try again in a moment.";
     case "not_a_pi_package":
       return which + " is not a package pi can use, so nothing was installed. pi loads a package's extensions, skills, prompts and themes, and this one brings none of them: its files name no pi manifest and its folders hold nothing pi would load. Ask for a package that brings at least one of those.";
+    // A CEILING, NOT A CONTENT: a package over either bound was never unpacked, so nothing is wrong with it and
+    // nothing was looked inside (Pi Roam's packages.ts, the same sentence).
+    case "too_big":
+      return which + " is too big for this piercloud to read, so nothing was installed. It unpacks to more than 64 MB, or holds more than 20,000 files, and this piercloud stops at that and never unpacks it. Ask for a smaller package.";
     // TWO FAILURES, TWO TRUTHS. A refusal with pi never started left pi untouched; only a run that started and
     // stopped can have written a part of the package (pc-acts tells them apart by the helper's own exit status).
     case "install_partial":
-      return which + " did not install as you approved it. pi ran, so part of it may be in pi's folder, and none of it counts as approved. Remove it with pi remove npm:" + (name === "" ? "<name>" : name) + " before you ask again.";
+      // A CUT INSTALL IS NOT ALWAYS THIS PACKAGE'S (reader, 2026-12-24): pc-acts answers the NEXT frame with this code
+      // once, before it carries that frame out, and its detail names the door's record, not a package. Said to a person
+      // who has just asked for something else, the install path's sentence would name the wrong package and send them to
+      // remove a package that is not there.
+      return where === "install"
+        ? which + " did not install as you approved it. pi ran, so part of it may be in pi's folder, and none of it counts as approved. Remove it with pi remove npm:" + (name === "" ? "<name>" : name) + " before you ask again."
+        : "The install this piercloud started before this one did not finish, so part of that package may be in pi's folder and none of it counts as approved. It is not the package you just asked for, so nobody was asked about it. Ask me again and I will ask you again.";
     case "install_failed":
       // No claim about asking again: the same refusal comes from a registry that was down for a minute and from
       // one that will never answer, and the person is the one who knows which.
@@ -128,11 +142,17 @@ export function packageRefusalText(answer: { readonly code?: string; readonly de
     case "not_permitted":
       return "This piercloud's install service will not accept the app's own user, so nothing was installed. This is a fault of how this piercloud is set up, not of your request. The agent can ask piercloud about it.";
     case "door_down":
-      return "This piercloud's install service did not answer, so nothing was installed. Ask again in a moment; if it keeps happening, the agent can ask piercloud about it.";
+      // A DOOR THAT DIED WHILE INSTALLING SAYS NOTHING ABOUT WHAT IT WROTE (reader, 2026-12-24): the sweep above is the
+      // witness for a cut install, and it answers on the next press. Before a card, the door installed nothing.
+      return where === "install"
+        ? "This piercloud's install service stopped answering while it was installing " + which + ", so I cannot say whether it finished. Ask me again: the next answer says what is in pi's folder, and none of it counts as approved until then."
+        : "This piercloud's install service did not answer, so nothing was installed. Ask again in a moment; if it keeps happening, the agent can ask piercloud about it.";
     case "busy":
       return "Other packages are being looked up right now, so nobody was asked. Ask again in a moment.";
     default:
-      return "This piercloud can't install packages right now, so nothing was installed. Nothing is wrong with what was asked for. Try again later.";
+      return where === "install"
+        ? "This piercloud could not finish the install, so I cannot say the package is there. Ask me again and I will ask this piercloud."
+        : "This piercloud can't install packages right now, so nothing was installed. Nothing is wrong with what was asked for. Try again later.";
   }
 }
 

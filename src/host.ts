@@ -3558,7 +3558,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // BEFORE ANY CARD: exactly what a yes would install, or why nothing can be asked (src/acts.ts).
     const looked = await checkPackage(source);
     if (looked.ok !== true) {
-      const sentence = packageRefusalText(looked, piPackageWord(source));
+      const sentence = packageRefusalText(looked, piPackageWord(source), "check");
       debugLine("pi package " + requestId + ": the door said " + String(looked.code ?? "") + (looked.detail === undefined ? "" : " (" + String(looked.detail) + ")"));
       drawPackageLine(threadId, { requestId, name: "", version: "", stage: "refused", sentence, partial: false });
       await answer("refused", "", sentence, piPackageWord(source), "");
@@ -3591,7 +3591,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     });
     const installed = await installPackage(String(decision.record ?? ""));
     if (installed.ok !== true) {
-      const sentence = packageRefusalText(installed, facts.name);
+      const sentence = packageRefusalText(installed, facts.name, "install");
       debugLine("pi package " + requestId + ": pc-acts refused the install: " + String(installed.code ?? "") + (installed.detail === undefined ? "" : " (" + String(installed.detail) + ")"));
       drawPackageLine(threadId, {
         requestId,

@@ -2292,6 +2292,35 @@ const allMutants = [
     case: "piPackage",
   },
   {
+    // A ceiling is a fact about size: without this case a package nothing looked inside was told its request was fine.
+    claim: PI_TRUTH_CLAIM,
+    name: "a package too big to read is told something is wrong with the request",
+    file: "src/package-card.ts",
+    from: '    case "too_big":',
+    to: '    case "too_big_silent":',
+    case: "piPackage",
+  },
+  {
+    // A cut install the door sweeps up belongs to ANOTHER request: saying it in the install's words names a package
+    // that was never approved and tells the person to remove the one they just asked for.
+    claim: PI_TRUTH_CLAIM,
+    name: "a cut install another request started is said in this package's words",
+    file: "src/package-card.ts",
+    from: '      return where === "install"\n        ? which + " did not install as you approved it.',
+    to: '      return true\n        ? which + " did not install as you approved it.',
+    case: "piPackage",
+  },
+  {
+    // A door that died while installing may have written part of the package: the check's sentence is only true of a
+    // door that died before anything was installed.
+    claim: PI_TRUTH_CLAIM,
+    name: "a door that died mid-install is said to have installed nothing",
+    file: "src/package-card.ts",
+    from: '      return where === "install"\n        ? "This piercloud\'s install service stopped answering',
+    to: '      return false\n        ? "This piercloud\'s install service stopped answering',
+    case: "piPackage",
+  },
+  {
     // A decline is the owner's answer, not a reason to ask the door anything.
     claim: PI_TRUTH_CLAIM,
     name: "a declined card asks the door to install anyway",

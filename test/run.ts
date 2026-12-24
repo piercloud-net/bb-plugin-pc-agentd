@@ -6839,6 +6839,31 @@ cases.piPackage = async () => {
     check("and the sentence says pi ran, so a part of it may be in pi's folder",
       /^"dino-pkg" did not install as you approved it\. pi ran, so part of it may be in pi's folder, and none of it counts as approved\. Remove it with pi remove npm:dino-pkg before you ask again\.$/.test(String(partial.reason)));
 
+    // --- a package bigger than this piercloud reads: about its size, never about what it brings ---
+    // (reader, 2026-12-24: too_big had no case and fell to the default, which said nothing was wrong with the
+    // request — said of a package nothing had ever looked inside.)
+    acts.answer = () => ({ ok: false, code: "too_big" });
+    const huge = await ask({ requestId: "pp_toobig", source: "huge-pkg@1.0.0", name: "huge-pkg", version: "1.0.0" }, "p8");
+    eq("a package too big to read is refused", huge.outcome, "refused");
+    check("and the sentence is about its size, never about what it brings",
+      /^"huge-pkg" is too big for this piercloud to read, so nothing was installed\. It unpacks to more than 64 MB, or holds more than 20,000 files, and this piercloud stops at that and never unpacks it\. Ask for a smaller package\.$/.test(String(huge.reason)));
+
+    // --- A CUT INSTALL SOMEWHERE ELSE ANSWERS THE NEXT CHECK (pc-acts sweeps before every frame): the person has
+    // just asked for another package, so the sentence may not name theirs, nor say they approved it.
+    acts.answer = () => ({ ok: false, code: "install_partial", detail: "the install this door last started (apr-1) did not finish" });
+    const sawCut = await ask({ requestId: "pp_sawcut", source: "other-pkg@2.0.0", name: "other-pkg", version: "2.0.0" }, "p9");
+    eq("a cut install the door reports before this ask refuses it", sawCut.outcome, "refused");
+    check("and the sentence says the cut install was not this package's",
+      /^The install this piercloud started before this one did not finish, so part of that package may be in pi's folder and none of it counts as approved\. It is not the package you just asked for, so nobody was asked about it\./.test(String(sawCut.reason)));
+    check("and it never sends the person to remove the package they just named", !/pi remove npm:other-pkg/.test(String(sawCut.reason)));
+
+    // --- a door that dies WHILE INSTALLING cannot say nothing was installed ---
+    acts.answer = (frame: any) => (frame.op === "package-check" ? facts : { ok: false, code: "door_down" });
+    const died = await ask({ requestId: "pp_died", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p10");
+    eq("a door that dies mid-install is a refusal", died.outcome, "refused");
+    check("and the sentence says it cannot say whether the install finished",
+      /^This piercloud's install service stopped answering while it was installing "dino-pkg", so I cannot say whether it finished\. Ask me again: the next answer says what is in pi's folder, and none of it counts as approved until then\.$/.test(String(died.reason)));
+
     // --- declined: the door is never asked to install ----------------------
     decline();
     const installsBefore = doorFrames().filter((frame: any) => frame.op === "package-install").length;
