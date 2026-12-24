@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.102] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+A helper works in the same folder as the chat that started it, also when that folder is a git repo; it no longer gets a copy of its own. And a chat without a project opens in your piercloud's work folder, ~/personal/pc. A piercloud that still keeps its work in ~/projects has to move it first.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A quiet line of the agent, in its own chat and in the main chat (closes #588) ([#589](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/589))
+- A chat without a project opens in the work folder the unit names (closes #587)
+- A helper's chat works in its parent's folder (closes #591) ([#592](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/592))
+
+
 ## [0.2.101] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
