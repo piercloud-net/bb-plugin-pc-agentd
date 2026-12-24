@@ -466,14 +466,17 @@ export function fakeAgentd(options: any = {}) {
         const event = events[index];
         setTimeout(() => {
           emit(conversation, event);
-          if (event.type !== "account.switched") return;
-          const next = "submission-" + String(index + 2);
-          emit(conversation, { type: "state", state: "running" });
-          emit(conversation, { type: "turn.started", turn: next, requestId: "fallback-continue:task-" + String(index + 1) });
-          if (index + 1 < events.length) { step(index + 1, next); return; }
-          emit(conversation, { type: "assistant.delta", turn: next, text: "from the next account" });
-          emit(conversation, { type: "assistant.completed", turn: next, text: "from the next account" });
-          finish(conversation, next, "completed");
+          if (event.type !== "account.switched" && event.state !== "switched" && event.state !== "waits") return;
+          setTimeout(() => {
+            if (record.stopped === true) return;
+            const next = "submission-" + String(index + 2);
+            emit(conversation, { type: "state", state: "running" });
+            emit(conversation, { type: "turn.started", turn: next, requestId: "fallback-continue:task-" + String(index + 1) });
+            if (index + 1 < events.length) { step(index + 1, next); return; }
+            emit(conversation, { type: "assistant.delta", turn: next, text: "from the next account" });
+            emit(conversation, { type: "assistant.completed", turn: next, text: "from the next account" });
+            finish(conversation, next, "completed");
+          }, event.state === "waits" ? options.accounts.waitMs : 0);
         }, options.accounts.afterMs ?? 10);
       };
       setImmediate(() => step(0, turnId));

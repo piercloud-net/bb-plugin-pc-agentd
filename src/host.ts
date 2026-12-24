@@ -1416,6 +1416,8 @@ const NOTICE_PLACE_TIMEOUT_MS = 5000;
  * accounts' names and the person's time zone); a line it cannot give in time is
  * said without the names, never with an account id. */
 async function accountLine(event: any = undefined) {
+  // An agent's own model list: the daemon's sentence names models, not accounts, and is said as it is.
+  if (event.type === "model.fallback") return event.text;
   try {
     const answer = await pluginRpc(PLUGIN_ID, "accounts.line", event, ACCOUNT_LINE_TIMEOUT_MS);
     if (typeof answer?.text === "string" && answer.text !== "") return answer.text;
@@ -1540,7 +1542,14 @@ function sayWaitingNotices() {
 
 /** True when the event was part of a switch and is dealt with. */
 function onAccountEvent(threadId: any = undefined, turn: any = undefined, event: any = undefined) {
-  if (event.type === "account.switched") {
+  // An agent with a list of models of its own (its file's scoped_models) goes on the same way: a switch, a wait before
+  // the next try, or none left.
+  const own = event.type === "model.fallback" ? event.state : undefined;
+  if (own === "waits") {
+    if (turn.held !== undefined) holdFailedTurn(threadId, turn, turn.held.event, Math.max(0, event.until - Date.now()) + turnStartTimeoutMs());
+    return true;
+  }
+  if (event.type === "account.switched" || own === "switched") {
     if (turn.held !== undefined) {
       // The answer is coming: keep the failure as the fallback for a next turn that
       // never starts, on the bound every other start is measured by.
@@ -1553,8 +1562,8 @@ function onAccountEvent(threadId: any = undefined, turn: any = undefined, event:
     }
     return true;
   }
-  if (event.type === "accounts.resting" || event.type === "accounts.exhausted") {
-    // Both lines are a turn's end: every account is at its limit, or every one
+  if (event.type === "accounts.resting" || event.type === "accounts.exhausted" || own === "spent") {
+    // All lines are a turn's end: every account is at its limit, or every one
     // failed this turn. The held failure is said with that line, once.
     if (turn.held !== undefined) sayAccountLine(threadId, turn, event, (text: any) => failHeldTurn(threadId, turn, text));
     return true;
@@ -6462,6 +6471,9 @@ async function dispatch(message: any = undefined) {
           // request() dials and handshakes under the same bound: an interrupt
           // against a silent daemon fails the stop instead of hanging bb.
           await state.client.request("abort", { conversation: record.conversation });
+          // Between two models no run is there to end the turn: the stop does.
+          const turn = state.turns.get(params.threadId);
+          if (clearAccountHold(turn) !== null) sendTurnClose(params.threadId, turn.turn, "interrupted");
         }
         sendResult(id, { ok: true });
       } catch (error: any) {

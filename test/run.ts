@@ -18711,6 +18711,20 @@ cases.accountSwitch = async () => {
   eq("a switch, then a failure no word names, is one turn with two lines", shape(mixed.deltas), [
     ["turn.open", "turn-0", ""], ["provider.warning", null, "LINE 1"], ["item.close", "turn-0", "LINE 2"], ["turn.boundary", "turn-0", "failed"]]);
 
+  // An agent with a list of models of its own: the daemon's own sentence, a wait longer than the hold, and none left.
+  const own = (state: string, rest: object) => ({ type: "model.fallback", line: "e6", state, ...rest });
+  const model = await run("thr_model", { accounts: { event: own("switched", { text: "Switched model from a/x to b/y (limit reached)" }) } });
+  eq("an agent that goes on with its next model is one turn, and the line is the daemon's", shape(model.deltas), [
+    ["turn.open", "turn-0", ""], ["provider.warning", null, "Switched model from a/x to b/y (limit reached)"],
+    ["item.close", "turn-0", "from the next account"], ["turn.boundary", "turn-0", "completed"]]);
+  eq("... which the plugin's server is not asked for", model.asked, []);
+  const waits = await run("thr_waits", { accounts: { event: own("waits", { until: Date.now() + 600 }), waitMs: 500 } }, "100");
+  eq("a wait before the next try says nothing and is no end, though it is longer than the hold", shape(waits.deltas), [
+    ["turn.open", "turn-0", ""], ["item.close", "turn-0", "from the next account"], ["turn.boundary", "turn-0", "completed"]]);
+  const none = await run("thr_none", { accounts: { event: own("waits", { until: Date.now() }), waitMs: 0, chain: [own("spent", { text: "No model of this agent's list answered." })] } });
+  eq("when its whole list failed the turn ends once, with that sentence", shape(none.deltas), [
+    ["turn.open", "turn-0", ""], ["item.close", "turn-0", "No model of this agent's list answered."], ["turn.boundary", "turn-0", "failed"]]);
+
   const late = await run("thr_late", { accounts: { event: switched, afterMs: 200 } }, "30", (deltas) => deltas.filter((d) => d.kind === "turn.boundary").length === 2);
   eq("a switch after the failure was told opens the next account's own turn", shape(late.deltas).filter((entry) => entry[0] !== "item.close"), [
     ["turn.open", "turn-0", ""], ["turn.boundary", "turn-0", "failed"], ["turn.open", "submission-2", ""], ["provider.warning", null, "LINE 1"], ["turn.boundary", "submission-2", "completed"]]);
