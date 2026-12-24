@@ -108,6 +108,10 @@ jobs:
           # correctly, and the job could never run. The tag this run published IS the
           # one pointing at this commit: the checkout is full (fetch-depth 0), every
           # tag is local, and the newest version among those on HEAD is that one.
+                    # AND THE TAGS MUST BE HERE: actions/checkout with fetch-depth 0 fetches the
+          # history but NOT the tags (fetch-tags defaults to false), so the first run of
+          # this step found none and refused its own release. Measured 17:55Z.
+          git fetch --tags --force --quiet
           tag="$(git tag --points-at "${GITHUB_SHA}" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+' | sort -V | tail -1)"
           [ -n "${tag}" ] || { echo "::error::no tag points at ${GITHUB_SHA}, so no release was published by this run"; exit 1; }
           gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null \
