@@ -3066,7 +3066,10 @@ cases.server = async () => {
     ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
-      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "question.answer", "questions.answer", "questions.list", "seen.status", "sidechat.open",
+      // questions.answer is NOT here any more (2026-12-24): an op is handed its input alone, so it could not tell the
+      // piercloud's owner from a member, and the answer spends the owner's authority. The press is the plugin's own
+      // HTTP route now (question-answer.ts, POST /questions/answer), where the gate's identity is on the request.
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "question.answer", "questions.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
       "updates.setWindow",
       "updates.status"]);

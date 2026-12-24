@@ -1,15 +1,30 @@
 // The questions agents ask in the piercloud's other apps (Pi Roam), as a small card in bb's corner: an answer here is the
 // answer there. bb's own questions are its own cards in their chats (questions.ts) and never come through here.
+//
+// THE PRESS IS THE OWNER'S, and it goes through this plugin's own route, not an op (server.ts's answerQuestion,
+// question-answer.ts): bb's home gate admits every member of the piercloud, and an op is handed its input alone, so an
+// op could not tell the owner from a member. The route reads the gate's identity off the request. The card asks who is
+// looking first (the same whoami answer the name chip reads) and draws one plain sentence instead of the buttons for
+// anybody else, so a member is not offered a press that would be refused.
 import { createElement as h, useCallback, useEffect, useState } from "react";
-import { useRpc } from "@get-bb/plugin-sdk/app";
+import { experimental_usePluginId, useRpc } from "@get-bb/plugin-sdk/app";
+import { OWNER_ONLY } from "./question.ts";
 
 const LOOK_EVERY_MS = 5000;
 const NOTE_FOR_MS = 4000;
 const APP_NAMES: Record<string, string> = { roam: "Pi Roam" };
 
+/** One route of this plugin's own, by the address bb serves a plugin's http handlers on (whoami's own shape). */
+function pluginRoute(pluginId: any, route: string) {
+  return "/api/v1/plugins/" + String(pluginId) + "/http" + route;
+}
+
 export function OtherAppsQuestions() {
   const rpc = useRpc();
+  const pluginId = experimental_usePluginId();
   const [questions, setQuestions] = useState([] as any[]);
+  // null until the answer is in: no button is drawn before the card knows whose press it is.
+  const [owner, setOwner] = useState(null as boolean | null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   // Put away in this page only: the card lies over the message box, and a question can wait for a day.
@@ -39,6 +54,25 @@ export function OtherAppsQuestions() {
     return () => { live = false; clearTimeout(timer); };
   }, [look]);
 
+  // WHO IS LOOKING, once, from the answer the name chip already reads: the gate's alias for this session, and the
+  // alias this piercloud's own record keeps. Equal means the owner; no answer means no press is offered.
+  useEffect(() => {
+    if (typeof fetch !== "function") return undefined;
+    let live = true;
+    fetch(pluginRoute(pluginId, "/whoami"), { credentials: "same-origin", cache: "no-store" })
+      .then((response: any) => (response && response.ok ? response.json() : null))
+      .then((payload: any) => {
+        if (!live) return;
+        setOwner(payload !== null && typeof payload === "object" && payload.alias !== "" && payload.alias === payload.slice);
+      })
+      .catch(() => {
+        if (live) setOwner(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [pluginId]);
+
   useEffect(() => {
     if (note === "") return undefined;
     const timer = setTimeout(() => setNote(""), NOTE_FOR_MS);
@@ -50,11 +84,25 @@ export function OtherAppsQuestions() {
     press.busy = true;
     setBusy(question.record);
     try {
-      const after: any = await rpc.call("questions.answer", { record: question.record, fingerprint: question.fingerprint, decision });
+      const response: any = await fetch(pluginRoute(pluginId, "/questions/answer"), {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ record: question.record, fingerprint: question.fingerprint, decision }),
+      });
+      // 403 is the owner's own sentence, from the route (question-answer.ts): a member's press never reaches the queue.
+      if (response !== undefined && response.status === 403) {
+        setOwner(false);
+        setNote(OWNER_ONLY);
+        return;
+      }
+      const after: any = response !== undefined && response.ok ? await response.json() : null;
       setQuestions((all: any[]) => all.filter((other: any) => other.record !== question.record));
-      setNote(after.taken === true
+      setNote(after?.taken === true
         ? (decision === "yes" ? "Answered. The agent goes on." : "Declined. Nothing is done.")
-        : "This question was already answered or closed somewhere else.");
+        : after?.refused === "input" ? "Your answer did not arrive. Try again in a moment."
+          : "This question was already answered or closed somewhere else.");
     } catch {
       setNote("Your answer did not arrive. Try again in a moment.");
     } finally {
@@ -90,8 +138,13 @@ export function OtherAppsQuestions() {
           : h("p", { className: "break-words", style: { whiteSpace: "pre-wrap" } }, question.body),
         question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line))),
       h("div", { className: "flex flex-row gap-2" },
-        h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
-        h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "no") }, "Decline"),
+        // ONE PLAIN SENTENCE INSTEAD OF THE BUTTONS, for the session that is not this piercloud's owner: the same words
+        // the other app's cards draw in place of a press nobody but the owner may make. "Later" is not a press, so it stays.
+        owner === false
+          ? h("p", { className: "break-words self-center text-muted-foreground" }, OWNER_ONLY)
+          : h("button", { type: "button", disabled: busy !== "" || owner === null, className: button, onClick: () => void answer(question, "yes") }, question.yes),
+        owner === false ? null
+          : h("button", { type: "button", disabled: busy !== "" || owner === null, className: button, onClick: () => void answer(question, "no") }, "Decline"),
         h("button", { type: "button", disabled: busy !== "", className: "px-3 py-2 text-sm text-muted-foreground", onClick: () => putAway(question) }, "Later"),
       ),
     ),
