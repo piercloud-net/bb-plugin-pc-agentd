@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.107] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+The update page now dates the pass that actually installs packages, not the one that only downloads them, and says so when a pass found nothing to install. It names the next run only when your piercloud will really start it, and says plainly when automatic installs are turned off.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The last patch run is the install pass, and the waiting count names the next one (closes #623)
+
+
 ## [0.2.106] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
