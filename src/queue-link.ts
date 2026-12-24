@@ -55,6 +55,7 @@ function openLink(path: string): Link {
       waiting.delete(frame.id);
       clearTimeout(one.timer);
       if (frame.ok === true) one.resolve(frame.result);
+      else if (["unknown-op", "not-found", "bad-frame"].includes(frame.error?.code)) one.resolve(null);
       else one.reject(new Error("pc-agentd refused: " + String(frame.error?.code ?? "unknown")));
       if (waiting.size === 0) {
         clearTimeout(idle);
@@ -71,7 +72,7 @@ function openLink(path: string): Link {
   return link;
 }
 
-/** Asks the daemon at `path`. null: it has no queue. It throws when the daemon is away or refuses. */
+/** Asks the daemon at `path`. null: it has no queue, or no chat by that name. It throws when the daemon is away or refuses. */
 export function queueCaller(path: string): (op: string, params: any) => Promise<any> {
   let link: Link | null = null;
   return async (op, params) => {
