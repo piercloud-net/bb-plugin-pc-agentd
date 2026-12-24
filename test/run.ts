@@ -1354,12 +1354,15 @@ cases.workspace = async () => {
   await agent.listen();
   const home = process.env.PC_TENANT_HOME;
   process.env.PC_TENANT_HOME = TENANT_FIXTURE;
+  // The unit names the work folder, and a chat without a project opens below it.
+  const work = process.env.PC_BB_PROJECTS;
+  process.env.PC_BB_PROJECTS = TENANT_FIXTURE + "/personal/pc";
   const host = await loadHost(agent.socketPath);
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
   try {
     const PREFIX = "/var/lib/pc-bb/plugins/environment-personal-workspace/host-data/workspaces";
-    const ZONE = TENANT_FIXTURE + "/projects/.threads";
+    const ZONE = TENANT_FIXTURE + "/personal/pc/.threads";
     // A personal-workspace thread: the slice-root path bb announces becomes the
     // hidden projects area the dev zone binds it to.
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_ws_personal", cwd: PREFIX + "/thr_ws_personal", options: {}, instructionMode: "default" } }));
@@ -1404,6 +1407,8 @@ cases.workspace = async () => {
     await agent.close();
     if (home === undefined) delete process.env.PC_TENANT_HOME;
     else process.env.PC_TENANT_HOME = home;
+    if (work === undefined) delete process.env.PC_BB_PROJECTS;
+    else process.env.PC_BB_PROJECTS = work;
   }
 };
 
@@ -2623,7 +2628,7 @@ cases.helperOpen = async () => {
   // rides an agent-only part the opening turn hands back to adopt.
   {
     const { bb, registered } = bbLikeBundledSdk({
-      threads: [{ id: "thr_parent", projectId: "proj_dino", title: "the main chat" }],
+      threads: [{ id: "thr_parent", projectId: "proj_dino", title: "the main chat", environmentId: "env_dino" }],
       spawnedId: "thr_helper",
     });
     server.default(bb);
@@ -2636,6 +2641,7 @@ cases.helperOpen = async () => {
     const spawn = registered.spawns[0];
     eq("the chat lands in the parent's project", spawn.projectId, "proj_dino");
     eq("it runs on this plugin's provider", spawn.providerId, "pi-durable");
+    eq("it works in the parent's own folder, never a new worktree", spawn.environment, { type: "reuse", environmentId: "env_dino" });
     eq("it nests under the parent chat", spawn.parentThreadId, "thr_parent");
     eq("the parent owns its life: archiving the parent archives the helper", spawn.lifecycleOwnerThreadId, "thr_parent");
     // bb's own notice when a child thread finishes cuts the answer at 4000
@@ -2657,6 +2663,7 @@ cases.helperOpen = async () => {
     server.default(bb);
     await registered.handlers["helper.open"]({ sourceThreadId: "thr_unknown", requestId: "h10", conversation: "10", name: "digger", task: "dig" });
     eq("the first project bb lists is the fallback", registered.spawns[0].projectId, "proj_only");
+    eq("in that project's own folder", registered.spawns[0].environment, { type: "project-default" });
   }
 
   // 3. A helper with no task yet still announces itself: the marker part is the
