@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.103] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+A line an agent has for you, such as a cache miss, now always reaches the main chat, under the agent's name.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
