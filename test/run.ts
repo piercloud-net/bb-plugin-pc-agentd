@@ -20400,6 +20400,78 @@ cases.piercloudQuestion = async () => {
   check("a press can only be yes or no", "issues" in input.validate({ ...press, decision: "later" }));
 };
 
+// FAULT 7 OF THE gen1create WALK (2026-12-24): bb's setup guide drew "Pi
+// (durable) Ready" on a brand-new piercloud with no model key, whose agent
+// cannot answer a turn. The host answered {"status":"ready"} unconditionally.
+// bb draws that word for the raw status "ready" alone (its own
+// providerHealthSchema), so this case holds the four documents the relay really
+// answers to the four statuses bb can be given, and one rule above them all:
+// no "ready" without a success the relay itself recorded.
+cases.health = async () => {
+  const host = await loadHost(undefined);
+  const health = (host as any).providerHealth;
+  check("the decision is exported", typeof health === "function");
+  const STATUSES = ["ready", "not_installed", "unauthenticated", "expired", "unsupported_version", "unknown"];
+
+  // A relay nobody can read is not a relay with a key.
+  for (const status of [null, undefined]) {
+    const answer = health(status);
+    check("an unreadable relay is never ready", answer.status !== "ready");
+    check("an unreadable relay says so, in one line", typeof answer.statusMessage === "string" && answer.statusMessage.length > 0);
+  }
+
+  // The fresh piercloud the walk measured: the relay answers, no key, nothing
+  // ever sent.
+  const fresh = health({ provider: "mistral", key_set: false, auth: "", account: "", keys: [], last_upstream_status: 0, store_ok: true });
+  check("a piercloud with no key is not ready", fresh.status === "unauthenticated");
+  check("and the line a person may read names the missing key",
+    typeof fresh.statusMessage === "string" && /no model key/i.test(fresh.statusMessage));
+
+  // A key nobody has used yet proves nothing: not ready, and not a claim either way.
+  const unused = health({ provider: "mistral", key_set: true, auth: "key", account: "", keys: [], last_upstream_status: 0 });
+  check("a key that has never answered is not ready", unused.status !== "ready");
+  check("and it says that, rather than that the key is missing",
+    typeof unused.statusMessage === "string" && !/no model key/i.test(unused.statusMessage));
+
+  // A success the relay recorded is the one shape that earns the word.
+  for (const code of [200, 201, 204]) {
+    const proven = health({ provider: "mistral", key_set: true, auth: "key", account: "", keys: [], last_upstream_status: code });
+    check("a key the provider answered " + code + " for is ready", proven.status === "ready");
+    check("ready carries no warning line", proven.statusMessage === null);
+  }
+
+  // An answer that was not a success is not ready either, and the code is named.
+  for (const code of [401, 429, 500]) {
+    const failed = health({ provider: "mistral", key_set: true, auth: "key", account: "", keys: [], last_upstream_status: code });
+    check("a " + code + " is not ready", failed.status !== "ready");
+    check("and the line names the code", typeof failed.statusMessage === "string" && failed.statusMessage.includes(String(code)));
+  }
+
+  // A plan someone signed in to has no pasted key and IS ready to work: the
+  // relay renews that credential, and key_set is false for it.
+  const plan = health({ provider: "anthropic", key_set: false, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 200 });
+  check("a sign-in with a plan is a credential", plan.status === "ready");
+  const planUnused = health({ provider: "anthropic", key_set: false, auth: "subscription", account: "pier@example.com", keys: [], last_upstream_status: 0 });
+  check("a sign-in nothing has used yet is not ready", planUnused.status !== "ready");
+
+  // An account held under another provider's slot is still a credential.
+  const heldAccount = health({ provider: "mistral", key_set: false, auth: "", account: "", keys: [{ slot: "openai", provider: "acct_1" }], last_upstream_status: 200 });
+  check("a held account is a credential", heldAccount.status === "ready");
+
+  // EVERY answer is one bb's schema accepts, which is what "the page drew
+  // nothing" vs "bb refused the answer" hangs on.
+  for (const doc of [null, { key_set: false }, { key_set: true }, { key_set: true, last_upstream_status: 200 }, { key_set: true, last_upstream_status: 429 }]) {
+    const answer = health(doc);
+    check("the status is one bb's schema names", STATUSES.indexOf(answer.status) >= 0);
+    check("statusMessage is a non-empty string or null",
+      answer.statusMessage === null || (typeof answer.statusMessage === "string" && answer.statusMessage.length > 0));
+    for (const field of ["canInstall", "canUpdate"]) check(field + " is a boolean", answer[field] === false);
+    for (const field of ["accountEmail", "planLabel", "installedVersion", "minimumSupportedVersion", "loginCommand"]) {
+      check(field + " is null or a string", answer[field] === null || typeof answer[field] === "string");
+    }
+  }
+};
+
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
 const names = only ? [only] : Object.keys(cases);

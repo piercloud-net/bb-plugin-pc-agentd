@@ -2090,6 +2090,69 @@ function relayStatus() {
   });
 }
 
+// WHAT READY MEANS, IN bb'S OWN VOCABULARY (fault 7 of the gen1create walk,
+// 2026-12-24). bb validates this answer against providerHealthSchema
+// (server/dist/start-server.js: status is one of ready, not_installed,
+// unauthenticated, expired, unsupported_version, unknown; every other field is
+// nullable and required) and its setup guide draws the green "Ready" for the raw
+// status "ready" ALONE. So "ready" is a claim about this piercloud, and the
+// claim is true only when a credential is HELD and the relay's last answer from
+// the provider was a success:
+//
+//   no relay answer        unknown          bb cannot say, and does not
+//   no credential          unauthenticated  no key, no sign-in: add one
+//   held, last answer 2xx  ready            proven by a real turn
+//   held, nothing sent yet unknown          a key is set; nothing has used it
+//   held, last answer NNN  unknown          a key is set; the provider said NNN
+//
+// A held credential is a pasted key (key_set), a sign-in the relay renews
+// (auth "subscription" with its account label), or any account in keys[]: a
+// person who signed in with a plan has no pasted key and IS ready to work. The
+// numbers and ids read here are the relay's own fields, never free text from a
+// provider, and no key or token is in this document to begin with.
+function providerHealth(status: any = undefined) {
+  const base = {
+    accountEmail: null,
+    planLabel: null,
+    installedVersion: null,
+    minimumSupportedVersion: null,
+    canInstall: false,
+    canUpdate: false,
+    loginCommand: null,
+  };
+  if (status === null || typeof status !== "object") {
+    return {
+      ...base,
+      status: "unknown",
+      statusMessage: "Your piercloud's model relay did not answer just now, so bb cannot say yet whether your agent can answer a turn.",
+    };
+  }
+  const keys = Array.isArray(status.keys) ? status.keys : [];
+  const held = status.key_set === true
+    || (status.auth === "subscription" && typeof status.account === "string" && status.account !== "")
+    || keys.length > 0;
+  if (!held) {
+    return {
+      ...base,
+      status: "unauthenticated",
+      statusMessage: "No model key is set on this piercloud yet, so your agent cannot answer a turn.",
+    };
+  }
+  const last = Number.isInteger(status.last_upstream_status) ? status.last_upstream_status : 0;
+  if (last >= 200 && last < 300) {
+    // A success is the only thing that proves a key works: the code is the
+    // provider's own answer to a request the relay really made.
+    return { ...base, status: "ready", statusMessage: null };
+  }
+  return {
+    ...base,
+    status: "unknown",
+    statusMessage: last === 0
+      ? "A model key is set on this piercloud, and no message has used it yet."
+      : "A model key is set on this piercloud, and the model provider's last answer was " + last + ".",
+  };
+}
+
 // failedTurnWords is the sentence a failed turn shows: the cause the relay can
 // name, else the daemon's own reason. Only booleans, a provider id and a status
 // number are read from the status, so no free text from the relay is shown.
@@ -2155,7 +2218,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, backWords, messageWaitsWords, failedTurnWords, keptWorkingWords, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { awayWords, backWords, messageWaitsWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
@@ -6090,20 +6153,11 @@ async function dispatch(message: any = undefined) {
       return;
     }
     case "provider/health":
-      sendResult(id, {
-        supported: true,
-        health: {
-          status: "ready",
-          statusMessage: null,
-          accountEmail: null,
-          planLabel: null,
-          installedVersion: null,
-          minimumSupportedVersion: null,
-          canInstall: false,
-          canUpdate: false,
-          loginCommand: null,
-        },
-      });
+      // ASKED, NOT ASSUMED (fault 7 of the gen1create walk, 2026-12-24): this
+      // answered {"status":"ready"} always, so bb's setup guide drew "Pi
+      // (durable) Ready" over a piercloud with no model key, whose agent cannot
+      // answer a turn at all.
+      sendResult(id, { supported: true, health: providerHealth(await relayStatus()) });
       return;
     case "provider/usage":
       sendResult(id, { supported: false });
