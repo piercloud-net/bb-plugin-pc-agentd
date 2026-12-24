@@ -40,7 +40,7 @@ The host fetches the pinned release tarball, checks its sha256, stages the decla
 | plugin id | `provider-pi-durable` (bb derives it: `bb-plugin-` stripped from the package name) |
 | provider id | `pi-durable` (unchanged: threads already stored on a slice carry it, see below) |
 | display name | `Pi (durable)` |
-| staged files | `package.json`, `icons/pi-durable.svg`, `src/{host,server,app}.ts` |
+| staged files | every file of the tag (`git archive`): `package.json`, `icons/pi-durable.svg`, and `src/*.ts` — each artifact beside the modules it imports (`question.ts`, `rewind.ts`, `package-card.ts`, `accounts.ts`, …). A module missing here is a plugin that cannot load. |
 
 ## Relation to other plugins
 

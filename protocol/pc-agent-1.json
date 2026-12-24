@@ -3131,7 +3131,7 @@
               "additionalProperties": false
             },
             {
-              "description": "One pi package the agent asked for through the pi_package tool, derived from the conversation's own pi.package-request journal entry, append-only and seq-stable like every other event. source is the exact <name>@<version> the request was refused or accepted on, so the card and the receipt name the same bytes. The provider's host artifact inside bb resolves it, stages the tarball, asks the owner and answers with the pi-package-result op, never through this event.",
+              "description": "One pi package the agent asked for through the pi_package tool, derived from the conversation's own pi.package-request journal entry, append-only and seq-stable like every other event. source is the exact <name>@<version> the request was refused or accepted on, so the card and the receipt name the same bytes. The provider's host artifact inside bb asks pc-acts (the slice's root install door, /run/pc-acts/sock) what a yes would install, raises the card with that answer, presses the door for the answered record and answers with the pi-package-result op, never through this event. The bytes are pc-acts' from 2026-12-24: nothing in bb fetches, hashes, stages or installs a pi package.",
               "properties": {
                 "type": {
                   "const": "pi.package-request"
