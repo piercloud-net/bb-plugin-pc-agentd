@@ -8371,6 +8371,9 @@ export const ACCESS_COPY: Record<string, any> = {
   resetHeadline: "Your admin access was reset.",
   resetBody: "Its data is gone from your piercloud, so your earlier passkeys no longer sign in. Set it up again to make a new one. This can take a minute or two.",
   resetGo: "Set it up again",
+  // One press at a time: the page that pressed, another one, and a second press all read this.
+  settingUp: "It is being set up. This can take a minute or two, and there is nothing to press meanwhile.",
+  resetFailed: (why: string) => "That did not work. Your piercloud says: " + why,
   homeReset: "Terminal and admin access was reset. Your earlier passkeys no longer sign in.",
   unreadable: "We cannot show your admin access right now. Reload this page in a minute.",
   failed: "That did not work. Try again in a minute.",
@@ -8405,6 +8408,8 @@ async function accessEnroll(mode: any = undefined) {
   if (!res.ok) {
     const busy: any = new Error(String(res.status));
     busy.status = res.status;
+    const said = await res.json().catch(() => null);
+    busy.why = said !== null && typeof said === "object" && typeof said.why === "string" ? said.why : "";
     throw busy;
   }
   return res.json();
@@ -8500,7 +8505,7 @@ function useAdminAccess() {
   // slowly otherwise, and at once when this tab regains focus.
   const state = view === null ? "loading" : view.state;
   useEffect(() => {
-    const every = state === "pending" ? 2500 : 30000;
+    const every = state === "pending" || state === "starting" ? 2500 : 30000;
     const id = setInterval(() => { void refresh(); }, every);
     const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus);
@@ -8545,7 +8550,9 @@ function useAdminAccess() {
     } catch (err: any) {
       tab.close();
       setMessage(err !== null && typeof err === "object" && err.status === 429
-        ? ACCESS_COPY.slowDown : ACCESS_COPY.failed);
+        ? ACCESS_COPY.slowDown
+        : err !== null && typeof err === "object" && typeof err.why === "string" && err.why !== ""
+          ? ACCESS_COPY.resetFailed(err.why) : ACCESS_COPY.failed);
     } finally {
       setBusy(false);
     }
@@ -8578,6 +8585,7 @@ function AccessOpen(props: any = undefined) {
 export function AdminAccessHomeLine() {
   const { view, state, busy, message, invite, start } = useAdminAccess();
   const reset = state === "reset" && view.held !== true;
+  if (state === "starting" || (reset && busy)) return h("p", { className: "text-sm" }, ACCESS_COPY.settingUp);
   if (state !== "pending" && !reset) return null;
   return h("div", { className: "flex flex-col gap-2 text-sm" },
     h("div", { className: "flex flex-wrap items-center gap-2" },
@@ -8601,6 +8609,8 @@ export function AdminAccessPanel() {
     body.push(muted(ACCESS_COPY.doorOff, "held"));
   } else if (state === "door_down") {
     body.push(muted(ACCESS_COPY.doorDown, "down"));
+  } else if (state === "starting" || (state === "reset" && busy)) {
+    body.push(muted(ACCESS_COPY.settingUp, "starting"));
   } else if (state === "reset") {
     body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.resetHeadline));
     body.push(muted(ACCESS_COPY.resetBody, "b"));
