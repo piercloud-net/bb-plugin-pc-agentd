@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.109] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+An agent you start in bb now runs on the model and the thinking level its own type's file names, and every later turn of that chat uses them too; the chat shows you which ones it is on. The message that starts it carries the id of the call that made the agent, and the chat that asked for it, so your piercloud can tell which run is speaking. When your piercloud cannot read that, or bb cannot name the chat that asked, the turn stops with a sentence instead of running with no limits. An agent still waiting in the queue keeps all of this. On a piercloud that does not carry its own half yet, nothing changes: an agent starts exactly as it did before.
 <!-- USER-EDITABLE SECTION END -->
 
 
