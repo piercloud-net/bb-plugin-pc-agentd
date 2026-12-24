@@ -870,7 +870,7 @@ const TENANT_HOME =
   (process.env.HOME ?? "").trim() ||
   "/home/" + ((process.env.PC_TENANT_USER ?? "").trim() || "pc");
 // Where new work goes. The unit names it (PC_BB_PROJECTS): the folder has moved once already.
-const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/projects";
+const PROJECTS_ROOT = process.env.PC_BB_PROJECTS || TENANT_HOME + "/personal/pc";
 const PERSONAL_WORKSPACE_ZONE = PROJECTS_ROOT + "/.threads";
 
 function threadWorkspace(cwd: any = undefined) {
