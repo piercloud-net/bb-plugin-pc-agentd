@@ -652,6 +652,7 @@ const WITNESS_MAX = 64 * 1024;
 const WITNESS_TEXT = 400;
 const WITNESS_FINDINGS = 20;
 const WITNESS_RECORDS = 16;
+const WITNESS_OWN_NAMES = 100;
 // The three .net nodes (the wildcard, the base and the slice-served unlock
 // page's own node) plus every .site name the declared set can carry (the
 // publication refuses more than eight) — an unread or drifting .site node the
@@ -707,6 +708,17 @@ function boundedArray(value: any = undefined, cap: any = undefined) {
   return Array.isArray(value) ? value.slice(0, cap) : [];
 }
 
+// ownCertificates is the names this piercloud serves with a certificate it made itself, because
+// the public one did not come (the witness's "private-leaf"). That is the design, not trouble, so
+// they are no finding: read as one they fell to "ledger-gap", which said the opposite.
+function ownCertificates(value: any = undefined) {
+  const names = (Array.isArray(value) ? value : [])
+    .filter((finding) => finding !== null && typeof finding === "object" && finding.class === "private-leaf")
+    .flatMap((finding) => boundedArray(finding.names, 8))
+    .map(boundedText).filter((name) => name !== "");
+  return [...new Set(names)].slice(0, WITNESS_OWN_NAMES);
+}
+
 function witnessView() {
   const problems = [];
   const opened = readWitnessFile(WITNESS_STATUS);
@@ -754,7 +766,10 @@ function witnessView() {
           value: boundedText(record !== null && typeof record === "object" ? record.Value : ""),
         })),
       })),
-      findings: boundedArray(status.findings, WITNESS_FINDINGS).map((finding) => ({
+      own_certificates: ownCertificates(status.findings),
+      findings: boundedArray(Array.isArray(status.findings)
+        ? status.findings.filter((finding: any) => finding === null || typeof finding !== "object" || finding.class !== "private-leaf")
+        : null, WITNESS_FINDINGS).map((finding) => ({
         class: finding !== null && typeof finding === "object" && FINDING_CLASSES.includes(finding.class) ? finding.class : "ledger-gap",
         key: boundedText(finding !== null && typeof finding === "object" ? finding.key : ""),
         first_seen: boundedText(finding !== null && typeof finding === "object" ? finding.first_seen : ""),

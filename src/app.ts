@@ -2075,20 +2075,59 @@ export function caaAllPinned(caa: any[] = []) {
   return rows.length > 0 && rows.every((node) => node !== null && typeof node === "object" && node.verdict === "ok");
 }
 
-// sourceReason is why a certificate log could not be read, in the witness's own
-// words: the class and the reason it wrote (rate-limited, timeout, no-coverage,
-// refused, unreachable, malformed), and the wait when the source named one.
+// sourceName is the public list of certificates as a person can look it up.
+export function sourceName(source: any = undefined) {
+  const id = source !== null && typeof source === "object" ? source.id : "";
+  if (id === "crtsh") return "crt.sh";
+  if (id === "certspotter") return "Cert Spotter";
+  return typeof id === "string" ? id : "";
+}
+
+// sourceReason is why a certificate log could not be read. The witness asks a log once per
+// name and writes "<class>: <reason>" for each, joined by "; ", so one outage was printed as
+// often as it was asked (pier, 2026-12-24: "refused: the source answered 502; refused: the
+// source answered 502"). Here each reason is said once, and in plain words.
+function plainReason(part: string) {
+  const code = /answered (\d{3})\b/.exec(part);
+  switch (part.split(":")[0]) {
+    case "rate-limited": return "it allows only so many reads an hour, and they are used up";
+    case "timeout": return "it took too long to answer";
+    case "refused":
+      if (code === null) return "it did not answer the question";
+      return (code[1].startsWith("5") ? "it has a fault of its own right now" : "it did not answer the question") + " (error " + code[1] + ")";
+    case "unreachable": return "it could not be reached";
+    case "malformed": return "its answer could not be read";
+    case "no-coverage": return "it has no certificates on record for these names, though there are some";
+    case "backlog": return "it listed more than one check reads, and the rest is read next time";
+    default: return part.replace(/\.$/, "");
+  }
+}
+
 export function sourceReason(source: any = undefined) {
   const detail = source !== null && typeof source === "object" ? source.detail : "";
   const state = source !== null && typeof source === "object" ? source.state : "";
   const retry = source !== null && typeof source === "object" ? when(source.retry_after) : "";
   if (typeof detail === "string" && detail !== "") {
-    // The witness writes "<class>: <reason>" and the reason may or may not end a
-    // sentence; the wait is a sentence of its own after it.
-    const said = /[.!?]$/.test(detail) ? detail : detail + ".";
-    return said + (retry === "" ? "" : " It is read again after " + retry + ".");
+    const reasons = [...new Set(detail.split("; ").map((part) => part.trim()).filter((part) => part !== "").map(plainReason))];
+    return reasons.join(", and ") + "." + (retry === "" ? "" : " Your piercloud asks it again " + retry + " or later.");
   }
   return state === "blind" ? "no read has succeeded recently" : "the last read did not finish";
+}
+
+// ownCertificateNote is the one calm entry about the addresses this piercloud serves with a
+// certificate it made itself, or null. The words are the ones its Alerts page uses for the same
+// thing (pc-tenant, pc-notify's alert-words.ts), and the link is the page that hands it out.
+export function ownCertificateNote(status: any = undefined) {
+  const names = status !== null && typeof status === "object" && Array.isArray(status.own_certificates) ? status.own_certificates : [];
+  if (names.length === 0) return null;
+  const base = (Array.isArray(status.names) ? status.names : [])
+    .find((name: any) => typeof name === "string" && names[0].endsWith("." + name));
+  return {
+    title: "Your piercloud made its own certificate for " + (names.length === 1 ? names[0] : names.length + " addresses"),
+    text: "That's normal and safe. A device that doesn't have your piercloud's certificate yet shows a warning there; add it once and the warning is gone.",
+    names: names.length === 1 ? "" : names.join(", "),
+    href: base === undefined ? "" : "https://id." + base + "/pca/",
+  };
 }
 
 // firstSeenSentence is a finding's own line, and its instant is SAID ONLY WITH ITS LABEL
@@ -2124,7 +2163,7 @@ export function sourcesRead(sources: any[] = []) {
   const read = rows.filter((row) => row.state === "ok");
   if (read.length === 0) return "";
   if (read.length === rows.length) return "Every certificate log was read this check.";
-  return "Certificate logs read this check: " + read.map((row) => row.id).join(", ") + ".";
+  return "Certificate logs read this check: " + read.map(sourceName).join(", ") + ".";
 }
 
 export function sourcesUnread(sources: any[] = []) {
@@ -2136,7 +2175,7 @@ export function sourcesUnread(sources: any[] = []) {
   }
   for (const row of rows) {
     if (row.state === "ok") continue;
-    lines.push(row.id + ": " + sourceReason(row));
+    lines.push(sourceName(row) + ": " + sourceReason(row));
   }
   return lines;
 }
@@ -2296,6 +2335,7 @@ function CertificatesSection() {
   const names = status !== null ? status.names : [];
   const subscribe = view !== null && view.subscribe !== null && typeof view.subscribe === "object" ? view.subscribe : null;
   const problems = view !== null && Array.isArray(view.problems) ? view.problems : [];
+  const own = ownCertificateNote(status);
 
   // The strong claim is earned, not printed: it holds only while the last
   // check inside the witness's own freshness window saw no finding, a
@@ -2350,6 +2390,14 @@ function CertificatesSection() {
                 (finding.names.length > 0 ? " · " + finding.names.join(", ") : "")),
             )),
           ),
+        own === null
+          ? null
+          : h("div", { className: "flex flex-col gap-1" },
+            h("p", { className: "font-medium" }, own.title),
+            h("p", { className: "text-muted-foreground" }, own.text),
+            own.names === "" ? null : h("p", { className: "break-words text-muted-foreground" }, own.names),
+            own.href === "" ? null : h("p", null,
+              h("a", { href: own.href, className: "underline", rel: "noreferrer", target: "_blank" }, "Get the certificate"))),
         caaGraded(caa).length > 0
           ? h("ul", { className: "flex flex-col gap-1" },
             caaGraded(caa).map((node: any) => h("li", {
@@ -2383,10 +2431,11 @@ function CertificatesSection() {
         subscribe !== null
           ? h("p", null, h("a", { href: subscribe.url, className: "underline", rel: "noreferrer", target: "_blank" },
             "Subscribe your phone to alerts"), " (this link does not work yet; it will in a coming update.)")
-          : h("p", { className: "text-muted-foreground" },
-            status.ntfy.topic_set
-              ? "Your alerts are set up, but the subscribe link is not available yet."
-              : "Alerts are not set up on your piercloud yet."),
+          // With alerts set up there is nothing to say: the link stays root-only on the slice on
+          // purpose (t863), because this read can't tell the owner from another person here.
+          : status.ntfy.topic_set
+            ? null
+            : h("p", { className: "text-muted-foreground" }, "Alerts are not set up on your piercloud yet."),
         subscribe !== null && status.ntfy.detail !== ""
           ? h("p", { className: "text-muted-foreground" }, status.ntfy.detail)
           : null,
