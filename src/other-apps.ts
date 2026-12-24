@@ -83,8 +83,8 @@ export function OtherAppsQuestions() {
       h("p", { className: "text-xs text-muted-foreground" }, "An agent in " + (APP_NAMES[question.app] ?? "another app") + " asks"
         + (more === 0 ? "" : ". " + more + (more === 1 ? " more question waits" : " more questions wait") + " after this one.")),
       h("p", { className: "break-words font-medium" }, question.subject),
-      // The text scrolls, the buttons stay in sight.
-      h("div", { style: { minHeight: 0, overflowY: "auto" }, className: "flex flex-col gap-3" },
+      // The text scrolls, the buttons stay in sight. Where more text follows, the last line fades.
+      h("div", { style: { minHeight: 0, overflowY: "auto", paddingBottom: 20, maskImage: "linear-gradient(to bottom, black calc(100% - 20px), transparent)" }, className: "flex flex-col gap-3" },
         question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line))),
       h("div", { className: "flex flex-row gap-2" },
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
