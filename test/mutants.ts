@@ -983,8 +983,8 @@ const allMutants = [
     claim: APPROVAL_FIRST_CLAIM,
     name: "the action runs before the owner answers",
     file: "src/host.ts",
-    from: "    const decision = await card;",
-    to: "    await execute(request, tree);\n    const decision = await card;",
+    from: "    const decision = await oneCard(cardKey, () => askOwner(threadId, request, tree));",
+    to: "    await execute(request, tree);\n    const decision = await oneCard(cardKey, () => askOwner(threadId, request, tree));",
     case: "pluginRequest",
   },
   {
@@ -999,8 +999,8 @@ const allMutants = [
     claim: ONE_CARD_CLAIM,
     name: "every request raises its own card, so the same question stacks",
     file: "src/host.ts",
-    from: "    let card = state.cards.get(cardKey);",
-    to: "    let card: any = undefined;",
+    from: "  for (let up = state.cards.get(key); up !== undefined; up = state.cards.get(key)) {",
+    to: "  for (let up: any = undefined; up !== undefined; up = state.cards.get(key)) {",
     case: "pluginRequest",
   },
   {
@@ -2401,8 +2401,8 @@ const allMutants = [
     claim: PI_CARD_CLAIM,
     name: "an expired card is not normalized to expired",
     file: "src/server.ts",
-    from: 'card.reason = raw === "timeout" || raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
-    to: 'card.reason = raw === "expired" ? "expired" : raw === "dismiss" || raw === "dismissed" ? "dismissed" : "interrupted";',
+    from: 'card.reason = raw === "timeout" || raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";',
+    to: 'card.reason = raw === "expired" ? "expired" : refusedCard(raw) ? "dismissed" : "interrupted";',
     case: "piPackageCard",
   },
   {
