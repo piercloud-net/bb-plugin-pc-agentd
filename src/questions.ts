@@ -36,7 +36,10 @@ export type Question = {
   shown?: (record: string) => void;
 };
 
-const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+// What a card may never RENDER differently from its bytes: control characters, and the invisible ones — the
+// bidirectional overrides and isolates, the zero-width set, the Arabic letter mark, the line and paragraph separators
+// and the BOM (main's condition, 2026-12-24; the same set the daemon refuses in a question's facts).
+const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u2028\u2029\ufeff]+/g, " ").trim();
 
 /** The frame that shows a question, or null when the queue cannot hold all of it: a question is never shown in part. */
 export function shownFrame(question: Question): any {
@@ -47,8 +50,16 @@ export function shownFrame(question: Question): any {
     for (let at = 0; at < line.length; at += LINE_MAX) lines.push(line.slice(at, at + LINE_MAX));
   }
   if (subject === "" || subject.length > LINE_MAX || lines.length > LINES_MAX) return null;
-  // The fingerprint is of what the person reads, so an answer never counts for other words.
-  const fingerprint = createHash("sha256").update(JSON.stringify([question.kind, subject, lines])).digest("hex");
+  // The fingerprint is of WHAT A YES ACTS ON, so an answer never counts for other words — and never for other
+  // bytes (main's condition, 2026-12-24; package-card-reader): the facts are in the preimage, sorted, so a second
+  // show of one requestId with the same words and a different digest carries a DIFFERENT fingerprint. The queue
+  // keeps the first record for a request (approvals-store.ts byRequest), and this is what stops its answer counting
+  // for bytes the person never saw: endOf() compares the row's fingerprint with the frame's and reads a difference
+  // as another question.
+  const facts = question.facts === undefined
+    ? []
+    : Object.keys(question.facts).sort().map((key) => [key, question.facts![key]]);
+  const fingerprint = createHash("sha256").update(JSON.stringify([question.kind, subject, lines, facts])).digest("hex");
   return {
     do: "show",
     conversation: question.conversation,
