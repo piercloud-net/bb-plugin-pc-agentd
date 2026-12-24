@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- A pattern reaches several agents, and a message to a running agent joins its turn (closes #671) ([#672](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/672))
+
 
 ## [0.2.113] - 2026-12-24
 
