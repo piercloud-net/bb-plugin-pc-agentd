@@ -8372,7 +8372,7 @@ export const ACCESS_COPY: Record<string, any> = {
   resetBody: "Its data is gone from your piercloud, so your earlier passkeys no longer sign in. Set it up again to make a new one. This can take a minute or two.",
   resetGo: "Set it up again",
   // One press at a time: the page that pressed, another one, and a second press all read this.
-  settingUp: "It is being set up. This can take a minute or two, and there is nothing to press meanwhile.",
+  settingUp: "Terminal and admin access is being set up. This can take a minute or two, and there is nothing to press meanwhile.",
   resetFailed: (why: string) => "That did not work. Your piercloud says: " + why,
   homeReset: "Terminal and admin access was reset. Your earlier passkeys no longer sign in.",
   unreadable: "We cannot show your admin access right now. Reload this page in a minute.",
