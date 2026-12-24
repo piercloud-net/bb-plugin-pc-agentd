@@ -2,10 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.108] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Installing a package your agent asks for no longer goes through a command of the plugin's own: the press asks the agent's own door, the card shows the package's name, version and fingerprint, so the install is the one you read, and the line under the message says what came of it — installed, declined, refused with the door's own reason, too big, or that the door was down. A patch run that started and did not finish is no longer promised as tomorrow's: the Updates card says today's try did not finish, and that they are tried again the next time your piercloud starts.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
