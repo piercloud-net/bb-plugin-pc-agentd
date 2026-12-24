@@ -2861,10 +2861,14 @@ const allMutants = [
     // sentence. Without this arm the card says "Everything is up to date" over a run
     // whose own stamp it could not read — the false green, not the impossible date.
     claim: RUN_NAMED_CLAIM,
-    name: "the dated run is 'an update run' of the piercloud again, so two apt stamps read as one stuck check",
+    name: "the dated run is 'an update run' of the piercloud again, so the pass that may only download dates the card",
     file: "src/app.ts",
-    from: '  patchLastRun: (when: any) => "The last system patch run finished " + when + ".",',
-    to: '  patchLastRun: (when: any) => "The last automatic update run finished " + when + ".",',
+    // The sentence carries a second clause now (the run's own history says whether it
+    // installed anything; main, 2026-12-24), so the anchor is the whole expression the card
+    // draws, clause and full stop included -- the mutation replaces the NAME of the run,
+    // which is the claim, and leaves that clause alone.
+    from: '  patchLastRun: (when: any, foundNothing: any = false) => "The last system patch run finished " + when\n    + (foundNothing === true ? " and found nothing to install." : "."),',
+    to: '  patchLastRun: (when: any, foundNothing: any = false) => "The last automatic update run finished " + when\n    + (foundNothing === true ? " and found nothing to install." : "."),',
     case: "app",
   },
   {
