@@ -1267,9 +1267,11 @@ export function installPassFailed(finished: any) {
   }
   if (!Number.isFinite(newest)) return null;
   // The stamp is the authority on success: a try that started after the instant it dates left
-  // nothing behind, and this log's own error word says why.
-  if (Number.isFinite(stamp) && newest <= stamp) return false;
-  return failed;
+  // nothing behind, and this log's own error word says why. The instant travels with the answer
+  // because the card must name WHICH try it is talking about ("this morning's" is a lie about
+  // an older one).
+  if (Number.isFinite(stamp) && newest <= stamp) return { failed: false, at: "" };
+  return failed ? { failed: true, at: new Date(newest).toISOString() } : { failed: false, at: "" };
 }
 // installTimerWanted answers "will systemd start this timer at all": a timer runs because a
 // target wants it -- the link "systemctl enable" writes -- and a mask keeps it from starting
@@ -1374,6 +1376,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
   // Read once: both answers below are about the same run, and the history log is a bounded
   // half-megabyte read.
   const installFinished = installPassFinished();
+  const failedPass = installPassFailed(installFinished);
   return {
     unattended: updateFlag(apt.unattended),
     kernel_blacklist: ["release-owned", "absent", "other"].includes(apt.kernel_blacklist) ? apt.kernel_blacklist : "",
@@ -1415,8 +1418,10 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     install_last: updateStamp(installFinished),
     install_found_nothing: installPassFoundNothing(installFinished),
     // ... AND WHETHER THE NEWEST TRY FAILED, which apt's stamp cannot say (it is written only
-    // when a try succeeds). null is "this build cannot tell", and the card then promises nothing.
-    install_failed: installPassFailed(installFinished),
+    // when a try succeeds), with the instant that try started. null is "this build cannot tell",
+    // and the card then promises nothing.
+    install_failed: failedPass === null ? null : failedPass.failed === true,
+    install_failed_at: failedPass === null ? "" : failedPass.at,
   };
 }
 
