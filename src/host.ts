@@ -407,6 +407,11 @@ class AgentClient {
   takesAgentRequest() {
     return Array.isArray(this.features) && this.features.includes(AGENT_REQUEST_FEATURE);
   }
+  // takesAgentSendMany(): the daemon reads thread-result's `agents`, the answer to a message that went to several. An
+  // older one refuses the frame and ends the connection.
+  takesAgentSendMany() {
+    return Array.isArray(this.features) && this.features.includes("agent-send-many");
+  }
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
@@ -3391,6 +3396,16 @@ function sharedSpaceMarker(): boolean {
   try { return readFileSync(SHARED_MARKER, "utf8").trim() === "shared"; } catch { return false; }
 }
 
+/** Whether this bb is a shared space, for the rule that an agent writes to nobody else's chat. The marker alone says it:
+ * pc-attribution's members are only the ones it has seen. A marker that is there and can't be read counts as shared. */
+function sharedWithOthers(): boolean {
+  try {
+    return readFileSync(SHARED_MARKER, "utf8").trim() === "shared";
+  } catch (error: any) {
+    return error?.code !== "ENOENT" && error?.code !== "ENOTDIR";
+  }
+}
+
 async function bbReadJson(url: string, timeoutMs: number): Promise<any> {
   const response = await fetch(BB_SERVER_URL + url, { signal: AbortSignal.timeout(timeoutMs) });
   const text = await response.text();
@@ -4820,7 +4835,7 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
       const recorded = readMarker(marker);
       const state = String(recorded.state ?? "claim");
       debugLine("wake " + request.idempotencyKey + ": marker " + state + " (pid " + process.pid + ")");
-      if (state === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      if (state === "sent") return { outcome: "sent", thread: request.thread, message: "", held: recorded.held === true };
       // A CLAIM IS A WAIT, NOT A VERDICT (lane bb-agents-4, measured in the sandbox).
       // The same request is handled twice for one reason: a bridge start replays
       // each thread's conversation from seq 0, and the durable "answered" record
@@ -4833,16 +4848,18 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
       // write the outcome. Its pid is in the marker, so an owner that is gone costs
       // no wait at all.
       const settled = await waitForClaim(marker, Number(recorded.pid ?? 0));
-      if (settled === "sent") return { outcome: "sent", thread: request.thread, message: "" };
+      if (settled === "sent") return { outcome: "sent", thread: request.thread, message: "", held: readMarker(marker).held === true };
       return {
         outcome: "failed",
         thread: "",
+        unclear: true,
         message: "an earlier attempt at this same send was interrupted before it recorded whether the message landed, so it was not confirmed either way: it may already be in that chat. Check there before sending it again.",
       };
     }
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
     writeFileSync(marker, JSON.stringify({ state: "claim", at: Date.now(), pid: process.pid, thread: request.thread, mode: request.mode }), { mode: 0o600 });
   }
+  let held = false;
   try {
     // bb's OWN "queue-if-active" REFUSES an active thread (thread-send.ts's
     // resolveSendMode); the daemon's mode of that name means "behind the turn
@@ -4858,11 +4875,15 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
     // and the chat underneath stayed at "Working...". /send is bb's own send: its
     // mode field takes exactly the two words this op speaks, and it answers
     // {ok: true, delivery: "sent" | "queued"}.
-    await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/send", {
+    //
+    // steer and steer-if-active are SendMessage's: the message joins the turn the
+    // agent is in. bb keeps it ("queued") for one whose first turn has not begun.
+    const said: any = await bbApi("POST", "/api/v1/threads/" + encodeURIComponent(request.thread) + "/send", {
       input: [{ type: "text", text: request.text }],
-      mode: request.mode === "queue-if-active" ? "auto" : "start",
+      mode: request.mode === "queue-if-active" ? "auto" : request.mode === "steer" || request.mode === "steer-if-active" ? request.mode : "start",
       senderThreadId: threadId,
     });
+    held = said?.delivery === "queued";
   } catch (error: any) {
     if (marker !== null) rmSync(marker, { force: true });
     const said = String(error?.message ?? error);
@@ -4873,10 +4894,11 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
         message: "That chat is running a turn right now, so the wake was not started. Send it with mode queue-if-active to wait behind it.",
       };
     }
-    return { outcome: "failed", thread: "", message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
+    // Only a 4xx is a sure no: without an answer, or with bb's own fault, the message may have arrived.
+    return { outcome: "failed", thread: "", unclear: !/^bb API .* answered 4\d\d:/.test(said), message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
   }
-  if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread }), { mode: 0o600 });
-  return { outcome: "sent", thread: request.thread, message: "" };
+  if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread, held }), { mode: 0o600 });
+  return { outcome: "sent", thread: request.thread, message: "", held };
 }
 
 async function handleThreadSendRequest(threadId: any = undefined, event: any = undefined) {
@@ -5197,28 +5219,108 @@ async function handleAgentStopRequest(threadId: any = undefined, event: any = un
 // a bb thread keeps its conversation and this starts a new turn in it. Nothing is
 // replayed by pc-agentd and no session file is involved.
 
-async function resolveAgent(threadId: any = undefined, request: any = undefined) {
-  const input: any = { sourceThreadId: threadId, requestId: request.requestId, to: request.to };
-  const dir = state.tempDir || tmpdir();
-  const inputPath = join(dir, "bb-agent-resolve-" + request.requestId + ".json");
+/** One op of this plugin's server half, for a request that names agents. `file` keeps two calls of one request apart. */
+async function agentRpc(op: string, file: string, input: any) {
+  const inputPath = join(state.tempDir || tmpdir(), "bb-" + op.replace(".", "-") + "-" + file + ".json");
   writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
   try {
-    const stdout = await bbCli(
-      ["plugin", "rpc", "call", PLUGIN_ID, "agent.resolve", "--input-file", inputPath, "--json"],
-      CLI_TIMEOUT_MS,
-    );
+    const stdout = await bbCli(["plugin", "rpc", "call", PLUGIN_ID, op, "--input-file", inputPath, "--json"], CLI_TIMEOUT_MS);
     let answer: any = JSON.parse(String(stdout));
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, external: false };
-    if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb resolved no thread");
-    // Which arm answered, read as a fact and never assumed: an answer from an older
-    // server half that does not say is treated as the tree arm, which is the strict
-    // one, so a message is never sent outside its tree on a missing field.
-    return { thread: answer.thread, refusal: "", external: answer.external === true };
+    return answer;
   } finally {
     rmSync(inputPath, { force: true });
   }
+}
+
+async function resolveAgent(threadId: any = undefined, request: any = undefined) {
+  const answer = await agentRpc("agent.resolve", request.requestId, { sourceThreadId: threadId, requestId: request.requestId, to: request.to });
+  if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refusal: answer.refused, external: false };
+  if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb resolved no thread");
+  // Which arm answered, read as a fact and never assumed: an answer from an older
+  // server half that does not say is treated as the tree arm, which is the strict
+  // one, so a message is never sent outside its tree on a missing field.
+  return { thread: answer.thread, refusal: "", external: answer.external === true };
+}
+
+/** How many agents of one message are written to at the same time. */
+const AGENT_SEND_AT_ONCE = 8;
+
+/** SendMessage to a pattern: every agent it means, each on its own, and a row that says what became of it. The rows are
+ * the daemon's AgentSendRow; it words them. */
+async function sendToSeveral(threadId: any, request: any) {
+  // Who is meant is asked once and written down before the first message: a bridge that starts again goes on with the
+  // same agents, and the marker each has says which of them were written to.
+  const list = threadSendMarker("many:" + request.requestId);
+  let match: any = list !== null && existsSync(list) ? readMarker(list) : null;
+  if (!Array.isArray(match?.agents)) {
+    match = await agentRpc("agent.match", request.requestId, { sourceThreadId: threadId, requestId: request.requestId, to: request.to });
+    if (typeof match.refused !== "string" || !Array.isArray(match.agents)) throw new Error("bb answered no list of agents");
+    if (list !== null) {
+      mkdirSync(dirname(list), { recursive: true, mode: 0o700 });
+      writeFileSync(list, JSON.stringify(match), { mode: 0o600 });
+    }
+  }
+  if (match.refused !== "") return { refusal: match.refused, rows: [] };
+  const rows: any[] = [];
+  const todo = [...match.agents.entries()];
+  await Promise.all(Array.from({ length: AGENT_SEND_AT_ONCE }, async () => {
+    for (let next = todo.shift(); next !== undefined; next = todo.shift()) {
+      const [at, agent] = next;
+      let sent: any = { thread: agent.thread, outcome: "unmatched", reason: "" };
+      if (agent.matched === true) {
+        sent = await sendToOne(threadId, request, agent).catch((error: any) => {
+          debugLine("agent send " + request.requestId + ": " + String(error?.message ?? error).split("\n")[0]);
+          return { thread: agent.thread, outcome: "unclear", reason: "" };
+        });
+      }
+      rows[at] = {
+        thread: String(sent.thread).slice(0, MAX_ID_CHARS),
+        name: String(agent.name).slice(0, 64),
+        type: String(agent.type).slice(0, MAX_ID_CHARS),
+        outcome: sent.outcome,
+        reason: String(sent.reason).slice(0, 300),
+      };
+    }
+  }));
+  return { refusal: "", rows };
+}
+
+/** One agent of a pattern. A refusal without a reason means that it finished first; the daemon has the words. */
+async function sendToOne(threadId: any, request: any, agent: any) {
+  let thread = String(agent.thread);
+  if (thread === "") {
+    const marker = threadSendMarker("hold:" + request.requestId + ":" + agent.waiting);
+    if (marker !== null && existsSync(marker)) return { thread: "", outcome: "queued", reason: "" };
+    const kept = await agentRpc("agent.hold", request.requestId + "-" + agent.waiting, {
+      sourceThreadId: threadId,
+      requestId: request.requestId,
+      waiting: agent.waiting,
+      text: request.text,
+    });
+    if (kept.held === true) {
+      if (marker !== null) writeFileSync(marker, "{}", { mode: 0o600 });
+      return { thread: "", outcome: "queued", reason: "" };
+    }
+    // It got its chat in between: the message goes there. No chat and no reason: bb no longer knows whether it was kept.
+    if (typeof kept.thread !== "string" || kept.thread === "") return { thread: "", outcome: (kept.reason ?? "") === "" ? "unclear" : "refused", reason: String(kept.reason ?? "") };
+    thread = kept.thread;
+  }
+  const idempotencyKey = "send:" + request.requestId + ":" + thread;
+  const marker = threadSendMarker(idempotencyKey);
+  if (marker === null || !existsSync(marker)) {
+    const row = await threadRow(thread);
+    if (row === null) return { thread, outcome: "refused", reason: "bb could not read its chat just now." };
+    const status = String(row.status ?? "");
+    const running = status === "active" || status === "starting" || status === "pending";
+    // Idle when it was meant, because its own agents work: still idle is no reason to leave it out.
+    if (!running && !(status === "idle" && agent.status === "idle")) return { thread, outcome: "refused", reason: "" };
+  }
+  // The list came out of the chat's own tree (agent.match), any depth of it, so the one-level rule has nothing to add.
+  const sent = await sendWake(threadId, { requestId: request.requestId, thread, text: request.text, mode: "steer", idempotencyKey, at: Date.now(), external: true });
+  if (sent.outcome !== "sent") return { thread, outcome: sent.unclear === true ? "unclear" : "refused", reason: sent.unclear === true ? "" : sent.message };
+  return { thread, outcome: sent.held === true ? "queued" : "delivered", reason: "" };
 }
 
 async function handleAgentSendRequest(threadId: any = undefined, event: any = undefined) {
@@ -5236,31 +5338,52 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
   }
   debugLine("agent send " + request.requestId + ": arrived (thread " + threadId + ", to " + request.to + ", pid " + process.pid + ")");
   state.pluginRequests.add(request.requestId);
-  const answer = async (outcome: any, thread: any, message: any) => {
+  const answer = async (outcome: any, thread: any, message: any, agents: any = undefined) => {
     await state.client.request("thread-result", {
       conversation: record.conversation,
       requestId: request.requestId,
       outcome,
       thread: String(thread ?? "").slice(0, MAX_ID_CHARS),
       message: String(message ?? "").slice(0, 1024),
+      ...(agents === undefined ? {} : { agents }),
     });
     markAnswered(request.requestId);
   };
   try {
+    // A pattern; session: goes first and takes none, as in the CLI.
+    if (request.to.includes("*") && !/^session:/i.test(request.to)) {
+      if (!state.client.takesAgentSendMany()) {
+        await answer("refused", "", "This piercloud's agent program can't message several agents at once yet. Nothing was sent. Name one agent, and call SendMessage once per agent.");
+        return;
+      }
+      const { refusal, rows } = await sendToSeveral(threadId, request);
+      const reached = rows.find((row: any) => row.thread !== "" && (row.outcome === "delivered" || row.outcome === "queued"));
+      const kept = rows.some((row: any) => row.outcome === "queued");
+      await answer(reached !== undefined ? "sent" : kept ? "queued" : "refused", reached?.thread ?? "", refusal, rows);
+      return;
+    }
     const resolved = await resolveAgent(threadId, request);
     if (resolved.refusal !== "") {
       await answer("refused", "", resolved.refusal);
+      return;
+    }
+    // Only the person's own chats. In a bb that several people share, a chat outside this tree has no owner bb could
+    // name, so it is never written to. main is this tree's own top.
+    if (resolved.external && request.to.trim() !== "main" && sharedWithOthers()) {
+      await answer("refused", "", "Several people share this bb, and that chat may be somebody else's, so nothing was sent. An agent can only message this chat and its own agents here.");
       return;
     }
     // The wake's own path, with the message as its text and a key made from this
     // request: a replay after a crash is ONE turn in that agent's chat. `external`
     // carries which arm resolved the address, so the wake skips the tree rule for a
     // chat this tree does not hold — and only for it.
+    //
+    // A chat that is in a turn gets the message in that turn, as in the CLI. bb writes above it which chat it is from.
     const sent = await sendWake(threadId, {
       requestId: request.requestId,
       thread: resolved.thread,
       text: request.text,
-      mode: "start",
+      mode: "steer-if-active",
       idempotencyKey: "send:" + request.requestId,
       at: Date.now(),
       external: resolved.external,
