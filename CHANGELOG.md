@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A computer access lasts while the page is open (closes #581)
+
+
 ## [0.2.100] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
