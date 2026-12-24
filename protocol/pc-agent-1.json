@@ -2576,6 +2576,7 @@
                 "account.switched",
                 "accounts.resting",
                 "accounts.exhausted",
+                "model.fallback",
                 "notice",
                 "helper.open",
                 "subagent.report"
@@ -3403,6 +3404,62 @@
                 "line",
                 "base",
                 "accounts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "An agent with a list of models of its own went on with the next one after its model failed (switched), or none is left (spent). text is the line the person reads: model ids and a fixed reason, never the provider's words. After switched the answer is a turn of its own, as after account.switched. It belongs to no turn. line is the entry's id. A client that does not know this type ignores it.",
+              "properties": {
+                "type": {
+                  "const": "model.fallback"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "switched",
+                    "spent"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "state",
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "The same agent goes on, but not before until (epoch ms): the failed run was not its end.",
+              "properties": {
+                "type": {
+                  "const": "model.fallback"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "waits"
+                  ]
+                },
+                "until": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "state",
+                "until"
               ],
               "additionalProperties": false
             },
