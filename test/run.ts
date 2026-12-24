@@ -2543,11 +2543,101 @@ cases.agentList = async () => {
     eq("a name this tree gave a child is never stolen by a chat of the person's", await resolveWith("alpha", kids, null), { thread: "thr_alpha", refused: "", external: false });
     eq("... while session: forces the other arm past it", await resolveWith("session:alpha", kids, null), { thread: "thr_personalpha", refused: "", external: true });
 
-    // A wildcard is not a message: the CLI fans one out over its named agents; in bb
-    // a wake is one chat's turn.
-    eq("a wildcard is refused, and says to call it once per chat", (await resolveWith("*", kids, null)).refused.includes("wildcard is not a message"), true);
-    eq("... whatever it is shaped like", (await resolveWith("voice-*", kids, null)).refused.includes("wildcard is not a message"), true);
+    // This op names one chat: a pattern is agent.match's.
+    for (const to of ["*", "voice-*"]) eq("a pattern resolves to no single chat: " + to, (await resolveWith(to, kids, null)).refused.includes("means several agents"), true);
+    eq("session: takes no pattern: it is a chat's name there", (await resolveWith("session:*", kids, null)).refused.includes("no chat called or starting with"), true);
   }
+  await relay.close?.();
+};
+
+// A SendMessage to a pattern, the server half: whom it means, and a message kept for an agent that waits for a place.
+cases.agentMatch = async () => {
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  const server = await loadServer(relay.socketPath);
+
+  // The matcher is a copy of the subagents package's, and these are its own cases.
+  for (const [pattern, name, meant] of [
+    ["*", "", true], ["*", "voice-a", true], ["voice-*", "voice-a", true], ["VOICE-*", "voice-a", true], ["voice-*", "my-voice-a", false],
+    ["*-a", "voice-a", true], ["v*e-*a", "voice-a", true], ["a*a", "a", false], ["voice-*", "", false], ["voice.*", "voice-a", false],
+  ] as Array<[string, string, boolean]>) eq("pattern " + pattern + " and \"" + name + "\"", server.matchesPattern(pattern, name), meant);
+
+  const agent = (id: string, parent: string, title: string, status: string, more: any = {}) =>
+    ({ id, parentThreadId: parent, lifecycleOwnerThreadId: parent, title, status, projectId: "p", ...more });
+  const person = (id: string, parent: string | null, title: string) => ({ id, parentThreadId: parent, lifecycleOwnerThreadId: null, title, status: "active", projectId: "p" });
+  const threads = [
+    person("thr_top", null, "My chat"), person("thr_else", null, "Another chat"), agent("thr_else_a", "thr_else", "voice-else: x", "active"),
+    agent("thr_a", "thr_top", "voice-a: x", "active"), agent("thr_b", "thr_top", "voice-b: x", "starting"),
+    agent("thr_done", "thr_top", "voice-done: x", "idle"), agent("thr_stop", "thr_top", "voice-stop: x", "stopping"),
+    agent("thr_plain", "thr_top", "no name", "active"), agent("thr_gone", "thr_top", "voice-gone: x", "active", { archivedAt: 5 }),
+    // Its own turn is over and an agent of its own still works.
+    agent("thr_lead", "thr_top", "voice-lead: x", "idle"), agent("thr_deep", "thr_lead", "voice-deep: x", "active"),
+    // A chat of the person's that hangs under this one, and the agent of that chat.
+    person("thr_fork", "thr_top", "voice-fork: mine"), agent("thr_fork_a", "thr_fork", "voice-fork-a: x", "active"),
+  ];
+  const waits = (requestId: string, sourceThreadId: string, name?: string) =>
+    ({ requestId, sourceThreadId, root: "thr_top", prompt: "the task", description: "d", type: "Explore", ...(name === undefined ? {} : { name }), cap: 1, at: 1 });
+  const stored: any = { "agents.queue": { v: 1, entries: [waits("ag_1", "thr_top", "voice-w"), waits("ag_2", "thr_fork", "voice-not-ours")] } };
+  const kv = { get: async (key: string) => structuredClone(stored[key] ?? null), set: async (key: string, value: any) => { stored[key] = structuredClone(value); } };
+  const { bb, registered } = bbLikeBundledSdk({ threads, kv, spawnedId: "thr_w", threadsGet: Object.fromEntries(threads.map((row) => [row.id, row])) });
+  const listAll = bb.sdk.threads.list;
+  bb.sdk.threads.list = async (args: any) => (await listAll(args)).slice(args.offset ?? 0, (args.offset ?? 0) + args.limit);
+  server.default(bb);
+  const ask = async (from: string, to: string) => {
+    const answer = await registered.handlers["agent.match"]({ sourceThreadId: from, requestId: "msg_1", to });
+    eq("the answer is the contract's", registered.contract["agent.match"].output["~standard"].validate(answer).issues, undefined);
+    return { refused: answer.refused, meant: answer.agents.filter((row: any) => row.matched).map((row: any) => row.thread || row.waiting).sort() };
+  };
+  const all = ["ag_1", "thr_a", "thr_b", "thr_deep", "thr_lead", "thr_plain"];
+  eq("* means every running or waiting agent of the chat, named or not", (await ask("thr_top", "*")).meant, all);
+  eq("a pattern means those with such a name", (await ask("thr_top", "Voice-*")).meant, all.filter((id) => id !== "thr_plain"));
+  eq("an agent reaches the same ones, at any depth, and never itself", (await ask("thr_deep", "*")).meant, all.filter((id) => id !== "thr_deep"));
+  eq("another chat reaches only its own", (await ask("thr_else", "*")).meant, ["thr_else_a"]);
+  eq("and its agent none of these", (await ask("thr_else_a", "*")).meant, []);
+  eq("a person's chat under this one is its own tree", (await ask("thr_fork", "*")).meant, ["ag_2", "thr_fork_a"]);
+  eq("... also from its agent", (await ask("thr_fork_a", "*")).meant, ["ag_2"]);
+  eq("a chat bb doesn't know sends nothing", (await ask("thr_none", "*")).refused.includes("so nothing was sent"), true);
+
+  bb.sdk.threads.list = async (args: any) => { if (args.parentThreadId === "thr_lead") throw new Error("no"); return listAll(args); };
+  eq("a list with a hole sends nothing", await ask("thr_top", "*"), { refused: "bb could not read this chat's agents just now, so nothing was sent. Try again.", meant: [] });
+  const many = Array.from({ length: 201 }, (_, i) => agent("thr_m" + i, "thr_top", "many-" + i + ": x", "active"));
+  bb.sdk.threads.list = async (args: any) => (args.parentThreadId === "thr_top" ? many : []).slice(args.offset ?? 0, (args.offset ?? 0) + args.limit);
+  eq("more than 200 is refused with the number", (await ask("thr_top", "many-*")).refused.includes("means 201 agents"), true);
+  eq("and one on the second page is found", (await ask("thr_top", "many-200")).meant, ["thr_m200"]);
+
+  const hold = (requestId: string, waiting: string, text: string) => registered.handlers["agent.hold"]({ sourceThreadId: "thr_top", requestId, waiting, text });
+  const held = { held: true, thread: "", reason: "" };
+  eq("a message is kept for an agent that waits", await hold("msg_1", "ag_1", "first"), held);
+  eq("once per request", await hold("msg_1", "ag_1", "first"), held);
+  await Promise.all(["msg_2", "msg_3", "msg_4"].map((id) => hold(id, "ag_1", id)));
+  eq("and several at once lose none", stored["agents.queue"].entries[0].messages.map((kept: any) => kept.requestId), ["msg_1", "msg_2", "msg_3", "msg_4"]);
+  eq("one that has no room is refused, and nothing changes", [(await hold("msg_5", "ag_1", "x".repeat(190 * 1024))).reason.includes("no room"), stored["agents.queue"].entries[0].messages.length], [true, 4]);
+  eq("one for an agent nobody knows is not called kept", (await hold("msg_6", "ag_9", "x")).held, false);
+
+  // A line bb can't read is never taken for an empty one.
+  const { get, set } = bb.storage.kv;
+  const line = JSON.stringify(stored["agents.queue"]);
+  bb.sdk.threads.list = listAll;
+  bb.storage.kv.get = async () => { throw new Error("no"); };
+  eq("a line that can't be read sends nothing", (await ask("thr_top", "*")).refused.includes("so nothing was sent"), true);
+  eq("... keeps no message", (await hold("msg_8", "ag_1", "x")).held, false);
+  eq("... and isn't written over", JSON.stringify(stored["agents.queue"]), line);
+  bb.storage.kv.get = get;
+
+  // Its first turn reads them after its task, and a message that comes in that moment goes to its new chat.
+  bb.sdk.threads.list = async () => [];
+  bb.storage.kv.set = async () => { throw new Error("no"); };
+  const stop = new AbortController();
+  const drained = registered.services.agents(stop.signal);
+  await waitFor("the waiting agent's chat", () => registered.spawns.length > 0);
+  bb.storage.kv.set = set;
+  await waitFor("the waiting agent started once, also when the store didn't take the shorter line", () => registered.spawns.filter((made: any) => made.input.length > 1).length === 1 && stored["agents.queue"].entries.every((entry: any) => entry.requestId !== "ag_1"));
+  stop.abort();
+  await drained;
+  eq("the first turn holds the task, then the messages", registered.spawns[0].input.map((part: any) => part.text),
+    ["the task", ...["first", "msg_2", "msg_3", "msg_4"].map((text) => "[bb message from thread:thr_top]\n\n" + text)]);
+  eq("a message that comes just then is for its chat", await hold("msg_7", "ag_1", "late"), { held: false, thread: "thr_w", reason: "" });
+  eq("and one it already read is not sent twice", await hold("msg_1", "ag_1", "first"), held);
   await relay.close?.();
 };
 
@@ -2770,7 +2860,7 @@ cases.agentSendBridge = async () => {
     check("the address the model typed is what bb is asked to resolve", calls[0].args.includes("agent.resolve") && calls[0].input.to === "session:Team lunch", JSON.stringify(calls[0]));
     eq("one turn was started there, and it says the message came from this chat", { id: api.state.sends[0].id, sender: api.state.sends[0].body.senderThreadId, input: api.state.sends[0].body.input },
       { id: "thr_peer", sender: "thr_own", input: [{ type: "text", text: "the build is green" }] });
-    eq("start stays start: a message never steals a live turn", api.state.sends[0].body.mode, "start");
+    eq("it joins the turn that chat is in, if it is in one", api.state.sends[0].body.mode, "steer-if-active");
 
     // 2. THE SAME DESTINATION WITH THE TREE RULE IN FORCE is refused, and nothing
     // is sent: external is the only thing that changed, so it is the only thing
@@ -2793,10 +2883,92 @@ cases.agentSendBridge = async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     eq("a replayed request starts no second turn", api.state.sends.length, 1);
     eq("and answers nothing a second time", results().length, before);
+
+    // 4. AN AGENT OF THIS CHAT gets the message in the turn it is in, as in the CLI.
+    api.state.threadParents["thr_peer"] = "thr_own";
+    api.state.threadStatus["thr_peer"] = "active";
+    resolvedWith(false);
+    eq("a message to a running agent is sent", (await send({ requestId: "msg_3", to: "alpha", text: "one more thing" })).outcome, "sent");
+    eq("into its turn", api.state.sends[1].body.mode, "steer-if-active");
+
+    // 5. A PATTERN. A daemon that can't read the answer for several: nothing is asked, nothing is sent.
+    api.state.sends.length = 0;
+    const asked = cli.calls().length;
+    const old = await send({ requestId: "msg_4", to: "*", text: "all of you" });
+    eq("an older daemon hears a refusal it can read", { outcome: old.outcome, thread: old.thread, agents: "agents" in old, words: /can't message several agents at once yet\. Nothing was sent\./.test(old.message) },
+      { outcome: "refused", thread: "", agents: false, words: true });
+    eq("and nothing was asked or sent", [cli.calls().length - asked, api.state.sends.length], [0, 0]);
+    agent.state.features = ["agent-send-many"];
+    agent.away();
+    agent.revive();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // One fake answer for both ops of the server half: whom the pattern means, and that a message was kept.
+    const row = (thread: string, name: string, status: string, more: any = {}) => ({ thread, waiting: "", name, type: "", status, matched: true, ...more });
+    const meant = (agents: any[], refused = "") => { process.env.FAKE_BB_DECISION = JSON.stringify({ ok: true, result: { agents, refused, held: true, thread: "", reason: "" } }); };
+    for (const [id, status] of [["thr_run", "active"], ["thr_new", "starting"], ["thr_lead", "idle"], ["thr_ended", "idle"], ["thr_no", "active"], ["thr_other", "active"]]) api.state.threadStatus[id] = status;
+    api.state.sendRefuses.push("thr_no");
+    meant([row("thr_run", "voice-a", "active"), row("thr_new", "voice-b", "starting"), row("thr_lead", "voice-c", "idle"), row("thr_ended", "voice-d", "active"),
+      row("thr_no", "voice-e", "active"), row("thr_missing", "voice-f", "active"), row("", "voice-g", "waiting", { waiting: "ag_1", type: "Explore" }), row("thr_other", "other", "active", { matched: false })]);
+    const several = await send({ requestId: "msg_5", to: "voice-*", text: "all of you" });
+    eq("each agent has its own line, in the order they were read", several.agents.map((a: any) => [a.name, a.outcome, a.reason !== ""]),
+      [["voice-a", "delivered", false], ["voice-b", "queued", false], ["voice-c", "delivered", false], ["voice-d", "refused", false], ["voice-e", "refused", true], ["voice-f", "refused", true], ["voice-g", "queued", false], ["other", "unmatched", false]]);
+    eq("the answer names one it reached", { outcome: several.outcome, thread: several.thread, message: several.message }, { outcome: "sent", thread: "thr_run", message: "" });
+    eq("and only those were written to, each once, from this chat", api.state.sends.map((s: any) => [s.id, s.body.mode, s.body.senderThreadId]).sort(),
+      [["thr_lead", "steer", "thr_own"], ["thr_new", "steer", "thr_own"], ["thr_run", "steer", "thr_own"]]);
+    eq("the one that waits is kept by the server half", cli.calls().filter((call: any) => call.args.includes("agent.hold")).map((call: any) => call.input),
+      [{ sourceThreadId: "thr_own", requestId: "msg_5", waiting: "ag_1", text: "all of you" }]);
+
+    // 6. NOBODY, and a list that could not be read.
+    meant([row("thr_other", "other", "active", { matched: false })]);
+    const nobody = await send({ requestId: "msg_6", to: "voice-*", text: "x" });
+    eq("a pattern that means nobody sends nothing and says who there is", { outcome: nobody.outcome, thread: nobody.thread, agents: nobody.agents.map((a: any) => a.outcome) }, { outcome: "refused", thread: "", agents: ["unmatched"] });
+    meant([], "bb could not read this chat's agents just now, so nothing was sent. Try again.");
+    const unread = await send({ requestId: "msg_7", to: "*", text: "x" });
+    eq("the server half's sentence reaches the agent", { outcome: unread.outcome, message: unread.message, agents: unread.agents }, { outcome: "refused", message: "bb could not read this chat's agents just now, so nothing was sent. Try again.", agents: [] });
+    eq("and neither sent anything", api.state.sends.length, 3);
+
+    // 7. A bridge that starts again with the answer still owed: the same agents, and nobody hears it twice.
+    rmSync(join(dataDir, "plugin-requests", "msg_5"), { force: true });
+    process.env.PC_SHARED_MARKER = join(dir, "shared");
+    writeFileSync(process.env.PC_SHARED_MARKER, "shared\n");
+    const again = await loadHost(agent.socketPath);
+    meant([row("thr_other", "other", "active")]);
+    api.state.sends.length = 0;
+    const second = again.experimental_providerBridge;
+    second.start({ pluginId: "provider-pi-durable", dataDir, tempDir: dir });
+    second.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 201, method: "initialize", params: { protocolVersion: 1, client: { name: "test", version: "0" } } }));
+    second.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 202, method: "thread/start", params: { threadId: "thr_own", cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("the second bridge's thread", () => out.messages.some((m: any) => m.id === 202));
+    const had = results().length;
+    agent.state.agentSend = { requestId: "msg_5", to: "voice-*", text: "all of you" };
+    second.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 203, method: "turn/start", params: { threadId: "thr_own", clientRequestId: "turn-again", input: [{ type: "text", text: "go" }], options: {} } }));
+    await waitFor("the second answer", () => results().length > had);
+    agent.state.agentSend = null;
+    eq("a replay answers the same and writes to nobody again", { agents: results().at(-1)!.agents.map((a: any) => a.outcome), sends: api.state.sends.length },
+      { agents: several.agents.map((a: any) => a.outcome), sends: 0 });
+
+    // 8. A BB THAT SEVERAL PEOPLE SHARE (the second bridge has the marker): a chat outside the tree may be somebody else's.
+    resolvedWith(true);
+    api.state.threadParents["thr_peer"] = null;
+    const shared = async (requestId: string, to: string) => {
+      const was = results().length;
+      agent.state.agentSend = { requestId, to, text: "x" };
+      second.handleLine(JSON.stringify({ jsonrpc: "2.0", id: requestId, method: "turn/start", params: { threadId: "thr_own", clientRequestId: "turn-" + requestId, input: [{ type: "text", text: "go" }], options: {} } }));
+      await waitFor("the answer to " + to, () => results().length > was);
+      agent.state.agentSend = null;
+      return results().at(-1);
+    };
+    for (const to of ["session:Team lunch", "Team lunch"]) {
+      const theirs = await shared(to === "Team lunch" ? "msg_8" : "msg_9", to);
+      eq("another chat is not written to: " + to, { outcome: theirs.outcome, words: /Several people share this bb/.test(theirs.message), sends: api.state.sends.length }, { outcome: "refused", words: true, sends: 0 });
+    }
+    eq("the top of this tree still is", (await shared("msg_10", "main")).outcome, "sent");
   } finally {
     out.restore();
     delete process.env.FAKE_BB_LOG;
     delete process.env.FAKE_BB_DECISION;
+    delete process.env.PC_SHARED_MARKER;
     try { await agent.close(); } catch { /* the fake daemon was already closed */ }
     try { await api.close(); } catch { /* the fake bb API was already closed */ }
     rmSync(dir, { recursive: true, force: true });
@@ -3066,7 +3238,7 @@ cases.server = async () => {
   eq("rpc methods", Object.keys(registered.contract).sort(),
     // agent.stop is this lane's (TaskStop); accounts.models came with v0.2.91. Both,
     // because the pin is the surface and each lane added one door to it.
-    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
+    ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.hold", "agent.list", "agent.match", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       // questions.answer is NOT here any more (2026-12-24): an op is handed its input alone, so it could not tell the
@@ -6523,6 +6695,7 @@ function fakeBbApi(logPath: any = undefined) {
     threadParents: {} as Record<string, any>,
     threadStatus: {} as Record<string, any>,
     sends: [] as any[],
+    sendRefuses: [] as string[],
   };
   // The plugin keeps its HTTP connection alive, and server.close() waits for
   // every open connection: closing this server without dropping them turned the
@@ -6597,9 +6770,15 @@ function fakeBbApi(logPath: any = undefined) {
           return;
         }
         if (req.method === "POST" && threadRoute[2] === "/send") {
+          if (state.sendRefuses.includes(id)) {
+            res.writeHead(409, { "content-type": "application/json" });
+            res.end(JSON.stringify({ code: "thread_not_writable", message: "no" }));
+            return;
+          }
           state.sends.push({ id, body });
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ ok: true, delivery: "sent", messageSequence: 1 }));
+          // bb keeps a message for a chat whose first turn has not begun.
+          res.end(JSON.stringify({ ok: true, delivery: state.threadStatus[id] === "starting" ? "queued" : "sent", messageSequence: 1 }));
           return;
         }
       }
