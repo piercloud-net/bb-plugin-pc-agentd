@@ -2631,7 +2631,7 @@ cases.agentMatch = async () => {
   const drained = registered.services.agents(stop.signal);
   await waitFor("the waiting agent's chat", () => registered.spawns.length > 0);
   bb.storage.kv.set = set;
-  await waitFor("the waiting agent started once, also when the store didn't take the shorter line", () => registered.spawns.filter((made: any) => made.input[0].text === "the task").length === 1 && stored["agents.queue"].entries.every((entry: any) => entry.requestId !== "ag_1"));
+  await waitFor("the waiting agent started once, also when the store didn't take the shorter line", () => registered.spawns.filter((made: any) => made.input.length > 1).length === 1 && stored["agents.queue"].entries.every((entry: any) => entry.requestId !== "ag_1"));
   stop.abort();
   await drained;
   eq("the first turn holds the task, then the messages", registered.spawns[0].input.map((part: any) => part.text),
