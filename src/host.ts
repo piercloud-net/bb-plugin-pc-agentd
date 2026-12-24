@@ -2091,6 +2091,10 @@ function relayStatus() {
 // those words hand back the fact and the next move and no address at all.
 function failedTurnWords(reason: any = undefined, status: any = undefined) {
   const code = String(reason || "model_error");
+  // The limit of the agent's own type (max_turns in its file), so nothing about a model or a key.
+  if (code === "turn_limit") {
+    return "This agent reached its turn limit before it was done. Send it a message to let it go on.";
+  }
   // an earlier fix: the daemon retried a completion that carried no answer and
   // gave up. That is not the model key and not the network: say what the person
   // saw, and what their next move is. (An empty completion is what the harness
