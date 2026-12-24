@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - The window schedules a new version, and the packages install in their own pass on the machine's clock (closes #603)
 - The priority lines stop promising a seven-day install nothing runs (closes #607)
+- The agent's question to piercloud waits above the composer (closes #611) ([#614](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/614))
 
 
 ## [0.2.104] - 2026-12-24
