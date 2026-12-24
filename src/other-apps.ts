@@ -64,7 +64,7 @@ export function OtherAppsQuestions() {
   };
 
   const putAway = (question: any) => {
-    setLater((all) => [...all, question.record]);
+    setLater((all: string[]) => [...all, question.record]);
     setNote("It still waits in " + (APP_NAMES[question.app] ?? "the other app") + "'s Inbox.");
   };
 
