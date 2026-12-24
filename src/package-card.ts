@@ -21,6 +21,13 @@
 export const PACKAGE_NAME = "pi-package";
 /** The plugin id in front, as bb wants it from the bridge (see QUESTION_KIND). */
 export const PACKAGE_KIND = "provider-pi-durable/" + PACKAGE_NAME;
+/** The kind this question carries IN THE QUEUE, which is the word pc-acts reads: a record of any other kind is one
+ *  it will not install from. It is also the kind Pi Roam's own package question carries, so the shared queue holds
+ *  one sort of package question, whichever app asked. */
+export const PACKAGE_QUEUE_KIND = "pi.package";
+/** ONE LIMIT ON A NAME (reader, 2026-12-24): pc-agentd's answer frame holds 128 characters of a name while npm
+ *  allows 214, so pc-acts refuses a longer one before any card and this side refuses the same length here. */
+export const PACKAGE_NAME_MAX = 128;
 
 /** What one look at the package came back with: the door's answer, as the card needs it, or null. */
 export type PackageFactsShape = {
@@ -39,7 +46,7 @@ const isCount = (value: any) => Number.isInteger(value) && value >= 0;
 /** One package as pc-acts resolved it, whole, or null: a card never shows part of what would be installed. */
 export function packageFactsFrom(value: any): PackageFactsShape | null {
   if (value === null || typeof value !== "object") return null;
-  if (!isText(value.name, 214) || value.name === "") return null;
+  if (!isText(value.name, PACKAGE_NAME_MAX) || value.name === "") return null;
   if (!isText(value.version, 64) || value.version === "") return null;
   if (!isText(value.integrity, 512) || value.integrity === "") return null;
   if (!isCount(value.bytes) || !isCount(value.needs)) return null;
@@ -98,6 +105,10 @@ export function packageRefusalText(
       return "That is not the name of a package on npm, so nothing was installed. Give the name as npm writes it, or the name, an @ and an exact version.";
     case "bad_version":
       return "A package is installed at one exact version, so nothing was installed. Give a version like 1.2.3, or only the name for the newest one.";
+    // A NAME THIS PIERCLOUD CANNOT CARRY: the answer that says what was installed holds 128 characters of a name,
+    // and npm allows 214 (Pi Roam's packages.ts, the same sentence).
+    case "name_too_long":
+      return "That package's name is longer than this piercloud can carry, so nothing was installed. A name of up to 128 characters is installed here, and this one is longer.";
     case "platform_package":
       return which + " is part of this piercloud and comes with its updates, so nothing was installed.";
     case "not_found":
@@ -128,6 +139,19 @@ export function packageRefusalText(
       return "The yes to this question could not be found, so nothing was installed. Ask me again and I will ask you again.";
     case "already_installed":
       return which + " is already installed in that version.";
+    // THE TWO HALVES ARE DIFFERENT VERSIONS (main's condition, 2026-12-24): a question written before the facts
+    // existed names no package, and one written in the old shape is not a kind pc-acts reads. Neither is a yes gone
+    // wrong, and asking again would ask the same shape again — so the sentence names the skew, not the person's ask.
+    case "no_facts":
+      return "The question did not carry the package's name and fingerprint, so nothing was installed. This piercloud's bb is older than its install service; the next piercloud update brings them together.";
+    case "wrong_kind":
+      return "The question was written in a shape this piercloud's install service no longer reads, so nothing was installed. Its bb is older than its install service; the next piercloud update brings them together.";
+    case "bad_record":
+      return "The question's record did not hold a package this piercloud installs, so nothing was installed. Nothing was started.";
+    // THIS SIDE'S OWN SKEW, found before the door is asked: pc-agentd refused the question frame (a daemon older
+    // than these facts rejects the field), so there is no record to name and no point in asking the door anything.
+    case "no_record":
+      return "Your yes could not be put where the install reads it, so nothing was installed. This piercloud's bb and its agent are different versions; the next piercloud update brings them together.";
     case "spent":
       return "This question was already answered once, so nothing was installed a second time. Ask me again and I will ask you again.";
     // THE DOOR'S OWN THREE. pc-acts is on the slice and would not take bb's user, or is not answering, or is not

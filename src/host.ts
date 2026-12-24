@@ -3589,7 +3589,13 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
       sentence: PACKAGE_COPY.installing(facts.name, facts.version),
       partial: false,
     });
-    const installed = await installPackage(String(decision.record ?? ""));
+    // A YES WITH NO RECORD: pc-agentd did not write the question (a daemon older than the facts refuses the frame),
+    // so there is nothing in the queue for the door to read. Asking it anyway answers no_yes — "ask me again" — and
+    // the same skew answers the same way for ever. Said here, once, as what it is.
+    const record = typeof decision.record === "string" ? decision.record : "";
+    const installed = record === ""
+      ? { ok: false, code: "no_record", detail: "pc-agentd wrote no question for this request" }
+      : await installPackage(record);
     if (installed.ok !== true) {
       const sentence = packageRefusalText(installed, facts.name, "install");
       debugLine("pi package " + requestId + ": pc-acts refused the install: " + String(installed.code ?? "") + (installed.detail === undefined ? "" : " (" + String(installed.detail) + ")"));

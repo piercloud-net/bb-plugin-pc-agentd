@@ -25,7 +25,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
-import { PACKAGE_COPY, PACKAGE_NAME, packageFactLines, packageFactsFrom, packageLinesSchema } from "./package-card.ts";
+import { PACKAGE_COPY, PACKAGE_NAME, PACKAGE_QUEUE_KIND, packageFactLines, packageFactsFrom, packageLinesSchema } from "./package-card.ts";
 import { registerWhoamiRoute } from "./whoami.ts";
 import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
 import { queueCaller } from "./queue-link.ts";
@@ -5499,10 +5499,16 @@ function handlers(bb: any = undefined) {
       }, {
         conversation: input.conversation ?? "",
         requestId: input.requestId,
-        kind: "pi-package",
+        // THE QUEUE'S KIND, which is the word pc-acts reads: a record of another kind is one it will not install
+        // from (a plain sentence, not a broken yes). The extension kind this plugin draws the line with is
+        // PACKAGE_NAME and is a different thing.
+        kind: PACKAGE_QUEUE_KIND,
         headline,
         lines: payload.facts,
         yes: payload.install,
+        // The bytes a yes acts on, in the record the door reads — the same three fields the card above is drawn
+        // from (payload.name/version/integrity), never a second copy.
+        facts: { name: String(input.name ?? ""), version: String(input.version ?? ""), integrity: String(input.integrity ?? "") },
         approve: "install",
         expiresAt: card.expiresAt,
         shown: (record: string) => { card.record = record; void persistPiPackageCard(bb, input.requestId, card); },

@@ -24,6 +24,11 @@ export type Question = {
   lines: string[];
   /** The words on the yes button. */
   yes: string;
+  /** What a yes acts on, as this side read it from the receiver (a package's name, version and fingerprint). It is
+   *  written into the queue's record, so the door that installs from that record installs what this card showed —
+   *  the card is drawn from these same fields, so there is no second copy to drift. A daemon too old to carry them
+   *  refuses the frame, and the question then stays bb's own. */
+  facts?: Record<string, string>;
   /** The value this card submits for a yes. */
   approve: string;
   expiresAt: number;
@@ -52,6 +57,7 @@ export function shownFrame(question: Question): any {
     subject,
     lines,
     yes: question.yes,
+    ...(question.facts === undefined ? {} : { facts: question.facts }),
     fingerprint,
     expiresAt: question.expiresAt,
   };
