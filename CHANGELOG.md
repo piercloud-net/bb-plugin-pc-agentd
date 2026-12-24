@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The window schedules a new version, and the packages install in their own pass on the machine's clock (closes #603)
+
+
 ## [0.2.104] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
