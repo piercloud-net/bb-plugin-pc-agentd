@@ -9503,21 +9503,31 @@ cases.updatesClock = async () => {
     const app = await loadAppInTemp("pc-updates-clock-copy-");
     try {
       const unknown = app.loaded.UPDATE_COPY.patchLastRunUnknown;
-      const honestLines = app.loaded.patchLines({ ...view.patch, last_success: "2026-12-19T06:00:00Z", last_success_untrusted: false }, false, null);
+      // THE PASS'S SCHEDULE IS PINNED OFF HERE (2026-12-24): the view above comes from the
+      // server, which reads THIS MACHINE'S apt timer, and the claims below are about the RUN's
+      // instant only. A timer this build can read would put its own (true) clock on the card and
+      // the two facts would be read as one -- the very defect this card is being fixed for.
+      const honestLines = app.loaded.patchLines({ ...view.patch, install_pass: null, last_success: "2026-12-19T06:00:00Z", last_success_untrusted: false }, false, null);
       check("an honest stamp draws its date", honestLines.some((line: any) => /last system patch run finished/.test(line)), JSON.stringify(honestLines));
-      const unknownLines = app.loaded.patchLines(view.patch, false, null);
+      const unknownLines = app.loaded.patchLines({ ...view.patch, install_pass: null }, false, null);
       check("... and a wrapped one draws the run without a time", unknownLines.includes(unknown), JSON.stringify(unknownLines));
       check("no line of it names a year in the future", !unknownLines.some((line: any) => /22[0-9]{2}/.test(line)), JSON.stringify(unknownLines));
       // ONE FACT, ONE SENTENCE (user walk run 113, NEW-113-A): the security line said the
       // run's time was unknown and the run's own line said it again. The run's line is the
       // one that names the run, so a card whose stamp is unreadable says it there and only
       // there -- and the line above it keeps the sentence it has without a stamp.
-      const unknownOnce = app.loaded.patchLines({ ...view.patch, last_success_untrusted: true }, false, null);
+      const unknownOnce = app.loaded.patchLines({ ...view.patch, install_pass: null, last_success_untrusted: true }, false, null);
       eq("an unreadable stamp is said once", app.loaded.UPDATE_COPY.patchSecondaryUnknown, undefined);
       eq("... by the line that names the run", unknownOnce.filter((line: string) => /not known/.test(line)).length, 1);
       check("... and the security line under it claims no time at all",
         unknownOnce.includes(app.loaded.UPDATE_COPY.patchSecondary), JSON.stringify(unknownOnce));
-      const legacy = app.loaded.patchLines({ ...view.patch, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
+      // THE PASS'S CLOCK IS NOT THE RUN'S: printed beside a run whose instant is unknown, and
+      // never borrowed for it.
+      const both = app.loaded.patchLines({ ...view.patch, install_pass: { at: "07:30", jitter_minutes: 30 } }, false, null);
+      check("the pass's own clock stands beside an unknown run time and never for it",
+        both.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later.")
+        && both.includes(unknown) && !/finished/.test(both.join(" ")), JSON.stringify(both));
+      const legacy = app.loaded.patchLines({ ...view.patch, install_pass: null, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
       check("a document carrying the wrapped instant gets no date out of this page either",
         legacy.includes(unknown) && !legacy.some((line: any) => /2217/.test(line)), JSON.stringify(legacy));
       check("the copy names the run, never that the updates never ran",
