@@ -57,6 +57,12 @@ export const QUESTION_CONTRACT = {
   },
 };
 
+/** THE ONE SENTENCE A PERSON WHO MAY NOT ANSWER READS, in place of the button: the same words Pi Roam's own cards
+ *  draw (pc-tenant's pc-approvals web.tsx), so one product says one thing about whose press a card is. It lives here,
+ *  beside the card's own words, because both halves read it: the corner card (other-apps.ts, in the page) and the route
+ *  that refuses the press (question-answer.ts, in bb's server). */
+export const OWNER_ONLY = "Only the owner of this piercloud can answer this.";
+
 export const QUESTION_COPY = {
   title: "Send this to piercloud?",
   send: "Send to piercloud",

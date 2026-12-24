@@ -1,15 +1,31 @@
 // The questions agents ask in the piercloud's other apps (Pi Roam), as a small card in bb's corner: an answer here is the
 // answer there. bb's own questions are its own cards in their chats (questions.ts) and never come through here.
+//
+// THE PRESS IS THE OWNER'S, and it goes through this plugin's own route, not an op (server.ts's answerQuestion,
+// question-answer.ts): bb's home gate admits every member of the piercloud, and an op is handed its input alone, so an
+// op could not tell the owner from a member. The route reads the gate's identity off the request. The card asks who is
+// looking first (the same whoami answer the name chip reads) and draws one plain sentence instead of the buttons for
+// anybody else, so a member is not offered a press that would be refused.
 import { createElement as h, useCallback, useEffect, useState } from "react";
-import { useRpc } from "@get-bb/plugin-sdk/app";
+import { experimental_usePluginId, useRpc } from "@get-bb/plugin-sdk/app";
+import { OWNER_ONLY } from "./question.ts";
+import { whoSaysOwner } from "./who-says-owner.ts";
 
 const LOOK_EVERY_MS = 5000;
 const NOTE_FOR_MS = 4000;
 const APP_NAMES: Record<string, string> = { roam: "Pi Roam" };
 
+/** One route of this plugin's own, by the address bb serves a plugin's http handlers on (whoami's own shape). */
+function pluginRoute(pluginId: any, route: string) {
+  return "/api/v1/plugins/" + String(pluginId) + "/http" + route;
+}
+
 export function OtherAppsQuestions() {
   const rpc = useRpc();
+  const pluginId = experimental_usePluginId();
   const [questions, setQuestions] = useState([] as any[]);
+  // null until the answer is in: no button is drawn before the card knows whose press it is.
+  const [owner, setOwner] = useState(null as boolean | null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   // Put away in this page only: the card lies over the message box, and a question can wait for a day.
@@ -28,16 +44,51 @@ export function OtherAppsQuestions() {
     }
   }, [rpc, press]);
 
+  // ONE OBJECT for the card's life, holding the answer as well as the state does: the look loop reads it so asking
+  // again does not have to re-run an effect (and restart its timer) the way a state in a dependency list would.
+  const [whose] = useState(() => ({ owner: null as boolean | null }));
+
+  // WHO IS LOOKING, from the answer the name chip already reads: the gate's alias for this session, and the alias
+  // this piercloud's own record keeps. Equal means the owner; NO ANSWER means no press is offered, and is asked again.
+  const askWho = useCallback(async () => {
+    if (typeof fetch !== "function") return;
+    try {
+      // A WHOAMI THAT HANGS MUST NOT HOLD THE LIST: this read is awaited in the look loop, and a gate that never
+      // answers would stop the cards themselves from refreshing. The timeout leaves owner null, and the next look asks again.
+      const response: any = await fetch(pluginRoute(pluginId, "/whoami"), {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(4000) : undefined,
+      });
+      // A READ THAT FAILED IS NOT A "NO": a 502, a dropped connection, or a body this build cannot read leaves owner
+      // null — the buttons disabled and no sentence — because telling the owner "Only the owner of this piercloud can
+      // answer this." because one request failed is the same fault as taking his card away. Only a body that names an
+      // alias decides anything, and only a REFUSED PRESS (below) says a session is somebody else's.
+      if (response === undefined || response === null || response.ok !== true) return;
+      // TRUE, FALSE, OR NO ANSWER AT ALL — whoami.ts's whoSaysOwner, the same reading the name chip makes: a body
+      // this build cannot read is null, and null leaves the buttons disabled and asks again on the next look.
+      const mine = whoSaysOwner(await response.json());
+      if (mine === null) return;
+      whose.owner = mine;
+      setOwner(mine);
+    } catch {
+      // stays null, and the next look asks again
+    }
+  }, [pluginId]);
+
   useEffect(() => {
     let live = true;
     let timer: any;
     const again = async () => {
       const go = await look();
+      // ASKED AGAIN WHILE THERE IS NO ANSWER: the first read can fail on its own (a restarting gate, one 502), and a
+      // card whose buttons stay disabled until the page is reloaded is the owner locked out by a passing fault.
+      if (live && whose.owner === null) await askWho();
       if (live && go) timer = setTimeout(again, LOOK_EVERY_MS);
     };
     void again();
     return () => { live = false; clearTimeout(timer); };
-  }, [look]);
+  }, [look, askWho]);
 
   useEffect(() => {
     if (note === "") return undefined;
@@ -50,11 +101,31 @@ export function OtherAppsQuestions() {
     press.busy = true;
     setBusy(question.record);
     try {
-      const after: any = await rpc.call("questions.answer", { record: question.record, fingerprint: question.fingerprint, decision });
-      setQuestions((all: any[]) => all.filter((other: any) => other.record !== question.record));
-      setNote(after.taken === true
+      const response: any = await fetch(pluginRoute(pluginId, "/questions/answer"), {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ record: question.record, fingerprint: question.fingerprint, decision }),
+      });
+      // 403 is the owner's own sentence, from the route (question-answer.ts): a member's press never reaches the queue.
+      if (response !== undefined && response.status === 403) {
+        whose.owner = false;
+        setOwner(false);
+        setNote(OWNER_ONLY);
+        return;
+      }
+      const after: any = response !== undefined && response.ok ? await response.json() : null;
+      // ONLY A YES OR A NO FROM THE QUEUE TAKES THE CARD AWAY. A press that came back 400 (a body this build cannot
+      // read), 500 or with no body at all leaves the card where it is and says so on the card itself: an answer that
+      // never reached the queue is not "already answered somewhere else", which was what a reader of an error saw.
+      const ended = response !== undefined && response.ok && after !== null;
+      if (ended) setQuestions((all: any[]) => all.filter((other: any) => other.record !== question.record));
+      setNote(after?.taken === true
         ? (decision === "yes" ? "Answered. The agent goes on." : "Declined. Nothing is done.")
-        : "This question was already answered or closed somewhere else.");
+        : after?.refused === "input" ? "Your answer did not arrive. Try again in a moment."
+          : ended ? "This question was already answered or closed somewhere else."
+            : "Your answer did not arrive. Try again in a moment.");
     } catch {
       setNote("Your answer did not arrive. Try again in a moment.");
     } finally {
@@ -90,8 +161,13 @@ export function OtherAppsQuestions() {
           : h("p", { className: "break-words", style: { whiteSpace: "pre-wrap" } }, question.body),
         question.lines.map((line: string, index: number) => h("p", { key: index, className: "break-words text-muted-foreground" }, line))),
       h("div", { className: "flex flex-row gap-2" },
-        h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
-        h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "no") }, "Decline"),
+        // ONE PLAIN SENTENCE INSTEAD OF THE BUTTONS, for the session that is not this piercloud's owner: the same words
+        // the other app's cards draw in place of a press nobody but the owner may make. "Later" is not a press, so it stays.
+        owner === false
+          ? h("p", { className: "break-words self-center text-muted-foreground" }, OWNER_ONLY)
+          : h("button", { type: "button", disabled: busy !== "" || owner === null, className: button, onClick: () => void answer(question, "yes") }, question.yes),
+        owner === false ? null
+          : h("button", { type: "button", disabled: busy !== "" || owner === null, className: button, onClick: () => void answer(question, "no") }, "Decline"),
         h("button", { type: "button", disabled: busy !== "", className: "px-3 py-2 text-sm text-muted-foreground", onClick: () => putAway(question) }, "Later"),
       ),
     ),
