@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.114] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+An agent whose model keeps failing goes on with the next model of its own file, and its chat in bb
+stays one turn: a line says which model took over, the answer follows, and the chat that started it
+hears once how it ended. This needs a piercloud whose agent service has the same change.
+One message can reach several agents at once with a pattern such as `voice-*`; this too needs the
+agent service's half, and without it the message is refused in words. A message to a chat that is
+working joins its turn. In a bb marked as shared, an agent can only message its own chat's tree.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A pattern reaches several agents, and a message to a running agent joins its turn (closes #671) ([#672](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/672))
+
+
 ## [0.2.113] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
