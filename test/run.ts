@@ -3689,7 +3689,7 @@ cases.app = async () => {
       ["denied", "not readable by this page"],
       ["not-a-file", "is not a file this page can read"],
       ["too-big", "is bigger than this page can read"],
-      ["not-json", "is rewriting its update record"],
+      ["not-json", "are changing right now"],
     ];
     for (const [reason, line] of said) {
       check("the card names the reason " + reason + " in its own words",
@@ -3907,9 +3907,7 @@ cases.app = async () => {
         lines.some((text: string) => /up to date/i.test(text)), false);
       check("the card names the release it runs instead",
         lines.includes(loaded.UPDATE_COPY.running("0.3.211")), String(lines));
-      check("and the check line says what the question did",
-        /did not come back in time|did not answer|came back in a shape this page cannot read/.test(loaded.checkWhyLine(view)),
-        loaded.checkWhyLine(view));
+      eq("and the check line says when the next check comes", loaded.checkWhyLine(view), loaded.UPDATE_COPY.checkHourly);
     }
 
     eq("a document that names no version and waits says the release is current without inventing one",
@@ -3952,7 +3950,7 @@ cases.app = async () => {
       loaded.tapHere({ ...ownOffer, kind: "boot-image" }), false);
     eq("...and the card draws no approval link for it", ownChain?.action, null);
     check("...and says where a new boot chain is approved instead",
-      /new boot chain/.test(String(ownChain?.detail)) && /your own passkey/.test(String(ownChain?.detail)),
+      /software your piercloud starts with/.test(String(ownChain?.detail)) && /your own passkey/.test(String(ownChain?.detail)),
       String(ownChain?.detail));
     check("...and never promises a control this page does not draw",
       !/Approve/.test(String(ownChain?.headline)) || /waiting/i.test(String(ownChain?.headline)),
@@ -3964,7 +3962,7 @@ cases.app = async () => {
       offers: [{ ...releaseOffer, kind: "boot-image", version: "0.3.143", signer: "own" }], restart_owed: false });
     eq("an own-signed boot-image move is no link, whatever the hardware says", unsignedChain?.action, null);
     check("...and it carries the chain sentence, not the own-machine one",
-      /new boot chain/.test(String(unsignedChain?.detail)), String(unsignedChain?.detail));
+      /software your piercloud starts with/.test(String(unsignedChain?.detail)), String(unsignedChain?.detail));
     // A PLATFORM-SIGNED CHAIN IS THE CONSOLE'S OFFER AND KEEPS ITS LINK: that page draws the
     // approval for it, and a hosted slice is the whole population of this arm.
     eq("a platform-signed boot-image move is still the approval link",
@@ -4001,8 +3999,8 @@ cases.app = async () => {
     const ownMachinePlatform = loaded.updateAnswer({ state: "staged", running: "0.3.169002", own_machine: true,
       offers: [{ ...releaseOffer, version: "0.3.143", signer: "platform" }], restart_owed: false });
     eq("a platform offer on the person's own machine is not a link away", ownMachinePlatform?.action, null);
-    check("...and the card says why there is nothing to approve",
-      /offers it nothing/.test(String(ownMachinePlatform?.detail)), String(ownMachinePlatform?.detail));
+    check("...and the card says where its updates are approved",
+      /on your own machine: you approve its updates with your own passkey/.test(String(ownMachinePlatform?.detail)), String(ownMachinePlatform?.detail));
     // THE OWN BUILD, which is what such a slice actually stages: the slice's own tap stays
     // (it is the piercloud's own updater, not an approval), the approval link never appears,
     // and the sentence says what the tap is.
@@ -4851,7 +4849,7 @@ cases.app = async () => {
     loaded.UPDATE_COPY.nextNoRetry);
   eq("... and a platform that said nothing gets the plain fact, never a promise",
     loaded.pressWithheldSays(silentCard, "0.3.183"),
-    "The update to version 0.3.183 did not install, and your piercloud's account has not said that approving it again would work.");
+    "The update to version 0.3.183 did not install, and we do not know yet whether approving it once more would work.");
   check("... which names the release and carries no invitation",
     !/approve it again|tries once more|try again/i.test(String(loaded.UPDATE_COPY.pressUnsaid("0.3.183"))),
     String(loaded.UPDATE_COPY.pressUnsaid("0.3.183")));
@@ -4960,10 +4958,10 @@ cases.app = async () => {
     "1 security update is waiting. Automatic installs are turned off on this piercloud, so nothing installs it.");
   eq("a waiting other count names what it is too",
     loaded.UPDATE_COPY.patchWaiting(39, false, true),
-    "39 other updates are waiting. They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
+    "39 other updates are waiting. They are operating system packages that are not security fixes. They come with a new piercloud version.");
   eq("one other update reads as one",
     loaded.UPDATE_COPY.patchWaiting(1, false, true),
-    "1 other update is waiting. It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself.");
+    "1 other update is waiting. It is an operating system package that is not a security fix. It comes with a new piercloud version.");
   eq("with automatic updates off the count promises nothing",
     loaded.UPDATE_COPY.patchWaiting(121, true, false), "121 security updates are waiting.");
 
@@ -13271,8 +13269,7 @@ cases.updatesUnanswered = async () => {
       !/the current release|up to date|Everything is up to date/i.test(lines), lines);
     check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
     const why = app.loaded.checkWhyLine(unasked);
-    check("... and the check line says the platform did not answer",
-      /did not answer|has not come back|could not be/i.test(String(why)), why);
+    eq("... and the check line says when the next check comes", why, app.loaded.UPDATE_COPY.checkHourly);
     // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
     fail = false;
     const started = Date.now();
@@ -13658,8 +13655,6 @@ cases.updatesPlatform = async () => {
     const olderWithdrawal = await read();
     eq("an answer that names a release this piercloud already runs keeps its own reason",
       [olderWithdrawal.platform.state, olderWithdrawal.platform.reason], ["unknown", "runs-offered"]);
-    eq("... and the card says that fact instead of claiming nothing came back",
-      app.loaded.unaskedWhy(olderWithdrawal), "named the release this piercloud already runs");
     status = 200;
     answer = { state: "available", from: "0.3.170", to: "0.3.175" };
   } finally {
@@ -13998,7 +13993,7 @@ cases.updatesInstallLine = async () => {
   const waiting = loaded.UPDATE_COPY.patchWaiting(39, false, true);
   eq("the waiting count's sentence says where those packages come from and what moves them",
     waiting, "39 other updates are waiting. They are operating system packages that are not security fixes."
-    + " They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
+    + " They come with a new piercloud version.");
   check("... and the card's own security block draws it whole",
     loaded.patchLines(patch).includes(waiting), JSON.stringify(loaded.patchLines(patch)));
   check("... with no line that stops after the first half",
@@ -14128,7 +14123,7 @@ cases.updatesFreshness = async () => {
     eq("a read that failed keeps the date of the last one that answered", failed.read_at, answered.read_at);
     const when = loaded.updateWhen(new Date(Number(answered.read_at)).toISOString());
     eq("... and the pane says it in its own words, never as a check the slice made",
-      loaded.pageReadLine(failed), "This page last read your piercloud's updates " + when + ".");
+      loaded.pageReadLine(failed), "Last refreshed " + when + ".");
     eq("a pane that has never read anything dates nothing", loaded.pageReadLine(null), "");
     check("... and the sentence never claims the slice checked anything",
       !/checked/i.test(String(loaded.UPDATE_COPY.pageRead(when))), String(loaded.UPDATE_COPY.pageRead(when)));
@@ -15729,7 +15724,7 @@ cases.updatesOneClock = async () => {
       { state: "up_to_date", running: "0.3.193", offers: [], generated_at: "", checked_at: stamp }, now),
       "Checked for a new piercloud version " + expected + ".");
     check("... and the page's own read, in one sentence with no doubled preposition",
-      /^This page last read your piercloud's updates (today|yesterday) at \d\d:\d\d\.$/
+      /^Last refreshed (today|yesterday) at \d\d:\d\d\.$/
         .test(app.loaded.pageReadLine({ read_at: Date.parse(stamp) })),
       app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
     check("... and no instant on it carries the browser's am/pm",
@@ -15968,7 +15963,7 @@ cases.updatesRunEnded = async () => {
       eq("... and the block that names it says what happens instead",
         app.loaded.pressWithheldSays(shown, "0.3.186"), app.loaded.UPDATE_COPY.runEndedNext);
       check("... never the platform's silence about a retry, which is what sat on the card",
-        !/has not said that approving it again/.test(String(app.loaded.pressWithheldSays(shown, "0.3.186"))));
+        !/we do not know yet whether approving it/.test(String(app.loaded.pressWithheldSays(shown, "0.3.186"))));
       eq("nothing on the card is asking for a press", app.loaded.updateNextStep(shown), "");
       eq("... and the sidebar says there is nothing to get", app.loaded.updateDoorOffered(shown), false);
 
@@ -16662,52 +16657,21 @@ cases.checkWhy = async () => {
       platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
     };
     eq("a check the piercloud makes by itself says so",
-      loaded.checkWhyLine(pierCard), loaded.UPDATE_COPY.checkOwn);
+      loaded.checkWhyLine(pierCard), loaded.UPDATE_COPY.checkHourly);
     check("... and it says how often that check runs, because that is the thing a reader is timing",
       /once an hour/.test(loaded.checkWhyLine(pierCard)), loaded.checkWhyLine(pierCard));
 
-    // THE SAME FAILED LOOK ON A HOSTED SLICE: the console did not answer, so the line dates the
-    // slice's own run, and the sentence names what the platform did rather than the machine's
-    // plumbing.
-    const hostedUnasked = {
-      own_machine: false,
-      checked_at: "",
-      generated_at: "2026-12-21T14:02:20Z",
-      platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
-    };
-    const hostedSaid = loaded.checkWhyLine(hostedUnasked);
-    eq("a hosted piercloud whose platform did not answer says what the platform did",
-      hostedSaid, loaded.UPDATE_COPY.checkUnasked("did not answer"));
-    for (const plumbing of ["http", "://", "429", "500", "GET ", "fetch"]) {
-      check("... and no plumbing reaches the card: " + plumbing, !hostedSaid.includes(plumbing), hostedSaid);
+    // THE SAME FAILED LOOK ON A HOSTED SLICE, WHATEVER WENT WRONG WITH IT: the line dates the slice's
+    // own hourly run, and the sentence is the same one. Which read failed, and how, is nothing a
+    // person can act on (main, 2026-12-24: it read "piercloud's own answer about a new release was
+    // not asked again yet, so this is the check your piercloud made by itself").
+    for (const [state, reason] of [["unknown", "http"], ["unknown", "timeout"], ["unknown", "unreachable"],
+      ["unknown", "throttled"], ["unknown", "runs-offered"], ["unknown", "wat"], ["unavailable", ""]]) {
+      eq("a hosted piercloud says the same when the read was " + state + " " + reason,
+        loaded.checkWhyLine({ own_machine: false, checked_at: "", generated_at: "2026-12-21T14:02:20Z",
+          platform: { state, reason, from: "", to: "", offer: "" } }),
+        "Your piercloud checks once an hour.");
     }
-    eq("... the three ways that read can miss say three different things",
-      [loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }),
-        loaded.unaskedWhy({ platform: { state: "unknown", reason: "timeout" } }),
-        loaded.unaskedWhy({ platform: { state: "unknown", reason: "unreachable" } })],
-      ["did not answer", "did not come back in time", "could not be reached"]);
-    // "http" is EVERY non-2xx that is not the console's shaped 404 (server.ts's one reason word), so
-    // it may not become a claim about what the platform meant: a 500 and a refusal look the same
-    // here, and the sentence says only the thing both of them are.
-    check("... and a 500 is not dressed as a refusal the view does not carry",
-      !loaded.unaskedWhy({ platform: { state: "unknown", reason: "http" } }).includes("refus"));
-    eq("... a reason this build does not know says only that nothing came back",
-      loaded.unaskedWhy({ platform: { state: "unknown", reason: "wat" } }), "has not come back");
-    // TWO REASONS THE CARD READ AS "NOTHING CAME BACK" AND THAT WERE NOT THAT (user walk 227-A,
-    // 2026-12-23, second sighting, tutto 07:21Z): "throttled" is THIS reader declining to ask again
-    // inside its retry floor -- a read not made, not a question left hanging -- and "runs-offered" is
-    // an answer that names the release the piercloud already runs, which is a fact about the release
-    // and not a silence. Both fell through the map below to the one sentence reserved for a console
-    // that said nothing.
-    eq("... a read this page did not make again says so, and is not a silence",
-      loaded.unaskedWhy({ platform: { state: "unknown", reason: "throttled" } }),
-      "was not asked again yet");
-    eq("... and an answer that named the release this piercloud runs says that",
-      loaded.unaskedWhy({ platform: { state: "unknown", reason: "runs-offered" } }),
-      "named the release this piercloud already runs");
-    eq("... and the console saying its executor could not be asked is its own clause",
-      loaded.unaskedWhy({ platform: { state: "unavailable", reason: "" } }),
-      "could not be read: piercloud's own executor could not be asked");
 
     // AN ANSWER: the line dates the console's own look (checked_at), so nothing is added -- over a
     // sentence that is already the live one.

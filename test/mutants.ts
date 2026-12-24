@@ -302,7 +302,7 @@ const STAMP_WINDOW_CLAIM = "an instant outside the tree's own window is never dr
 // connected line and no confidential block, over a read that had not answered -- 0.05-0.33 s,
 // and 0.4 s on one load. A sentence about this piercloud may only be drawn over an answer.
 const FIRST_PAINT_CLAIM = "nothing is claimed about this piercloud before the page's own read answers: the first paint says it is reading, and the cards say the plan they require";
-const CHECK_WHY_CLAIM = "the dated check line says which check it is: a machine of the person's own names the hourly run it dates, a platform that did not answer says what it did, and an answered read adds nothing";
+const CHECK_WHY_CLAIM = "the dated check line says which check it is: a check that is the piercloud's own hourly run says how often that is, and an answered read adds nothing";
 // user-walk run 115, NEW-115-B (tutto, 2026-12-21): the Model key page sat 9.27 s on
 // "Checking which AI this piercloud offers…" with aria-busy still 1, on the one slice with no
 // model key. A wait is not a state: it ends, and the page says what happened.
@@ -1547,7 +1547,7 @@ const allMutants = [
     claim: OS_PACKAGES_CLAIM,
     name: "the other count loses what it is, so the two counts read two ways",
     file: "src/app.ts",
-    from: '      return head + (one\n        ? " It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself."\n        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");',
+    from: '      return head + (one\n        ? " It is an operating system package that is not a security fix. It comes with a new piercloud version."\n        : " They are operating system packages that are not security fixes. They come with a new piercloud version.");',
     to: '      return head;',
     case: "app",
   },
@@ -3106,7 +3106,7 @@ const allMutants = [
     claim: SLICE_INSTALL_CLAIM,
     name: "the waiting package count stops after its first sentence",
     file: "src/app.ts",
-    from: '        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");',
+    from: '        : " They are operating system packages that are not security fixes. They come with a new piercloud version.");',
     to: '        : " They are operating system packages that are not security fixes.");',
     case: "updatesInstallLine",
   },
@@ -3799,8 +3799,8 @@ const allMutants = [
     claim: CHECK_WHY_CLAIM,
     name: "a machine of the person's own dates its hourly run as if it were a live look",
     file: "src/app.ts",
-    from: "  if (view.own_machine === true) return UPDATE_COPY.checkOwn;",
-    to: '  if (view.own_machine === true) return "";',
+    from: "  return UPDATE_COPY.checkHourly;",
+    to: '  if (view.own_machine === true) return "";\n  return UPDATE_COPY.checkHourly;',
     case: "checkWhy",
   },
   {
@@ -3809,8 +3809,8 @@ const allMutants = [
     claim: CHECK_WHY_CLAIM,
     name: "a platform that did not answer is silently dated by the slice's own run",
     file: "src/app.ts",
-    from: '  return UPDATE_COPY.checkUnasked(unaskedWhy(view));',
-    to: '  return "";',
+    from: "  return UPDATE_COPY.checkHourly;",
+    to: '  if (view.own_machine !== true) return "";\n  return UPDATE_COPY.checkHourly;',
     case: "checkWhy",
   },
   {
@@ -3821,16 +3821,6 @@ const allMutants = [
     file: "src/app.ts",
     from: '  if (releaseCheckLine(view) === "") return "";',
     to: '  if (typeof view.generated_at !== "string" && typeof view.checked_at !== "string") return "";',
-    case: "checkWhy",
-  },
-  {
-    // A 500 is dressed as a refusal: "http" is server.ts's word for every non-2xx that is not the
-    // console's own shaped 404, and the card may only say what all of them share.
-    claim: CHECK_WHY_CLAIM,
-    name: "every failed read is dressed as the platform refusing",
-    file: "src/app.ts",
-    from: '  if (reason === "http") return "did not answer";',
-    to: '  if (reason === "http") return "was refused";',
     case: "checkWhy",
   },
   {
@@ -4284,8 +4274,8 @@ const allMutants = [
     claim: ONE_CLOCK_CLAIM,
     name: "the read line adds its own preposition in front of the stamp",
     file: "src/app.ts",
-    from: '  pageRead: (when: any) => "This page last read your piercloud\'s updates " + when + ".",',
-    to: '  pageRead: (when: any) => "This page last read your piercloud\'s updates at " + when + ".",',
+    from: '  pageRead: (when: any) => "Last refreshed " + when + ".",',
+    to: '  pageRead: (when: any) => "Last refreshed at " + when + ".",',
     case: "updatesOneClock",
   },
   {

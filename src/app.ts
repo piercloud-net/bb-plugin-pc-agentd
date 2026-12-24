@@ -2491,10 +2491,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // readable by reloading it, and a lane reading a screenshot had no way to tell
   // "denied" from "being rewritten"). One sentence per reason the server names.
   unreadableReasons: {
-    denied: "Your piercloud's update record is not readable by this page. It is a file only your piercloud's own tools may open.",
+    denied: "Your piercloud's update record is not readable by this page.",
     "not-a-file": "Your piercloud's update record is not a file this page can read.",
     "too-big": "Your piercloud's update record is bigger than this page can read.",
-    "not-json": "Your piercloud is rewriting its update record. This page reads it again in a minute.",
+    "not-json": "Your piercloud's updates are changing right now. This page reads them again in a minute.",
     // The two halves of a document that WAS read: the record carries its facts, and this
     // line names exactly what this build could not vouch for. No reload, ever.
     state: "This page cannot read the state your piercloud recorded for its updates. The facts it could read are below.",
@@ -2646,7 +2646,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // drawn only where the platform's answer vouches for a retry, and everywhere else the block
   // says the fact instead (pressWithheldSays).
   pressUnsaid: (version: any) => "The update to " + (String(version) === "" ? "the new version" : "version " + version)
-    + " did not install, and your piercloud's account has not said that approving it again would work.",
+    + " did not install, and we do not know yet whether approving it once more would work.",
   // THE RUN THAT WAS GOING TO INSTALL THE UPDATE ENDED WITHOUT APPLYING IT (user-walk run 81,
   // NEW-81-B, tenant tutto, 2026-12-21 04:32Z; pc-tenant #4003 963ab0242). These are pc-tenant's
   // own bytes -- update_page.html's drawRunEnded, sentence for sentence -- because one ending
@@ -2741,7 +2741,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // there, because a release on such a machine is installed from the piercloud's own card and
   // a new boot chain is approved with the owner's OWN passkey on its own update page. The card
   // says that instead of drawing a control that can only end in nothing.
-  ownMachineNothingToApprove: "This piercloud is on your own machine, so the platform offers it nothing: a build it staged is approved with your own passkey on its own update page, and so is a new boot chain.",
+  ownMachineNothingToApprove: "This piercloud is on your own machine: you approve its updates with your own passkey, on your piercloud's update page.",
   // ... AND WHERE THE APPROVAL PAGE ITSELF HAS NO CONTROL (2026-12-20, the user walk's X1
   // on Pier's laptop slice). A build of the owner's own is in no catalog the platform has,
   // so the console offers it to nobody and the piercloud's own update page draws no approval
@@ -2750,7 +2750,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // control that page does not draw, and it may not promise one either: this sentence says
   // where a new boot chain IS approved (the piercloud's own page, with the owner's own
   // passkey) without claiming that page draws it today.
-  ownChainNeedsYourPasskey: "This build of yours brings new boot files. The platform never offers a build of your own, so there is nothing here to approve: a new boot chain is approved with your own passkey on your piercloud's update page.",
+  ownChainNeedsYourPasskey: "This version also updates the software your piercloud starts with. Approve it with your own passkey, on your piercloud's update page.",
   // THE STEP, AND WHICH PASS IT IS IN (F5, lane canary-ux, 2026-12-19, the BYOH
   // canary slice-45925eed85f5, 0.3.168002): the converge runs the play twice when
   // the first pass dies in a queued handler, and every pass starts its own count at
@@ -3122,8 +3122,8 @@ export const UPDATE_COPY: Record<string, any> = {
       // apply is what "an update" means here. No new button and no privileged work: the
       // sentence says where they come from and that nothing else moves them.
       return head + (one
-        ? " It is an operating system package that is not a security fix. It comes with a release image your piercloud installs; nothing on your piercloud installs it by itself."
-        : " They are operating system packages that are not security fixes. They come with a release image your piercloud installs; nothing on your piercloud installs them by itself.");
+        ? " It is an operating system package that is not a security fix. It comes with a new piercloud version."
+        : " They are operating system packages that are not security fixes. They come with a new piercloud version.");
     }
     if (unattended === false) return head;
     // ... AND WHEN, INSTEAD OF "USUALLY WITHIN A DAY" (main, 2026-12-24, after pier read
@@ -3232,18 +3232,17 @@ export const UPDATE_COPY: Record<string, any> = {
   // "unknown", reason "http"). A person reads a growing age over a moving read clock as a check
   // that has stopped, and the card never said why it would move on the hour.
   //
-  // Two ways to be a check that is not a live one, one sentence each, and nothing where the line
-  // above IS a live look (the console answered, so checked_at is that answer's own instant):
-  checkOwn: "This piercloud builds its own releases, so this check is its own: it runs once an hour.",
-  checkUnasked: (why: any) => "piercloud's own answer about a new release " + String(why)
-    + ", so this is the check your piercloud made by itself.",
+  // So the line under such a check says when the next one comes, which is what a person reading an
+  // old stamp wants to know, and nothing about who was asked and what went wrong (main,
+  // 2026-12-24). True of every piercloud: pc-release-update.timer carries OnCalendar=hourly.
+  checkHourly: "Your piercloud checks once an hour.",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
   // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
   // stamp on this card is the "today at 13:51" style now, so the "at" this sentence used to carry in
   // front of a bare clock would have read "at today at 13:51". The sentence shows the stamp as the
   // one style names it, and the sentence itself adds no second one.
-  pageRead: (when: any) => "This page last read your piercloud's updates " + when + ".",
+  pageRead: (when: any) => "Last refreshed " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
   patchKernelSame: (kernel: any) => "It runs the kernel that comes with its piercloud version (" + kernel + ").",
@@ -3711,8 +3710,7 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
   // 2 s and answers "unknown" when it fails, and the claim below was drawn from
   // platformOffer === "" ALONE -- so a read that FAILED was drawn exactly like the console's own
   // "there is nothing for you". "the current release" and "up to date" are claims about the whole
-  // piercloud; a page that has not heard from the console has not earned them, and the check line
-  // beside this one (checkWhyLine) already says which way the read went.
+  // piercloud; a page that has not heard from the console has not earned them.
   // ... AND THE GATE IS THE HOSTED ARM'S ALONE: a piercloud on a machine of the person's own is
   // not offered the platform's release at all (pc-tenant #3418), so its document IS the reader of
   // truth and "up to date" there is a fact about its own chain, never a claim about a console read
@@ -3791,12 +3789,9 @@ export function releaseCheckDrawn(view: any = undefined, now: any = Date.now()) 
 //     the line IS the look and nothing is added. (An answer that has gone stale while later reads
 //     failed is still the last answer the console gave, dated with the moment it was read: that is
 //     what "Checked … (N minutes ago)" means, and this file says nothing it cannot vouch for.)
-//   - a machine of the person's own: its check IS its own hourly run (pc-release-update, rendered
-//     hourly), and the console never offers it a release at all (pc-tenant #3418), so the line is
-//     complete only once it says which check it is;
-//   - a hosted piercloud whose platform read was not an answer: the instant is the slice's own
-//     run, and the sentence names what the platform did (unaskedWhy) instead of leaving the age to
-//     be read as a check that stopped.
+//   - every other piercloud, hosted or on a machine of the person's own: the instant is its own
+//     hourly run, and the sentence says how often that is, so an old stamp is not read as a check
+//     that stopped.
 export function checkWhyLine(view: any = undefined) {
   if (view === null || view === undefined || typeof view !== "object") return "";
   // THE LINE ABOVE, NOT A STAMP OF MY OWN (maintainer pass on this branch): releaseCheckLine refuses
@@ -3808,41 +3803,7 @@ export function checkWhyLine(view: any = undefined) {
   // checked_at is the instant the console's answer was read, so the line above dates a look that
   // happened and this function adds nothing to it.
   if (platformAnswered(view)) return "";
-  if (view.own_machine === true) return UPDATE_COPY.checkOwn;
-  return UPDATE_COPY.checkUnasked(unaskedWhy(view));
-}
-
-// unaskedWhy is what the platform's read DID, in this card's own words: the reason server.ts kept
-// (updateIntentUnknown) mapped to a clause, and one clause for a view that carries none, so the
-// sentence is always sayable and never invents a failure. The words are the read's, not the
-// machine's plumbing: no URL, no status code, no header reaches a person's card.
-export function unaskedWhy(view: any = undefined) {
-  const platform = view !== null && view !== undefined && typeof view === "object"
-    && view.platform !== null && typeof view.platform === "object" ? view.platform : null;
-  if (platform === null) return "has not come back";
-  if (platform.state === "unavailable") return "could not be read: piercloud's own executor could not be asked";
-  const reason = typeof platform.reason === "string" ? platform.reason : "";
-  // NOT "was refused": server.ts keeps "http" for ANY non-2xx that is not the console's own shaped
-  // 404, so a 500 or a proxy's page would become a refusal the view does not carry. The one thing
-  // every one of those shares is that no answer came back.
-  if (reason === "http") return "did not answer";
-  if (reason === "timeout") return "did not come back in time";
-  if (reason === "unreachable") return "could not be reached";
-  if (reason === "not-json" || reason === "too-big" || reason === "not-an-object" || reason === "state"
-    || reason === "release") return "came back in a shape this page cannot read";
-  if (reason === "no-alias") return "cannot be asked from this piercloud's name";
-  // A ANSWER THAT NAMED AN OLDER RELEASE IS NOT A SILENCE (user walk 227-A, 2026-12-23, second
-  // sighting, tutto 07:21Z): server.ts refused to draw a withdrawal of a release at or below the one
-  // this piercloud runs -- correctly, that is not an offer -- and left the reason empty, so the card
-  // said "piercloud's own answer about a new release has not come back" about an answer it had. The
-  // sentence says the fact now, and it is a fact about the release, not about our plumbing.
-  if (reason === "runs-offered") return "named the release this piercloud already runs";
-  // ... AND A READ THIS PAGE DID NOT MAKE AGAIN IS NOT A SILENCE EITHER: the reader keeps a retry
-  // floor after a failed check, so a page opened inside it gets no new answer. The last answer it
-  // has is drawn beside this line with its own instant (server.ts's own-document arm); this clause
-  // is only for the case where there is none.
-  if (reason === "throttled") return "was not asked again yet";
-  return "has not come back";
+  return UPDATE_COPY.checkHourly;
 }
 
 // updateAge is how long ago an instant was, in the words a person uses for it: "" when the
