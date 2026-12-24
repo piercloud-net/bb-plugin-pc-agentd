@@ -35,7 +35,7 @@ function sentence(value: unknown): string {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, 400) : "";
 }
 
-/** One request to the gate's door. A refusal is the gate's own sentence. */
+/** One request to the gate's door. A refusal is the gate's own sentence, and `unknown` is a sign-in it doesn't hold. */
 export function door(method: string, path: string, body: unknown = undefined, timeout = READ_MS): Promise<any> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
@@ -57,7 +57,7 @@ export function door(method: string, path: string, body: unknown = undefined, ti
         try { doc = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* silent, below */ }
         if (doc === null || typeof doc !== "object") silent();
         else if (res.statusCode === 200) resolve(doc);
-        else reject(new Error(sentence(doc.error) || SILENT));
+        else reject(Object.assign(new Error(sentence(doc.error) || SILENT), { unknown: res.statusCode === 404 }));
       });
     });
     req.on("timeout", () => req.destroy());
@@ -158,10 +158,12 @@ export function withKept(status: any, list: readonly Kept[]): any {
   };
 }
 
-/** The relay's status, where "no key is set" would be wrong because a sign-in on the gate answers. */
+/** The relay's status, where "no key is set" would be wrong because a sign-in on the gate answers. `waiting`: one is
+ * stored and still needs the person's passkey. */
 export async function withSignIn(status: any): Promise<any> {
   if (!onGate() || status === null || typeof status !== "object" || status.key_set === true) return status;
-  const one = (await kept().catch(() => [])).find((entry) => entry.on && !entry.ended);
-  return one === undefined ? status
+  const list = (await kept().catch(() => [])).filter((entry) => !entry.ended);
+  const one = list.find((entry) => entry.on);
+  return one === undefined ? { ...status, waiting: list.length > 0 }
     : { ...status, key_set: true, provider: one.provider, auth: "subscription", account: one.person, reason: "", last_upstream_status: 0 };
 }

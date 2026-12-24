@@ -470,6 +470,7 @@ function statusView(answer: any = undefined) {
     // own label (an email or a login), never a token.
     auth: answer.auth === "subscription" || answer.auth === "key" ? answer.auth : "",
     account: boundedLabel(answer.account),
+    ...(answer.waiting === true ? { waiting: true } : {}),
     providers: Array.isArray(answer.providers)
       ? answer.providers
         .filter((row: any) => row !== null && typeof row === "object" && !Array.isArray(row))
@@ -5503,8 +5504,9 @@ const accountsSetInput = objectSchema((value: any) => {
   return null;
 });
 const accountsRemoveInput = objectSchema((value: any) => {
-  const problem = exactKeys(value, ["id"]);
+  const problem = exactKeys(value, ["id", "kind"]);
   if (problem !== null) return problem;
+  if (value.kind !== undefined && value.kind !== "subscription" && value.kind !== "key") return "kind must be subscription or key";
   // Never empty: a delete that names no account is the relay's "forget every key".
   if (typeof value.id !== "string" || !ACCOUNT_ID.test(value.id)) return "id must be an account id";
   return null;
@@ -5748,26 +5750,34 @@ async function finishedLogin(bb: any, id: string, view: any) {
 type GateLogin = { provider: string; account: string; isNew: boolean; end?: Promise<any> };
 const gateLogins = new Map<string, GateLogin>();
 
-/** The id a new account gets. Two stores hold accounts now and the relay numbers from its own alone, so a new sign-in
- * and a new key both get their number here. The agent also knows a key that only the gate has. */
-async function newAccountId(provider: string, nickname: string): Promise<string> {
+/** Every account and whether it is a sign-in. Two stores hold accounts now and the relay numbers from its own alone, so a
+ * new sign-in and a new key both get their number here. The agent also knows a key that only the gate has. */
+async function knownAccounts(): Promise<Map<string, "subscription" | "key">> {
   const [status, signIns, harness]: any = await Promise.all([
     adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
     gate.kept(),
     agentRequest("accounts").catch(() => null),
   ]);
-  const taken = new Set<string>([
-    ...(status?.keys ?? []).map((held: any) => held?.provider),
-    ...signIns.map((one: any) => one.id),
-    ...(harness?.rows ?? []).flatMap((row: any) => (row?.accounts ?? []).map((one: any) => one?.id)),
-  ].filter((id) => typeof id === "string"));
-  return gate.newAccount(provider, nickname, taken);
+  return new Map([
+    ...(harness?.rows ?? []).flatMap((row: any) => (row?.accounts ?? []).map((one: any) => [one?.id, "key"])),
+    ...(status?.keys ?? []).map((held: any) => [held?.provider, held?.auth === "subscription" ? "subscription" : "key"]),
+    ...signIns.map((one: any) => [one.id, "subscription"]),
+  ].filter(([id]) => typeof id === "string"));
+}
+
+/** The words for one of the person's accounts that is signed in as somebody the other one is too. */
+async function nameOf(bb: any, twin: any): Promise<string> {
+  const all = (await accountsView(bb).catch(() => [])).flatMap((row) => row.accounts);
+  return accountName(all.find((account) => account.id === twin.id), all);
 }
 
 async function startOnGate(input: any) {
-  const isNew = input.account === "new";
   for (let round = 1; ; round += 1) {
-    const account = isNew ? await newAccountId(input.provider, input.nickname ?? "") : input.account ?? input.provider;
+    const known = await knownAccounts();
+    // No account named is the first one. A key that has its name keeps it: the two under one name would switch the key off.
+    const named = input.account ?? (known.get(input.provider) === "subscription" ? input.provider : "new");
+    const isNew = named === "new";
+    const account = isNew ? gate.newAccount(input.provider, input.nickname ?? "", new Set(known.keys())) : named;
     if (account.length > gate.MAX_ACCOUNT) throw new Error("This name is too long. Use a shorter one.");
     let answer: any;
     try {
@@ -5786,31 +5796,36 @@ async function startOnGate(input: any) {
   }
 }
 
-async function finishedOnGate(bb: any, id: string, answer: any) {
+async function finishedOnGate(bb: any, id: string, request: Promise<any>) {
+  const answer = await request.catch((error) => {
+    if (error.unknown !== true) throw error;
+    return { status: "failed", message: error.message };
+  });
   const view = loginView(answer);
   const started = gateLogins.get(id);
   if (view.status !== "done" || started === undefined) return view;
-  started.end ??= endOnGate(bb, started, view, answer);
+  // A last step that failed can be tried again.
+  started.end ??= endOnGate(bb, started, view, answer).catch((error) => { started.end = undefined; throw error; });
   return started.end;
 }
 
-/** The gate stored it. Two accounts of one person at one provider share one plan, so a new one is taken back, as the
- * relay refuses it (store.go, KindDuplicate); the gate only knows who signed in once it is stored. Then the passkey,
- * unless the person said yes to this account before. */
+/** The gate stored it. Two accounts of one person at one provider share one plan, so a new one is taken back (the gate only
+ * knows who signed in once it is stored). After "Sign in again" nothing is taken back: it is only said. One that is still
+ * on the relay isn't compared, or a person could not move it. Then the passkey, unless the person said yes before. */
 async function endOnGate(bb: any, started: GateLogin, view: any, answer: any) {
   const signIns = view.account === "" ? [] : await gate.kept().catch(() => []);
   const twin = signIns.find((one) => one.provider === started.provider && one.id !== started.account
     && one.person.toLowerCase() === view.account.toLowerCase());
   if (twin !== undefined && started.isNew) {
     await gate.drop(String(answer.secret));
-    const rows = await accountsView(bb).catch(() => []);
-    const all = rows.flatMap((row) => row.accounts);
-    const name = accountName(all.find((account) => account.id === twin.id), all);
-    const message = twin.ended
-      ? "You already have an account for " + twin.person + ". Sign in again there. Nothing was added."
-      : "You are already signed in as " + twin.person + (name === "" || name === twin.person ? "" : " (" + name + ")") + ", so nothing was added.";
+    const name = await nameOf(bb, twin);
+    const who = twin.person + (name === "" || name === twin.person ? "" : " (" + name + ")");
+    const message = twin.on && !twin.ended ? "You are already signed in as " + who + ", so nothing was added."
+      : "You already have an account for " + who + ". " + (twin.ended ? "Sign in again there." : "Finish signing in there.") + " Nothing was added.";
     return { ...view, status: "failed", message };
   }
+  if (twin !== undefined) view.message = twin.person + " is also signed in as " + (await nameOf(bb, twin) || "another account") + ", so both accounts use the same plan.";
+  await markSignedOut(bb, started.account, false);
   if (answer.on === true) await accountRenewed(bb, started.provider, started.account);
   // confirm: the account whose passkey step is left.
   return answer.on === true ? view : { ...view, confirm: started.account };
@@ -6410,14 +6425,19 @@ function handlers(bb: any = undefined) {
       // disallows them), and keying a row with no placeholder must not start
       // failing on such a piercloud.
       const body: any = { provider: input.provider, key: input.key, ...newAccountFields(input) };
-      // The relay takes a number in the name ("3-work") as it stands. A row of the person's own keeps one key.
-      if (gate.onGate() && input.account === "new" && !input.provider.startsWith("custom-")) {
-        body.nickname = (await newAccountId(input.provider, input.nickname ?? "")).slice(input.provider.length + 1) || "1";
+      // A row of the person's own keeps one key. Elsewhere a key never takes a sign-in's name: no chat would use it.
+      if (gate.onGate() && !input.provider.startsWith("custom-") && (input.account ?? "new") === "new") {
+        const known = await knownAccounts();
+        if (input.account === "new" || known.get(input.provider) === "subscription") {
+          body.slot = "new";
+          // The relay takes a number in the name ("3-work") as it stands.
+          body.nickname = gate.newAccount(input.provider, input.nickname ?? "", new Set(known.keys())).slice(input.provider.length + 1) || "1";
+        }
       }
       if (typeof input.account_id === "string" && input.account_id !== "") body.account_id = input.account_id;
       const answer: any = await adminRequest("PUT", "/v1/model", JSON.stringify(body));
       if (!Number.isInteger(answer.kv_version)) throw new Error("the relay stored the key without a version");
-      if (input.account !== "new") await accountRenewed(bb, input.provider, input.account ?? input.provider);
+      if (body.slot !== "new") await accountRenewed(bb, input.provider, input.account ?? input.provider);
       return { kv_version: answer.kv_version };
     },
     "model.delete": async () => {
@@ -6526,9 +6546,9 @@ function handlers(bb: any = undefined) {
       startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) })))),
     // The pasted code is used once, here, and dropped with this stack frame.
     "login.finish": async (input: any) => gate.onGate()
-      ? finishedOnGate(bb, input.id, await gate.door("POST", "/v1/login/" + input.id, { code: input.code.trim() }, gate.EXCHANGE_MS))
+      ? finishedOnGate(bb, input.id, gate.door("POST", "/v1/login/" + input.id, { code: input.code.trim() }, gate.EXCHANGE_MS))
       : finishedLogin(bb, input.id, loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() })))),
-    "login.poll": async (input: any) => gate.onGate() ? finishedOnGate(bb, input.id, await gate.door("GET", "/v1/login/" + input.id)) : finishedLogin(bb, input.id, loginView(await adminRequest("GET", "/v1/login/" + input.id))),
+    "login.poll": async (input: any) => gate.onGate() ? finishedOnGate(bb, input.id, gate.door("GET", "/v1/login/" + input.id)) : finishedLogin(bb, input.id, loginView(await adminRequest("GET", "/v1/login/" + input.id))),
     "login.cancel": async (input: any) => {
       if (gate.onGate()) await gate.door("DELETE", "/v1/login/" + input.id);
       else await adminRequest("DELETE", "/v1/login/" + input.id);
@@ -6573,13 +6593,18 @@ function handlers(bb: any = undefined) {
       return { rows: await accountsView(bb) };
     },
     "accounts.remove": async (input: any) => {
-      const signIn = gate.onGate() ? (await gate.kept()).find((one) => one.id === input.id) : undefined;
-      // The relay's sign-in of that name goes too, or the chats would go back to it. A key of that name is another account.
       let relays = true;
-      if (signIn !== undefined) {
-        const status: any = await adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS });
-        relays = (status?.keys ?? []).some((held: any) => held?.provider === input.id && held.auth === "subscription");
-        await gate.drop(signIn.secret);
+      if (gate.onGate()) {
+        const [signIns, status]: any = await Promise.all([gate.kept(), adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })]);
+        const signIn = signIns.find((one: any) => one.id === input.id);
+        const auth = (status?.keys ?? []).find((held: any) => held?.provider === input.id)?.auth === "subscription" ? "subscription" : "key";
+        // A sign-in and a key can have one name, and the person pressed on the one their page showed.
+        if (input.kind !== (signIn === undefined ? auth : "subscription")) {
+          return { rows: await accountsView(bb), error: "This account has changed, so nothing was removed. Look again." };
+        }
+        // The relay's sign-in of that name goes too, or the chats would go back to it. A key of that name is another account.
+        relays = signIn === undefined || auth === "subscription";
+        if (signIn !== undefined) await gate.drop(signIn.secret);
       }
       // ?provider= names ONE account: without it the relay forgets every key.
       if (relays) await adminRequest("DELETE", "/v1/model?provider=" + encodeURIComponent(input.id));

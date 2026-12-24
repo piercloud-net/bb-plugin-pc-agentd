@@ -41,7 +41,7 @@ import {
   useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { ACCOUNTS_PLACE, MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
@@ -431,6 +431,7 @@ export function connectedLine(status: any = undefined, rows: any = undefined) {
 // the read was still in flight would accuse a piercloud that has one.
 export function noKeyLine(status: any = undefined) {
   if (!status || status.key_set) return "";
+  if (status.waiting === true) return "You are signed in, but your chats can't use it before you confirm it. Press \"" + ACCOUNTS_COPY.finish + "\" in " + ACCOUNTS_PLACE + ".";
   return "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key.";
 }
 
@@ -583,35 +584,42 @@ export function cardLine(card: any = undefined, read: any = undefined) {
 
 /** The last step of a sign-in the secret gate keeps (gatesignins.ts): the person's yes, on their passkey page. Also
  * drawn in the account's own row, for a person who left before it. */
-function ConfirmPasskey({ account, person = "", onDone, onCancel }: any = undefined) {
+function ConfirmPasskey({ account, person = "", note = "", onDone, onCancel }: any = undefined) {
   const rpc = useRpc();
   const [page, setPage] = useState("");
-  const [message, setMessage] = useState("");
+  const [asks, setAsks] = useState(1);
+  const [refused, setRefused] = useState("");
+  const [lost, setLost] = useState("");
 
+  // Not onDone in either: a parent that draws again must not ask for another page.
   useEffect(() => {
     let live = true;
-    const step = async (method: "login.confirm" | "login.confirmed") => {
-      try {
-        const answer: any = method === "login.confirm" ? await rpc.call("login.confirm", { account }) : await rpc.call("login.confirmed", { account });
+    setRefused("");
+    rpc.call("login.confirm", { account }).then((answer: any) => {
+      if (live && answer.on === true) onDone();
+      else if (live) setPage(answer.page);
+    }).catch((error: any) => { if (live) setRefused(error instanceof Error ? error.message : String(error)); });
+    return () => { live = false; };
+  }, [rpc, account, asks]);
+  useEffect(() => {
+    let live = true;
+    const poll = setInterval(() => {
+      rpc.call("login.confirmed", { account }).then((answer: any) => {
         if (!live) return;
-        setMessage("");
+        setLost("");
         if (answer.on === true) onDone();
-        else if (method === "login.confirm") setPage(answer.page);
-      } catch (error: any) {
-        if (live) setMessage(error instanceof Error ? error.message : String(error));
-      }
-    };
-    void step("login.confirm");
-    const poll = setInterval(() => { void step("login.confirmed"); }, LOGIN_POLL_MS);
-    // The page is good for five minutes.
-    const again = setInterval(() => { if (document.visibilityState === "visible") void step("login.confirm"); }, 240000);
-    return () => { live = false; clearInterval(poll); clearInterval(again); };
-  // Not onDone: a parent that draws again must not ask for another page.
+      }).catch((error: any) => { if (live) setLost(error instanceof Error ? error.message : String(error)); });
+    }, LOGIN_POLL_MS);
+    return () => { live = false; clearInterval(poll); };
   }, [rpc, account]);
+  const message = refused || lost;
 
   return h("div", { className: "flex flex-col gap-3 text-sm", "data-login-confirm": account },
     h("p", null, "You are signed in" + (person === "" ? "" : " as " + person) + ". Confirm with your passkey, and your chats can use it."),
-    page === "" ? null : h("a", { href: page, target: "_blank", rel: "noreferrer noopener", className: CONNECT_PRIMARY }, "Confirm with your passkey"),
+    note === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, note),
+    page !== "" ? h("a", { href: page, target: "_blank", rel: "noreferrer noopener", className: CONNECT_PRIMARY }, "Confirm with your passkey")
+      : refused !== "" ? h("button", { type: "button", onClick: () => setAsks((n: number) => n + 1), className: "min-h-11 self-start rounded-md border border-border px-3 py-2 text-sm" }, "Try again")
+        : null,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
     h("button", { type: "button", onClick: onCancel, className: "min-h-11 self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Later"));
 }
@@ -644,10 +652,13 @@ function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: 
       try {
         const next: any = await rpc.call("login.poll", { id: view.id });
         setView(next);
-        if (next.status === "done" && !next.confirm) onDone(next);
+        setMessage("");
+        if (next.status === "done" && !next.confirm && next.message === "") onDone(next);
         if (next.status === "failed") setMessage(next.message || "The sign-in did not finish. Try again.");
       } catch (error: any) {
         setMessage(error instanceof Error ? error.message : String(error));
+        // Ask again: the person may be approving it right now.
+        setView({ ...view });
       }
     }, LOGIN_POLL_MS);
     return () => clearTimeout(timer);
@@ -669,7 +680,7 @@ function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: 
       const next: any = await rpc.call("login.finish", { id: view.id, code });
       setCode("");
       setView(next);
-      if (next.status === "done") { if (!next.confirm) onDone(next); }
+      if (next.status === "done") { if (!next.confirm && next.message === "") onDone(next); }
       else setMessage(next.message || "That code did not work. Start again.");
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -709,17 +720,18 @@ function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: 
   } else if (view && view.status === "done" && view.confirm) {
     return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
       h("p", { className: "font-medium" }, card.title + " (" + card.plan + ")"),
-      h(ConfirmPasskey, { account: view.confirm, person: view.account, onDone, onCancel: onDone }));
-  } else if (view && view.status === "failed") {
+      h(ConfirmPasskey, { account: view.confirm, person: view.account, note: view.message, onDone, onCancel: onDone }));
+  } else if (view ? view.status === "failed" : message !== "") {
     body = null;
   } else if (view && view.status === "done") {
-    body = h("p", null, "Connected" + (view.account ? " as " + view.account : "") + ".");
+    body = h("p", null, "Connected" + (view.account ? " as " + view.account : "") + "." + (view.message ? " " + view.message : ""));
   }
+  const finished = view && view.status === "done";
   return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm" },
     h("p", { className: "font-medium" }, card.title + " (" + card.plan + ")"),
     body,
     message === "" ? null : h("p", { className: "text-xs text-destructive", role: "alert" }, message),
-    h("button", { type: "button", onClick: cancel, className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Back"),
+    h("button", { type: "button", onClick: finished ? () => onDone(view) : cancel, className: "self-start rounded-md px-3 py-2 text-sm text-muted-foreground" }, finished ? "Done" : "Back"),
   );
 }
 
@@ -1422,6 +1434,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
       setNow(Date.now());
       setRemoving("");
+      if (typeof answer?.error === "string") setError(answer.error);
     } catch (next: any) {
       setError(next instanceof Error ? next.message : String(next));
     } finally {
@@ -1434,7 +1447,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && error === "") return null;
   const changed = () => { if (typeof onChanged === "function") onChanged(); };
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
@@ -1442,7 +1455,8 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, onRenew: setRenewing,
       onSet: (input: any) => { void run("accounts.set", input); },
       onAskRemove: setRemoving,
-      onRemove: (id: any) => { void run("accounts.remove", { id }).then(changed); },
+      // With its kind: a sign-in and a key can have one name, and this list may be old.
+      onRemove: (id: any) => { void run("accounts.remove", { id, kind: row.accounts.find((account: any) => account.id === id)?.kind }).then(changed); },
       onAdd: setAdding,
       onAdded: () => { setAdding(""); setRenewing(""); void run("accounts.list").then(changed); },
     })),
