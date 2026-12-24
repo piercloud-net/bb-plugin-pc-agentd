@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.105] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+A question your agent asks in bb also shows in Pi Roam, and one asked in Pi Roam shows in bb's corner: answer it in either. This needs a piercloud version that has it too; until then bb asks as before. A question the agent wants to send to piercloud waits above the message box until you answer. The update page says when packages install and no longer promises seven days. After a reset, admin access has a button to set it up again.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The window schedules a new version, and the packages install in their own pass on the machine's clock (closes #603)
+- The priority lines stop promising a seven-day install nothing runs (closes #607)
+- The agent's question to piercloud waits above the composer (closes #611) ([#614](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/614))
+
+### 🧪 Testing
+
+- Judge the stalled message's second try by its watch frame (closes #617) ([#618](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/618))
+
+
 ## [0.2.104] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
