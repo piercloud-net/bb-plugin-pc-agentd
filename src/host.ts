@@ -2992,6 +2992,7 @@ function alreadySettled(action: string, name: string, rows: any[] | null): strin
 async function askOwner(threadId: any = undefined, request: any = undefined, tree: any = undefined) {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     action: request.action,
     name: request.name,
@@ -3012,7 +3013,7 @@ async function askOwner(threadId: any = undefined, request: any = undefined, tre
       const settled = answer.status === "uninstalled" || answer.status === "disabled" ? answer.status : null;
       return { approved: false, reason: String(answer.reason ?? "cancelled"), status: settled };
     }
-    return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined") };
+    return { approved: answer.decision === "install", reason: String(answer.decision ?? "declined"), record: answer.record };
   } catch (error: any) {
     // Whatever went wrong, the agent's whole view of it is this message: no transport detail is
     // dressed up as an answer about the plugin.
@@ -3035,6 +3036,17 @@ async function bbApi(method: any = undefined, url: any = undefined, body: any = 
   const text = await response.text();
   if (!response.ok) throw new Error("bb API " + method + " " + url + " answered " + response.status + ": " + text.slice(0, 200));
   try { return JSON.parse(text); } catch { return text; }
+}
+
+/** How an approved act ended, for the queue every app reads (questions.ts). Best effort: the agent gets its own answer. */
+async function tellOutcome(decision: any, worked: boolean, text: string) {
+  if (typeof decision.record !== "string" || decision.record === "") return;
+  const said = reasonText(text).slice(0, 512);
+  await state.client.request("question", {
+    do: worked ? "done" : "failed",
+    record: decision.record,
+    text: said !== "" ? said : worked ? "Done." : "It did not work.",
+  }).catch(() => undefined);
 }
 
 /** Run the action bb's plugin API performs, once the owner has said Install.
@@ -3347,7 +3359,13 @@ async function handlePluginRequest(threadId: any = undefined, event: any = undef
     // The owner said Install: one rename makes the approved bytes the tree bb
     // installs. An existing tree for the same fingerprint is kept as it is.
     if (tree !== null) (tree as any).installed = promote(tree);
-    await execute(request, tree);
+    try {
+      await execute(request, tree);
+    } catch (error: any) {
+      await tellOutcome(decision, false, String(error?.message ?? error));
+      throw error;
+    }
+    await tellOutcome(decision, true, "Done.");
     await answer(STATUS_FOR_ACTION[request.action] ?? "installed", tree === null ? "" : tree.hash, "they approved the card");
   } catch (error: any) {
     const message = String((error && error.message) || error);
@@ -3631,6 +3649,7 @@ function piSleep(ms: number = 0) {
 async function askPiPackageOwner(threadId: string = "", request: any = undefined, resolved: any = undefined, staged: string = "") {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     name: request.name,
     version: request.version,
@@ -3658,7 +3677,7 @@ async function askPiPackageOwner(threadId: string = "", request: any = undefined
       const cardState = String(answer.state ?? "");
       if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
       if (cardState === "submitted") {
-        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline") };
+        return { approved: answer.decision === "install", reason: String(answer.decision ?? "decline"), record: answer.record };
       }
       if (cardState === "cancelled") return { approved: false, reason: "the card was closed unanswered: " + String(answer.reason ?? "interrupted") };
       if (cardState === "unknown-request") {
@@ -3827,6 +3846,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // install, which is also the sentence the agent needs to act on.
     const helper = piHelperProblem();
     if (helper !== null) {
+      await tellOutcome(decision, false, helper);
       await answer("refused", resolved.integrity, helper);
       return;
     }
@@ -3834,6 +3854,7 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
     // helper's, and this side only carries the answer back. The document is the
     // card's five fields and nothing else.
     const installed = await runPiHelper(request, resolved.integrity);
+    await tellOutcome(decision, installed.ok, installed.reason);
     if (!installed.ok) {
       await answer("refused", resolved.integrity, installed.reason);
       return;
@@ -4169,6 +4190,7 @@ function modelRouteRowProblem(row: any = undefined) {
 async function askModelRouteOwner(threadId: any = undefined, request: any = undefined, facts: any = undefined) {
   const input = {
     threadId,
+    conversation: threadRecord(threadId)?.conversation ?? "",
     requestId: request.requestId,
     action: request.action,
     row: facts.rowText,
@@ -4198,7 +4220,7 @@ async function askModelRouteOwner(threadId: any = undefined, request: any = unde
       if (cardState === "refused") return { approved: false, reason: "the card could not be raised, so the owner was asked nothing" };
       if (cardState === "submitted") {
         return answer.decision === "approve"
-          ? { approved: true, reason: "they approved the card" }
+          ? { approved: true, reason: "they approved the card", record: answer.record }
           : { approved: false, reason: "they chose Decline on the card" };
       }
       if (cardState === "cancelled") {
@@ -4351,6 +4373,8 @@ async function handleModelRouteRequest(threadId: any = undefined, event: any = u
     // Approved: exactly the bytes that were fingerprinted, against the version
     // the owner's card was raised at.
     const write = await relayRowAnswer("PUT", "/v1/providers?rows_version=" + String(version), rowText);
+    await tellOutcome(decision, write.status === 200, write.status === 200 ? "Done."
+      : write.status === 409 ? "The provider rows changed while you were asked." : write.message);
     if (write.status === 409) {
       await answer("refused", "the provider rows changed while you were asked; ask again");
       return;
