@@ -9,6 +9,7 @@
 import { createElement as h, useCallback, useEffect, useState } from "react";
 import { experimental_usePluginId, useRpc } from "@get-bb/plugin-sdk/app";
 import { OWNER_ONLY } from "./question.ts";
+import { whoSaysOwner } from "./whoami.ts";
 
 const LOOK_EVERY_MS = 5000;
 const NOTE_FOR_MS = 4000;
@@ -43,36 +44,45 @@ export function OtherAppsQuestions() {
     }
   }, [rpc, press]);
 
+  // ONE OBJECT for the card's life, holding the answer as well as the state does: the look loop reads it so asking
+  // again does not have to re-run an effect (and restart its timer) the way a state in a dependency list would.
+  const [whose] = useState(() => ({ owner: null as boolean | null }));
+
+  // WHO IS LOOKING, from the answer the name chip already reads: the gate's alias for this session, and the alias
+  // this piercloud's own record keeps. Equal means the owner; NO ANSWER means no press is offered, and is asked again.
+  const askWho = useCallback(async () => {
+    if (typeof fetch !== "function") return;
+    try {
+      const response: any = await fetch(pluginRoute(pluginId, "/whoami"), { credentials: "same-origin", cache: "no-store" });
+      // A READ THAT FAILED IS NOT A "NO": a 502, a dropped connection, or a body this build cannot read leaves owner
+      // null — the buttons disabled and no sentence — because telling the owner "Only the owner of this piercloud can
+      // answer this." because one request failed is the same fault as taking his card away. Only a body that names an
+      // alias decides anything, and only a REFUSED PRESS (below) says a session is somebody else's.
+      if (response === undefined || response === null || response.ok !== true) return;
+      // TRUE, FALSE, OR NO ANSWER AT ALL — whoami.ts's whoSaysOwner, the same reading the name chip makes: a body
+      // this build cannot read is null, and null leaves the buttons disabled and asks again on the next look.
+      const mine = whoSaysOwner(await response.json());
+      if (mine === null) return;
+      whose.owner = mine;
+      setOwner(mine);
+    } catch {
+      // stays null, and the next look asks again
+    }
+  }, [pluginId]);
+
   useEffect(() => {
     let live = true;
     let timer: any;
     const again = async () => {
       const go = await look();
+      // ASKED AGAIN WHILE THERE IS NO ANSWER: the first read can fail on its own (a restarting gate, one 502), and a
+      // card whose buttons stay disabled until the page is reloaded is the owner locked out by a passing fault.
+      if (live && whose.owner === null) await askWho();
       if (live && go) timer = setTimeout(again, LOOK_EVERY_MS);
     };
     void again();
     return () => { live = false; clearTimeout(timer); };
-  }, [look]);
-
-  // WHO IS LOOKING, once, from the answer the name chip already reads: the gate's alias for this session, and the
-  // alias this piercloud's own record keeps. Equal means the owner; no answer means no press is offered.
-  useEffect(() => {
-    if (typeof fetch !== "function") return undefined;
-    let live = true;
-    fetch(pluginRoute(pluginId, "/whoami"), { credentials: "same-origin", cache: "no-store" })
-      .then((response: any) => (response && response.ok ? response.json() : null))
-      .then((payload: any) => {
-        if (!live) return;
-        setOwner(payload !== null && typeof payload === "object" && payload.alias !== "" && payload.alias === payload.slice);
-      })
-      // A READ THAT FAILED IS NOT A "NO": the buttons stay DISABLED (owner stays null) and the next look asks again,
-      // because telling the owner "Only the owner of this piercloud can answer this." because one request failed is
-      // the same fault as taking his card away. Only a definite answer, or a refused press, sets it.
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [pluginId]);
+  }, [look, askWho]);
 
   useEffect(() => {
     if (note === "") return undefined;
@@ -94,6 +104,7 @@ export function OtherAppsQuestions() {
       });
       // 403 is the owner's own sentence, from the route (question-answer.ts): a member's press never reaches the queue.
       if (response !== undefined && response.status === 403) {
+        whose.owner = false;
         setOwner(false);
         setNote(OWNER_ONLY);
         return;

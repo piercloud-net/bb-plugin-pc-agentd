@@ -209,6 +209,23 @@ export function whoamiAnswer(input: any = undefined) {
   return { alias, name, slice, idp: idpOrigin(source.host), console: consolePage };
 }
 
+/** whoSaysOwner is the one reading of a whoami answer by a page: does THIS session belong to the slice's own
+ * tenant? It is the same rule whoamiAnswer applies to the name, kept in one place so a card that decides whether to
+ * draw a button and the chip that decides whether to print a name cannot drift apart.
+ *
+ * THREE ANSWERS, and the third is the point: true and false only from TWO STRINGS THAT MATCH (an alias the gate would
+ * accept, equal to the record's), and null for ANYTHING ELSE — a body this build cannot read, an empty alias, a field
+ * that is not a string. A page that read null as false told the owner "Only the owner of this piercloud can answer
+ * this." because one request came back 502, which is the same fault as taking his card away. */
+export function whoSaysOwner(payload: any = undefined): boolean | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const alias = payload.alias;
+  const slice = payload.slice;
+  if (typeof alias !== "string" || typeof slice !== "string") return null;
+  if (alias === "" || !ALIAS_PATTERN.test(alias) || slice === "") return null;
+  return alias === slice;
+}
+
 /** WHOAMI_ROUTE is where a page of bb's asks, on the plugin's own HTTP namespace
  * (GET /api/v1/plugins/<id>/http/whoami). It is a route and not an RPC because the
  * identity is a REQUEST fact: only an HTTP handler is handed the headers the gate
