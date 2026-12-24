@@ -19503,6 +19503,29 @@ cases.wake = async () => {
       { conversation: "conv-5", thread: "thr_err", lastSeq: 9, running: false, turn: "turn-5", turnSeq: 4 },
     ];
 
+    // --- FIVE CHATS WERE RUNNING. A pass wakes two; the passes after it take the rest, each chat once. A chat's run
+    // comes back only when bb opens that chat, so one left out would never be drawn again.
+    const many = ["thr_m1", "thr_m2", "thr_m3", "thr_m4", "thr_m5"];
+    const daemonListBefore = agent.state.daemonList;
+    agent.state.daemonList = many.map((thread, index) => ({ conversation: "conv-m" + index, thread, lastSeq: 7, running: true, turn: "turn-m" + index, turnSeq: 4 }));
+    const manyLife = await loadServer(undefined);
+    const manyPass = bbLikeBundledSdk({
+      kv,
+      wake: {
+        events: Object.fromEntries(many.map((thread) => [thread, [
+          { seq: 16, type: "system/thread/interrupted", data: { reason: "host-daemon-restarted" } },
+          { seq: 8, type: "turn/completed", data: { status: "interrupted" } },
+          { seq: 5, type: "turn/started", data: {} },
+        ]])),
+        threads: Object.fromEntries(many.map((thread) => [thread, { id: thread, status: "error", failedTurn: { turnRequestId: "creq_" + thread } }])),
+      },
+    });
+    manyLife.default(manyPass.bb);
+    await runWake(manyPass.registered);
+    eq("every chat that was running is woken, each once",
+      manyPass.registered.retries.map((retry: any) => retry.threadId), many);
+    agent.state.daemonList = daemonListBefore;
+
     // --- (b) THE RUN ENDED WHILE bb WAS DOWN: the daemon names the turn but is not
     // running it, bb's own event says a daemon restart cut it, and the journal moved
     // past that turn's start. That chat is woken too — this is durable-tutto's chat 1.
