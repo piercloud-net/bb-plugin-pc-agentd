@@ -3386,13 +3386,13 @@ function sharedSpaceMarker(): boolean {
   try { return readFileSync(SHARED_MARKER, "utf8").trim() === "shared"; } catch { return false; }
 }
 
-/** Whether several people use this bb. A marker whose members can't be read counts as shared. */
-async function sharedWithOthers(): Promise<boolean> {
-  if (!sharedSpaceMarker()) return false;
+/** Whether this bb is a shared space, for the rule that an agent writes to nobody else's chat. The marker alone says it:
+ * pc-attribution's members are only the ones it has seen. A marker that is there and can't be read counts as shared. */
+function sharedWithOthers(): boolean {
   try {
-    return (await bbReadJson("/api/v1/plugins/" + ATTRIBUTION_PLUGIN + "/http/space", 2000))?.shared !== false;
-  } catch {
-    return true;
+    return readFileSync(SHARED_MARKER, "utf8").trim() === "shared";
+  } catch (error: any) {
+    return error?.code !== "ENOENT" && error?.code !== "ENOTDIR";
   }
 }
 
@@ -5358,7 +5358,7 @@ async function handleAgentSendRequest(threadId: any = undefined, event: any = un
     }
     // Only the person's own chats. In a bb that several people share, a chat outside this tree has no owner bb could
     // name, so it is never written to. main is this tree's own top.
-    if (resolved.external && request.to.trim() !== "main" && (await sharedWithOthers())) {
+    if (resolved.external && request.to.trim() !== "main" && sharedWithOthers()) {
       await answer("refused", "", "Several people share this bb, and that chat may be somebody else's, so nothing was sent. An agent can only message this chat and its own agents here.");
       return;
     }

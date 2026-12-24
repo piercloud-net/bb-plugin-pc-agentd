@@ -2614,11 +2614,24 @@ cases.agentMatch = async () => {
   eq("one that has no room is refused, and nothing changes", [(await hold("msg_5", "ag_1", "x".repeat(190 * 1024))).reason.includes("no room"), stored["agents.queue"].entries[0].messages.length], [true, 4]);
   eq("one for an agent nobody knows is not called kept", (await hold("msg_6", "ag_9", "x")).held, false);
 
+  // A line bb can't read is never taken for an empty one.
+  const { get, set } = bb.storage.kv;
+  const line = JSON.stringify(stored["agents.queue"]);
+  bb.sdk.threads.list = listAll;
+  bb.storage.kv.get = async () => { throw new Error("no"); };
+  eq("a line that can't be read sends nothing", (await ask("thr_top", "*")).refused.includes("so nothing was sent"), true);
+  eq("... keeps no message", (await hold("msg_8", "ag_1", "x")).held, false);
+  eq("... and isn't written over", JSON.stringify(stored["agents.queue"]), line);
+  bb.storage.kv.get = get;
+
   // Its first turn reads them after its task, and a message that comes in that moment goes to its new chat.
   bb.sdk.threads.list = async () => [];
+  bb.storage.kv.set = async () => { throw new Error("no"); };
   const stop = new AbortController();
   const drained = registered.services.agents(stop.signal);
-  await waitFor("the waiting agent started", () => registered.spawns.length === 1 && stored["agents.queue"].entries.every((entry: any) => entry.requestId !== "ag_1"));
+  await waitFor("the waiting agent's chat", () => registered.spawns.length > 0);
+  bb.storage.kv.set = set;
+  await waitFor("the waiting agent started once, also when the store didn't take the shorter line", () => registered.spawns.filter((made: any) => made.input[0].text === "the task").length === 1 && stored["agents.queue"].entries.every((entry: any) => entry.requestId !== "ag_1"));
   stop.abort();
   await drained;
   eq("the first turn holds the task, then the messages", registered.spawns[0].input.map((part: any) => part.text),

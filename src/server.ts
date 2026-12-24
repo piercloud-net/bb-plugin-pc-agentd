@@ -3855,20 +3855,32 @@ function agentQueueLocked<T>(work: () => Promise<T>): Promise<T> {
   return done;
 }
 
-async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
+/** The line, without the spawns that already have their chat (a store that didn't take the shorter line still holds
+ * them). Throws when bb can't read it: whoever changes the line must not write an empty one over it. */
+async function agentQueueLoad(bb: any = undefined): Promise<AgentQueueEntry[]> {
   const kv = agentQueueKv(bb);
   if (kv === null) return agentQueueMemory.slice();
+  const row = await kv.get(AGENT_QUEUE_KEY);
+  const entries = row !== null && typeof row === "object" && Array.isArray(row.entries) ? row.entries : [];
+  // A row that is not the shape this file wrote is dropped, never started: half
+  // a spawn is not a spawn.
+  return entries
+    .map((entry: any) => agentQueueEntry(entry))
+    .filter((entry: AgentQueueEntry | null) => entry !== null && !agentStarted.has(entry.requestId)) as AgentQueueEntry[];
+}
+
+/** The line for a caller that only looks: empty when bb can't read it. */
+async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
   try {
-    const row = await kv.get(AGENT_QUEUE_KEY);
-    const entries = row !== null && typeof row === "object" && Array.isArray(row.entries) ? row.entries : [];
-    // A row that is not the shape this file wrote is dropped, never started: half
-    // a spawn is not a spawn.
-    return entries.map((entry: any) => agentQueueEntry(entry)).filter((entry: AgentQueueEntry | null) => entry !== null) as AgentQueueEntry[];
+    return await agentQueueLoad(bb);
   } catch (error: any) {
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: the queue could not be read: " + String(error?.message ?? error) + "\n");
     return [];
   }
 }
+
+/** The last write of the line failed. */
+let agentQueueUnsaved = false;
 
 /** Whether the store took it. */
 async function agentQueueWrite(bb: any = undefined, entries: AgentQueueEntry[] = []): Promise<boolean> {
@@ -3879,8 +3891,10 @@ async function agentQueueWrite(bb: any = undefined, entries: AgentQueueEntry[] =
   }
   try {
     await kv.set(AGENT_QUEUE_KEY, { v: 1, entries });
+    agentQueueUnsaved = false;
     return true;
   } catch (error: any) {
+    agentQueueUnsaved = true;
     if (process.env.PC_AGENT_DEBUG) process.stderr.write("agents: the queue could not be written: " + String(error?.message ?? error) + "\n");
     return false;
   }
@@ -3901,7 +3915,12 @@ function noteAgentStarted(entry: AgentQueueEntry, thread: string) {
 /** Keep one message for an agent that waits for a free place. Once per request. */
 function agentHold(bb: any, input: { requestId: string; sourceThreadId: string; waiting: string; text: string }): Promise<{ held: boolean; thread: string; reason: string }> {
   return agentQueueLocked(async () => {
-    const queue = await agentQueueRead(bb);
+    let queue: AgentQueueEntry[];
+    try {
+      queue = await agentQueueLoad(bb);
+    } catch {
+      return { held: false, thread: "", reason: "it has not started, and bb could not read what is waiting just now." };
+    }
     const entry = queue.find((row) => row.requestId === input.waiting);
     if (entry === undefined) {
       const started = agentStarted.get(input.waiting);
@@ -4062,7 +4081,7 @@ async function agentsMeant(bb: any, sourceThreadId: string, pattern: string): Pr
       if (rows.length < AGENT_TREE_PAGE) break;
     }
   }
-  const waiting = (await agentQueueRead(bb)).filter((entry) => inTree.has(entry.sourceThreadId));
+  const waiting = (await agentQueueLoad(bb)).filter((entry) => inTree.has(entry.sourceThreadId));
   // An agent whose turn is over but whose own agents still work is not finished: the CLI holds it running until they are.
   const working = new Set<string>(waiting.map((entry) => entry.sourceThreadId));
   for (const row of agents) if (AGENT_RUNNING_STATUSES.includes(String(row.status))) working.add(row.parentThreadId);
@@ -4194,12 +4213,14 @@ async function spawnAgentThread(sdk: any, request: any = undefined): Promise<str
  * said no to twice is a spawn bb will say no to again, and a line that never moves
  * is a line that never moves. */
 async function agentQueueDrain(bb: any = undefined): Promise<void> {
+  // The store still holds a spawn that has its chat: after a restart it would start again.
+  if (agentQueueUnsaved) await agentQueueLocked(async () => agentQueueWrite(bb, await agentQueueLoad(bb)));
   if ((await agentQueueRead(bb)).length === 0) return;
   await agentQueueLocked(() => agentQueuePass(bb));
 }
 
 async function agentQueuePass(bb: any = undefined): Promise<void> {
-  const entries = await agentQueueRead(bb);
+  const entries = await agentQueueLoad(bb);
   const sdk = pluginSdk(bb);
   const running = new Map<string, number>();
   const blocked = new Set<string>();
@@ -4222,6 +4243,8 @@ async function agentQueuePass(bb: any = undefined): Promise<void> {
       noteAgentStarted(entry, thread);
       running.set(entry.root, count + 1);
       dropped = true;
+      // Taken out of the line at once: a bb that stops in the middle of a pass must not start it a second time.
+      await agentQueueWrite(bb, entries.filter((other) => !agentStarted.has(other.requestId)));
       bb?.log?.info?.("agents: a queued agent started in " + thread + " (" + entry.description + ")");
     } catch (error: any) {
       dropped = true;
@@ -6247,7 +6270,7 @@ function handlers(bb: any = undefined) {
           cap: input.maxConcurrent,
           at: Date.now(),
         };
-        const kept = await agentQueueLocked(async () => agentQueueWrite(bb, [...(await agentQueueRead(bb)), entry]));
+        const kept = await agentQueueLocked(async () => agentQueueWrite(bb, [...(await agentQueueLoad(bb)), entry])).catch(() => false);
         if (!kept) return { thread: "", refused: "Every place for an agent is taken, and bb could not keep this one waiting. Nothing was started. Try again when an agent has finished.", queued: false };
         bb?.log?.info?.("agents: queued " + entry.requestId + " behind " + line.length + " in " + root + " (" + running + "/" + entry.cap + " running)");
         return { thread: "", refused: "", queued: true };
