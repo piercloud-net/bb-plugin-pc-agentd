@@ -65,9 +65,10 @@ export function OtherAppsQuestions() {
         if (!live) return;
         setOwner(payload !== null && typeof payload === "object" && payload.alias !== "" && payload.alias === payload.slice);
       })
-      .catch(() => {
-        if (live) setOwner(false);
-      });
+      // A READ THAT FAILED IS NOT A "NO": the buttons stay DISABLED (owner stays null) and the next look asks again,
+      // because telling the owner "Only the owner of this piercloud can answer this." because one request failed is
+      // the same fault as taking his card away. Only a definite answer, or a refused press, sets it.
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -98,11 +99,16 @@ export function OtherAppsQuestions() {
         return;
       }
       const after: any = response !== undefined && response.ok ? await response.json() : null;
-      setQuestions((all: any[]) => all.filter((other: any) => other.record !== question.record));
+      // ONLY A YES OR A NO FROM THE QUEUE TAKES THE CARD AWAY. A press that came back 400 (a body this build cannot
+      // read), 500 or with no body at all leaves the card where it is and says so on the card itself: an answer that
+      // never reached the queue is not "already answered somewhere else", which was what a reader of an error saw.
+      const ended = response !== undefined && response.ok && after !== null;
+      if (ended) setQuestions((all: any[]) => all.filter((other: any) => other.record !== question.record));
       setNote(after?.taken === true
         ? (decision === "yes" ? "Answered. The agent goes on." : "Declined. Nothing is done.")
         : after?.refused === "input" ? "Your answer did not arrive. Try again in a moment."
-          : "This question was already answered or closed somewhere else.");
+          : ended ? "This question was already answered or closed somewhere else."
+            : "Your answer did not arrive. Try again in a moment.");
     } catch {
       setNote("Your answer did not arrive. Try again in a moment.");
     } finally {
