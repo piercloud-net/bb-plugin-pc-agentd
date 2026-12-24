@@ -9,7 +9,7 @@
 import { createElement as h, useCallback, useEffect, useState } from "react";
 import { experimental_usePluginId, useRpc } from "@get-bb/plugin-sdk/app";
 import { OWNER_ONLY } from "./question.ts";
-import { whoSaysOwner } from "./whoami.ts";
+import { whoSaysOwner } from "./who-says-owner.ts";
 
 const LOOK_EVERY_MS = 5000;
 const NOTE_FOR_MS = 4000;
@@ -53,7 +53,13 @@ export function OtherAppsQuestions() {
   const askWho = useCallback(async () => {
     if (typeof fetch !== "function") return;
     try {
-      const response: any = await fetch(pluginRoute(pluginId, "/whoami"), { credentials: "same-origin", cache: "no-store" });
+      // A WHOAMI THAT HANGS MUST NOT HOLD THE LIST: this read is awaited in the look loop, and a gate that never
+      // answers would stop the cards themselves from refreshing. The timeout leaves owner null, and the next look asks again.
+      const response: any = await fetch(pluginRoute(pluginId, "/whoami"), {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(4000) : undefined,
+      });
       // A READ THAT FAILED IS NOT A "NO": a 502, a dropped connection, or a body this build cannot read leaves owner
       // null — the buttons disabled and no sentence — because telling the owner "Only the owner of this piercloud can
       // answer this." because one request failed is the same fault as taking his card away. Only a body that names an

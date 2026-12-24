@@ -45,15 +45,16 @@
 // alias and no name — the owner's name is not this page's to print over another
 // person's session.
 import { readFileSync } from "node:fs";
+// THE ALIAS RULE AND WHO-IS-THE-OWNER LIVE IN A PAGE-SAFE MODULE (who-says-owner.ts): bb bundles this plugin's page
+// for the browser in one file, and anything a page module imports must not reach node:fs. This module reads the
+// record and serves the routes; the rule itself is imported, and re-exported so its existing readers do not move.
+import { ALIAS_PATTERN } from "./who-says-owner.ts";
+export { ALIAS_PATTERN };
 
 /** The only headers an alias is ever read from, in order of preference. The same
  * list, for the same reason, as pc-attribution's (attribution.js ALIAS_HEADERS):
  * one rule about which header is the identity, not two that can drift. */
 export const ALIAS_HEADERS = ["x-forwarded-preferred-username", "x-forwarded-email", "x-forwarded-user"];
-
-/** A slice alias is a Pocket ID username: one lowercase-ish token, no spaces, at
- * most 64 bytes. Anything else is refused, not repaired. */
-export const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** The record's own rule for the slice's alias (slice_gates, slice_bb, slice_pocketid
  * all assert it): a plain DNS label. */
@@ -207,23 +208,6 @@ export function whoamiAnswer(input: any = undefined) {
   // origin the slice already carries, never a second copy.
   const consolePage = alias !== "" && alias === slice ? consoleManageUrl(source.consoleIntentUrl) : "";
   return { alias, name, slice, idp: idpOrigin(source.host), console: consolePage };
-}
-
-/** whoSaysOwner is the one reading of a whoami answer by a page: does THIS session belong to the slice's own
- * tenant? It is the same rule whoamiAnswer applies to the name, kept in one place so a card that decides whether to
- * draw a button and the chip that decides whether to print a name cannot drift apart.
- *
- * THREE ANSWERS, and the third is the point: true and false only from TWO STRINGS THAT MATCH (an alias the gate would
- * accept, equal to the record's), and null for ANYTHING ELSE — a body this build cannot read, an empty alias, a field
- * that is not a string. A page that read null as false told the owner "Only the owner of this piercloud can answer
- * this." because one request came back 502, which is the same fault as taking his card away. */
-export function whoSaysOwner(payload: any = undefined): boolean | null {
-  if (payload === null || typeof payload !== "object") return null;
-  const alias = payload.alias;
-  const slice = payload.slice;
-  if (typeof alias !== "string" || typeof slice !== "string") return null;
-  if (alias === "" || !ALIAS_PATTERN.test(alias) || slice === "") return null;
-  return alias === slice;
 }
 
 /** WHOAMI_ROUTE is where a page of bb's asks, on the plugin's own HTTP namespace
