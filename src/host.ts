@@ -2135,7 +2135,11 @@ function providerHealth(status: any = undefined) {
     return {
       ...base,
       status: "unauthenticated",
-      statusMessage: "No model key is set on this piercloud yet, so your agent cannot answer a turn.",
+      // main's ruling (2026-12-24): the sentence names WHERE to add one, in the
+      // words the home banner uses for the same page ("Settings -> Pi (durable) ->
+      // Configuration -> Model"): the walk found "Model key" names a row the page
+      // never shows.
+      statusMessage: "No model key is set on this piercloud yet, so your agent cannot answer a turn. Add one in Settings \u2192 Pi (durable) \u2192 Configuration \u2192 Model.",
     };
   }
   const last = Number.isInteger(status.last_upstream_status) ? status.last_upstream_status : 0;
