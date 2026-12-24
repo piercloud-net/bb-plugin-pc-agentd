@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult } from "./fakes.ts";
+import { askEverywhere, lostCard, shownFrame } from "../src/questions.ts";
 import {
   BB_DEFAULT_REASONING_LEVEL,
   bundleDefaultReasoningLevel,
@@ -363,7 +364,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   cpSync(join(pluginDir, "src", "rewind.ts"), join(dir, "rewind.ts"));
   // The apps list travels the same way: app.ts registers it in bb's own sidebar footer
   // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
-  cpSync(join(pluginDir, "src", "apps.ts"), join(dir, "apps.ts"));
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -413,7 +414,7 @@ cases.protocol = async () => {
     // (pc-tenant #5451): the child chat's id, or the sentence it was refused with.
     // agent-list-result is lane bb-agents' answer to the ListAgents tool's one read:
     // bb's own children and their states, or the sentence that says why not.
-    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
+    ["abort", "accounts", "adopt", "agent-list-result", "agent-spawn-result", "bb-cli-result", "browser", "create", "environment.add", "environment.approve", "environment.close", "environment.remove", "environments", "fork", "hello", "list", "model-catalog", "model-route-result", "pi-package-result", "question", "respond", "select", "side-chat-result", "site-result", "skills", "steer", "submit", "thread-result", "watch"]);
   // A respond frame carries the reason it answered with, so a schema without it
   // could not carry the reason the bridge writes.
   eq("a respond frame names its reason",
@@ -2882,7 +2883,7 @@ cases.server = async () => {
     ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
       "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
-      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "questions.answer", "questions.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
       "updates.setWindow",
       "updates.status"]);
@@ -3230,7 +3231,8 @@ cases.app = async () => {
     // Twelve since the tab that holds a window (lane machine-kind, 2026-12-23, #505): one
     // more app overlay, mounted once per window and drawing nothing, whose whole work is the
     // beat that keeps an access on a computer alive while its own tab is open.
-    eq("the app registers twelve slots", app.slots.length, 12);
+    // Thirteen since the questions of the other apps (src/other-apps.ts): one more overlay.
+    eq("the app registers thirteen slots", app.slots.length, 13);
     const chip = app.slots.find((slot: any) => slot.kind === "appOverlay");
     eq("one slot is the name chip's app overlay", chip?.id, "whoami");
     eq("... drawing NameChip", chip?.component?.name, "NameChip");
@@ -5169,7 +5171,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
@@ -20063,6 +20065,55 @@ cases.checkAfterWithdrawal = async () => {
 };
 
 
+
+// questions.ts: one question, one answer, in whichever app it was given. The queue here is one row with pc-agentd's rules.
+cases.questions = async () => {
+  const question = {
+    conversation: "2", requestId: "pp_1", kind: "pi-package", headline: 'Your agent wants to install the pi package "x" 1.0.',
+    lines: ["a".repeat(600)], yes: "Install", approve: "install", expiresAt: Date.now() + 60_000,
+  };
+  const frame = shownFrame(question);
+  eq("the queue gets the card's own sentence", frame.subject, 'Install the pi package "x" 1.0');
+  eq("a long line is cut in two and nothing is dropped", frame.lines.join(""), question.lines[0]);
+  eq("a question the queue cannot hold whole is not put in it", shownFrame({ ...question, lines: Array(25).fill("a") }), null);
+
+  const run = async (act: (row: any, press: (decision: any) => void) => void, over: any = {}) => {
+    const row: any = { record: "apr-1", state: "open", fingerprint: over.fingerprint ?? frame.fingerprint, expiresAt: question.expiresAt };
+    let press: any;
+    let closed = false;
+    const call = async (_op: string, params: any) => {
+      if (over.old) return null;
+      if (row.state === "open" && params.do === "yes") row.state = "answered";
+      if (row.state === "open" && params.do === "no") row.state = "declined";
+      if (row.state === "open" && params.do === "close") row.state = "withdrawn";
+      if (row.state === "answered" && params.do === "failed") row.state = "failed";
+      return { questions: over.gone ? [] : [{ ...row }] };
+    };
+    const answer = askEverywhere((signal) => new Promise((resolve) => {
+      press = resolve;
+      signal.addEventListener("abort", () => { closed = true; resolve({ outcome: "cancelled", reason: "interrupted" }); });
+    }), call, question);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    act(row, (decision) => press(decision === null ? { outcome: "cancelled", reason: "user" } : { outcome: "submitted", value: { decision } }));
+    const end = await answer;
+    return [end.value?.decision ?? end.reason, row.state, closed];
+  };
+  eq("a press in bb is the queue's answer", await run((_row, press) => press("install")), ["install", "answered", false]);
+  eq("a decline in bb reaches the queue", await run((_row, press) => press("decline")), ["decline", "declined", false]);
+  eq("Not now takes the question back", await run((_row, press) => press(null)), ["user", "declined", false]);
+  eq("Not now stands against a yes elsewhere", await run((row, press) => { row.state = "answered"; press(null); }), ["user", "failed", false]);
+  eq("a yes elsewhere closes bb's card and counts", await run((row) => { row.state = "answered"; }), ["install", "answered", true]);
+  eq("a no elsewhere closes bb's card and counts", await run((row) => { row.state = "declined"; }), ["decline", "declined", true]);
+  eq("a no elsewhere beats a later press in bb", await run((row, press) => { row.state = "declined"; press("install"); }), ["decline", "declined", false]);
+  eq("a decline in bb stands against a yes elsewhere", await run((row, press) => { row.state = "answered"; press("decline"); }), ["decline", "failed", false]);
+  eq("one yes is one act", await run((row, press) => { row.state = "done"; press("install"); }), ["interrupted", "done", false]);
+  eq("an answer to other words is none", await run((row) => { row.state = "answered"; }, { fingerprint: "other" }), ["interrupted", "answered", true]);
+  eq("a chat that stopped waiting closes the card", await run(() => undefined, { gone: true }), ["interrupted", "open", true]);
+  eq("a daemon without the queue leaves the card to bb", await run((_row, press) => press("install"), { old: true }), ["install", "open", false]);
+  const lost = async (state: string) => (await lostCard(async () => ({ questions: [{ record: "apr-1", state, expiresAt: Date.now() + 1000 }] }), "apr-1", "install")).outcome;
+  eq("a yes given while bb restarted counts", await lost("answered"), "submitted");
+  eq("a question taken back while bb restarted does not", await lost("withdrawn"), "cancelled");
+};
 
 let instrumented = 0;
 const only = process.argv.includes("--case") ? process.argv[process.argv.indexOf("--case") + 1] : null;
