@@ -1113,6 +1113,11 @@ export const ACCOUNTS_COPY = {
   signInAgain: "Sign in again",
   replaceKey: "Replace key",
   anyway: "Use it anyway",
+  /** WHICH WALLET AN ACCOUNT SPENDS, in the same two words Pi Roam's Accounts screen
+   * uses ("Subscription" / "Pay per use"), so a person who has moved between the two
+   * apps reads one name per wallet. The relay decides which (pc-tenant #6902). */
+  walletPlan: "Subscription",
+  walletApi: "Pay per use",
   add: "+ Add account",
   nickname: "Name (optional), like work",
   // The arrival from Pi Roam (lane roam-signin, 2026-12-23): the same words Pi Roam's
@@ -1129,16 +1134,27 @@ function browserZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 }
 
-/** What one account's second line says: how it signs in, and what stops it. */
+/** The wallet's word, ahead of the state, as Pi Roam's screen spells it; "" when
+ * nobody answered, so an account whose wallet is unknown keeps its one line. */
+export function walletWord(budget: any = undefined) {
+  if (budget === "plan") return ACCOUNTS_COPY.walletPlan;
+  if (budget === "api") return ACCOUNTS_COPY.walletApi;
+  return "";
+}
+
+/** What one account's second line says: which wallet it spends, how it signs in, and
+ * what stops it. */
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
-  if (account.usable !== true) return account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey;
+  const wallet = walletWord(account?.budget);
+  const line = (state: string) => (wallet === "" ? state : state === "" ? wallet : wallet + " · " + state);
+  if (account.usable !== true) return line(account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey);
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
-  if (!(account.until > now)) return kind;
+  if (!(account.until > now)) return line(kind);
   // THE REASON, AND A CLOCK ONLY WHEN THE PROVIDER NAMED ONE (2026-12-23): this
   // line said "At its limit until 06:25" for two Claude keys out of credit, which
   // sent the person to a settings page for a bill only a top-up can pay.
   const cause = restCause(account, now, zone);
-  return kind + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
+  return line(kind) + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
 }
 
 /** Add one account to a row: a name if they want one, then the same sign-in or key
