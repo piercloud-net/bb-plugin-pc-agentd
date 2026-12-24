@@ -2321,6 +2321,16 @@ const allMutants = [
     case: "piPackage",
   },
   {
+    // A daemon that cannot carry the facts refuses the very frame the yes depends on: a card there is a question whose
+    // answer lands nowhere (main's condition, 2026-12-24).
+    claim: PI_DOOR_CLAIM,
+    name: "a card is raised on an agent that cannot carry the facts",
+    file: "src/host.ts",
+    from: "    if (!state.client.answersQuestionFacts()) {",
+    to: "    if (false) {",
+    case: "piPackage",
+  },
+  {
     // A decline is the owner's answer, not a reason to ask the door anything.
     claim: PI_TRUTH_CLAIM,
     name: "a declined card asks the door to install anyway",

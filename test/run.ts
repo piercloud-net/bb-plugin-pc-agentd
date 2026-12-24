@@ -6755,7 +6755,8 @@ cases.piPackage = async () => {
   const integrity = "sha512-" + createHash("sha512").update("a pi package's tarball bytes\n").digest("base64");
   // The door, as pc-acts answers: the facts are ITS answer (it is the side that read them off npm).
   const facts = { ok: true, name: "dino-pkg", version: "1.2.3", integrity, bytes: 4096, needs: 1, by: "someone", replaces: "" };
-  const agent = fakeAgentd({});
+  // A daemon that can carry a question's facts (main's condition, 2026-12-24): without this marker no card is raised.
+  const agent = fakeAgentd({ features: ["question-facts"] });
   await agent.listen();
   const host = await loadHost(agent.socketPath);
   const bridge = host.experimental_providerBridge;
@@ -6863,6 +6864,22 @@ cases.piPackage = async () => {
     eq("a door that dies mid-install is a refusal", died.outcome, "refused");
     check("and the sentence says it cannot say whether the install finished",
       /^This piercloud's install service stopped answering while it was installing "dino-pkg", so I cannot say whether it finished\. Ask me again: the next answer says what is in pi's folder, and none of it counts as approved until then\.$/.test(String(died.reason)));
+
+    // --- a pc-agentd older than the facts asks nobody: the frame it would refuse is the one that carries the
+    // bytes, so a card here is a question whose yes could never be recorded (main's condition, 2026-12-24).
+    agent.state.features = ["question"];
+    // A daemon's features are its hello's: a reconnect is what makes an older one answer like itself.
+    agent.away();
+    agent.revive();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const oldDaemon = await ask({ requestId: "pp_olddaemon", source: "dino-pkg@1.2.3", name: "dino-pkg", version: "1.2.3" }, "p11");
+    eq("an agent older than the facts is a refusal", oldDaemon.outcome, "refused");
+    check("and it says which two halves are apart, before any press",
+      /^This piercloud's agent is older than this bb and cannot record your yes, so nothing was installed and you were asked nothing\. Updating the piercloud brings the two halves together\.$/.test(String(oldDaemon.reason)));
+    agent.state.features = ["question-facts"];
+    agent.away();
+    agent.revive();
+    await new Promise((resolve) => setTimeout(resolve, 300));
 
     // --- declined: the door is never asked to install ----------------------
     decline();

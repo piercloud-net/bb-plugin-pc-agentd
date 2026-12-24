@@ -389,6 +389,13 @@ class AgentClient {
   answersAgentSpawnOnThreadResult() {
     return Array.isArray(this.features) && this.features.includes("agent-spawn-on-thread-result");
   }
+  // THE QUEUE MUST BE ABLE TO HOLD THE FACTS (main's condition, 2026-12-24): a daemon older than the facts refuses
+  // the frame and closes the connection, so the question would never reach the queue and a yes would land nowhere.
+  // A card is therefore raised only when the daemon says it can carry them; a piercloud that cannot says so before
+  // the press, in one sentence, instead of asking a question whose answer it cannot record.
+  answersQuestionFacts() {
+    return Array.isArray(this.features) && this.features.includes("question-facts");
+  }
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
@@ -3571,6 +3578,13 @@ async function handlePiPackageRequest(threadId: any = undefined, event: any = un
       const sentence = "this piercloud could not say what that package is, so nothing was installed and you were asked nothing";
       drawPackageLine(threadId, { requestId, name: "", version: "", stage: "refused", sentence, partial: false });
       await answer("refused", "", sentence, piPackageWord(source), "");
+      return;
+    }
+    // BEFORE THE CARD: a daemon that cannot carry the facts cannot record this yes, so nobody is asked.
+    if (!state.client.answersQuestionFacts()) {
+      const sentence = "This piercloud's agent is older than this bb and cannot record your yes, so nothing was installed and you were asked nothing. Updating the piercloud brings the two halves together.";
+      drawPackageLine(threadId, { requestId, name: facts.name, version: facts.version, stage: "refused", sentence, partial: false });
+      await answer("refused", facts.integrity, sentence, facts.name, facts.version);
       return;
     }
     const decision = await askPiPackageOwner(threadId, requestId, facts);
