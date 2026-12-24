@@ -2338,7 +2338,9 @@ cases.agentRequestOnSubmit = async () => {
     eq("nor a hello it would refuse", old.state.frames.filter((f: any) => f.op === "hello").map((f: any) => f.features ?? null), [null]);
   } finally {
     out.restore();
-    for (const fake of [knows, old, api]) await fake.close().catch(() => undefined);
+    for (const fake of [knows, old, api]) {
+      try { await fake.close(); } catch { /* it was already closed, or never listened */ }
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 };
