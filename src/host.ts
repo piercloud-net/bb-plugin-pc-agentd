@@ -1448,7 +1448,8 @@ function failHeldTurn(threadId: any = undefined, turn: any = undefined, words: a
   void explainFailedTurn(threadId, failed, words);
 }
 
-function holdFailedTurn(threadId: any = undefined, turn: any = undefined, event: any = undefined, ms: any = undefined) {
+/** `own`: held because an agent goes on with its own list of models, which a stop ends. */
+function holdFailedTurn(threadId: any = undefined, turn: any = undefined, event: any = undefined, ms: any = undefined, own = false) {
   clearAccountHold(turn);
   clearCloseGuard(threadId);
   const timer = setTimeout(() => {
@@ -1456,7 +1457,7 @@ function holdFailedTurn(threadId: any = undefined, turn: any = undefined, event:
     if (state.turns.get(threadId) === turn) failHeldTurn(threadId, turn);
   }, ms);
   if (typeof timer.unref === "function") timer.unref();
-  turn.held = { event, timer };
+  turn.held = { event, timer, own };
 }
 
 /** Say one account event in the chat. What the harness sends meanwhile waits behind
@@ -1546,14 +1547,14 @@ function onAccountEvent(threadId: any = undefined, turn: any = undefined, event:
   // the next try, or none left.
   const own = event.type === "model.fallback" ? event.state : undefined;
   if (own === "waits") {
-    if (turn.held !== undefined) holdFailedTurn(threadId, turn, turn.held.event, Math.max(0, event.until - Date.now()) + turnStartTimeoutMs());
+    if (turn.held !== undefined) holdFailedTurn(threadId, turn, turn.held.event, Math.max(0, event.until - Date.now()) + turnStartTimeoutMs(), true);
     return true;
   }
   if (event.type === "account.switched" || own === "switched") {
     if (turn.held !== undefined) {
       // The answer is coming: keep the failure as the fallback for a next turn that
       // never starts, on the bound every other start is measured by.
-      holdFailedTurn(threadId, turn, turn.held.event, turnStartTimeoutMs());
+      holdFailedTurn(threadId, turn, turn.held.event, turnStartTimeoutMs(), own === "switched");
       sayAccountLine(threadId, turn, event, (text: any) => sayWarning(threadId, text));
     } else if (turn.boundarySent) {
       // Later than the hold: the failure is on the page already. The line opens the
@@ -6471,9 +6472,9 @@ async function dispatch(message: any = undefined) {
           // request() dials and handshakes under the same bound: an interrupt
           // against a silent daemon fails the stop instead of hanging bb.
           await state.client.request("abort", { conversation: record.conversation });
-          // Between two models no run is there to end the turn: the stop does.
+          // Between two models of an agent's own list no run is there to end the turn: the stop does.
           const turn = state.turns.get(params.threadId);
-          if (clearAccountHold(turn) !== null) sendTurnClose(params.threadId, turn.turn, "interrupted");
+          if (turn?.held?.own === true && clearAccountHold(turn) !== null) sendTurnClose(params.threadId, turn.turn, "interrupted");
         }
         sendResult(id, { ok: true });
       } catch (error: any) {

@@ -476,7 +476,7 @@ export function fakeAgentd(options: any = {}) {
             emit(conversation, { type: "assistant.delta", turn: next, text: "from the next account" });
             emit(conversation, { type: "assistant.completed", turn: next, text: "from the next account" });
             finish(conversation, next, "completed");
-          }, event.state === "waits" ? options.accounts.waitMs : 0);
+          }, options.accounts.waitMs ?? 0);
         }, options.accounts.afterMs ?? 10);
       };
       setImmediate(() => step(0, turnId));
@@ -884,6 +884,8 @@ export function fakeAgentd(options: any = {}) {
         if (!record) return refuse(socket, id, "not-found", "no such conversation");
         state.aborted += 1;
         state.aborts.push({ conversation: frame.conversation });
+        // Only an agent's walk over its own list ends with a stop; a switch of accounts goes on.
+        if (options.accounts?.event?.type === "model.fallback") record.stopped = true;
         if (state.holdTurn && state.holdTurn.conversation === frame.conversation) {
           const held = state.holdTurn;
           state.holdTurn = null;

@@ -18665,7 +18665,7 @@ cases.accounts = async () => {
 // The chat: one message, one bb turn, whichever account answered it.
 cases.accountSwitch = async () => {
   const switched = { type: "account.switched", line: "e1", from: "anthropic", to: "anthropic-2", why: "limit" };
-  const run = async (thread: string, options: any, holdMs = "1000", done = (deltas: any[]) => deltas.some((d) => d.kind === "turn.boundary")) => {
+  const run = async (thread: string, options: any, holdMs = "1000", done = (deltas: any[]) => deltas.some((d) => d.kind === "turn.boundary"), stopAfterMs?: number) => {
     const asked: any[] = [];
     const api = createHttpServer((req, res) => {
       let body = "";
@@ -18684,6 +18684,7 @@ cases.accountSwitch = async () => {
       await startThread(bridge, out, 1, thread);
       const at = Date.now();
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: thread, clientRequestId: "ask", input: [{ type: "text", text: "hi" }], options: {} } }));
+      if (stopAfterMs !== undefined) setTimeout(() => bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/stop", params: { threadId: thread, intent: "interrupt" } })), stopAfterMs);
       await waitFor("the turn's end", () => done(deltasFor(out.messages, thread)));
       const took = Date.now() - at;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -18738,6 +18739,12 @@ cases.accountSwitch = async () => {
   const none = await run("thr_none", { accounts: { event: own("waits", { until: Date.now() }), waitMs: 0, chain: [own("spent", { text: "No model of this agent's list answered." })] } });
   eq("when its whole list failed the turn ends once, with that sentence", shape(none.deltas), [
     ["turn.open", "turn-0", ""], ["item.close", "turn-0", "No model of this agent's list answered."], ["turn.boundary", "turn-0", "failed"]]);
+
+  const stopped = await run("thr_stopped", { accounts: { event: own("waits", { until: Date.now() + 5000 }), waitMs: 1000 } }, "1000", undefined, 300);
+  eq("a stop during the wait ends the turn as interrupted", shape(stopped.deltas), [["turn.open", "turn-0", ""], ["turn.boundary", "turn-0", "interrupted"]]);
+  const goes = await run("thr_goes", { accounts: { event: switched, waitMs: 800 } }, "1000", undefined, 300);
+  eq("a stop during a switch of accounts leaves the person's own turn as it was: the answer still comes in it", shape(goes.deltas).map((entry) => entry[0]).filter((kind) => kind.startsWith("turn.")), ["turn.open", "turn.boundary"]);
+  eq("... and it ends with the answer, not the stop", shape(goes.deltas).at(-1), ["turn.boundary", "turn-0", "completed"]);
 
   const late = await run("thr_late", { accounts: { event: switched, afterMs: 200 } }, "30", (deltas) => deltas.filter((d) => d.kind === "turn.boundary").length === 2);
   eq("a switch after the failure was told opens the next account's own turn", shape(late.deltas).filter((entry) => entry[0] !== "item.close"), [
