@@ -73,7 +73,7 @@
               "const": "hello"
             },
             "features": {
-              "description": "Optional: what this client can carry, sent in a second hello to a daemon whose own answer listed the same word (an older daemon refuses a hello with a field). agent-request: the client names an Agent call's request on the first submit of the chat it opens for it. pc-agentd keeps the words for this connection. Without the word nothing changes: an Agent call from a client that never said it starts general-purpose exactly as before the feature, with no record and no refusal for the missing word. An agent type with limits of its own needs both sides to have the feature.",
+              "description": "Optional: what this client can carry, sent in a second hello to a daemon whose own answer listed the same word (an older daemon refuses a hello with a field). agent-request: the client names an Agent call's request on the first submit of the chat it opens for it. pc-agentd keeps the words for this connection. Without the word nothing changes: an Agent call from a client that never said it starts general-purpose exactly as before the feature, with no record and no refusal for the missing word. An agent type with limits of its own needs both sides to have the feature. agent-fork: the client goes on in the conversation a submit's answer names. Without the word a fork is refused in words, and nothing else changes.",
               "type": "array",
               "maxItems": 32,
               "items": {
@@ -1671,6 +1671,10 @@
           "seq": {
             "type": "integer",
             "minimum": 0
+          },
+          "conversation": {
+            "description": "Only when the message went to another conversation than the frame named: the first message of an agent that is a fork of its parent. pc-agentd makes that conversation from the parent's, up to the Agent call, with the parent's model, tools and instructions, and binds the thread to it. The client goes on there, and seq counts there. A retried submit is answered with the same one.",
+            "type": "string"
           }
         },
         "additionalProperties": false
