@@ -4778,6 +4778,7 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
   const dir = state.tempDir || tmpdir();
   const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
   writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  if (input.carryRequest === true) keepUnstartedAgent({ request: request.requestId, parent: threadId });
   try {
     const stdout = await bbCli(
       ["plugin", "rpc", "call", PLUGIN_ID, "agent.spawn", "--input-file", inputPath, "--json"],
@@ -4787,11 +4788,17 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
     // A refusal is an answer, not a throw: it carries the sentence the model acts on.
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused, queued: false };
+    if (typeof answer.refused === "string" && answer.refused !== "") {
+      dropUnstartedAgent(request.requestId);
+      return { thread: "", refused: answer.refused, queued: false };
+    }
     // And so is a place in the line: no chat exists yet, and the server artifact
     // starts it when the chat has a free slot. Nothing here waits for that.
     if (answer.queued === true) return { thread: "", refused: "", queued: true };
     if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
+    // Unless its first message was taken already.
+    const unstarted = unstartedAgents().find((entry) => entry.request === request.requestId);
+    if (unstarted !== undefined) keepUnstartedAgent({ ...unstarted, thread: answer.thread });
     return { thread: answer.thread, refused: "", queued: false };
   } finally {
     rmSync(inputPath, { force: true });
@@ -5153,32 +5160,78 @@ function splitAgentRequest(input: any = undefined) {
   return { input: parts.filter((part: any) => !isAgentRequestPart(part)), request: marked.text.slice(AGENT_REQUEST_MARKER.length).trim() };
 }
 
+/** WHICH AGENTS' CHATS HAVE NOT STARTED, one file per request in this plugin's own data dir, so it survives a restart of
+ * bb, of the plugin and of pc-agentd. Written before the chat is asked for, removed once its first message is taken. The
+ * chat's own ids come in when they are known: a spawn that waits in the line has none yet. */
+type UnstartedAgent = { request: string; parent: string; thread?: string; conversation?: string };
+
+function unstartedAgentFile(request: any = undefined) {
+  return state.dataDir === null || !/^[A-Za-z0-9_-]{1,128}$/.test(String(request)) ? null : join(state.dataDir, "unstarted-agents", request + ".json");
+}
+
+function keepUnstartedAgent(entry: UnstartedAgent) {
+  const file = unstartedAgentFile(entry.request);
+  if (file === null) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const draft = file + "." + process.pid;
+  writeFileSync(draft, JSON.stringify(entry), { mode: 0o600 });
+  renameSync(draft, file);
+}
+
+function dropUnstartedAgent(request: any = undefined) {
+  const file = unstartedAgentFile(request);
+  if (file !== null) rmSync(file, { force: true });
+}
+
+function unstartedAgents(): UnstartedAgent[] {
+  if (state.dataDir === null) return [];
+  const dir = join(state.dataDir, "unstarted-agents");
+  if (!existsSync(dir)) return [];
+  const read = (name: string) => {
+    try {
+      return JSON.parse(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      // Removed since the listing: that agent has started.
+      return null;
+    }
+  };
+  return readdirSync(dir).filter((name) => name.endsWith(".json")).map(read).filter((entry: any) => entry !== null);
+}
+
 /** The request id of an agent's chat that has no turn yet, for a message that doesn't carry it. When an agent's first
  * start fails, the next message is an ordinary one (a person's, or its parent's), and without the id it would run as
- * an ordinary chat, with every tool. bb's own first message of the chat still has the id. Undefined for a chat that
- * was not opened for an agent, and for one that has a turn: its limits are in its conversation. */
+ * an ordinary chat, with every tool. bb is asked only while an agent of unknown chat has not started: its own first
+ * message of the chat has the id. */
 async function unstartedAgentRequest(threadId: any = undefined, record: any = undefined) {
   if (record?.unstarted !== true) return undefined;
-  const url = "/api/v1/threads/" + encodeURIComponent(String(threadId)) + "/events?types=client%2Fturn%2Frequested&order=asc&limit=1";
-  let rows: any;
-  for (let tries = 0; tries < 3 && !Array.isArray(rows); tries += 1) {
-    if (tries > 0) await sleep(200);
-    try {
-      rows = await bbReadJson(url, 3000);
-    } catch (error: any) {
-      debugLine("agent request " + threadId + ": " + String(error?.message ?? error));
+  const waiting = unstartedAgents();
+  let request = waiting.find((entry) => entry.thread === threadId)?.request;
+  const unknown = waiting.filter((entry) => entry.thread === undefined);
+  if (request === undefined && unknown.length > 0) {
+    const url = "/api/v1/threads/" + encodeURIComponent(String(threadId)) + "/events?types=client%2Fturn%2Frequested&order=asc&limit=1";
+    let rows: any;
+    for (let tries = 0; tries < 3 && !Array.isArray(rows); tries += 1) {
+      if (tries > 0) await sleep(200);
+      try {
+        rows = await bbReadJson(url, 3000);
+      } catch (error: any) {
+        debugLine("agent request " + threadId + ": " + String(error?.message ?? error));
+      }
     }
+    if (!Array.isArray(rows)) {
+      const parent = (await threadRow(threadId))?.parentThreadId;
+      if (!unknown.some((entry) => entry.parent === parent)) return undefined;
+      throw new Error("bb did not say which agent this chat was opened for, so your message was not sent. Send it again in a moment.");
+    }
+    const first = splitAgentRequest(rows[0]?.data?.input).request;
+    request = unknown.find((entry) => entry.request === first)?.request;
   }
-  if (!Array.isArray(rows)) {
-    if (!(await threadRow(threadId))?.parentThreadId) return undefined;
-    throw new Error("bb did not say which agent this chat was opened for, so your message was not sent. Send it again in a moment.");
-  }
-  const { request } = splitAgentRequest(rows[0]?.data?.input);
   if (request === undefined) return undefined;
   // Asked again here: a first message whose answer was lost may have been taken after all.
   const now = await state.client.request("create", { thread: threadId, workspace: record.workspace });
   if (now.conversation === record.conversation && now.lastSeq === 0) return request;
   record.unstarted = false;
+  dropUnstartedAgent(request);
   return undefined;
 }
 
@@ -5773,9 +5826,12 @@ function messageWaitsWords() {
 // the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
 async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined, agentRequest: any = undefined) {
   if (hasChoiceOption(options)) await ensureChoiceMode();
+  const request = agentRequest ?? await unstartedAgentRequest(threadId, record);
+  const opened = request === undefined ? undefined : unstartedAgents().find((entry) => entry.request === request);
+  if (opened !== undefined) keepUnstartedAgent({ ...opened, thread: threadId, conversation: record.conversation });
   const submit = {
     conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options),
-    ...(await agentRequestFields(threadId, agentRequest ?? await unstartedAgentRequest(threadId, record))),
+    ...(await agentRequestFields(threadId, request)),
   };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
@@ -5820,6 +5876,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     throw error;
   }
   record.unstarted = false;
+  if (request !== undefined) dropUnstartedAgent(request);
   // The start bound counts from the answer, not from the wait for the agent.
   own.submittedAt = Date.now();
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
@@ -6249,6 +6306,10 @@ async function dispatch(message: any = undefined) {
       const threadId = params.threadId;
       try {
         const frame = forkFrame(params);
+        // The copy would be a chat with every tool: what the agent may do is not in a conversation that never ran.
+        if (unstartedAgents().some((entry) => entry.conversation === frame.conversation)) {
+          throw new Error("This agent hasn't started yet, so there is nothing to fork. Send it a message first.");
+        }
         const result = await state.client.request("fork", frame);
         stopWatch(threadId);
         state.turns.delete(threadId);
