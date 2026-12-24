@@ -8871,9 +8871,8 @@ export const MACHINES_COPY: Record<string, any> = {
   doorDown: "Your piercloud's access door is not running right now. It starts again by itself.",
   failed: "That did not work. Try again in a minute.",
   slowDown: "That was a moment too soon. Tap again in a few seconds.",
-  closedHeadline: "You can't add a machine yet",
-  closedBody: "Your piercloud first needs the rules that check what an agent runs on your own computer. They come with its next update.",
-  closedRow: "Agents can't use it until then.",
+  closedHeadline: "Machines wait for the rules",
+  closedBody: "The rules that judge what an agent runs on your own computer are not installed on this piercloud yet, so nothing here can be pressed. This page works the day they are.",
   empty: "No machine of yours is here yet.",
   // A MACHINE JOINED BEFORE THE SLICE COULD NAME IT (owner's order, 2026-12-23, pc-tenant
   // #5720). The sentence is the owner's own, word for word, and it is the whole of what a
@@ -9406,10 +9405,8 @@ export function MachinesPanel() {
           : "flex flex-col gap-1 rounded-md border border-dashed border-border px-3 py-2 text-muted-foreground",
       },
         h("p", { className: "font-medium" }, machineRowLine(row)),
-        // Without the rules nothing on this row can be pressed, so it asks for nothing (pier,
-        // 2026-12-24: it said to connect the machine again, and there was no way to).
-        pressable ? muted(machineKindWhy(row.machine), "why-" + row.node) : muted(MACHINES_COPY.closedRow, "closed-" + row.node),
-        usable || !pressable ? null : muted(MACHINES_COPY.againSentence, "again-" + row.node),
+        muted(machineKindWhy(row.machine), "why-" + row.node),
+        usable ? null : muted(MACHINES_COPY.againSentence, "again-" + row.node),
         pressable === false
           ? null
           : !usable
