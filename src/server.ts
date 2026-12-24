@@ -3926,7 +3926,8 @@ function agentHold(bb: any, input: { requestId: string; sourceThreadId: string; 
       const started = agentStarted.get(input.waiting);
       if (started?.messages.includes(input.requestId)) return { held: true, thread: "", reason: "" };
       if (started !== undefined) return { held: false, thread: started.thread, reason: "" };
-      return { held: false, thread: "", reason: "it is not waiting any more, and bb can't tell whether the message reached it. Check with ListAgents before you send it again." };
+      // Not known: it was stopped, or bb started again since. The host says so.
+      return { held: false, thread: "", reason: "" };
     }
     const kept = entry.messages ?? [];
     if (kept.some((message) => message.requestId === input.requestId)) return { held: true, thread: "", reason: "" };

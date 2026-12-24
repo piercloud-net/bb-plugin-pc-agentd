@@ -4842,6 +4842,7 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
       return {
         outcome: "failed",
         thread: "",
+        unclear: true,
         message: "an earlier attempt at this same send was interrupted before it recorded whether the message landed, so it was not confirmed either way: it may already be in that chat. Check there before sending it again.",
       };
     }
@@ -4883,7 +4884,8 @@ async function sendWake(threadId: any = undefined, request: any = undefined) {
         message: "That chat is running a turn right now, so the wake was not started. Send it with mode queue-if-active to wait behind it.",
       };
     }
-    return { outcome: "failed", thread: "", message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
+    // No answer at all, as against a no: the message may have arrived.
+    return { outcome: "failed", thread: "", unclear: !said.startsWith("bb API "), message: "bb could not start a turn there: " + said.split("\n")[0].slice(0, 300) };
   }
   if (marker !== null) writeFileSync(marker, JSON.stringify({ state: "sent", at: Date.now(), thread: request.thread, held }), { mode: 0o600 });
   return { outcome: "sent", thread: request.thread, message: "", held };
@@ -5258,11 +5260,10 @@ async function sendToSeveral(threadId: any, request: any) {
       const [at, agent] = next;
       let sent: any = { thread: agent.thread, outcome: "unmatched", reason: "" };
       if (agent.matched === true) {
-        sent = await sendToOne(threadId, request, agent).catch((error: any) => ({
-          thread: agent.thread,
-          outcome: "refused",
-          reason: "bb could not message it: " + String(error?.message ?? error).split("\n")[0],
-        }));
+        sent = await sendToOne(threadId, request, agent).catch((error: any) => {
+          debugLine("agent send " + request.requestId + ": " + String(error?.message ?? error).split("\n")[0]);
+          return { thread: agent.thread, outcome: "unclear", reason: "" };
+        });
       }
       rows[at] = {
         thread: String(sent.thread).slice(0, MAX_ID_CHARS),
@@ -5292,8 +5293,8 @@ async function sendToOne(threadId: any, request: any, agent: any) {
       if (marker !== null) writeFileSync(marker, "{}", { mode: 0o600 });
       return { thread: "", outcome: "queued", reason: "" };
     }
-    // It got its chat in between: the message goes there.
-    if (typeof kept.thread !== "string" || kept.thread === "") return { thread: "", outcome: "refused", reason: String(kept.reason ?? "") };
+    // It got its chat in between: the message goes there. No chat and no reason: bb no longer knows whether it was kept.
+    if (typeof kept.thread !== "string" || kept.thread === "") return { thread: "", outcome: (kept.reason ?? "") === "" ? "unclear" : "refused", reason: String(kept.reason ?? "") };
     thread = kept.thread;
   }
   const idempotencyKey = "send:" + request.requestId + ":" + thread;
@@ -5308,7 +5309,7 @@ async function sendToOne(threadId: any, request: any, agent: any) {
   }
   // The list came out of the chat's own tree (agent.match), any depth of it, so the one-level rule has nothing to add.
   const sent = await sendWake(threadId, { requestId: request.requestId, thread, text: request.text, mode: "steer", idempotencyKey, at: Date.now(), external: true });
-  if (sent.outcome !== "sent") return { thread, outcome: "refused", reason: sent.message };
+  if (sent.outcome !== "sent") return { thread, outcome: sent.unclear === true ? "unclear" : "refused", reason: sent.unclear === true ? "" : sent.message };
   return { thread, outcome: sent.held === true ? "queued" : "delivered", reason: "" };
 }
 

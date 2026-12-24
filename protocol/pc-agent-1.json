@@ -829,7 +829,7 @@
               "maxLength": 1024
             },
             "agents": {
-              "description": "Optional, and only for an agent.send.request whose address is a pattern (voice-*, or * alone): one row for every running or queued agent of the asking chat's own tree. Sent only to a daemon whose hello says agent-send-many. delivered: the message goes into the run that agent is in. queued: it reads it when it begins. refused: nothing reached it, and reason says why. unmatched: the pattern did not mean it, and nothing was sent to it; the row is there so that the answer to a pattern that meant nobody can name who there was. An answer to a pattern without this field comes from a client that can't send to several.",
+              "description": "Optional, and only for an agent.send.request whose address is a pattern (voice-*, or * alone): one row for every running or queued agent of the asking chat's own tree. Sent only to a daemon whose hello says agent-send-many. delivered: the message goes into the run that agent is in. queued: it reads it when it begins. refused: nothing reached it, and reason says why. unclear: the send was cut off, and nobody knows whether it has the message. unmatched: the pattern did not mean it, and nothing was sent to it; the row is there so that the answer to a pattern that meant nobody can name who there was. An answer to a pattern without this field comes from a client that can't send to several.",
               "type": "array",
               "maxItems": 200,
               "items": {
@@ -855,6 +855,7 @@
                       "delivered",
                       "queued",
                       "refused",
+                      "unclear",
                       "unmatched"
                     ]
                   },
