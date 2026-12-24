@@ -2628,7 +2628,7 @@ cases.helperOpen = async () => {
   // rides an agent-only part the opening turn hands back to adopt.
   {
     const { bb, registered } = bbLikeBundledSdk({
-      threads: [{ id: "thr_parent", projectId: "proj_dino", title: "the main chat" }],
+      threads: [{ id: "thr_parent", projectId: "proj_dino", title: "the main chat", environmentId: "env_dino" }],
       spawnedId: "thr_helper",
     });
     server.default(bb);
@@ -2641,6 +2641,7 @@ cases.helperOpen = async () => {
     const spawn = registered.spawns[0];
     eq("the chat lands in the parent's project", spawn.projectId, "proj_dino");
     eq("it runs on this plugin's provider", spawn.providerId, "pi-durable");
+    eq("it works in the parent's own folder, never a new worktree", spawn.environment, { type: "reuse", environmentId: "env_dino" });
     eq("it nests under the parent chat", spawn.parentThreadId, "thr_parent");
     eq("the parent owns its life: archiving the parent archives the helper", spawn.lifecycleOwnerThreadId, "thr_parent");
     // bb's own notice when a child thread finishes cuts the answer at 4000
@@ -2662,6 +2663,7 @@ cases.helperOpen = async () => {
     server.default(bb);
     await registered.handlers["helper.open"]({ sourceThreadId: "thr_unknown", requestId: "h10", conversation: "10", name: "digger", task: "dig" });
     eq("the first project bb lists is the fallback", registered.spawns[0].projectId, "proj_only");
+    eq("in that project's own folder", registered.spawns[0].environment, { type: "project-default" });
   }
 
   // 3. A helper with no task yet still announces itself: the marker part is the
