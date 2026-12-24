@@ -6684,9 +6684,8 @@ async function wakeRunningThreads(bb: any = undefined, signal: any = undefined) 
 }
 
 /** The wake-up at bb's start, as a service: it waits for the daemon to enrol (the
- * host daemon comes up after the server), asks once, and stops. A service rather
- * than a schedule because a schedule fires at bb's restart only by cron luck, and
- * this is exactly one question at start. */
+ * host daemon comes up after the server), asks through bb's first minute, and stops. A
+ * service rather than a schedule because a schedule fires at bb's restart only by cron luck. */
 function wakeAtStart(bb: any = undefined): void {
   if (typeof bb?.background?.service !== "function") return;
   bb.background.service("wake", {
@@ -6694,16 +6693,11 @@ function wakeAtStart(bb: any = undefined): void {
       for (let attempt = 0; attempt < WAKE_TRIES; attempt += 1) {
         if (signal?.aborted === true) return;
         const runs = await daemonRuns();
-        if (runs !== null && runs.size > 0) {
-          const woken = await wakeRunningThreads(bb, signal);
-          // THE ROWS THIS READS ARE WRITTEN BY bb's OWN STARTUP, a moment after this
-          // service is up (measured 2026-12-23: a pass that asked first found the
-          // thread's newest turn/completed still missing, woke nothing, and the page
-          // sat at "Turn failed" over a working tool — the same shape the whole change
-          // exists to remove). A pass that woke nothing therefore asks again inside
-          // the same bound, and a pass that woke a thread is the last one.
-          if (Array.isArray(woken) && woken.length > 0) return;
-        }
+        // EVERY PASS UP TO THE BOUND, also after one that woke a chat: a pass wakes two at most, and bb's own
+        // startup writes the rows this reads a moment after this service is up (measured 2026-12-23). A chat's run
+        // comes back only when bb opens that chat, so a third chat left here would sit at "Turn failed" over a
+        // working tool. WOKEN_THIS_LIFE keeps it to one wake for each chat.
+        if (runs !== null && runs.size > 0) await wakeRunningThreads(bb, signal);
         await sleepMs(WAKE_RETRY_MS, signal);
       }
     },

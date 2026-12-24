@@ -574,15 +574,12 @@ const state: any = {
   // text and replaying it as turns is what the owner saw ("it unblocked now and
   // continued to send all the 'continue'", #1739).
   watches: new Map(), // threadId -> the thread's one watch (see watchRecord)
-  // THE RUNS THE DAEMON HAS OPEN, by thread: what its own list named at start and
+  // THE RUNS THE DAEMON HAS OPEN, by thread: what its own list named when bb opened the chat and
   // what the watch then showed begin and end, kept in memory and nowhere else. The
   // run is pi-durable's (pc-agentd's pi.live document is the truth), so this map is
   // a copy of the last answer, never a claim that outlives its run: a file would
   // outlive it, which is why there is none (lane durable-shared).
   running: new Map(),
-  // The re-attach is a one-shot (see reattachRuns): initialize may come twice, the
-  // daemon is asked once.
-  reattached: false,
   // The plugin requests this process has already answered. A re-watch replays
   // the daemon's committed view, so the same plugin.request can arrive twice;
   // the daemon's own dedup makes the second answer harmless, and this keeps the
@@ -1597,7 +1594,7 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       // THE ONE FRAME THAT OPENS A RUN, and so the one that is remembered: the start
       // bound reads the same entry, so a message queued behind a live step is never
       // failed as a wedge (see runInFlight). In memory only: a later life asks the
-      // daemon (see reattachRuns).
+      // daemon (see takeBackRun).
       rememberRun(threadId, {
         conversation: threadRecord(threadId)?.conversation,
         turn: event.turn,
@@ -2327,11 +2324,11 @@ function resumeWatch(threadId: any = undefined) {
 // retry -- and the retry then queued behind the run that was still going (pier's
 // slice, thr_tpihdcactt: a 330 s bash tool, and the click that could not work).
 //
-// The end that needs no second prompt is re-attach. At start this process ASKS THE
-// DAEMON which runs are live -- pc-agentd's list, which names the thread, the
-// conversation, the turn and the seq that turn started at -- and takes each of those
-// threads back: its identity, the watch reopened at the turn's own first frame, and
-// then the replay carries what bb never saw, the tool call the restart cut and its
+// The end that needs no second prompt is re-attach. When bb opens a chat here,
+// this process ASKS THE DAEMON which runs are live -- pc-agentd's list, which
+// names the thread, the conversation, the turn and the seq that turn started at --
+// and takes that chat's own run back: the watch reopened at the turn's own first
+// frame, and then the replay carries what bb never saw, the tool call the restart cut and its
 // result included, and the boundary that closes the turn. bb's own status table
 // accepts exactly that (packages/domain/src/thread-lifecycle.ts: error -> run.started
 // -> active), so a thread bb interred a second ago goes back to working instead of
@@ -2413,7 +2410,7 @@ function forgetRun(threadId: any = undefined) {
 }
 
 /** runInFlight() is this thread having a run the daemon opened and did not end, as
- * this process last heard it: the entry it adopted at start (see reattachRuns) or one
+ * this process last heard it: the entry it took back (see takeBackRun) or one
  * it saw begin on a watch. The start bound reads it, so a message queued behind a live
  * step is never failed as a wedge; and because an entry can be missing (a watch that
  * never opened, a run another process started), the bound's own expiry ASKS the daemon
@@ -2422,19 +2419,23 @@ function runInFlight(threadId: any = undefined) {
   return state.running.has(threadId);
 }
 
-/** attachRun() takes one thread back on the run its journal still holds. The
- * watch opens one frame before the turn's own turn.started, so the replay opens
- * the turn in bb (turn.open with the daemon's turn id), draws the tool call the
- * restart cut and its settlement, the answer, and the boundary -- and keeps
- * streaming if the run is still going. An adopted record has the shape a helper's
- * adopted turn has, so a steer the person types lands in the live run. */
-async function attachRun(threadId: any = undefined, entry: any = undefined) {
-  if (typeof threadId !== "string" || state.turns.has(threadId) || state.watches.has(threadId)) return false;
-  const conversation = String(entry?.conversation ?? "");
-  if (conversation === "") return false;
-  const record = { conversation, providerThreadId: conversation, workspace: undefined };
-  state.threads.set(threadId, record);
-  sendThreadIdentity(threadId, conversation);
+/** takeBackRun() asks the daemon whether the chat bb just opened here has a run going, and takes that run back:
+ * the watch opens one frame before the turn's own turn.started, so the replay opens the turn in bb (turn.open with
+ * the daemon's turn id), draws the tool call a restart cut and its settlement, the answer, and the boundary -- and
+ * keeps streaming if the run is still going. An adopted record has the shape a helper's adopted turn has, so a steer
+ * the person types lands in the live run.
+ *
+ * ONLY THE CHAT bb OPENED, never every run the daemon names. bb runs a bridge for each folder, and it writes a row of
+ * a chat it has no session for into the one chat that bridge serves (its runtime-thread-identity.ts): a new chat then
+ * showed another chat's work and its own message got no answer (2026-12-24). After a bb restart nobody is left out:
+ * the server half's wake opens each chat whose run is still going.
+ *
+ * A daemon too old to know list, or one that refuses it, names no run: the chat then stays as it is. */
+async function takeBackRun(threadId: any = undefined, record: any = undefined) {
+  const held = () => state.turns.has(threadId) || state.watches.has(threadId);
+  if (held()) return;
+  const run = (await runningRuns()).find((candidate) => candidate.threadId === threadId && candidate.conversation === String(record.conversation));
+  if (run === undefined || held()) return;
   state.turns.set(threadId, {
     turn: null,
     itemOpen: false,
@@ -2450,51 +2451,18 @@ async function attachRun(threadId: any = undefined, entry: any = undefined) {
     noticeTimer: undefined,
     startTimer: undefined,
   });
-  await openWatch(threadId, record, Math.max(0, Number(entry.fromSeq) - 1));
-  return true;
-}
-
-/** reattachRuns() runs once, on bb's initialize: the runs the DAEMON says are live
- * (list -> running, turn, turnSeq), each taken back on the turn's own first frame. A
- * daemon too old to know list, or one that refuses it, names no run: the threads then
- * stay as they are, which is what this bridge did before it could ask. */
-async function reattachRuns() {
-  if (state.reattached === true) return;
-  state.reattached = true;
-  for (const run of await runningRuns()) {
-    try {
-      const adopted = await attachRun(run.threadId, { conversation: run.conversation, turn: run.turn, fromSeq: run.fromSeq });
-      // Only a thread that was really taken back is in flight here: a thread this
-      // bridge already holds (or a daemon that would not watch) keeps whatever the
-      // watch says, and the start bound asks the daemon itself before it speaks.
-      if (adopted) {
-        rememberRun(run.threadId, run);
-        // AND THE PERSON IS TOLD THE RUN DID NOT STOP (debugging note 2026-12-23,
-        // "bb tells a person to retry a run that never stopped"). A bb restart during
-        // a run leaves bb's OWN error row above the work that carried on -- "Thread
-        // interrupted because the host daemon disconnected / Please retry the thread
-        // to continue" -- and that row is bb's, not a provider's, so it stays. The
-        // one fact beside it is this bridge's, and it is said here.
-        //
-        // ONCE PER RECONNECT, and this is the shape that makes it so: reattachRuns is
-        // the one-shot (state.reattached) and adopted is true only for a run the
-        // daemon names as live and this process did not already hold. A page load
-        // restarts nothing -- no initialize, no list, no line; a second tab reaches a
-        // thread this bridge already holds, which attachRun refuses; a run that ENDED
-        // or was lost while bb was away is not in the daemon's list, so nothing is
-        // adopted and nothing is claimed -- and no sentence is owed there, because a
-        // run this process never saw is not a fact it has.
-        //
-        // NOT THE MODEL'S, and nothing may make it so: a delta goes to bb's thread and
-        // to nobody else -- no item, no submit, no frame to the daemon -- so it cannot
-        // enter the conversation the harness holds or move the prompt cache around it.
-        if (!keptWorkingSaid(run.threadId, run.turn)) {
-          sendDeltas(run.threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
-        }
-      }
-    } catch (error) {
-      if (process.env.PC_AGENT_DEBUG) process.stderr.write("re-attach refused for " + run.threadId + ": " + String((error as any)?.message ?? error) + "\n");
-    }
+  await openWatch(threadId, record, Math.max(0, Number(run.fromSeq) - 1));
+  rememberRun(threadId, run);
+  // AND THE PERSON IS TOLD THE RUN DID NOT STOP (debugging note 2026-12-23, "bb tells a person to retry a run that
+  // never stopped"). A bb restart during a run leaves bb's OWN error row above the work that carried on -- "Thread
+  // interrupted because the host daemon disconnected / Please retry the thread to continue" -- and that row is bb's,
+  // so it stays. The one fact beside it is said here, once per reconnect (keptWorkingSaid), and only for a run the
+  // daemon names as live: a run that ended while bb was away is not in its list, so nothing is claimed.
+  //
+  // NOT THE MODEL'S: a delta goes to bb's thread and to nobody else, so it cannot enter the conversation the harness
+  // holds or move the prompt cache around it.
+  if (!keptWorkingSaid(threadId, run.turn)) {
+    sendDeltas(threadId, [{ kind: "provider.warning", summary: keptWorkingWords(), category: "general" }]);
   }
 }
 
@@ -6121,11 +6089,6 @@ async function dispatch(message: any = undefined) {
   switch (method) {
     case "initialize":
       sendResult(id, { protocolVersion: params?.protocolVersion ?? 1, capabilities: CAPABILITIES });
-      // THE TURNS A BREAK IN THIS PROCESS CUT (re-attach): bb's first word on a
-      // new life is the moment to take back the threads whose run the daemon is
-      // still holding. Nothing waits on it -- a chat with no run in flight has no
-      // record and this returns at once -- and it never fails initialize.
-      void reattachRuns().catch(() => undefined);
       return;
     case "model/list": {
       // bb 0.49.0 validates this answer against its own availableModelSchema
@@ -6194,6 +6157,8 @@ async function dispatch(message: any = undefined) {
       try {
         const record = await ensureConversation(params.threadId, params.cwd);
         sendThreadIdentity(params.threadId, record.providerThreadId);
+        // Before the answer: bb's next word may be a turn, and it has to meet the run that is already going.
+        await takeBackRun(params.threadId, record).catch((error) => debugLine("take back " + params.threadId + ": " + String(error?.message ?? error)));
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
         sayWaitingNotices();
       } catch (error: any) {
@@ -6435,9 +6400,7 @@ function start(options: any = undefined) {
       debugLine("notices: " + String(error?.message ?? error));
     }
   }
-  // No run record is read here any more: bb's first word (initialize) is what asks
-  // the daemon which runs are live (reattachRuns), so nothing can be out of date by
-  // the time it is used.
+  // No run record is read here: when bb opens a chat, the daemon is asked for that chat's run (takeBackRun).
 }
 
 /** The directory that records answered requests, under the plugin's data dir.
