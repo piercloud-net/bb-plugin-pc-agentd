@@ -3157,13 +3157,23 @@ export const UPDATE_COPY: Record<string, any> = {
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself, usually within a day.";
   },
   // The severity of the pending security updates (an earlier fix, owner answer
-  // F2/B1 2026-12-09): Canonical's own words, and the sentence that says which
-  // updates carry the safe default instead of one.
+  // F2/B1 2026-12-09): Canonical's own words for what each one fixes.
+  //
+  // THE CAP IS NOT IN THE COPY (main's ruling 2026-12-24; lane updates-words, the same family
+  // as the window sentence). These lines used to end "so each update installs within the safe
+  // default of 7 days" / "so they keep the safe default of 7 days", and no seven days a person
+  // can feel ever ran: the cap is a PROJECTION the slice publishes (pc-tenant's
+  // scripts/pc-release-update, security_cap_at, counted on unlocked running time), pc-control's
+  // patchladder turns it into a quarantine date, and the executor that would act on that date
+  // is pc-host #261, which has no code. The packages install in the daily unattended pass
+  // whatever Canonical's priority says; the priority only made the projected cap stricter. So
+  // the sentence states the fact the feed gives and stops, and the packages' own clock is
+  // patchPass's, below.
   patchSeverity: (parts: any) => "By Ubuntu's own priority: " + parts + ".",
-  patchSeverityUnread: "We could not get Ubuntu's priority list today, so each update installs within the safe default of 7 days.",
+  patchSeverityUnread: "We could not read Ubuntu's priority list today, so this page cannot say how urgent these updates are.",
   patchSeverityUnnamed: (count: any) => (count === 1
-    ? "1 update is not on Ubuntu's priority list, so it keeps the safe default of 7 days."
-    : String(count) + " updates are not on Ubuntu's priority list, so they keep the safe default of 7 days."),
+    ? "1 update is not on Ubuntu's priority list."
+    : String(count) + " updates are not on Ubuntu's priority list."),
   patchUnknown: "Your piercloud cannot check for security updates right now.",
   patchLastRun: (when: any) => "The last system patch run finished " + when + ".",
   // THE RUN WITHOUT ITS TIME (user-walk 2026-12-20: pier's card read "Last run

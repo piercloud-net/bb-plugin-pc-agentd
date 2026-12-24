@@ -4998,6 +4998,19 @@ cases.app = async () => {
     passWaiting.some((line: string) => /^17 security updates are waiting/.test(line))
     && passWaiting.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later."),
     JSON.stringify(passWaiting));
+  // NO SEVEN-DAY PROMISE IS LEFT ON THE CARD (main's ruling 2026-12-24, lane updates-words).
+  // The cap is a projection the console turned into a quarantine date and nothing executes
+  // (pc-host #261 has no code); the packages install in the daily pass. The severity lines say
+  // what Canonical says and stop, and an unread feed says what this page cannot say.
+  const unreadFeed = loaded.patchLines({ ...passPatch, pending: 3, pending_security: 2,
+    severity_feed: "stale", severity_unresolved: 0 }, false, null).join("\n");
+  const unnamedSeverity = loaded.patchLines({ ...passPatch, pending: 3, pending_security: 2,
+    severity_feed: "fresh", severity_unresolved: 1 }, false, null).join("\n");
+  check("the priority lines promise no seven-day install",
+    !/7 days|safe default|seven days/i.test(unreadFeed + unnamedSeverity)
+    && unreadFeed.includes("We could not read Ubuntu's priority list today")
+    && unnamedSeverity.includes("1 update is not on Ubuntu's priority list."),
+    unreadFeed + "\n" + unnamedSeverity);
   // ... AND ONE FACT IS ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop
   // slice, 2026-12-21 14:58:38Z): the card said the system patch run's time was unknown
   // TWICE, four lines apart -- "System patches install by themselves. It has run, but the
