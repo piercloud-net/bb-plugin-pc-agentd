@@ -12,6 +12,8 @@ export function OtherAppsQuestions() {
   const [questions, setQuestions] = useState([] as any[]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  // Put away in this page only: the card lies over the message box, and a question can wait for a day.
+  const [later, setLater] = useState([] as string[]);
   // One object for the card's life: a look that comes back while an answer is under way must not redraw it.
   const [press] = useState(() => ({ busy: false }));
 
@@ -61,7 +63,13 @@ export function OtherAppsQuestions() {
     }
   };
 
-  if (questions.length === 0 && note === "") return null;
+  const putAway = (question: any) => {
+    setLater((all) => [...all, question.record]);
+    setNote("It still waits in " + (APP_NAMES[question.app] ?? "the other app") + "'s Inbox.");
+  };
+
+  const shown = questions.filter((question: any) => !later.includes(question.record));
+  if (shown.length === 0 && note === "") return null;
   const button = "rounded-md border border-border px-3 py-2 text-sm";
   return h("div", {
     role: "region",
@@ -69,7 +77,7 @@ export function OtherAppsQuestions() {
     style: { position: "fixed", right: 16, bottom: 16, zIndex: 40, width: "min(24rem, calc(100vw - 32px))", maxHeight: "70vh", overflowY: "auto" },
     className: "flex flex-col gap-2",
   },
-    questions.map((question: any) => h("div", {
+    shown.map((question: any) => h("div", {
       key: question.record,
       className: "flex flex-col gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg",
     },
@@ -79,6 +87,7 @@ export function OtherAppsQuestions() {
       h("div", { className: "flex flex-row gap-2" },
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "yes") }, question.yes),
         h("button", { type: "button", disabled: busy !== "", className: button, onClick: () => void answer(question, "no") }, "Decline"),
+        h("button", { type: "button", disabled: busy !== "", className: "px-3 py-2 text-sm text-muted-foreground", onClick: () => putAway(question) }, "Later"),
       ),
     )),
     note === "" ? null : h("p", { role: "status", className: "rounded-lg border border-border bg-background p-4 text-sm shadow-lg" }, note),
