@@ -1633,7 +1633,30 @@ cases.stalledMessage = async () => {
         options.refuseWatch = () => submits().length < 4 || agent.state.frames.slice(agent.state.frames.indexOf(submits()[3])).every((f: any) => f.op !== "list");
         send(3, "turn/start", { clientRequestId: "turn-drawn", input: [{ type: "text", text: "go" }], options: {} });
         await waitFor("the second message's answer", () => out.messages.some((m: any) => m.id === 3), 10000);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // WHERE the second try opens its stream is the claim, and it is one frame on the wire: the
+        // watch a duplicate submit opens has to resume at the last seq this chat drew, or the chat
+        // is drawn the turn it already has a second time. Read THAT frame, not a count of pictures
+        // after a sleep: a count races the replay it counts, and on a slow runner it still read 4
+        // when the replayed turn had not landed yet — that is how this case's mutant lived through a
+        // green suite (2026-12-24, PR #616: the same head went red once and green twice).
+        const secondTryAt = () => (submits().length >= 4 ? agent.state.frames.indexOf(submits()[3]) : -1);
+        const listAt = () => {
+          const at = secondTryAt();
+          return at < 0 ? -1 : agent.state.frames.findIndex((f: any, i: number) => i > at && f.op === "list");
+        };
+        const watchAt = () => {
+          const at = listAt();
+          return at < 0 ? -1 : agent.state.frames.findIndex((f: any, i: number) => i > at && f.op === "watch");
+        };
+        await waitFor("the second try's watch", () => watchAt() >= 0, 10000);
+        const rewatch = agent.state.frames[watchAt()];
+        const drawnIn = agent.state.conversations.get(rewatch.conversation);
+        check("the second try watches a conversation the daemon knows", drawnIn !== undefined, "conversation " + String(rewatch.conversation));
+        const turns = (drawnIn.events ?? []).filter((e: any) => e.event?.type === "turn.started");
+        const turnStart = turns[turns.length - 1]?.seq;
+        check("the turn it took really began after the seq the chat drew from",
+          typeof turnStart === "number" && drawnIn.lastSeq > turnStart, "turn began at seq " + String(turnStart) + ", the chat drew to " + String(drawnIn.lastSeq));
+        eq("the second try resumes the stream at the last seq the chat drew (" + stall + ")", rewatch.fromSeq, drawnIn.lastSeq);
         eq("a turn the chat has drawn is not drawn again by the second try",
           deltasFor(out.messages, "thr_stall").filter((d: any) => d.kind === "item.close" || d.kind === "turn.open").length, 4);
         eq("... and nothing says that it waits",
