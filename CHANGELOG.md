@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- A try that failed is not a run still to come (closes #6798)
+
 
 ## [0.2.107] - 2026-12-24
 
