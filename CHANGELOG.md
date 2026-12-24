@@ -5,7 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [calver-released]
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+The agent row in bb's setup guide says Ready only when a model key really works: it used to say
+it on a brand-new piercloud with no key, where the agent could not answer a turn. When there is
+no key, the guide no longer claims the agent is ready, and Settings says the missing key once
+instead of twice.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
