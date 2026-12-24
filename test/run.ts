@@ -4963,6 +4963,41 @@ cases.app = async () => {
     "The last system patch run happened, but the time of that run is not known.");
   eq("the security line no longer dates a run of its own, so one instant is one sentence",
     loaded.UPDATE_COPY.patchSecondary, "System patches install by themselves.");
+  // THE TWO INSTALLS ARE TWO SENTENCES, ONE CLOCK EACH (main's ruling 2026-12-24; lane
+  // updates-words, user walk 299-B on pier's own laptop slice). The card read "Updates install
+  // by themselves every day at 04:00 for 1 h (Europe/Rome)" -- the RELEASE window -- directly
+  // beside "17 security updates are waiting. Your piercloud installs them by itself, usually
+  // within a day" and "The last system patch run finished today at 07:03", and the reader
+  // takes one promise from the first and the third. The window schedules a new VERSION and
+  // names it; the packages install in their own daily pass, whose clock is the machine's own
+  // timer, read by server.js (never a constant here).
+  eq("the window's sentence names the version it schedules",
+    loaded.UPDATE_COPY.windowSet("every day at 04:00 for 1 h (Europe/Rome)"),
+    "A new piercloud version installs by itself every day at 04:00 for 1 h (Europe/Rome).");
+  eq("the package pass's clock is the machine's timer, in words",
+    loaded.installPassText({ at: "07:30", jitter_minutes: 30 }),
+    "every day at 07:30 UTC, up to 30 minutes later");
+  eq("... a slice before pc-tenant #6468 says the distro's own hour",
+    loaded.installPassText({ at: "06:00", jitter_minutes: 60 }),
+    "every day at 06:00 UTC, up to an hour later");
+  eq("... and a timer this build could not read is given no time",
+    loaded.installPassText(null), "");
+  const passPatch = { pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
+    unattended: true, last_success: "2026-12-24T07:03:20Z", last_success_untrusted: false,
+    install_pass: { at: "07:30", jitter_minutes: 30 } };
+  const passLines = loaded.patchLines(passPatch, false, null);
+  check("the package pass is its own sentence, with its own clock",
+    passLines.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later."),
+    JSON.stringify(passLines));
+  check("... and with no timer this build can read it states the pass and no hour",
+    loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes(loaded.UPDATE_COPY.patchSecondary)
+    && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("every day at"),
+    JSON.stringify(loaded.patchLines({ ...passPatch, install_pass: null }, false, null)));
+  const passWaiting = loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17 }, false, null);
+  check("... a waiting count and the pass are two sentences, never one promise",
+    passWaiting.some((line: string) => /^17 security updates are waiting/.test(line))
+    && passWaiting.includes("System packages install by themselves every day at 07:30 UTC, up to 30 minutes later."),
+    JSON.stringify(passWaiting));
   // ... AND ONE FACT IS ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop
   // slice, 2026-12-21 14:58:38Z): the card said the system patch run's time was unknown
   // TWICE, four lines apart -- "System patches install by themselves. It has run, but the
