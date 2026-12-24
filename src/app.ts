@@ -192,8 +192,11 @@ function KeyForm({ initialProvider = null, onSaved = null }: any = {}) {
     }
   };
 
+  // One read of the detail line, so an empty answer is asked once and the page
+  // draws nothing where it used to repeat the sentence above the choices.
+  const detail = describe(status);
   return h("div", { className: "flex flex-col gap-3 text-sm" },
-    describe(status) === "" ? null : h("p", { className: "text-muted-foreground" }, describe(status)),
+    detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     h("form", { onSubmit: submit, className: "flex flex-col gap-2" },
       h("select", {
         name: "provider",
