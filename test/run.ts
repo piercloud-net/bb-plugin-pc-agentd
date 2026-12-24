@@ -10527,6 +10527,49 @@ cases.paneRouting = async () => {
   }
 };
 
+// THE TAB THAT OPENED A WINDOW KEEPS ITS MARKER (2026-12-24). The beat read "ok" off an answer that
+// is the door's own document, so the first beat cleared the marker and a computer's window ended two
+// minutes after it opened, with the page still there. What is asserted is the marker after each answer.
+cases.windowBeat = async () => {
+  const { dir, loaded } = await loadAppInTemp("pc-window-beat-", {});
+  const realFetch = globalThis.fetch;
+  const realStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const kept = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => { kept.set(key, value); },
+    removeItem: (key: string) => { kept.delete(key); },
+  } });
+  try {
+    const sent: any[] = [];
+    let answer: any = null;
+    globalThis.fetch = (async (url: any, init: any) => {
+      sent.push([String(url), JSON.parse(init.body)]);
+      if (answer === null) throw new Error("no network");
+      return { ok: answer[0] === 200, status: answer[0], json: async () => answer[1] };
+    }) as any;
+    await loaded.windowBeat();
+    eq("a tab that opened no window sends no beat", sent, []);
+    const after = async (what: any) => {
+      loaded.holderMark("uuid-a");
+      answer = what;
+      await loaded.windowBeat();
+      return loaded.holderNode();
+    };
+    eq("a beat the slice took keeps the tab's marker", await after([200, { state: "open", lease: "1", grace: "120" }]), "uuid-a");
+    eq("... and it is the window's own beat", sent, [["/pc-admin-access/window", { mode: "beat" }]]);
+    eq("a door that is restarting is not a closed window", await after([200, { state: "door_down" }]), "uuid-a");
+    eq("a lost network is not a closed window", await after(null), "uuid-a");
+    eq("an error of the slice is not a closed window", await after([500, { error: "window" }]), "uuid-a");
+    eq("a window that is over clears the marker", await after([409, { error: "window", why: "no window is open" }]), "");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realStorage === undefined) delete (globalThis as any).sessionStorage;
+    else Object.defineProperty(globalThis, "sessionStorage", realStorage);
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // THE MACHINES CARD'S UNUSABLE ROW (owner's order 2026-12-23, pc-tenant #5720, lane
 // machine-usable). A machine joined before the slice could name it with the label a
 // window needs is still a row the cluster lists, and pressing it ended in a refusal that

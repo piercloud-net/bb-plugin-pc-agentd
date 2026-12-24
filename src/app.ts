@@ -8902,33 +8902,24 @@ export const WINDOW_BEAT_MS = 20000;
  * the person can go to a chat, and the access their own press opened stays alive because
  * the tab is still open. It draws nothing at all.
  *
- * WHAT ENDS IT: a beat that learns there is no window (the verb refuses with the sentence
- * a person could act on), or a window that is over. A network that is down is NOT a closed
- * window: the next beat tries again, and the grace is what covers the gap. */
+ * WHAT ENDS IT: a beat the slice refuses because no window is open (409). Nothing else is
+ * that answer: not a lost network, not a door that is restarting (a 200 with its own word),
+ * not a person who is not the owner. The next beat tries again, and the grace covers the gap. */
+export async function windowBeat() {
+  const node = holderNode();
+  if (node === "") return;
+  try {
+    await windowPress({ mode: "beat" });
+  } catch (error: any) {
+    if (error !== null && typeof error === "object" && error.status === 409) holderClear(node);
+  }
+}
+
 export function WindowHolder() {
   useEffect(() => {
-    let stopped = false;
-    const beat = async () => {
-      const node = holderNode();
-      if (stopped || node === "") return;
-      let answer;
-      try {
-        answer = await windowPress({ mode: "beat" });
-      } catch {
-        return;
-      }
-      if (answer.ok && answer.doc.state === "open") return;
-      // The cap is not this window's answer (a beat is out of it), and a person who is not
-      // the owner is not this tab's business: neither clears the marker.
-      if (answer.status === 429 || answer.status === 404) return;
-      holderClear(node);
-    };
-    void beat();
-    const id = setInterval(() => { void beat(); }, WINDOW_BEAT_MS);
-    return () => {
-      stopped = true;
-      clearInterval(id);
-    };
+    void windowBeat();
+    const id = setInterval(() => { void windowBeat(); }, WINDOW_BEAT_MS);
+    return () => clearInterval(id);
   }, []);
   return null;
 }
