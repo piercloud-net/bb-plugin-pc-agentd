@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The second line says which wallet a call spends (closes #639) ([#640](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/640))
+
 
 ## [0.2.109] - 2026-12-24
 
