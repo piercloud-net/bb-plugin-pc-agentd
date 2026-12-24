@@ -71,6 +71,13 @@ which come from one shared source (pc-tenant's \`pc-timers/words.ts\`).
 
 
 
+### A quiet line for the person: the `notice` event
+
+`notice` carries `{line, text, above?}`. It belongs to no turn and no model reads it. The bridge draws `text` in
+the chat it came from, as bb's own warning row. When that chat is an agent's, `above` is drawn in the main chat at
+the top of its tree. `line` is the entry's id, the same on every read: the server artifact remembers which lines
+were drawn (`notice.place`), so a watch that opens again draws none of them twice.
+
 ### Shared spaces: the `space` field (lane member-frame)
 
 `submit` and `steer` accept an optional `space` object, sent only in a shared space with more

@@ -4954,6 +4954,16 @@ const accountsLineOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || typeof value.text !== "string" || value.text === "") return "expected {text}";
   return null;
 });
+const noticePlaceInput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
+  if (typeof value.threadId !== "string" || value.threadId === "") return "expected a threadId";
+  if (typeof value.line !== "string" || value.line === "") return "expected a line";
+  return null;
+});
+const noticePlaceOutput = objectSchema((value: any) => {
+  if (typeof value !== "object" || value === null || typeof value.show !== "boolean") return "expected {show}";
+  return null;
+});
 // The model walk's one verb: no fields reads the person's list and its switch
 // (with the models the slice's rows offer, which is what the page's picker
 // draws); `order` and/or `auto` writes them. The grammar is accounts.ts's
@@ -5019,6 +5029,27 @@ function agentRequest(op: string, params: any = {}): Promise<any> {
       }
     });
   });
+}
+
+const NOTICES_SHOWN_KEY = "notices:shown";
+const NOTICES_SHOWN_KEPT = 500;
+/** One at a time: two notices that read the list together would each write it without the other. */
+let noticesTail: Promise<unknown> = Promise.resolve();
+
+/** Whether this chat has not drawn this line yet; from now on it has. A bb without a store draws it. */
+function firstNotice(bb: any, threadId: string, line: string): Promise<boolean> {
+  const answer = noticesTail.then(async () => {
+    const kv = accountsStore(bb);
+    if (kv === null) return true;
+    const held = await kv.get(NOTICES_SHOWN_KEY);
+    const shown = Array.isArray(held) ? held : [];
+    const mark = threadId + " " + line;
+    if (shown.includes(mark)) return false;
+    await kv.set(NOTICES_SHOWN_KEY, [...shown, mark].slice(-NOTICES_SHOWN_KEPT));
+    return true;
+  });
+  noticesTail = answer.catch(() => undefined);
+  return answer;
 }
 
 function accountsStore(bb: any = undefined) {
@@ -5158,6 +5189,7 @@ const contract = {
   "accounts.remove": { input: accountsRemoveInput, output: accountsOutput },
   "accounts.zone": { input: accountsZoneInput, output: okOutput },
   "accounts.line": { input: accountsLineInput, output: accountsLineOutput },
+  "notice.place": { input: noticePlaceInput, output: noticePlaceOutput },
   "plugin.approval": { input: approvalInput, output: approvalOutput },
   // The pi package card (t875): the raise that returns, and the read the host
   // polls. Two calls where one held RPC would be the shape that cannot survive
@@ -5779,6 +5811,13 @@ function handlers(bb: any = undefined) {
         : input.type === "accounts.exhausted" ? exhaustedLine(rows, input, at, zone)
           : restingLine(rows, input, at, zone);
       return { text };
+    },
+    // Where a quiet line of the agent goes (host.ts sayNotice): nowhere when this chat drew it already, and also to the
+    // main chat when this one is an agent's.
+    "notice.place": async (input: any) => {
+      if (!(await firstNotice(bb, input.threadId, input.line))) return { show: false };
+      const main = await agentMainChat(bb.sdk, input.threadId);
+      return main === input.threadId ? { show: true } : { show: true, main };
     },
     // seen.status reads the card's file and nothing else: a missing file is
     // never_fetched, an unreadable one is unavailable, and a file older than

@@ -2873,7 +2873,7 @@ cases.server = async () => {
     // agent.stop is this lane's (TaskStop); accounts.models came with v0.2.91. Both,
     // because the pin is the surface and each lane added one door to it.
     ["accounts.line", "accounts.list", "accounts.models", "accounts.remove", "accounts.set", "accounts.zone", "agent.list", "agent.resolve", "agent.spawn", "agent.stop", "certificates.status", "fork.choice", "helper.open", "login.cancel", "login.finish", "login.poll", "login.start",
-      "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status",
+      "model.delete", "model.route.approval", "model.route.approvalState", "model.set", "model.status", "notice.place",
       "pi.package.approval", "pi.package.approvalState", "plugin.approval",
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
@@ -18505,6 +18505,85 @@ cases.accountSwitch = async () => {
   check("... and not sooner or much later", plain.took >= 200 && plain.took < 2000, String(plain.took));
   const other = await run("thr_other", { failTurn: "empty_answer" }, "4000");
   check("a failure no account can cause is not held", other.took < 2000, String(other.took));
+};
+
+// A quiet line the agent stored for the person: in its own chat, and in the main chat over it.
+cases.quietNotice = async () => {
+  const notice = { line: "e7", text: "Something the person should know.", above: "Something in agent reviewer." };
+  // The bridge: what each answer of the server artifact makes it draw, in a chat whose turn is over.
+  const run = async (thread: string, place: any) => {
+    const asked: any[] = [];
+    const api = createHttpServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        asked.push({ url: req.url, body: JSON.parse(body) });
+        if (place === null) res.statusCode = 500;
+        res.end(JSON.stringify(place === null ? { ok: false } : { ok: true, result: place }));
+      });
+    });
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    process.env.PC_BB_SERVER_URL = "http://127.0.0.1:" + String((api.address() as any).port);
+    const agent = fakeAgentd({ keepWatch: true });
+    await agent.listen();
+    const bridge = (await loadHost(agent.socketPath)).experimental_providerBridge;
+    const out = captureStdout();
+    try {
+      await startThread(bridge, out, 1, thread);
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: thread, clientRequestId: "ask", input: [{ type: "text", text: "hi" }], options: {} } }));
+      await waitFor("the turn's end", () => deltasFor(out.messages, thread).some((d: any) => d.kind === "turn.boundary"));
+      agent.notice([...agent.state.conversations.keys()][0], notice);
+      await waitFor("the question where it goes", () => asked.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const said = (id: string) => deltasFor(out.messages, id).filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+      return { asked, own: said(thread), main: said("thr_main"), turns: deltasFor(out.messages, thread).filter((d: any) => d.kind === "turn.open").length };
+    } finally {
+      out.restore();
+      await agent.close();
+      api.closeAllConnections();
+      await new Promise<void>((resolve) => api.close(() => resolve()));
+      delete process.env.PC_BB_SERVER_URL;
+    }
+  };
+  const top = await run("thr_top", { show: true });
+  eq("a main chat's own line is one row of its own, and opens no turn", [top.own, top.main, top.turns], [[notice.text], [], 1]);
+  eq("where it goes is asked with the chat and the line, never the text", top.asked,
+    [{ url: "/api/v1/plugins/provider-pi-durable/rpc/notice.place", body: { threadId: "thr_top", line: "e7" } }]);
+  const agent = await run("thr_agent", { show: true, main: "thr_main" });
+  eq("an agent's line is in its chat, and in the main chat with the words that name it", [agent.own, agent.main], [[notice.text], [notice.above]]);
+  const again = await run("thr_again", { show: false });
+  eq("a line that was drawn already is not drawn again", [again.own, again.main], [[], []]);
+  const deaf = await run("thr_deaf", null);
+  eq("with no answer the chat it belongs to still says it", [deaf.own, deaf.main], [[notice.text], []]);
+
+  // The server artifact: once per chat and line, and the main chat at the top of the tree.
+  const store = new Map<string, any>();
+  const kv = { get: async (key: any) => store.get(key), set: async (key: any, value: any) => { store.set(key, value); } };
+  const relay = fakeAdminRelay();
+  await relay.listen();
+  try {
+    const load = async () => {
+      const server = await loadServer(relay.socketPath);
+      const { bb, registered } = bbLikeBundledSdk({ kv, threadsGet: {
+        thr_main: { id: "thr_main", parentThreadId: null }, thr_child: { id: "thr_child", parentThreadId: "thr_main" }, thr_grand: { id: "thr_grand", parentThreadId: "thr_child" },
+      } });
+      server.default(bb);
+      return registered.handlers["notice.place"];
+    };
+    const place = await load();
+    eq("a main chat's line goes nowhere else", await place({ threadId: "thr_main", line: "a" }), { show: true });
+    eq("an agent's agent reaches the main chat, not the agent between", await place({ threadId: "thr_grand", line: "a" }), { show: true, main: "thr_main" });
+    eq("two at once are both kept", await Promise.all([place({ threadId: "thr_child", line: "b" }), place({ threadId: "thr_child", line: "c" })]),
+      [{ show: true, main: "thr_main" }, { show: true, main: "thr_main" }]);
+    const later = await load();
+    eq("after bb starts again a line that was drawn stays drawn once",
+      await Promise.all([["thr_main", "a"], ["thr_grand", "a"], ["thr_child", "b"], ["thr_child", "c"]].map(([threadId, line]) => later({ threadId, line }))),
+      [{ show: false }, { show: false }, { show: false }, { show: false }]);
+    for (let index = 0; index < 510; index += 1) await later({ threadId: "thr_main", line: "n" + String(index) });
+    eq("the list of drawn lines stays bounded", store.get("notices:shown").length, 500);
+  } finally {
+    await relay.close();
+  }
 };
 
 // The page: what each control sends, and that Remove asks first.

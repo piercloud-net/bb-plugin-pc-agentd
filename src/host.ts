@@ -1357,6 +1357,7 @@ function armStartGuard(threadId: any = undefined, turn: any = undefined) {
 const DEFAULT_ACCOUNT_HOLD_MS = 1500;
 const ACCOUNT_LINE_TIMEOUT_MS = 2000;
 const CONTINUES = /^fallback-continue:/;
+const NOTICE_PLACE_TIMEOUT_MS = 5000;
 
 /** The chat line for an account event. The server artifact words it (it knows the
  * accounts' names and the person's time zone); a line it cannot give in time is
@@ -1419,6 +1420,22 @@ function sayAccountLine(threadId: any = undefined, turn: any = undefined, event:
 
 function sayWarning(threadId: any = undefined, summary: any = undefined) {
   sendDeltas(threadId, [{ kind: "provider.warning", summary, category: "general" }]);
+}
+
+/** A quiet line the agent stored for the person: in this chat, and with its own words in the main chat over it. The server
+ * artifact says where, and that it was not drawn before: a watch that opens again replays a run, and a warning has no key
+ * bb could tell a second one by. */
+async function sayNotice(threadId: any = undefined, event: any = undefined) {
+  let place: any = { show: true };
+  try {
+    place = await pluginRpc(PLUGIN_ID, "notice.place", { threadId, line: event.line }, NOTICE_PLACE_TIMEOUT_MS);
+  } catch (error: any) {
+    // Its own chat still hears it: a line twice is better than one lost.
+    debugLine("notice " + threadId + ": " + String(error?.message ?? error));
+  }
+  if (place?.show !== true) return;
+  sayWarning(threadId, event.text);
+  if (typeof place.main === "string" && typeof event.above === "string") sayWarning(place.main, event.above);
 }
 
 /** True when the event was part of a switch and is dealt with. */
@@ -1888,6 +1905,10 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
       ]);
       break;
     }
+    case "notice":
+      // Of no turn: it may come after the run's end, in a chat that is idle.
+      void sayNotice(threadId, event);
+      break;
     case "helper.open": {
       // A helper got its first message (design B): open its own chat under this one. Off this event's stack, like
       // side chat: the spawn waits on bb's API and the delta stream never waits on bb.
