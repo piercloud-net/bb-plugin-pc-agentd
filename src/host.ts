@@ -21,7 +21,7 @@ import { connect } from "node:net";
 import { request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, watch as watchFiles, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 // The rewind card's one sentence and its two readers (see that file: the words are
@@ -565,6 +565,7 @@ class AgentClient {
 const state: any = {
   client: new AgentClient(SOCKET),
   threads: new Map(), // threadId -> { conversation, providerThreadId }
+  open: new Set(),    // the threads bb has a session for in this process: it writes a row for any other into the one that sent it
   turns: new Map(),   // threadId -> { turn, itemOpen, itemKey, boundarySent, openThought, openTools }
   openedTurns: new Map(), // threadId -> the turn ids this bridge has opened in bb (sendDeltas)
   // There is no steer queue here and never may be again: a steer goes to the
@@ -844,6 +845,7 @@ function acceptedAgainst(threadId: any = undefined, providerTurnId: any = undefi
 }
 
 function sendThreadIdentity(threadId: any = undefined, providerThreadId: any = undefined) {
+  state.open.add(threadId);
   notify("thread/identity", { threadId, providerThreadId, sessionRestorable: true });
 }
 
@@ -1437,7 +1439,54 @@ async function sayNotice(threadId: any = undefined, event: any = undefined) {
   }
   if (place?.show !== true) return;
   sayWarning(threadId, event.text);
-  if (typeof place.main === "string" && typeof event.above === "string") sayWarning(place.main, event.above);
+  // The agent knows this chat by its id alone; the name it runs under is bb's.
+  if (typeof place.main !== "string" || typeof event.above !== "string") return;
+  const above = event.above.replaceAll(threadId, () => place.name ?? threadId);
+  if (state.open.has(place.main)) return sayWarning(place.main, above);
+  leaveNotice(place.main, above);
+}
+
+/** Where a line waits for a main chat this process has no session for: a file each, in the data dir every bridge of this
+ * plugin shares. bb runs a bridge for each folder, so an agent in a worktree and its main chat are two processes; and a
+ * chat that rests since bb started has a session in none. */
+function noticesRoot() {
+  return state.dataDir === null ? null : join(state.dataDir, "notices");
+}
+const NOTICES_WAITING = 100;
+
+function leaveNotice(threadId: any = undefined, text: any = undefined) {
+  const root = noticesRoot();
+  if (root === null) return;
+  try {
+    const name = String(Date.now()) + "-" + randomBytes(6).toString("hex") + ".json";
+    writeFileSync(join(root, name + ".part"), JSON.stringify({ threadId, text }), { mode: 0o600 });
+    renameSync(join(root, name + ".part"), join(root, name));
+    for (const old of waitingNotices(root).slice(0, -NOTICES_WAITING)) rmSync(join(root, old), { force: true });
+  } catch (error: any) {
+    debugLine("notice " + threadId + ": " + String(error?.message ?? error));
+  }
+}
+
+function waitingNotices(root: string): string[] {
+  return readdirSync(root).filter((name) => name.endsWith(".json")).sort();
+}
+
+/** Say the waiting lines of the chats open here. Whoever removes the file says it, so two bridges never both do. */
+function sayWaitingNotices() {
+  const root = noticesRoot();
+  if (root === null) return;
+  let names: string[] = [];
+  try { names = waitingNotices(root); } catch {}
+  for (const name of names) {
+    try {
+      const { threadId, text } = JSON.parse(readFileSync(join(root, name), "utf8"));
+      if (!state.open.has(threadId)) continue;
+      unlinkSync(join(root, name));
+      sayWarning(threadId, text);
+    } catch {
+      // Another bridge took it.
+    }
+  }
 }
 
 /** True when the event was part of a switch and is dealt with. */
@@ -6122,6 +6171,7 @@ async function dispatch(message: any = undefined) {
         const record = await ensureConversation(params.threadId, params.cwd);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
+        sayWaitingNotices();
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
       }
@@ -6241,6 +6291,7 @@ async function dispatch(message: any = undefined) {
     }
     case "thread/stop": {
       const record = threadRecord(params.threadId);
+      state.open.delete(params.threadId);
       // A person's Stop is recorded before the abort goes out: rule 3 of the
       // wake op says a stopped thread is not started again by a wake that was
       // already queued, and this file is the only place that knows it happened.
@@ -6296,6 +6347,7 @@ async function dispatch(message: any = undefined) {
       const discarded = threadRecord(params.threadId);
       if (discarded !== null) state.staged.delete(discarded.conversation);
       state.threads.delete(params.threadId);
+      state.open.delete(params.threadId);
       sendResult(id, { ok: true });
       return;
     }
@@ -6349,6 +6401,16 @@ function start(options: any = undefined) {
   // one approval from becoming a second card and a second install (r1 RT4).
   if (options && typeof options.tempDir === "string" && options.tempDir !== "") state.tempDir = options.tempDir;
   if (options && typeof options.dataDir === "string" && options.dataDir !== "") state.dataDir = options.dataDir;
+  const notices = noticesRoot();
+  if (notices !== null) {
+    try {
+      mkdirSync(notices, { recursive: true, mode: 0o700 });
+      state.noticesWatch = watchFiles(notices, { persistent: false }, sayWaitingNotices);
+      state.noticesWatch.on("error", () => {}); // the lines wait for the next chat that opens
+    } catch (error: any) {
+      debugLine("notices: " + String(error?.message ?? error));
+    }
+  }
   // No run record is read here any more: bb's first word (initialize) is what asks
   // the daemon which runs are live (reattachRuns), so nothing can be out of date by
   // the time it is used.
@@ -6402,6 +6464,7 @@ function markAnswered(requestId: any = undefined) {
 }
 
 function shutdown() {
+  state.noticesWatch?.close();
   for (const turn of state.turns.values()) { clearStartGuard(turn); clearAccountHold(turn); }
   for (const threadId of [...state.closeGuards.keys()]) clearCloseGuard(threadId);
   for (const threadId of [...state.watches.keys()]) stopWatch(threadId);

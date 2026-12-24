@@ -75,8 +75,10 @@ which come from one shared source (pc-tenant's \`pc-timers/words.ts\`).
 
 `notice` carries `{line, text, above?}`. It belongs to no turn and no model reads it. The bridge draws `text` in
 the chat it came from, as bb's own warning row. When that chat is an agent's, `above` is drawn in the main chat at
-the top of its tree. `line` is the entry's id, the same on every read: the server artifact remembers which lines
-were drawn (`notice.place`), so a watch that opens again draws none of them twice.
+the top of its tree, with the agent's name (or its title) where `above` holds the chat's id. `line` is the entry's id, the same on every read: the server artifact remembers which lines
+were drawn (`notice.place`), so a watch that opens again draws none of them twice. bb runs one bridge for each
+folder: a line for a main chat that is not open in this one waits in the plugin's data dir (`notices/`) for the bridge
+that has it open, or that opens it next.
 
 ### Shared spaces: the `space` field (lane member-frame)
 

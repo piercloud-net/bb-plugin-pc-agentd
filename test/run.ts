@@ -18516,10 +18516,12 @@ cases.accountSwitch = async () => {
 
 // A quiet line the agent stored for the person: in its own chat, and in the main chat over it.
 cases.quietNotice = async () => {
-  const notice = { line: "e7", text: "Something the person should know.", above: "Something in agent reviewer." };
+  const notice = { line: "e7", text: "Something the person should know.", above: "Something in agent thr_agent." };
   // The bridge: what each answer of the server artifact makes it draw, in a chat whose turn is over.
-  const run = async (thread: string, place: any) => {
+  // `main`: where bb has the main chat open when the line comes; "elsewhere" is two other bridges of this plugin.
+  const run = async (thread: string, place: any, main: "open" | "elsewhere" | "resting" | "stopped" = "open") => {
     const asked: any[] = [];
+    const dir = mkdtempSync(join(tmpdir(), "j4c-notice-"));
     const api = createHttpServer((req, res) => {
       let body = "";
       req.on("data", (chunk) => { body += chunk; });
@@ -18533,31 +18535,49 @@ cases.quietNotice = async () => {
     process.env.PC_BB_SERVER_URL = "http://127.0.0.1:" + String((api.address() as any).port);
     const agent = fakeAgentd({ keepWatch: true });
     await agent.listen();
-    const bridge = (await loadHost(agent.socketPath)).experimental_providerBridge;
+    const bridges = await Promise.all([0, 1, 2].map(async () => (await loadHost(agent.socketPath)).experimental_providerBridge));
+    const bridge = bridges[0];
+    for (const each of bridges) each.start({ pluginId: "provider-pi-durable", dataDir: join(dir, "data"), tempDir: dir });
     const out = captureStdout();
     try {
+      if (main === "elsewhere") for (const [index, other] of bridges.slice(1).entries()) await startThread(other, out, 20 + index, "thr_main");
+      else if (main !== "resting") await startThread(bridge, out, 8, "thr_main");
+      if (main === "stopped") bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "thread/stop", params: { threadId: "thr_main", intent: "release" } }));
       await startThread(bridge, out, 1, thread);
       bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: thread, clientRequestId: "ask", input: [{ type: "text", text: "hi" }], options: {} } }));
       await waitFor("the turn's end", () => deltasFor(out.messages, thread).some((d: any) => d.kind === "turn.boundary"));
-      agent.notice([...agent.state.conversations.keys()][0], notice);
+      agent.notice([...agent.state.conversations.keys()].at(-1), notice);
       await waitFor("the question where it goes", () => asked.length === 1);
       await new Promise((resolve) => setTimeout(resolve, 100));
       const said = (id: string) => deltasFor(out.messages, id).filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
-      return { asked, own: said(thread), main: said("thr_main"), turns: deltasFor(out.messages, thread).filter((d: any) => d.kind === "turn.open").length };
+      const heard = said("thr_main");
+      bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "thread/resume", params: { threadId: "thr_main", cwd: "/" } }));
+      await waitFor("the chat to open", () => out.messages.some((m: any) => m.id === 10));
+      return { asked, own: said(thread), main: heard, opened: said("thr_main").slice(heard.length), waiting: readdirSync(join(dir, "data", "notices")), turns: deltasFor(out.messages, thread).filter((d: any) => d.kind === "turn.open").length };
     } finally {
       out.restore();
+      for (const each of bridges) each.onClose();
       await agent.close();
       api.closeAllConnections();
       await new Promise<void>((resolve) => api.close(() => resolve()));
       delete process.env.PC_BB_SERVER_URL;
+      rmSync(dir, { recursive: true, force: true });
     }
   };
   const top = await run("thr_top", { show: true });
   eq("a main chat's own line is one row of its own, and opens no turn", [top.own, top.main, top.turns], [[notice.text], [], 1]);
   eq("where it goes is asked with the chat and the line, never the text", top.asked,
     [{ url: "/api/v1/plugins/provider-pi-durable/rpc/notice.place", body: { threadId: "thr_top", line: "e7" } }]);
-  const agent = await run("thr_agent", { show: true, main: "thr_main" });
-  eq("an agent's line is in its chat, and in the main chat with the words that name it", [agent.own, agent.main], [[notice.text], [notice.above]]);
+  const agent = await run("thr_agent", { show: true, main: "thr_main", name: "reviewer $&" });
+  eq("an agent's line is in its chat, and in the main chat under the agent's name", [agent.own, agent.main], [[notice.text], ["Something in agent reviewer $&."]]);
+  const plain = await run("thr_agent", { show: true, main: "thr_main" });
+  eq("an agent bb has no name for keeps its id", [plain.own, plain.main], [[notice.text], [notice.above]]);
+  for (const main of ["resting", "stopped"] as const) {
+    const later = await run("thr_agent", { show: true, main: "thr_main" }, main);
+    eq("a " + main + " main chat's line waits, never drawn in the agent's chat, and is said once bb opens the chat again", [later.own, later.main, later.opened, later.waiting], [[notice.text], [], [notice.above], []]);
+  }
+  const apart = await run("thr_agent", { show: true, main: "thr_main" }, "elsewhere");
+  eq("a main chat open in other bridges hears it at once, and from one of them", [apart.own, apart.main, apart.opened], [[notice.text], [notice.above], []]);
   const again = await run("thr_again", { show: false });
   eq("a line that was drawn already is not drawn again", [again.own, again.main], [[], []]);
   const deaf = await run("thr_deaf", null);
@@ -18572,16 +18592,16 @@ cases.quietNotice = async () => {
     const load = async () => {
       const server = await loadServer(relay.socketPath);
       const { bb, registered } = bbLikeBundledSdk({ kv, threadsGet: {
-        thr_main: { id: "thr_main", parentThreadId: null }, thr_child: { id: "thr_child", parentThreadId: "thr_main" }, thr_grand: { id: "thr_grand", parentThreadId: "thr_child" },
+        thr_main: { id: "thr_main", parentThreadId: null }, thr_child: { id: "thr_child", parentThreadId: "thr_main", title: "reviewer: Reads the plan" }, thr_grand: { id: "thr_grand", parentThreadId: "thr_child", title: "Reads the numbers" },
       } });
       server.default(bb);
       return registered.handlers["notice.place"];
     };
     const place = await load();
     eq("a main chat's line goes nowhere else", await place({ threadId: "thr_main", line: "a" }), { show: true });
-    eq("an agent's agent reaches the main chat, not the agent between", await place({ threadId: "thr_grand", line: "a" }), { show: true, main: "thr_main" });
+    eq("an agent's agent reaches the main chat, not the agent between, by its title when it has no name", await place({ threadId: "thr_grand", line: "a" }), { show: true, main: "thr_main", name: "Reads the numbers" });
     eq("two at once are both kept", await Promise.all([place({ threadId: "thr_child", line: "b" }), place({ threadId: "thr_child", line: "c" })]),
-      [{ show: true, main: "thr_main" }, { show: true, main: "thr_main" }]);
+      [{ show: true, main: "thr_main", name: "reviewer" }, { show: true, main: "thr_main", name: "reviewer" }]);
     const later = await load();
     eq("after bb starts again a line that was drawn stays drawn once",
       await Promise.all([["thr_main", "a"], ["thr_grand", "a"], ["thr_child", "b"], ["thr_child", "c"]].map(([threadId, line]) => later({ threadId, line }))),
