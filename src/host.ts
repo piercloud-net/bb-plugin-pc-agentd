@@ -295,6 +295,9 @@ function decodeFrame(body: any = undefined) {
   return value;
 }
 
+/** The word both halves say in hello for the agent request a chat's first submit names. */
+const AGENT_REQUEST_FEATURE = "agent-request";
+
 class AgentClient {
   declare socketPath: any;
   declare socket: any;
@@ -396,6 +399,11 @@ class AgentClient {
   answersQuestionFacts() {
     return Array.isArray(this.features) && this.features.includes("question-facts");
   }
+  // takesAgentRequest(): the daemon gives an agent's chat the words, tools, turns and model its Agent call
+  // recorded, when the chat's first submit names that call (AGENT_REQUEST_MARKER below).
+  takesAgentRequest() {
+    return Array.isArray(this.features) && this.features.includes(AGENT_REQUEST_FEATURE);
+  }
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
@@ -432,7 +440,7 @@ class AgentClient {
     if (this.handshaked) return;
     if (this.handshake === null) {
       const id = this.nextId++;
-      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then((result: any) => {
+      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then(async (result: any) => {
         if (result.proto !== 1) throw new Error("pc-agentd does not speak pc-agent/1: hello answered an unexpected proto");
         // The daemon's own words about what it can carry, read the once it is
         // said. A daemon that predates the marker answers no list, and that is the
@@ -442,6 +450,13 @@ class AgentClient {
         this.features = Array.isArray(result.features)
           ? result.features.filter((word: any) => typeof word === "string")
           : [];
+        // And this half says what IT carries, to a daemon that knows the word: an older daemon refuses a hello
+        // with a field, and a daemon that never hears it refuses the Agent call in words, because an agent whose
+        // chat could not name its request would run without its own limits.
+        if (this.takesAgentRequest()) {
+          const said = this.nextId++;
+          await this.exchange(said, { v: PROTOCOL, id: said, op: "hello", features: [AGENT_REQUEST_FEATURE] });
+        }
         this.handshaked = true;
         if (this.onReady) this.onReady();
       });
@@ -786,6 +801,12 @@ function hasChoiceOption(options: any = undefined) {
   if (typeof model === "string" && MODEL_ID.test(model)) return true;
   const level = options?.reasoningLevel;
   return typeof level === "string" && CHOICE_LEVELS[level] !== undefined;
+}
+
+/** bb's level for one of pi's: bb declares no "minimal", and "low" is its nearest. */
+function bbLevelOf(level: any = undefined): string | undefined {
+  if (level === "minimal") return "low";
+  return Object.keys(CHOICE_LEVELS).find((id) => CHOICE_LEVELS[id] === level);
 }
 
 // choiceFields() is what bb's start and turn options become on a pc-agent/1
@@ -4732,6 +4753,14 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     maxConcurrent: request.maxConcurrent,
   };
   if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  if (state.client.takesAgentRequest()) input.carryRequest = true;
+  // The model and level its type's file names, so bb shows them on the chat and sends the same ones on every later
+  // turn. A bridge in legacy mode has no catalog to name a model from; the record pc-agentd holds decides the first turn.
+  if ((request.model !== "" || request.level !== "") && (await ensureChoiceMode()) === "catalog") {
+    if (MODEL_ID.test(request.model)) input.model = request.model;
+    const level = bbLevelOf(request.level);
+    if (level !== undefined) input.reasoningLevel = level;
+  }
   const dir = state.tempDir || tmpdir();
   const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
   writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
@@ -4765,6 +4794,8 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     type: String(event.agent_type ?? ""),
     name: typeof event.name === "string" ? event.name : "",
     maxConcurrent: Number(event.max_concurrent),
+    model: typeof event.model === "string" ? event.model : "",
+    level: typeof event.thinking_level === "string" ? event.thinking_level : "",
   };
   const answer = async (outcome: any, thread: any, message: any) => {
     // ONE answer helper, two possible ops, and the daemon's own hello answer picks
@@ -5087,6 +5118,36 @@ function helperMarkerIn(input: any = undefined) {
     if (requestId !== "" && requestId.length <= MAX_ID_CHARS) return requestId;
   }
   return undefined;
+}
+
+// An agent's chat (the Agent tool) opens with its task and, agent-only, the id of the request that asked for it.
+// The id is all it carries: what the agent may do is in the record pc-agentd wrote when its parent called the
+// tool, and pc-agentd takes the id once, for a chat of that parent. It is another word than HELPER_MARKER, which
+// means "this chat's run already exists, submit nothing".
+const AGENT_REQUEST_MARKER = "pc-agent-request:";
+
+function isAgentRequestPart(part: any = undefined) {
+  return part !== null && typeof part === "object" && part.type === "text" && part.visibility === "agent-only"
+    && typeof part.text === "string" && part.text.startsWith(AGENT_REQUEST_MARKER);
+}
+
+/** A turn's input without the hidden part, and the request id it carried. */
+function splitAgentRequest(input: any = undefined) {
+  const parts = Array.isArray(input) ? input : [];
+  const marked = parts.find(isAgentRequestPart);
+  if (marked === undefined) return { input, request: undefined };
+  return { input: parts.filter((part: any) => !isAgentRequestPart(part)), request: marked.text.slice(AGENT_REQUEST_MARKER.length).trim() };
+}
+
+/** What the first submit of an agent's chat adds: the request, and the chat bb itself holds as this one's parent. */
+async function agentRequestFields(threadId: any = undefined, request: any = undefined) {
+  if (request === undefined) return {};
+  if (!state.client.takesAgentRequest()) {
+    throw new Error("This piercloud's agent can't read what this agent may do, so it was not started. Update the piercloud, then ask for the agent again.");
+  }
+  const parent = String((await threadRow(threadId))?.parentThreadId ?? "");
+  if (parent === "") throw new Error("bb did not say which chat asked for this agent, so it was not started. Ask for it again.");
+  return { agent_request: request, agent_parent: parent };
 }
 
 /** Whether this turn/start is bb's own restart-resume reaching a run this process ALREADY took
@@ -5665,9 +5726,12 @@ function messageWaitsWords() {
 // take this same path, so steered text runs exactly like typed text, and the
 // acceptance rides the delta stream only when the text is actually handed to
 // the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
-async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined) {
+async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined, agentRequest: any = undefined) {
   if (hasChoiceOption(options)) await ensureChoiceMode();
-  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };
+  const submit = {
+    conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options),
+    ...(await agentRequestFields(threadId, agentRequest)),
+  };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
   checkFields("submit", submit);
@@ -6004,20 +6068,21 @@ async function dispatch(message: any = undefined) {
         sendResult(id, { threadId });
         return;
       }
+      const { input, request: agentRequest } = splitAgentRequest(params.input);
       const choice = state.choices.get(threadId);
       if (choice !== undefined) {
         // pi's choice is open on this thread (#17): the turn is taken now and
         // submitted once the choice is settled, so a chosen summary is in the
         // context before the turn runs and bb's request clock never waits on a
         // person. A submit that then fails closes the turn with its reason.
-        const text = await promptTextWithAttachments(threadId, params.input);
+        const text = await promptTextWithAttachments(threadId, input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         sendResult(id, { threadId });
         try {
           await choice.settled;
           const record = await ensureConversation(threadId);
           const space = await memberSpace(threadId, params.clientRequestId);
-          await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
+          await submitTurn(threadId, record, params.clientRequestId, text, space, params.options, agentRequest);
         } catch (error: any) {
           sendDeltas(threadId, [
             { kind: "turn.boundary", status: "failed", error: { message: String(error?.message ?? error) }, claimIfIdle: true },
@@ -6040,10 +6105,10 @@ async function dispatch(message: any = undefined) {
       // name the request's origin on the frame.
       try {
         const record = await ensureConversation(threadId);
-        const text = await promptTextWithAttachments(threadId, params.input);
+        const text = await promptTextWithAttachments(threadId, input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         const space = await memberSpace(threadId, params.clientRequestId);
-        await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
+        await submitTurn(threadId, record, params.clientRequestId, text, space, params.options, agentRequest);
         sendResult(id, { threadId });
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));

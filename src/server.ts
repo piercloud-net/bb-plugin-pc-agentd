@@ -3731,7 +3731,7 @@ const AGENT_RUNNING_STATUSES = ["pending", "starting", "active", "stopping"];
 const agentOpenInput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) {
-    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name", "maxConcurrent"].includes(key)) return "unknown field " + JSON.stringify(key);
+    if (!["sourceThreadId", "requestId", "prompt", "description", "type", "name", "maxConcurrent", "model", "reasoningLevel", "carryRequest"].includes(key)) return "unknown field " + JSON.stringify(key);
   }
   // The cap is the caller's, never this file's: pc-agentd read it from the
   // person's subagents.json through the shared loadSettings, and a spawn that
@@ -3748,8 +3748,18 @@ const agentOpenInput = objectSchema((value: any) => {
   if (value.name !== undefined) {
     if (typeof value.name !== "string" || value.name === "" || value.name.length > MAX_AGENT_NAME_CHARS || !AGENT_NAME_CHARS.test(value.name)) return "name must be 1.." + MAX_AGENT_NAME_CHARS + " characters of letters, digits, '_' or '-'";
   }
+  if (value.model !== undefined && !isAgentModel(value.model)) return "model must be a provider row and a model, at most " + MAX_AGENT_MODEL_CHARS + " characters";
+  if (value.reasoningLevel !== undefined && !AGENT_LEVELS.includes(value.reasoningLevel)) return "reasoningLevel must be one of " + AGENT_LEVELS.join(", ");
+  if (value.carryRequest !== undefined && value.carryRequest !== true) return "carryRequest is true or absent";
   return null;
 });
+
+/** What the type's file names for the chat: a model as bb spells one, and one of the levels this provider declares. */
+const MAX_AGENT_MODEL_CHARS = 200;
+const AGENT_LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
+function isAgentModel(value: any = undefined): boolean {
+  return typeof value === "string" && value.length <= MAX_AGENT_MODEL_CHARS && /^[^/\s]+\/\S+$/.test(value);
+}
 
 const agentOpenOutput = objectSchema((value: any) => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
@@ -3777,9 +3787,22 @@ type AgentQueueEntry = {
   description: string;
   type: string;
   name?: string;
+  model?: string;
+  reasoningLevel?: string;
+  carryRequest?: true;
   cap: number;
   at: number;
 };
+
+/** The optional fields of a spawn, the same for one that starts now and one that waited. */
+function agentOptions(row: any = undefined): Pick<AgentQueueEntry, "name" | "model" | "reasoningLevel" | "carryRequest"> {
+  return {
+    ...(typeof row.name === "string" && row.name.length <= MAX_AGENT_NAME_CHARS && AGENT_NAME_CHARS.test(row.name) ? { name: row.name } : {}),
+    ...(isAgentModel(row.model) ? { model: row.model } : {}),
+    ...(AGENT_LEVELS.includes(row.reasoningLevel) ? { reasoningLevel: row.reasoningLevel } : {}),
+    ...(row.carryRequest === true ? { carryRequest: true } : {}),
+  };
+}
 
 /** The queue in bb's own plugin storage, so a bb restart does not forget a spawn
  * the person was told is waiting. A bb that gives the plugin no store gets the
@@ -3813,8 +3836,7 @@ function agentQueueEntry(row: any = undefined): AgentQueueEntry | null {
   if (requestId === "" || sourceThreadId === "" || root === "" || prompt === "" || description === "" || type === "") return null;
   if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CONCURRENCY_CEILING) return null;
   if (typeof at !== "number" || !Number.isFinite(at)) return null;
-  const name = typeof row.name === "string" && row.name !== "" && row.name.length <= MAX_AGENT_NAME_CHARS && AGENT_NAME_CHARS.test(row.name) ? { name: row.name } : {};
-  return { requestId, sourceThreadId, root, prompt, description, type, ...name, cap, at };
+  return { requestId, sourceThreadId, root, prompt, description, type, ...agentOptions(row), cap, at };
 }
 
 async function agentQueueRead(bb: any = undefined): Promise<AgentQueueEntry[]> {
@@ -4020,7 +4042,14 @@ async function spawnAgentThread(sdk: any, request: any = undefined): Promise<str
     lifecycleOwnerThreadId: request.sourceThreadId,
     parentNotifications: "auto",
     title,
-    input: [{ type: "text", text: request.prompt }],
+    ...(request.model === undefined ? {} : { model: request.model }),
+    ...(request.reasoningLevel === undefined ? {} : { reasoningLevel: request.reasoningLevel }),
+    // The hidden part is the request's id and nothing else: the host artifact takes it out of the message and names
+    // the request on the chat's first submit (src/host.ts, AGENT_REQUEST_MARKER).
+    input: [
+      { type: "text", text: request.prompt },
+      ...(request.carryRequest === true ? [{ type: "text", text: "pc-agent-request:" + request.requestId, visibility: "agent-only" }] : []),
+    ],
   });
   if (thread === null || typeof thread !== "object" || typeof thread.id !== "string" || thread.id === "") throw new Error("bb answered no thread");
   return thread.id;
@@ -6011,7 +6040,7 @@ function handlers(bb: any = undefined) {
           prompt: input.prompt,
           description: input.description,
           type: input.type,
-          ...(typeof input.name === "string" && input.name !== "" ? { name: input.name } : {}),
+          ...agentOptions(input),
           cap: input.maxConcurrent,
           at: Date.now(),
         };

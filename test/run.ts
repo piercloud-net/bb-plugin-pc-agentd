@@ -1947,6 +1947,18 @@ cases.agentSpawn = async () => {
     eq("the visible message is the task", spawn.input, [{ type: "text", text: "Read tools/ci.sh and say what it gates." }]);
     eq("nothing of the machinery rides an agent-only part: the child starts on its task alone", spawn.input.length, 1);
     eq("the new thread claims no startedOnBehalfOf", spawn.startedOnBehalfOf === undefined, true);
+    eq("without a model or level named, bb gives it the parent's", ["model" in spawn, "reasoningLevel" in spawn], [false, false]);
+    // A daemon that takes the request on the first submit: its id rides agent-only, and the type's model and level
+    // are the chat's own, so every later turn says the same.
+    await registered.handlers["agent.spawn"]({
+      sourceThreadId: "thr_parent", requestId: "ag_12", prompt: "Look.", description: "Look", type: "looker", maxConcurrent: 4,
+      model: "opencode-go/deepseek-v4.1-flash", reasoningLevel: "max", carryRequest: true,
+    });
+    const own = registered.spawns[1];
+    eq("the chat runs on the type's model and level", [own.model, own.reasoningLevel], ["opencode-go/deepseek-v4.1-flash", "max"]);
+    eq("the request id rides an agent-only part", own.input, [
+      { type: "text", text: "Look." }, { type: "text", text: "pc-agent-request:ag_12", visibility: "agent-only" },
+    ]);
   }
 
   // 2. A name is the chat's title, so a running agent's name can be looked for
@@ -2277,6 +2289,56 @@ cases.agentSpawnOnThreadResult = async () => {
     eq("the deprecated alias was not sent at all", agent.state.frames.filter((f: any) => f.op === "agent-spawn-result").length, 0);
   } finally {
     delete process.env.FAKE_BB_LOG;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// THE CHAT'S FIRST SUBMIT NAMES ITS REQUEST: the hidden part becomes two fields and never text, the parent is the one
+// bb holds, and a daemon that can't read them is never sent the message: that agent would run with no limits.
+cases.agentRequestOnSubmit = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-agent-request-"));
+  const api = fakeBbApi(join(dir, "bb.log"));
+  await api.listen();
+  process.env.PC_BB_SERVER_URL = api.url;
+  api.state.threadParents["thr_agent"] = "thr_parent";
+  api.state.threadStatus["thr_agent"] = "idle";
+  api.state.threadParents["thr_orphan"] = null;
+  api.state.threadStatus["thr_orphan"] = "idle";
+  const input = [{ type: "text", text: "Look." }, { type: "text", text: "pc-agent-request:ag_12", visibility: "agent-only" }];
+  const out = captureStdout();
+  let id = 0;
+  const open = async (bridge: any, threadId: string) => {
+    const [start, turn] = [++id, ++id];
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: start, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
+    await waitFor("the chat", () => out.messages.some((m: any) => m.id === start));
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: turn, method: "turn/start", params: { threadId, clientRequestId: "turn-" + threadId, input, options: {} } }));
+    await waitFor("the turn's answer", () => out.messages.some((m: any) => m.id === turn));
+    return out.messages.find((m: any) => m.id === turn);
+  };
+  const submits = (agent: any) => agent.state.frames.filter((f: any) => f.op === "submit");
+  const knows = fakeAgentd({ keepWatch: true, features: ["agent-request"] });
+  const old = fakeAgentd({ keepWatch: true });
+  try {
+    await knows.listen();
+    const bridge = (await loadHost(knows.socketPath)).experimental_providerBridge;
+    const answer = await open(bridge, "thr_agent");
+    check("the turn is taken", answer.error === undefined, JSON.stringify(answer));
+    const [submit] = submits(knows);
+    eq("the submit names the request and the parent bb holds", [submit.agent_request, submit.agent_parent], ["ag_12", "thr_parent"]);
+    eq("and its text is the task alone", submit.text, "Look.");
+    eq("the bridge said it carries requests, once, after the daemon said so",
+      knows.state.frames.filter((f: any) => f.op === "hello").map((f: any) => f.features ?? null), [null, ["agent-request"]]);
+    const orphan = await open(bridge, "thr_orphan");
+    check("a chat bb holds no parent for is refused in words", /which chat asked for this agent/.test(orphan.error?.message ?? ""), JSON.stringify(orphan));
+    eq("and nothing of it was sent", submits(knows).length, 1);
+
+    await old.listen();
+    const refused = await open((await loadHost(old.socketPath)).experimental_providerBridge, "thr_agent");
+    check("a daemon that can't read the request gets no message", /was not started/.test(refused.error?.message ?? "") && submits(old).length === 0, JSON.stringify(refused));
+    eq("nor a hello it would refuse", old.state.frames.filter((f: any) => f.op === "hello").map((f: any) => f.features ?? null), [null]);
+  } finally {
+    out.restore();
+    for (const fake of [knows, old, api]) await fake.close().catch(() => undefined);
     rmSync(dir, { recursive: true, force: true });
   }
 };
