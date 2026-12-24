@@ -66,7 +66,7 @@ export const QUESTION_COPY = {
   closed: "This question is closed, and this press sent nothing. If you still want it sent, ask your agent to write it again.",
   away: "Your agent didn't take the answer. Press again in a moment.",
   facts: (question: Question) =>
-    "Sent with it: this piercloud's id (" + question.slice + ", start " + question.gen + "), its version (" + question.release
+    "Sent with it: this piercloud's name (" + question.slice + "), how many times it was set up (" + question.gen + "), its version (" + question.release
     + ") and the time. Piercloud's people see this text and whose piercloud it comes from. They can't look into your piercloud. "
     + "They keep the text for 180 days.",
   more: (count: number) => (count === 1 ? "One more question waits after this one." : String(count) + " more questions wait after this one."),
