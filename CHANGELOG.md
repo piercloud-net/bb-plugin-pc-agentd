@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.103] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+A line an agent has for you, such as a cache miss, now always reaches the main chat, under the agent's name.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- An agent's quiet line always reaches the main chat, under the agent's name (closes #595) ([#596](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/596))
+
+
 ## [0.2.102] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
