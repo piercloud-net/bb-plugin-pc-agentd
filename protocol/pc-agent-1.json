@@ -1447,6 +1447,12 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 512
+            },
+            "who": {
+              "description": "do=yes|no only: who pressed, when the app could say. The app reads it from the headers its own gate wrote for the signed-in session (bb's plugin does, on a route of its own; an rpc op is handed no request), so the settled record names the account instead of the app. A daemon that lists question-who in its hello is the only one this is sent to: an older daemon refuses a field it has never read, so the press then goes without it and the record says app:bb. The shape is the gate's own handle (^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$); anything else is bad-frame.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
             }
           },
           "required": [

@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.112] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+The agent row in bb's setup guide says Ready only when a model key really works: it used to say
+it on a brand-new piercloud with no key, where the agent could not answer a turn. When there is
+no key, the guide no longer claims the agent is ready, and Settings says the missing key once
+instead of twice.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The missing key is said once, not twice (closes #651)
+- Ready only when a key really works, not because the plugin is installed (closes #653)
+- The artifacts job takes the newest release, and refuses one whose tag is not this commit (closes #657)
+
+
 ## [0.2.111] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
