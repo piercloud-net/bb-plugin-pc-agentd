@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A machine with no name is called what it is, never by its id (closes #613) ([#619](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/619))
+
+
 ## [0.2.105] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
