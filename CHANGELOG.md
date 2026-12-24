@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A quiet line of the agent, in its own chat and in the main chat (closes #588) ([#589](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/589))
+
+
 ## [0.2.101] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
