@@ -2777,6 +2777,37 @@ export function updateStoryFromConsole(platform: any = undefined) {
   };
 }
 
+/**
+ * accountWithPartial is one account of a stopped update WITH the fact the slice's own record holds
+ * about it: part of the release may be in place (user walk runs 280 and 281, NEW-280-B, tenant
+ * test, 2026-12-23). The record said "A pass of it ran on this piercloud and stopped before the
+ * switch, so part of version 0.3.238 may be in place." and home, the card and Settings > Updates
+ * all drew the console's account instead, which cannot know it: only this machine knows whether a
+ * pass ran here. So the account a surface draws is never allowed to lose it, whoever composed it.
+ *
+ * The words are the slice's: the record's own sentence right after the withdrawal it speaks about
+ * ("it" is the release that line names), and pc-install's self-naming one everywhere else, under
+ * the line that says what still runs. An account that already says it is returned as it is.
+ *
+ * ONE ACCOUNT IS ABOUT ONE RELEASE (NEW-263-E, main's ruling 2026-12-23): `about` is the release
+ * the account is for, and a partial of ANOTHER release is not put under it. An account of what
+ * already runs is about no other release, so it carries the fact too.
+ */
+export function accountWithPartial(said: string[], partial: any, running: any = "", about: any = "", recorded: any = ""): string[] {
+  const release = updateVersion(partial);
+  if (release === "" || said.length === 0) return said;
+  const names = (line: string) => ((line.match(/\d+(?:\.\d+)+/gu) ?? []) as string[]).includes(release);
+  const inPlace = (line: string) => names(line) && /\bin place\b/u.test(line);
+  if (said.some(inPlace)) return said;
+  if (about !== "" && about !== release && about !== running && !said.some(names)) return said;
+  const taken = said.findIndex((line) => line.startsWith("Version " + release + " was withdrawn"));
+  const own = taken < 0 || typeof recorded !== "string" ? undefined
+    : recorded.split(/(?<=\.)\s+/u).find(inPlace);
+  const runs = said.findIndex((line) => updateStoryRestatesRuns(line, running));
+  const after = taken >= 0 ? taken : runs >= 0 ? runs : 0;
+  return [...said.slice(0, after + 1), own ?? "Part of version " + release + " may already be in place.", ...said.slice(after + 1)];
+}
+
 function updatePlatformOnScreen(platform: any, view: any) {
   const base = platform !== null && typeof platform === "object" ? platform : updateIntentUnknown();
   // The state is the reader's own answer and is not re-judged here: updateIntentView is the
@@ -5891,6 +5922,25 @@ function handlers(bb: any = undefined) {
       // NEW-258-A): it carries the failure AND the withdrawal, in the console's words, so this
       // card cannot print one half, print the other twice, or print a version twice in one
       // paragraph (that last one was consoleWithdrawnSays' own clause, now gone).
+      //
+      // ... AND NO ACCOUNT LOSES WHAT ONLY THIS MACHINE KNOWS (NEW-280-B): the slice's record says
+      // part of a release may be in place, so the console's list, its one-sentence withdrawal and
+      // the slice's own story each carry it (accountWithPartial). Here, once, before any surface
+      // reads them; not while a pass is running, whose own position is the business.
+      if (view.state !== "applying") {
+        const drawn = (view as any).platform;
+        const recorded = (view as any).withdrawn?.version === (view as any).partial ? (view as any).withdrawn?.said : "";
+        const kept = (said: string[], about: any) =>
+          accountWithPartial(said, (view as any).partial, view.running, about, recorded);
+        if (Array.isArray(drawn.story)) drawn.story = kept(drawn.story, updateVersion(drawn.to));
+        if (drawn.state === "withdrawn" && typeof drawn.said === "string" && drawn.said !== "") {
+          drawn.said = kept([drawn.said], updateVersion(drawn.to)).join(" ");
+        }
+        const own = (view as any).story;
+        if (own !== null && own !== undefined) {
+          own.sentences = kept([own.headline, ...own.sentences], updateVersion(own.version)).slice(1);
+        }
+      }
       const composed = updateStoryFromConsole((view as any).platform);
       if (composed !== null) {
         (view as any).story = composed;
@@ -6108,7 +6158,7 @@ export function updateReleaseFacts(view: any = undefined) {
   // nothing: a page with no story says what it says today and invents nothing.
   const platform = source.platform !== null && typeof source.platform === "object" ? source.platform : null;
   const consoleStory = platform !== null && Array.isArray(platform.story)
-    ? platform.story.filter((said: any) => typeof said === "string" && said !== "").slice(0, 6) : [];
+    ? platform.story.filter((said: any) => typeof said === "string" && said !== "").slice(0, 7) : [];
   // ... AND WHERE THE CONSOLE COMPOSED NONE, THE SLICE'S OWN ACCOUNT (main, 2026-12-23): the
   // console's read is bounded at 2 s and answers "unknown" when it fails, so the pane was silent
   // about a stopped update EXACTLY when the console could not be reached — while the card beside
@@ -6117,7 +6167,15 @@ export function updateReleaseFacts(view: any = undefined) {
   // FIRST THREE SENTENCES — what stopped, why, what is kept — and none of the withdrawn line,
   // which only the console can compose. One function for both, so a page never has to know which
   // of the two composers spoke.
-  const composed = consoleStory.length > 0 ? consoleStory : ownStorySentences(source.story);
+  // ... AND THE FACT THAT PART OF A RELEASE MAY BE IN PLACE IS NEVER THE SENTENCE THAT IS CUT
+  // (NEW-280-B): the slice's own account publishes its first sentences here, and that one can be
+  // the next, so it is carried in the slice's own words.
+  const spoken = consoleStory.length > 0 ? consoleStory : ownStorySentences(source.story);
+  const kept = Array.isArray(source.story?.sentences) ? boundedStory(source.story.sentences.filter((said: any) =>
+    typeof said === "string" && /\bin place\b/u.test(said))) : [];
+  const partial = updateVersion(source.partial);
+  const composed = partial === "" || kept.length === 0 || !kept[0].includes(partial)
+    || spoken.some((said: any) => /\bin place\b/u.test(said)) ? spoken : [...spoken, kept[0]];
   // THE RUNNING VERSION IS SAID ONCE PER PARAGRAPH (user walk run 257, NEW-257-B, one page down).
   // The console's account carries "Your piercloud still runs version Y." as its third sentence,
   // and this projection feeds pc-tenant's Settings > Updates, whose ONE paragraph OPENS with

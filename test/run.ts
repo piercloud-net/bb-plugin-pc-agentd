@@ -16118,6 +16118,90 @@ cases.updatesFailedRecord = async () => {
   }
 };
 
+// THE FACT THE RECORD HOLDS IS ON EVERY SURFACE (user walk runs 280 and 281, NEW-280-B, tenant test,
+// 2026-12-23 23:22Z). The document, the converge record and the console's answer below are that
+// slice's own: 0.3.238 stopped partway, was withdrawn, and the console composed four sentences that
+// cannot say part of it may be in place. home and the card draw view.story, Settings > Updates draws
+// the release facts' story, so those two reads are what is held here.
+cases.updatesPartialIsNeverDropped = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-updates-partial-"));
+  const names = ["PC_UPDATE_STATUS_FILE", "PC_UPDATE_STORY_FILE", "PC_UPDATE_SPOOL", "PC_UPDATE_INTENT_URL", "PC_TENANT_USER",
+    "PC_CONVERGE_FAILED_FILE", "PC_CONVERGE_REASON_FILE", "PC_CONVERGE_RUNNING_FILE", "PC_CONVERGE_STOPPED_FILE"];
+  const before = names.map((name) => [name, process.env[name]] as const);
+  let answer: any = {};
+  const intent = createHttpServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  mkdirSync(join(dir, "spool"));
+  process.env.PC_UPDATE_STATUS_FILE = join(dir, "update-status.json");
+  process.env.PC_UPDATE_STORY_FILE = join(dir, "story.json");
+  process.env.PC_UPDATE_SPOOL = join(dir, "spool");
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + (intent.address() as any).port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_RUNNING_FILE = join(dir, "converge-running");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  const OWN = "A pass of it ran on this piercloud and stopped before the switch, so part of version 0.3.238 may be in place.";
+  const PLAIN = "Part of version 0.3.238 may already be in place.";
+  const SAID = "Version 0.3.238 was withdrawn. " + OWN + " You don't need to do anything: a fixed version will be offered.";
+  const CONSOLE = ["The update to version 0.3.238 did not finish.", "Your piercloud still runs version 0.3.235.",
+    "Version 0.3.238 was withdrawn.", "You don't need to do anything: a fixed version will be offered."];
+  const doc = (extra: any) => writeFileSync(join(dir, "update-status.json"), JSON.stringify({
+    v: 1, state: "up_to_date", generated_at: "2026-12-23T23:22:09Z", running: { version: "0.3.235" }, staged: null,
+    last_result: { action: "apply", version: "0.3.238", at: "2026-12-23T22:52:03Z", outcome: "failed", detail: "It stopped." },
+    ...extra }));
+  const withdrawn = { version: "0.3.238", running: "0.3.235", said: SAID, at: "2026-12-23T23:08:00Z" };
+  const read = async () => {
+    const server = await loadServer(undefined);
+    let registered: any;
+    server.default({ providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {},
+      rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } } });
+    const view = await registered.handlers["updates.status"]({});
+    return { view, card: view.story === null ? null : [view.story.headline, ...view.story.sentences],
+      settings: server.updateReleaseFacts(view).story ?? [] };
+  };
+  try {
+    const pass = (release: string) => writeFileSync(join(dir, "converge.failed"), "PCCONVERGE-FAIL phase=full rc=2 release=" + release + "\n");
+    pass("0.3.238");
+    doc({ withdrawn });
+    answer = { state: "withdrawn", from: "0.3.235", to: "0.3.238", detail: "Version 0.3.238 was withdrawn.", story: CONSOLE };
+    let got = await read();
+    eq("the console's account carries the record's own sentence, under the withdrawal it speaks about",
+      got.card, [...CONSOLE.slice(0, 3), OWN, CONSOLE[3]]);
+    eq("... and Settings > Updates reads the same account, without the line it already opens with",
+      got.settings, [CONSOLE[0], CONSOLE[2], OWN, CONSOLE[3]]);
+    // A console that composed no list: its one sentence is the card, and it carries the fact too.
+    answer = { state: "withdrawn", from: "0.3.235", to: "0.3.238", detail: "Version 0.3.238 was withdrawn." };
+    eq("the console's one sentence carries it", (await read()).view.platform.said, "Version 0.3.238 was withdrawn. " + OWN);
+    // Not withdrawn: pc-install's own self-naming sentence, under what still runs.
+    doc({});
+    answer = { state: "available", from: "0.3.235", to: "0.3.238", story: CONSOLE.slice(0, 2) };
+    eq("a failure nobody withdrew carries it under what still runs", (await read()).card, [...CONSOLE.slice(0, 2), PLAIN]);
+    // The slice's own story, console unreachable: Settings > Updates cuts it to two sentences.
+    answer = { state: "nothing this build knows" };
+    const parts = "Some parts of 0.3.238 are already in place; nothing of yours was lost.";
+    writeFileSync(join(dir, "story.json"), JSON.stringify({ state: "failed", version: "0.3.238", headline: "The update stopped",
+      sentences: ["Your piercloud runs version 0.3.235.", "The update to 0.3.238 didn't finish.", "It was a fault in it.", parts] }));
+    got = await read();
+    eq("the slice's own story is not told twice", got.card?.filter((line: string) => /in place/.test(line)), [parts]);
+    eq("... and the sentence Settings > Updates would have cut is kept", got.settings.includes(parts), true);
+    rmSync(join(dir, "story.json"));
+    // ONE ACCOUNT, ONE RELEASE: a partial of another release is not put under this one.
+    pass("0.3.237");
+    answer = { state: "withdrawn", from: "0.3.235", to: "0.3.238", story: CONSOLE };
+    eq("a partial of another release is not said under this one", (await read()).card, CONSOLE);
+    rmSync(join(dir, "converge.failed"));
+    eq("no partial, no sentence", (await read()).card, CONSOLE);
+  } finally {
+    intent.close();
+    for (const [name, value] of before) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 // cases.connectReadBound: THE WAIT HAS AN END (user-walk run 115, NEW-115-B, tenant tutto,
 // 2026-12-21 14:38Z).
 //
