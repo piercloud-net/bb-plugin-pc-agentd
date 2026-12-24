@@ -295,6 +295,9 @@ function decodeFrame(body: any = undefined) {
   return value;
 }
 
+/** The word both halves say in hello for the agent request a chat's first submit names. */
+const AGENT_REQUEST_FEATURE = "agent-request";
+
 class AgentClient {
   declare socketPath: any;
   declare socket: any;
@@ -396,6 +399,11 @@ class AgentClient {
   answersQuestionFacts() {
     return Array.isArray(this.features) && this.features.includes("question-facts");
   }
+  // takesAgentRequest(): the daemon gives an agent's chat the words, tools, turns and model its Agent call
+  // recorded, when the chat's first submit names that call (AGENT_REQUEST_MARKER below).
+  takesAgentRequest() {
+    return Array.isArray(this.features) && this.features.includes(AGENT_REQUEST_FEATURE);
+  }
   // adopt() binds every handler to THIS socket: the socket is the identity, so a
   // socket that is no longer the client's connection can never null the live
   // one, reset its stream or fail the requests still owed an answer on it.
@@ -432,7 +440,7 @@ class AgentClient {
     if (this.handshaked) return;
     if (this.handshake === null) {
       const id = this.nextId++;
-      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then((result: any) => {
+      const pending = this.exchange(id, { v: PROTOCOL, id, op: "hello" }).then(async (result: any) => {
         if (result.proto !== 1) throw new Error("pc-agentd does not speak pc-agent/1: hello answered an unexpected proto");
         // The daemon's own words about what it can carry, read the once it is
         // said. A daemon that predates the marker answers no list, and that is the
@@ -442,6 +450,13 @@ class AgentClient {
         this.features = Array.isArray(result.features)
           ? result.features.filter((word: any) => typeof word === "string")
           : [];
+        // And this half says what IT carries, to a daemon that knows the word: an older daemon refuses a hello
+        // with a field, and a daemon that never hears it refuses the Agent call in words, because an agent whose
+        // chat could not name its request would run without its own limits.
+        if (this.takesAgentRequest()) {
+          const said = this.nextId++;
+          await this.exchange(said, { v: PROTOCOL, id: said, op: "hello", features: [AGENT_REQUEST_FEATURE] });
+        }
         this.handshaked = true;
         if (this.onReady) this.onReady();
       });
@@ -788,6 +803,12 @@ function hasChoiceOption(options: any = undefined) {
   return typeof level === "string" && CHOICE_LEVELS[level] !== undefined;
 }
 
+/** bb's level for one of pi's: bb declares no "minimal", and "low" is its nearest. */
+function bbLevelOf(level: any = undefined): string | undefined {
+  if (level === "minimal") return "low";
+  return Object.keys(CHOICE_LEVELS).find((id) => CHOICE_LEVELS[id] === level);
+}
+
 // choiceFields() is what bb's start and turn options become on a pc-agent/1
 // frame. Nothing is sent in legacy mode. A model must be a canonical pair the
 // schema's pattern accepts (bb's legacy "durable" is not, so it is left out and
@@ -947,7 +968,7 @@ async function ensureConversation(threadId: any = undefined, workspace: any = un
   const existing = threadRecord(threadId);
   if (existing) return existing;
   const result = await state.client.request("create", { thread: threadId, workspace: threadWorkspace(workspace) });
-  const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: threadWorkspace(workspace) };
+  const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: threadWorkspace(workspace), unstarted: result.lastSeq === 0 };
   state.threads.set(threadId, record);
   return record;
 }
@@ -2070,6 +2091,10 @@ function relayStatus() {
 // those words hand back the fact and the next move and no address at all.
 function failedTurnWords(reason: any = undefined, status: any = undefined) {
   const code = String(reason || "model_error");
+  // The limit of the agent's own type (max_turns in its file), so nothing about a model or a key.
+  if (code === "turn_limit") {
+    return "This agent reached its turn limit before it was done. Send it a message to let it go on.";
+  }
   // an earlier fix: the daemon retried a completion that carried no answer and
   // gave up. That is not the model key and not the network: say what the person
   // saw, and what their next move is. (An empty completion is what the harness
@@ -4732,9 +4757,28 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     maxConcurrent: request.maxConcurrent,
   };
   if (typeof request.name === "string" && request.name !== "") input.name = request.name;
+  // A daemon with the feature wrote down what this agent may do; an older one wrote nothing, and its agents go on as
+  // they always did. That is a fact of this call, so a spawn that waits in the line keeps it: whether the daemon can
+  // still read the record is asked when the chat starts (agentRequestFields).
+  if (state.client.takesAgentRequest()) input.carryRequest = true;
+  // The model and level its type's file names, so bb shows them on the chat and sends the same ones on every later
+  // turn. One bb can't spell is said, never left out: the chat would run on its parent's model without a word.
+  const level = bbLevelOf(request.level);
+  const wrong = request.model !== "" && !MODEL_ID.test(request.model) ? "the model " + JSON.stringify(request.model)
+    : request.level !== "" && level === undefined ? "the thinking level " + JSON.stringify(request.level)
+    : undefined;
+  if (wrong !== undefined) {
+    return { thread: "", refused: "Agent type " + JSON.stringify(request.type) + " asks for " + wrong + ", which bb doesn't know. Nothing was started; check its agent file.", queued: false };
+  }
+  // A bridge in legacy mode has no catalog to name a model from; the record pc-agentd holds decides the first turn.
+  if ((request.model !== "" || request.level !== "") && (await ensureChoiceMode()) === "catalog") {
+    if (request.model !== "") input.model = request.model;
+    if (level !== undefined) input.reasoningLevel = level;
+  }
   const dir = state.tempDir || tmpdir();
   const inputPath = join(dir, "bb-agent-" + request.requestId + ".json");
   writeFileSync(inputPath, JSON.stringify(input), { mode: 0o600 });
+  if (input.carryRequest === true) keepUnstartedAgent({ request: request.requestId, parent: threadId });
   try {
     const stdout = await bbCli(
       ["plugin", "rpc", "call", PLUGIN_ID, "agent.spawn", "--input-file", inputPath, "--json"],
@@ -4744,11 +4788,17 @@ async function openAgent(threadId: any = undefined, request: any = undefined) {
     if (answer && answer.ok === true && answer.result !== undefined) answer = answer.result;
     if (answer === null || typeof answer !== "object") throw new Error("bb answered nothing");
     // A refusal is an answer, not a throw: it carries the sentence the model acts on.
-    if (typeof answer.refused === "string" && answer.refused !== "") return { thread: "", refused: answer.refused, queued: false };
+    if (typeof answer.refused === "string" && answer.refused !== "") {
+      dropUnstartedAgent(request.requestId);
+      return { thread: "", refused: answer.refused, queued: false };
+    }
     // And so is a place in the line: no chat exists yet, and the server artifact
     // starts it when the chat has a free slot. Nothing here waits for that.
     if (answer.queued === true) return { thread: "", refused: "", queued: true };
     if (typeof answer.thread !== "string" || answer.thread === "") throw new Error("bb created no thread");
+    // Unless its first message was taken already.
+    const unstarted = unstartedAgents().find((entry) => entry.request === request.requestId);
+    if (unstarted !== undefined) keepUnstartedAgent({ ...unstarted, thread: answer.thread });
     return { thread: answer.thread, refused: "", queued: false };
   } finally {
     rmSync(inputPath, { force: true });
@@ -4765,6 +4815,8 @@ async function handleAgentSpawnRequest(threadId: any = undefined, event: any = u
     type: String(event.agent_type ?? ""),
     name: typeof event.name === "string" ? event.name : "",
     maxConcurrent: Number(event.max_concurrent),
+    model: typeof event.model === "string" ? event.model : "",
+    level: typeof event.thinking_level === "string" ? event.thinking_level : "",
   };
   const answer = async (outcome: any, thread: any, message: any) => {
     // ONE answer helper, two possible ops, and the daemon's own hello answer picks
@@ -5087,6 +5139,113 @@ function helperMarkerIn(input: any = undefined) {
     if (requestId !== "" && requestId.length <= MAX_ID_CHARS) return requestId;
   }
   return undefined;
+}
+
+// An agent's chat (the Agent tool) opens with its task and, agent-only, the id of the request that asked for it.
+// The id is all it carries: what the agent may do is in the record pc-agentd wrote when its parent called the
+// tool, and pc-agentd takes the id once, for a chat of that parent. It is another word than HELPER_MARKER, which
+// means "this chat's run already exists, submit nothing".
+const AGENT_REQUEST_MARKER = "pc-agent-request:";
+
+function isAgentRequestPart(part: any = undefined) {
+  return part !== null && typeof part === "object" && part.type === "text" && part.visibility === "agent-only"
+    && typeof part.text === "string" && part.text.startsWith(AGENT_REQUEST_MARKER);
+}
+
+/** A turn's input without the hidden part, and the request id it carried. */
+function splitAgentRequest(input: any = undefined) {
+  const parts = Array.isArray(input) ? input : [];
+  const marked = parts.find(isAgentRequestPart);
+  if (marked === undefined) return { input, request: undefined };
+  return { input: parts.filter((part: any) => !isAgentRequestPart(part)), request: marked.text.slice(AGENT_REQUEST_MARKER.length).trim() };
+}
+
+/** WHICH AGENTS' CHATS HAVE NOT STARTED, one file per request in this plugin's own data dir, so it survives a restart of
+ * bb, of the plugin and of pc-agentd. Written before the chat is asked for, removed once its first message is taken. The
+ * chat's own ids come in when they are known: a spawn that waits in the line has none yet. */
+type UnstartedAgent = { request: string; parent: string; thread?: string; conversation?: string };
+
+function unstartedAgentFile(request: any = undefined) {
+  return state.dataDir === null || !/^[A-Za-z0-9_-]{1,128}$/.test(String(request)) ? null : join(state.dataDir, "unstarted-agents", request + ".json");
+}
+
+function keepUnstartedAgent(entry: UnstartedAgent) {
+  const file = unstartedAgentFile(entry.request);
+  if (file === null) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const draft = file + "." + process.pid;
+  writeFileSync(draft, JSON.stringify(entry), { mode: 0o600 });
+  renameSync(draft, file);
+}
+
+function dropUnstartedAgent(request: any = undefined) {
+  const file = unstartedAgentFile(request);
+  if (file !== null) rmSync(file, { force: true });
+}
+
+function unstartedAgents(): UnstartedAgent[] {
+  if (state.dataDir === null) return [];
+  const dir = join(state.dataDir, "unstarted-agents");
+  if (!existsSync(dir)) return [];
+  const read = (name: string) => {
+    try {
+      return JSON.parse(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      // Removed since the listing: that agent has started.
+      return null;
+    }
+  };
+  return readdirSync(dir).filter((name) => name.endsWith(".json")).map(read).filter((entry: any) => entry !== null);
+}
+
+/** The request id of an agent's chat that has no turn yet, for a message that doesn't carry it. When an agent's first
+ * start fails, the next message is an ordinary one (a person's, or its parent's), and without the id it would run as
+ * an ordinary chat, with every tool. bb is asked only while an agent of unknown chat has not started: its own first
+ * message of the chat has the id. */
+async function unstartedAgentRequest(threadId: any = undefined, record: any = undefined) {
+  if (record?.unstarted !== true) return undefined;
+  const waiting = unstartedAgents();
+  let request = waiting.find((entry) => entry.thread === threadId)?.request;
+  const unknown = waiting.filter((entry) => entry.thread === undefined);
+  if (request === undefined && unknown.length > 0) {
+    const url = "/api/v1/threads/" + encodeURIComponent(String(threadId)) + "/events?types=client%2Fturn%2Frequested&order=asc&limit=1";
+    let rows: any;
+    for (let tries = 0; tries < 3 && !Array.isArray(rows); tries += 1) {
+      if (tries > 0) await sleep(200);
+      try {
+        rows = await bbReadJson(url, 3000);
+      } catch (error: any) {
+        debugLine("agent request " + threadId + ": " + String(error?.message ?? error));
+      }
+    }
+    if (!Array.isArray(rows)) {
+      const parent = (await threadRow(threadId))?.parentThreadId;
+      if (!unknown.some((entry) => entry.parent === parent)) return undefined;
+      throw new Error("bb did not say which agent this chat was opened for, so your message was not sent. Send it again in a moment.");
+    }
+    const first = splitAgentRequest(rows[0]?.data?.input).request;
+    request = unknown.find((entry) => entry.request === first)?.request;
+  }
+  if (request === undefined) return undefined;
+  // Asked again here: a first message whose answer was lost may have been taken after all.
+  const now = await state.client.request("create", { thread: threadId, workspace: record.workspace });
+  if (now.conversation === record.conversation && now.lastSeq === 0) return request;
+  record.unstarted = false;
+  dropUnstartedAgent(request);
+  return undefined;
+}
+
+/** What the first submit of an agent's chat adds: the request, and the chat bb itself holds as this one's parent. */
+async function agentRequestFields(threadId: any = undefined, request: any = undefined) {
+  if (request === undefined) return {};
+  if (!state.client.takesAgentRequest()) {
+    throw new Error("This piercloud's agent can't read what this agent may do, so it was not started. Update the piercloud, then ask for the agent again.");
+  }
+  const parent = String((await threadRow(threadId))?.parentThreadId ?? "");
+  // The schema's own bounds on both ids: pc-agentd ends the connection on a frame outside them.
+  if (request === "" || request.length > MAX_ID_CHARS) throw new Error("This chat doesn't say which agent it was opened for, so it was not started. Ask for the agent again.");
+  if (parent === "" || parent.length > MAX_ID_CHARS) throw new Error("bb did not say which chat asked for this agent, so it was not started. Ask for it again.");
+  return { agent_request: request, agent_parent: parent };
 }
 
 /** Whether this turn/start is bb's own restart-resume reaching a run this process ALREADY took
@@ -5665,9 +5824,15 @@ function messageWaitsWords() {
 // take this same path, so steered text runs exactly like typed text, and the
 // acceptance rides the delta stream only when the text is actually handed to
 // the harness (the ACP bridge's acceptTurnInput does the same at prompt send).
-async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined) {
+async function submitTurn(threadId: any = undefined, record: any = undefined, clientRequestId: any = undefined, text: any = undefined, space: any = undefined, options: any = undefined, agentRequest: any = undefined) {
   if (hasChoiceOption(options)) await ensureChoiceMode();
-  const submit = { conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options) };
+  const request = agentRequest ?? await unstartedAgentRequest(threadId, record);
+  const opened = request === undefined ? undefined : unstartedAgents().find((entry) => entry.request === request);
+  if (opened !== undefined) keepUnstartedAgent({ ...opened, thread: threadId, conversation: record.conversation });
+  const submit = {
+    conversation: record.conversation, requestId: clientRequestId, text, ...(space === undefined ? {} : { space }), ...choiceFields(options),
+    ...(await agentRequestFields(threadId, request)),
+  };
   // A prompt the schema forbids is refused before bb is told anything: no
   // turn for a submit that is never written.
   checkFields("submit", submit);
@@ -5710,6 +5875,8 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
     if (state.turns.get(threadId) === own) state.turns.delete(threadId);
     throw error;
   }
+  record.unstarted = false;
+  if (request !== undefined) dropUnstartedAgent(request);
   // The start bound counts from the answer, not from the wait for the agent.
   own.submittedAt = Date.now();
   // A duplicate submit is a retried turn: the watch opens anyway, so bb gets
@@ -5946,7 +6113,7 @@ async function dispatch(message: any = undefined) {
           stopWatch(params.threadId);
           state.turns.delete(params.threadId);
         }
-        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace };
+        const record = { conversation: result.conversation, providerThreadId: result.conversation, workspace: frame.workspace, unstarted: result.lastSeq === 0 };
         state.threads.set(params.threadId, record);
         sendThreadIdentity(params.threadId, record.providerThreadId);
         sendResult(id, { providerThreadId: record.providerThreadId, sessionRestorable: true });
@@ -6004,20 +6171,21 @@ async function dispatch(message: any = undefined) {
         sendResult(id, { threadId });
         return;
       }
+      const { input, request: agentRequest } = splitAgentRequest(params.input);
       const choice = state.choices.get(threadId);
       if (choice !== undefined) {
         // pi's choice is open on this thread (#17): the turn is taken now and
         // submitted once the choice is settled, so a chosen summary is in the
         // context before the turn runs and bb's request clock never waits on a
         // person. A submit that then fails closes the turn with its reason.
-        const text = await promptTextWithAttachments(threadId, params.input);
+        const text = await promptTextWithAttachments(threadId, input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         sendResult(id, { threadId });
         try {
           await choice.settled;
           const record = await ensureConversation(threadId);
           const space = await memberSpace(threadId, params.clientRequestId);
-          await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
+          await submitTurn(threadId, record, params.clientRequestId, text, space, params.options, agentRequest);
         } catch (error: any) {
           sendDeltas(threadId, [
             { kind: "turn.boundary", status: "failed", error: { message: String(error?.message ?? error) }, claimIfIdle: true },
@@ -6040,10 +6208,10 @@ async function dispatch(message: any = undefined) {
       // name the request's origin on the frame.
       try {
         const record = await ensureConversation(threadId);
-        const text = await promptTextWithAttachments(threadId, params.input);
+        const text = await promptTextWithAttachments(threadId, input);
         if (text === "") { sendError(id, -32602, "Missing input text"); return; }
         const space = await memberSpace(threadId, params.clientRequestId);
-        await submitTurn(threadId, record, params.clientRequestId, text, space, params.options);
+        await submitTurn(threadId, record, params.clientRequestId, text, space, params.options, agentRequest);
         sendResult(id, { threadId });
       } catch (error: any) {
         sendError(id, -32000, String(error?.message ?? error));
@@ -6138,6 +6306,10 @@ async function dispatch(message: any = undefined) {
       const threadId = params.threadId;
       try {
         const frame = forkFrame(params);
+        // The copy would be a chat with every tool: what the agent may do is not in a conversation that never ran.
+        if (unstartedAgents().some((entry) => entry.conversation === frame.conversation)) {
+          throw new Error("This agent hasn't started yet, so there is nothing to fork. Send it a message first.");
+        }
         const result = await state.client.request("fork", frame);
         stopWatch(threadId);
         state.turns.delete(threadId);

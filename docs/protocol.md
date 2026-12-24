@@ -28,9 +28,9 @@ the two cannot drift silently.
 
 | op | what it does |
 | --- | --- |
-| \`hello\` | the handshake: answers \`proto: 1\`, and optionally \`features\`, the list of what that daemon can carry that an older one cannot. A daemon that answers any other \`proto\` is refused before a turn is written, and a feature the answer does not name is one this bridge does not use: \`agent-spawn-on-thread-result\` says an Agent call is answered on \`thread-result\` |
+| \`hello\` | the handshake: answers \`proto: 1\`, and optionally \`features\`, the list of what that daemon can carry that an older one cannot. A daemon that answers any other \`proto\` is refused before a turn is written, and a feature the answer does not name is one this bridge does not use: \`agent-spawn-on-thread-result\` says an Agent call is answered on \`thread-result\`. \`agent-request\` says the daemon takes an agent's request on its chat's first \`submit\`; the bridge then says the same word in a second \`hello\` |
 | \`create\` | create (or idempotently re-enter) a conversation for a thread; carries the workspace roots the daemon must accept |
-| \`submit\` | start a turn on a conversation; deduplicated by \`requestId\` |
+| \`submit\` | start a turn on a conversation; deduplicated by \`requestId\`. An agent's chat (the \`Agent\` tool) opens with a hidden part that carries only its request's id; the bridge takes it out of the message and sends it as \`agent_request\`, with \`agent_parent\`, the parent bb holds for the chat. pc-agentd reads what that agent may do from its own record. A daemon without \`agent-request\` starts agents as before, with no hidden part and no refusal. Only a chat whose call did write a record, and whose daemon has since lost the feature, fails its turn with a sentence |
 | \`steer\` | a message typed while the turn runs, placed IN that turn at its next boundary (after the tool call in flight); refused \`conflict\` when no run is live to join, which the bridge answers with bb's \`staleTurn\` hint. A \`requestId\` is admitted once, and a text identical to a steer still waiting for its boundary is that same instruction (\`duplicate\`, nothing written) |
 | \`watch\` | stream a conversation's committed events from a \`seq\`; one watch per THREAD, reused across turns |
 | \`abort\` | interrupt the turn in flight |

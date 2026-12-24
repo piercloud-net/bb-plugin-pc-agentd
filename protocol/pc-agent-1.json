@@ -71,6 +71,16 @@
             },
             "op": {
               "const": "hello"
+            },
+            "features": {
+              "description": "Optional: what this client can carry, sent in a second hello to a daemon whose own answer listed the same word (an older daemon refuses a hello with a field). agent-request: the client names an Agent call's request on the first submit of the chat it opens for it. pc-agentd keeps the words for this connection. Without the word nothing changes: an Agent call from a client that never said it starts general-purpose exactly as before the feature, with no record and no refusal for the missing word. An agent type with limits of its own needs both sides to have the feature.",
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
             }
           },
           "required": [
@@ -239,6 +249,18 @@
                 "xhigh",
                 "max"
               ]
+            },
+            "agent_request": {
+              "description": "Optional, only on a chat's first turn: the requestId of the agent.spawn.request this chat was opened for. It carries the id and nothing else: the instructions, tools, turn limit, model and thinking level come from the record pc-agentd wrote when the parent called the Agent tool, and on this turn they win over model and thinking_level. The id is taken once, by the commit that accepts the message. An unknown or taken id, a chat with a turn, or an id of another parent is refused and nothing runs. The id of a call made for a client without the feature has no record: that chat runs as an ordinary one, as it did then. Sent only to a daemon whose hello lists agent-request, and always with agent_parent.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "agent_parent": {
+              "description": "With agent_request: the thread the client's own app holds as this chat's parent, never read from the message.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             }
           },
           "required": [
@@ -2893,6 +2915,23 @@
                   "minimum": 1,
                   "maximum": 1024,
                   "description": "The person's own cap for this chat, from their subagents.json (maxConcurrent)."
+                },
+                "model": {
+                  "description": "Optional: the model the agent type's file names, '<row id>/<model id>', for the chat's own menu and its later turns. Absent: the parent's model.",
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "thinking_level": {
+                  "description": "Optional: the thinking level the agent type's file names, one of pi's own.",
+                  "enum": [
+                    "off",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
                 }
               },
               "required": [
