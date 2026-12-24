@@ -19062,7 +19062,7 @@ cases.quietNotice = async () => {
 cases.gateSignIns = async () => {
   const dir = tempSocketDir("pc-gate-signins-");
   const signIn = (id: string, person: string, extra: any = {}) => ({ provider: "anthropic", id, account: person, secret: "SECRET_" + id, on: true, ended: false, ...extra });
-  const state = { kept: [signIn("anthropic-2-work", "work@example.com")] as any[], asked: [] as any[], broker: [] as any[], view: {} as any, refuse: "" };
+  const state = { kept: [signIn("anthropic-2-work", "work@example.com")] as any[], asked: [] as any[], broker: [] as any[], view: {} as any, refuse: "", gone: false, busy: false };
   const id = "0123456789abcdef0123456789abcdef";
   const door = createHttpServer((req, res) => {
     let body = "";
@@ -19072,6 +19072,7 @@ cases.gateSignIns = async () => {
       if (req.url === "/v1/signins") return say(200, { signins: state.kept });
       state.asked.push([req.method, req.url, body === "" ? null : JSON.parse(body)]);
       if (state.refuse !== "") return say(400, { error: state.refuse });
+      if (state.gone) return say(404, { error: "This sign-in is over. Start again." });
       if (req.method === "DELETE") return say(200, { cancelled: true });
       if (req.url === "/v1/login") return say(200, { id, provider: "anthropic", flow: "paste", url: "https://claude.ai/oauth/authorize?x=1", status: "pending", on: false, expires_at: 1 });
       return say(200, { id, provider: "anthropic", flow: "paste", url: "", expires_at: 1, on: false, status: "done", ...state.view });
@@ -19081,6 +19082,7 @@ cases.gateSignIns = async () => {
     socket.once("data", (data) => {
       const ask = JSON.parse(String(data));
       state.broker.push(ask);
+      if (state.busy) { socket.end(JSON.stringify({ ok: false, message: "Try again in a moment." }) + "\n"); return; }
       if (ask.op === "delete") state.kept = state.kept.filter((one) => one.secret !== ask.name);
       const on = state.kept.find((one) => one.secret === ask.name)?.on;
       socket.end(JSON.stringify(ask.op === "delete" || on ? { ok: true, state: "on" } : { ok: true, state: "asks", id: "a1", page: "https://x.example/approve/a1" }) + "\n");
@@ -19126,16 +19128,42 @@ cases.gateSignIns = async () => {
     const twin = await call("login.start", { provider: "anthropic", account: "new" });
     state.kept.push(signIn("anthropic-4", "WORK@example.com", { on: false }));
     state.view = { account: "WORK@example.com", secret: "SECRET_anthropic-4" };
+    state.busy = true;
+    eq("a failed take-back is an error", await failed("login.finish", { id: twin.id, code: "x" }), "Try again in a moment.");
+    state.busy = false;
     const refused = await call("login.finish", { id: twin.id, code: "x" });
-    eq("one person twice is taken back, in words", [refused.status, refused.message, state.kept.length],
+    eq("... that can be tried again: one person twice is taken back, in words", [refused.status, refused.message, state.kept.length],
       ["failed", "You are already signed in as work@example.com (work), so nothing was added.", 2]);
+    const later = await call("login.start", { provider: "anthropic", account: "new" });
+    state.kept[0].on = false;
+    state.kept.push(signIn("anthropic-4", "work@example.com", { on: false }));
+    eq("... and one whose passkey step is left is named as that", (await call("login.poll", { id: later.id })).message,
+      "You already have an account for work@example.com (work). Finish signing in there. Nothing was added.");
+    state.kept[0].on = true;
+    const again = await call("login.start", { provider: "anthropic", account: "anthropic-3-home" });
+    eq("signing in again is not a new account", state.asked.pop()[2], { provider: "anthropic", account: "anthropic-3-home" });
+    state.view = { account: "work@example.com", secret: "SECRET_anthropic-3-home", on: true };
+    const other = await call("login.poll", { id: again.id });
+    eq("... and as somebody already here it is only said", [other.status, other.message, state.kept.length],
+      ["done", "work@example.com is also signed in as work, so both accounts use the same plan.", 2]);
+    state.gone = true;
+    eq("a sign-in the gate no longer holds has failed", (await call("login.poll", { id: again.id })).status, "failed");
+    state.gone = false;
+    await call("login.start", { provider: "mistral" });
+    eq("a sign-in never takes the name of a key", state.asked.pop()[2], { provider: "mistral", account: "mistral-2", new: true });
 
     await call("model.set", { provider: "anthropic", key: "k-123456789", account: "new", nickname: "api" });
     eq("a new key is numbered over both stores", JSON.parse(relayWrites().at(-1).body).nickname, "4-api");
-    await call("accounts.remove", { id: "anthropic-3-home" });
+    await call("model.set", { provider: "anthropic", key: "k-123456789" });
+    eq("... and never takes the name of a sign-in", [JSON.parse(relayWrites().at(-1).body).slot, JSON.parse(relayWrites().at(-1).body).nickname], ["new", "4"]);
+    const before = [state.broker.length, relayWrites().length];
+    const changed = await call("accounts.remove", { id: "mistral", kind: "subscription" });
+    eq("an account of the other kind than the page showed is left alone", [changed.error, state.broker.length, relayWrites().length],
+      ["This account has changed, so nothing was removed. Look again.", ...before]);
+    await call("accounts.remove", { id: "anthropic-3-home", kind: "subscription" });
     eq("removing one only the gate has asks the relay nothing", [state.broker.at(-1), relayWrites().at(-1).method], [{ op: "delete", name: "SECRET_anthropic-3-home" }, "PUT"]);
     state.kept.push(signIn("anthropic", "pier@example.com"));
-    await call("accounts.remove", { id: "anthropic" });
+    await call("accounts.remove", { id: "anthropic", kind: "subscription" });
     eq("one the relay is signed in to as well leaves both", [state.broker.at(-1).name, relayWrites().at(-1).path], ["SECRET_anthropic", "/v1/model?provider=anthropic"]);
 
     state.refuse = "Claude did not answer. Try again.";
