@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.112] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
 The agent row in bb's setup guide says Ready only when a model key really works: it used to say
