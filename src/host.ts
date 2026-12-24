@@ -5319,6 +5319,24 @@ function helperMarkerIn(input: any = undefined) {
   return undefined;
 }
 
+/** Whether this turn/start is bb's own restart-resume reaching a run this process ALREADY took
+ * back (the plugin's #612). Both halves are facts this side holds:
+ *
+ * - bb marks every block of a restart-retry agent-only (apps/server's retryInput: an accepted turn
+ *   becomes one "Please continue." block, an unaccepted one re-sends the person's own blocks with
+ *   the mark), and a person's own message carries no mark at all;
+ * - state.running has the thread exactly while a run of its conversation was taken back here or
+ *   seen begin on a watch, and forgetRun clears it on the run's own ending.
+ *
+ * An empty input is not a retry (nothing marked, nothing to answer), and a part with no
+ * visibility at all is a person's, whatever else is in the list. */
+function retryOfLiveRun(threadId: any = undefined, input: any = undefined) {
+  const parts = Array.isArray(input) ? input : [];
+  if (parts.length === 0) return false;
+  if (!runInFlight(threadId)) return false;
+  return parts.every((part: any) => part !== null && typeof part === "object" && part.visibility === "agent-only");
+}
+
 /** Written before the child thread is created and removed once it is recorded: a replay of helper.open that finds it
  * (the bridge died between the spawn and the answer) opens no second chat. */
 function helperMarker(requestId: any = undefined) {
@@ -6193,6 +6211,27 @@ async function dispatch(message: any = undefined) {
         } catch (error: any) {
           sendError(id, -32000, String(error?.message ?? error));
         }
+        return;
+      }
+      // BB'S OWN RESTART-RESUME, ANSWERED WITH THE RUN IT MEANT TO REACH (the plugin's #612,
+      // pier 2026-12-24). After a bb restart bb wakes each chat whose run pc-agentd still holds
+      // by calling threads.retry, and that retry carries a TURN of its own: the bridge takes the
+      // run back on thread/resume (see takeBackRun), and then this turn/start arrives. Submitting
+      // it put a second prompt into a run that was already answering -- measured on a sandbox and
+      // on tutto: "Command turn.submit failed" over a live run (bb refuses a competing turn), or a
+      // model answering a message nobody sent ("Nothing left to continue...").
+      //
+      // WHAT IDENTIFIES IT IS BB'S OWN MARK, not a guess: retryInput marks EVERY block of a
+      // restart-retry agent-only (an accepted turn becomes one "Please continue." block, an
+      // unaccepted one re-sends the person's own text, each block marked) -- apps/server's
+      // threads service, retryInput/agentOnly. A message a person types carries no such mark, and
+      // a helper's opening part is its own marker handled above. So: nothing but agent-only blocks,
+      // and a run of this thread this process has already taken back = bb is asking for the run it
+      // already has. Answer the request; the watch that takeBackRun opened draws the run's own
+      // answer, and NO submit is written.
+      if (retryOfLiveRun(threadId, params.input)) {
+        debugLine("turn " + threadId + ": bb's restart-resume reaches the run this process took back");
+        sendResult(id, { threadId });
         return;
       }
       const choice = state.choices.get(threadId);

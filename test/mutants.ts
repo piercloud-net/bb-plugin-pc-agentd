@@ -4935,6 +4935,9 @@ const OLD_DAEMON_CLAIM = "a daemon too old to say which run is live changes noth
 // beside it, once, on the reconnect that really took a live run back.
 const KEPT_WORKING_CLAIM = "the reconnect that took a live run back says the agent kept working, as a row of the thread, and only about a run the daemon still names as live";
 const WAKE_CLAIM = "a chat the daemon is still running is woken by every life of bb, whatever bb calls its status, once per life, and a chat that failed for any other reason is never woken";
+// The plugin's #612 (pier, 2026-12-24): after a bb restart the wake's own retry was
+// submitted into the run it meant to reach.
+const RESTART_RETRY_CLAIM = "the wake bb makes for a chat whose run pc-agentd still holds is answered with that run, never sent to the model as a prompt, and a person's own message is always sent";
 const REPLAY_FINISHED_CLAIM = "a run that ended while bb was down puts its answer in the chat: a duplicate submit replays from the turn's own start";
 const TURN_REATTACH_MUTANTS = ([
   [REATTACH_CLAIM, "the new life takes nothing back instead of asking the daemon", "src/host.ts", "  const run = (await runningRuns()).find(", "  const run = ([] as any[]).find(", "reattach"],
@@ -4961,6 +4964,11 @@ const WAKE_MUTANTS = ([
   [WAKE_CLAIM, "the same thread is woken twice in one life of bb", "src/server.ts", "    if (WOKEN_THIS_LIFE.has(threadId)) continue;", "    if (false) continue;", "wake"],
   [WAKE_CLAIM, "bb's own status is trusted, so a chat it calls active keeps the row it was interrupted with", "src/server.ts", '    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', '    if (thread.status === "active") continue;\n    const requestId = typeof thread.failedTurn?.turnRequestId === "string" ? thread.failedTurn.turnRequestId : "";', "wake"],
   [WAKE_CLAIM, "the live arm's mark is the interruption, so a later bb start never re-attaches to the same run", "src/server.ts", "    const mark = live ? null : threadId + \":cut:\" + requestId;", '    const mark = live ? threadId + ":live:" + String(run.turn ?? "") : threadId + ":cut:" + requestId;', "wake"],
+  // #612: the mark is bb's own (every block of a restart-retry is agent-only, an
+  // accepted turn's is one "Please continue."). Dropping either half of the test lets
+  // the retry through as a prompt; requiring both is what keeps a person's message.
+  [RESTART_RETRY_CLAIM, "bb's restart-resume is submitted into the run it meant to reach", "src/host.ts", "  if (!runInFlight(threadId)) return false;", "  return false;", "restartRetry"],
+  [RESTART_RETRY_CLAIM, "a message a person typed is mistaken for bb's own retry and never sent", "src/host.ts", '  return parts.every((part: any) => part !== null && typeof part === "object" && part.visibility === "agent-only");', "  return true;", "restartRetry"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 const TURN_WATCH_MUTANTS = ([
   [REWATCH_CLAIM, "the watch gives up once the fast burst is spent", "src/host.ts", "  const slow = watch.attempts > MAX_REWATCH;", "  const slow = watch.attempts > MAX_REWATCH; if (slow) { stopWatch(threadId); return; }", "daemonAway"],
