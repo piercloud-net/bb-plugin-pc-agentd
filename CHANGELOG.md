@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.110] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+The times on the Updates card are now on your own clock, and the card says once which time zone that is. The update window keeps your piercloud's time zone, and names it when yours is different. Settings > Updates shows everything your piercloud says about its last update, up to six sentences: whether you need to do anything, when it tries again, and when the last good backup was. It used to stop after two. On the Accounts page, the second line of an account says whether it spends a subscription or pays per use, where your piercloud knows it.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The second line says which wallet a call spends (closes #639) ([#640](https://github.com/piercloud-net/bb-plugin-pc-agentd/pull/640))
+
+
+## [0.2.109] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+An agent you start in bb now runs on the model and the thinking level its own type's file names, and every later turn of that chat uses them too; the chat shows you which ones it is on. The message that starts it carries the id of the call that made the agent, and the chat that asked for it, so your piercloud can tell which run is speaking. When your piercloud cannot read that, or bb cannot name the chat that asked, the turn stops with a sentence instead of running with no limits. An agent still waiting in the queue keeps all of this. On a piercloud that does not carry its own half yet, nothing changes: an agent starts exactly as it did before.
+<!-- USER-EDITABLE SECTION END -->
+
+
 ## [0.2.108] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->

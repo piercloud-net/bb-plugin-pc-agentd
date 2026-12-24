@@ -3146,7 +3146,7 @@ const allMutants = [
     claim: FRESHNESS_CLAIM,
     name: "the pane's own freshness line is dropped from the page",
     file: "src/app.ts",
-    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),',
+    from: '    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read) + " " + zoneLine()),',
     to: '    null,',
     case: "updatesFreshness",
   },
@@ -4938,6 +4938,9 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_CHAT_CLAIM, "the answer does not wait behind the line", "src/host.ts", "  turn.waiting = [];\n", "", "accountSwitch"],
   [ACCOUNT_CHAT_CLAIM, "when all rest the turn says the old failure", "src/host.ts", "failHeldTurn(threadId, turn, text));", "failHeldTurn(threadId, turn));", "accountSwitch"],
   [ACCOUNT_CHAT_CLAIM, "a late switch opens no turn", "src/host.ts", "      turn.boundarySent = false;\n", "", "accountSwitch"],
+  // The wallet a call spends (owner, 2026-12-24; pc-tenant #6902): a plan account drawn
+  // with the pay-per-use word is the one sentence this claim exists to keep true.
+  [ACCOUNT_PAGE_CLAIM, "a plan account is drawn as pay per use", "src/app.ts", 'if (budget === "plan") return ACCOUNTS_COPY.walletPlan;', 'if (budget === "plan") return ACCOUNTS_COPY.walletApi;', "accountsPage"],
   [ACCOUNT_PAGE_CLAIM, "Remove does not ask", "src/app.ts", "onClick: () => onAskRemove(account.id),", "onClick: () => onRemove(account.id),", "accountsPage"],
   [ACCOUNT_PAGE_CLAIM, "up moves down", "src/app.ts", "order: movedOrder(ids, account.id, -1)", "order: movedOrder(ids, account.id, 1)", "accountsPage"],
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],

@@ -1113,6 +1113,11 @@ export const ACCOUNTS_COPY = {
   signInAgain: "Sign in again",
   replaceKey: "Replace key",
   anyway: "Use it anyway",
+  /** WHICH WALLET AN ACCOUNT SPENDS, in the same two words Pi Roam's Accounts screen
+   * uses ("Subscription" / "Pay per use"), so a person who has moved between the two
+   * apps reads one name per wallet. The relay decides which (pc-tenant #6902). */
+  walletPlan: "Subscription",
+  walletApi: "Pay per use",
   add: "+ Add account",
   nickname: "Name (optional), like work",
   // The arrival from Pi Roam (lane roam-signin, 2026-12-23): the same words Pi Roam's
@@ -1129,16 +1134,27 @@ function browserZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
 }
 
-/** What one account's second line says: how it signs in, and what stops it. */
+/** The wallet's word, ahead of the state, as Pi Roam's screen spells it; "" when
+ * nobody answered, so an account whose wallet is unknown keeps its one line. */
+export function walletWord(budget: any = undefined) {
+  if (budget === "plan") return ACCOUNTS_COPY.walletPlan;
+  if (budget === "api") return ACCOUNTS_COPY.walletApi;
+  return "";
+}
+
+/** What one account's second line says: which wallet it spends, how it signs in, and
+ * what stops it. */
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
-  if (account.usable !== true) return account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey;
+  const wallet = walletWord(account?.budget);
+  const line = (state: string) => (wallet === "" ? state : state === "" ? wallet : wallet + " · " + state);
+  if (account.usable !== true) return line(account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey);
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
-  if (!(account.until > now)) return kind;
+  if (!(account.until > now)) return line(kind);
   // THE REASON, AND A CLOCK ONLY WHEN THE PROVIDER NAMED ONE (2026-12-23): this
   // line said "At its limit until 06:25" for two Claude keys out of credit, which
   // sent the person to a settings page for a bill only a top-up can pay.
   const cause = restCause(account, now, zone);
-  return kind + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
+  return line(kind) + ". " + cause[0].toUpperCase() + cause.slice(1) + ".";
 }
 
 /** Add one account to a row: a name if they want one, then the same sign-in or key
@@ -3433,6 +3449,36 @@ function updateClock(at: any) {
   return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
 }
 
+// readerTimes puts the times inside a story's sentences on the READER'S clock (main's ruling,
+// 2026-12-24, user walk run 321). The story is composed where the reader's zone is unknown, so it
+// names one: "18:40 UTC", "24 Dec 2026, 00:00 UTC", "at 04:00 (Europe/Rome)". The last keeps its
+// name unless the reader is in that zone. pc-tenant's update page and its Settings > Updates line
+// follow the same rule.
+const STORY_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export function readerTimes(text: string, now: any = Date.now()) {
+  const said = text.replace(/(?:\b(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), )?\b(\d{2}):(\d{2}) UTC\b/gu,
+    (whole: string, day: any, month: any, year: any, hour: any, minute: any) => {
+      if (day === undefined) return utcHourHere(hour + ":" + minute, now);
+      if (!STORY_MONTHS.includes(month)) return whole;
+      const at = Date.UTC(Number(year), STORY_MONTHS.indexOf(month), Number(day), Number(hour), Number(minute));
+      return updateNewsWhen(at, now).replace(/^on /u, "");
+    });
+  return said.replaceAll(" (" + browserZone() + ")", "");
+}
+
+// utcHourHere is a UTC hour of the day ("07:30") on the reader's clock today.
+function utcHourHere(hour: string, now: any = Date.now()) {
+  const day = new Date(now);
+  return updateClock(new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(),
+    Number(hour.slice(0, 2)), Number(hour.slice(3, 5)))));
+}
+
+// zoneLine names the reader's zone once per card, where the card shows a time. The console's
+// Updates card says the same sentence (pc-control static/removal-time.js).
+export function zoneLine() {
+  return "Times are in your time zone, " + browserZone().replaceAll("_", " ") + ".";
+}
+
 function dayStart(ms: any) {
   const at = new Date(ms);
   return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
@@ -3907,7 +3953,8 @@ function windowText(window: any = undefined) {
   const parts = (window.slots || []).map((slot: any) =>
     daysText(slot.days) + " at " + slot.start +
     " for " + UPDATE_COPY.minutesOption(slot.minutes));
-  return parts.join("; ") + " (" + window.timezone + ")";
+  // The window is in the piercloud's zone. It is named only where the reader is in another one.
+  return parts.join("; ") + (window.timezone === browserZone() ? "" : " (" + window.timezone + ")");
 }
 
 // approvalPageURL is the piercloud's own approval page. This page runs on the
@@ -4488,7 +4535,7 @@ function UpdatesSection() {
         h("p", { className: "text-muted-foreground" }, pending.security)),
       windowBlock,
       // THE PANE SAYS WHEN IT LAST READ SOMETHING, IN EVERY STATE, THE DEAD ONES INCLUDED.
-      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)));
+      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read) + " " + zoneLine()));
   }
   const offers = Array.isArray(view.offers) ? view.offers : [];
   const last = view.last_result;
@@ -4566,7 +4613,7 @@ function UpdatesSection() {
       h(PatchLines, { patch: view.patch, inFlight, window }),
       windowBlock,
       tapLine === "" ? null : h("p", { className: "text-muted-foreground" }, tapLine),
-      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)));
+      pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read) + " " + zoneLine()));
   }
 
   return h("div", { className: "flex flex-col gap-4 text-sm" },
@@ -4847,7 +4894,7 @@ function UpdatesSection() {
     // THE PANE'S OWN FRESHNESS, THE LAST LINE ANY READER HAS TO PASS (NEW-63-4): the slice's check is
     // hourly and a failure leaves it behind; this one is the card's own last answer and it moves with
     // the page's next read.
-    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read)),
+    pageReadLine(read) === "" ? null : h("p", { className: "text-xs text-muted-foreground" }, pageReadLine(read) + " " + zoneLine()),
   );
 }
 
@@ -4902,13 +4949,11 @@ export function patchWaitingLines(patch: any = undefined, now: any = undefined) 
   const security = patch.pending_security;
   // The next run is the security updates' own sentence: it is the pass that installs THEM
   // (see patchWaiting's comment). The other packages are installed by nothing, so they get
-  // no window. The zone travels with the schedule itself (server.js puts the document's own
-  // window zone beside the hour), so every surface that draws these words says them in the
-  // tenant's zone and no caller has to carry one.
+  // no window.
   const next = installNextText(patch.install_pass, now);
-  // The try that did not finish, named by its own day in the document's zone (see failedTryText).
+  // The try that did not finish, named by its own day (see failedTryText).
   const failedText = patch.install_failed === true
-    ? failedTryText(patch.install_failed_at, now, installPassZone(patch)) : "";
+    ? failedTryText(patch.install_failed_at, now) : "";
   if (Number.isInteger(security) && security > 0) {
     lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true, failedText));
   }
@@ -4935,22 +4980,17 @@ export function patchCountsKnown(patch: any = undefined) {
 
 // installPassText is the daily package pass's clock in words, from the timer the machine
 // actually carries (server.js's installPassSchedule). "" when this build could not read the
-// timer, and the card then draws patchSecondary's sentence and states no time.
-export function installPassText(installPass: any = undefined) {
+// timer, and the card then draws patchSecondary's sentence and states no time. The timer's hour
+// is UTC and the words are the reader's hour.
+export function installPassText(installPass: any = undefined, now: any = Date.now()) {
   if (installPass === null || typeof installPass !== "object") return "";
   const at = typeof installPass.at === "string" ? installPass.at : "";
-  if (at === "") return "";
+  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(at)) return "";
+  const here = utcHourHere(at, now);
   const jitter = Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes > 0 ? installPass.jitter_minutes : 0;
-  if (jitter === 0) return "every day at " + at + " UTC";
+  if (jitter === 0) return "every day at " + here;
   const wait = jitter === 60 ? "an hour" : jitter === 1 ? "a minute" : jitter + " minutes";
-  return "every day at " + at + " UTC, up to " + wait + " later";
-}
-
-// installPassZone is the tenant's zone as the document carries it beside the pass's own clock
-// (server.js puts the window's zone there), or "" so every caller falls back to UTC.
-function installPassZone(patch: any = undefined) {
-  const pass = patch !== null && typeof patch === "object" ? patch.install_pass : null;
-  return pass !== null && typeof pass === "object" && typeof pass.zone === "string" ? pass.zone : "";
+  return "every day at " + here + ", up to " + wait + " later";
 }
 
 // failedTryText names the try that did not finish, in the reader's own zone: "This morning's"
@@ -4961,7 +5001,7 @@ export function failedTryText(at: any = undefined, now: any = undefined, zone: a
   const when = typeof at === "string" && at !== "" ? Date.parse(at) : NaN;
   if (!Number.isFinite(when)) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
-  const z = typeof zone === "string" && zone !== "" ? zone : "UTC";
+  const z = typeof zone === "string" && zone !== "" ? zone : browserZone();
   const dayOf = (ms: any) => {
     try {
       return new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
@@ -4982,10 +5022,10 @@ export function failedTryText(at: any = undefined, now: any = undefined, zone: a
   }
 }
 // installNextText turns the pass's clock (install_pass: "07:30" and its jitter, read from
-// the machine's own timer) into the NEXT run, in the tenant's own zone: "tomorrow between
+// the machine's own timer) into the NEXT run, on the reader's clock: "tomorrow between
 // 08:30 and 09:00". "" means this build cannot tell, and the caller then claims no hour.
 // The instants are UTC (systemd timers on a slice follow its clock, and a slice's is UTC);
-// only the WORDS are in the tenant's zone, which is why the two are kept apart.
+// only the WORDS are in the reader's zone, which is why the two are kept apart.
 export function installNextText(installPass: any = undefined, now: any = undefined, zone: any = "") {
   if (installPass === null || typeof installPass !== "object") return "";
   const at = typeof installPass.at === "string" ? /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(installPass.at) : null;
@@ -5000,10 +5040,7 @@ export function installNextText(installPass: any = undefined, now: any = undefin
   // A daily pass is never more than a day out; a schedule further away is not the next run.
   if (from - clockNow > 25 * 3600 * 1000) return "";
   const to = from + jitter * 60 * 1000;
-  // The tenant's own zone travels with the schedule the server read from the machine
-  // (install_pass.zone); a document that names none is read in UTC, like the timers are.
-  const carried = typeof installPass.zone === "string" && installPass.zone !== "" ? installPass.zone : "";
-  const z = typeof zone === "string" && zone !== "" ? zone : carried !== "" ? carried : "UTC";
+  const z = typeof zone === "string" && zone !== "" ? zone : browserZone();
   const dayOf = (ms: any) => {
     try {
       return new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
@@ -6642,7 +6679,7 @@ export function updateStory(view: any = undefined) {
     state: raw.state,
     version: typeof raw.version === "string" ? raw.version : "",
     headline: raw.headline,
-    sentences: raw.sentences.slice(),
+    sentences: raw.sentences.map((line: string) => readerTimes(line)),
     action,
   };
 }
@@ -8011,7 +8048,7 @@ function updateChainArmNotThisBoot(view: any = undefined) {
 // UpdateStoryBlock renders the decider's ONE story VERBATIM (main's ruling 2026-12-21):
 // the headline, each sentence in its own paragraph in the order the decider gave them,
 // and at most one control from the story's action. No state logic, no facts, no second
-// sentence and no rewriting a single byte.
+// sentence. Only its times are rewritten, into the reader's clock (readerTimes, in updateStory).
 function UpdateStoryBlock({ story, action, busy, onTap }: any = undefined) {
   return h("div", { className: "flex flex-col gap-2 rounded-md border border-border px-3 py-2" },
     h("p", { className: "font-medium" }, story.headline),
@@ -8249,6 +8286,8 @@ function PiercloudHome() {
   const detail = story === null && answer !== null && typeof answer.detail === "string" ? answer.detail : "";
   const shell: any = { className: "flex flex-col gap-2 text-sm" };
   if (readOut) shell["aria-busy"] = "true";
+  const timed = /\b\d{2}:\d{2}\b/u.test([keptReadLine, releaseCheckDrawn(view), detail,
+    ...(story === null ? [] : story.sentences)].join(" "));
   return h("div", shell,
     stateLine === "" ? null : h("p", {
       className: "text-sm text-muted-foreground",
@@ -8283,6 +8322,7 @@ function PiercloudHome() {
     story !== null ? null : countdown && keptAction !== null
       ? h(RestartCountdown, { restart: (keptAction as any).restart, busy, onTap: tap })
       : keptAction === null ? null : h(UpdateAction, { action: keptAction, busy, onTap: tap }),
+    timed ? h("p", { className: "text-xs text-muted-foreground" }, zoneLine()) : null,
     homeLines.length === 0 ? null : homeLines,
     // THE CARD DRAWS NO LINK OF ITS OWN (main's ruling 2026-12-23, on the measurement of the
     // walk's own picture). It read "Open your piercloud" and opened

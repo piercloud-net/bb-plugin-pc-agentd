@@ -6556,9 +6556,8 @@ export const UPDATE_RELEASE_ROUTE = "/update-release";
  * one line to spend.
  */
 /**
- * ownStorySentences is the SLICE'S OWN account of what happened to its last update, in the three
- * sentences a page with one paragraph spends: the decider story's headline, then its next two
- * sentences -- what stopped, why, what is kept. It is the same story app.ts's updateStory draws
+ * ownStorySentences is the SLICE'S OWN account of what happened to its last update: the decider
+ * story's sentences, or its headline when it has none. It is the same story app.ts's updateStory draws
  * (that file's own bound, and the door's), never a second composition, and it is the only account
  * left when the console cannot be reached: the console holds the withdraw row and this slice does
  * not, so the withdrawn line is not here and cannot be invented here.
@@ -6581,7 +6580,9 @@ function ownStorySentences(raw: any = undefined) {
   // will not print is still no story at all (the sentences under it are the detail of a
   // sentence that is not there), so the check stays and only the published list changes.
   if (boundedStory([raw.headline]).length === 0) return [];
-  const spoken = boundedStory(sentences.slice(0, 2));
+  // ALL OF ITS SENTENCES (user walk run 320, 2026-12-24): a cut at two dropped the line about the
+  // last good backup and the one that says when the next try runs. boundedStory caps the list at six.
+  const spoken = boundedStory(sentences);
   // A STORY WITH NO SENTENCE UNDER IT STILL HAS ITS HEADLINE: the up-to-date account is one
   // line ("Your piercloud is running version 0.3.222."), and dropping it would leave the page
   // with the release line alone where it used to say it was up to date.
