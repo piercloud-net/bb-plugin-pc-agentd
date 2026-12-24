@@ -3093,7 +3093,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // (unattended-upgrades, which pc-tenant's baseline enables); the others are not
   // security fixes, and nothing installs them by itself. With automatic updates
   // off, the pledge is not made here: DETAILS draws patchUnattendedOff.
-  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false) => {
+  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false, failedText: any = "") => {
     const one = count === 1;
     const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
     if (!security) {
@@ -3118,17 +3118,37 @@ export const UPDATE_COPY: Record<string, any> = {
     // the NEXT occurrence, in the reader's own zone (installNextText) -- so the sentence
     // names the run instead of promising an average. With no readable timer it makes no
     // promise at all: "by itself" is the fact, the hour is not invented.
-    if (typeof nextRun === "string" && nextRun !== "") {
-      return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
-    }
+    // ... AND A TRY THAT FAILED IS NOT A RUN STILL TO COME (main's word, 2026-12-24, off
+    // pc-tenant #6798; his words, and his correction of the first cut of this arm). apt stamps
+    // its install pass only when the run SUCCEEDED, so a failed morning leaves yesterday's
+    // stamp and the pass runs again at the next start -- and the timer still runs the next
+    // morning whatever happens, which "the next time your piercloud starts" hid. So: the try
+    // that failed, named by the day it happened on (an older failure is never "this morning"),
+    // then BOTH arms of what comes next -- the timer's own hour, and a restart sooner.
+    // failedText is built by patchWaitingLines, which holds the document's zone and now; ""
+    // is "no failed try this build can vouch for", and the arm above then promises as before.
+    //
     // ... AND THE PASS THAT IS OFF IS NOT A PASS THAT WILL COME (main's package-door-reader,
     // 2026-12-24): with the timer disabled or masked, "Your piercloud installs them by
-    // itself" promised an install that nothing on the machine would make. The count stays,
-    // the promise goes, and the sentence names what is true -- they wait for the pass to be
-    // back on. A timer this build could not READ draws the old sentence: "cannot tell" is
-    // not "off", and silence there would be this card guessing.
+    // itself" promised an install that nothing on the machine would make, and so would any
+    // promise about the next try. The count stays, the promise goes, and the sentence names
+    // what is true. A timer this build could not READ draws the old sentence: "cannot tell"
+    // is not "off", and silence there would be this card guessing.
     if (passOff === true) {
       return head + " Automatic installs are turned off on this piercloud, so nothing installs " + (one ? "it" : "them") + ".";
+    }
+    // ... AND NOTHING FASTER IS PROMISED (patch-hour-reader, 2026-12-24, measured). The first
+    // cut ended "or sooner if your piercloud restarts", which is false: systemd advances the
+    // TIMER's own stamp to the trigger time even when the service failed, a restart reads that
+    // stamp (not apt's upgrade-stamp), and a restart plus a stop-and-start each ran the pass
+    // zero more times. So a failed try is retried at the next elapse and nowhere sooner, and
+    // the sentence says exactly that: the try that did not finish, then the ordinary next run.
+    if (typeof failedText === "string" && failedText !== "") {
+      return head + " " + failedText
+        + (typeof nextRun === "string" && nextRun !== "" ? " The next one is " + nextRun + "." : "");
+    }
+    if (typeof nextRun === "string" && nextRun !== "") {
+      return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
     }
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself.";
   },
@@ -4886,8 +4906,11 @@ export function patchWaitingLines(patch: any = undefined, now: any = undefined) 
   // window zone beside the hour), so every surface that draws these words says them in the
   // tenant's zone and no caller has to carry one.
   const next = installNextText(patch.install_pass, now);
+  // The try that did not finish, named by its own day in the document's zone (see failedTryText).
+  const failedText = patch.install_failed === true
+    ? failedTryText(patch.install_failed_at, now, installPassZone(patch)) : "";
   if (Number.isInteger(security) && security > 0) {
-    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true));
+    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true, failedText));
   }
   const pending = patch.pending;
   if (Number.isInteger(security) && Number.isInteger(pending) && pending > security) {
@@ -4923,6 +4946,41 @@ export function installPassText(installPass: any = undefined) {
   return "every day at " + at + " UTC, up to " + wait + " later";
 }
 
+// installPassZone is the tenant's zone as the document carries it beside the pass's own clock
+// (server.js puts the window's zone there), or "" so every caller falls back to UTC.
+function installPassZone(patch: any = undefined) {
+  const pass = patch !== null && typeof patch === "object" ? patch.install_pass : null;
+  return pass !== null && typeof pass === "object" && typeof pass.zone === "string" ? pass.zone : "";
+}
+
+// failedTryText names the try that did not finish, in the reader's own zone: "This morning's"
+// only when it really was today's, and the DAY it happened on once it is not (main's word:
+// after several failed mornings the card may not call an old try "this morning's"). "" when
+// there is no instant this build can trust, and the caller then says nothing about a failure.
+export function failedTryText(at: any = undefined, now: any = undefined, zone: any = undefined) {
+  const when = typeof at === "string" && at !== "" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(when)) return "";
+  const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
+  const z = typeof zone === "string" && zone !== "" ? zone : "UTC";
+  const dayOf = (ms: any) => {
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+    } catch {
+      return "";
+    }
+  };
+  const day = dayOf(when);
+  if (day === "") return "";
+  // "This morning's" would be a lie about a try that started at 20:00 (the reader measured the
+  // comparison as days, not mornings), so the words say the DAY and the day is named after it.
+  if (day === dayOf(clockNow)) return "Today's try didn't finish.";
+  try {
+    const named = new Intl.DateTimeFormat("en-GB", { timeZone: z, weekday: "long", day: "numeric", month: "long" }).format(new Date(when));
+    return "The try on " + named + " didn't finish.";
+  } catch {
+    return "";
+  }
+}
 // installNextText turns the pass's clock (install_pass: "07:30" and its jitter, read from
 // the machine's own timer) into the NEXT run, in the tenant's own zone: "tomorrow between
 // 08:30 and 09:00". "" means this build cannot tell, and the caller then claims no hour.
