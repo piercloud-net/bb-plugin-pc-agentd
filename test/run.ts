@@ -6825,6 +6825,24 @@ cases.piPackage = async () => {
     eq("one press is one install frame", installFrames.length, 1);
     eq("the install frame is the record and nothing else", installFrames[0], { op: "package-install", record: "apr_pp_install" });
 
+    // --- ONE REQUEST, SAME WORDS, OTHER BYTES: the record cannot answer for the new bytes (main's condition,
+    // reader's first line, 2026-12-24). The queue keeps the FIRST record for a requestId, so without the facts in
+    // the fingerprint a second show would leave a card whose digest its record does not hold. The fingerprint is what
+    // endOf() compares, so the two shows must not agree.
+    const show = (digest: string) => shownFrame({
+      conversation: "2", requestId: "pp_same", kind: "pi.package",
+      // THE WORDS ARE BYTE-IDENTICAL between the two shows: only the facts differ, which is exactly the shape the
+      // reader named (a second show of the same request with the same words and other bytes).
+      headline: 'Install "dino-pkg" 1.2.3 for pi in the terminal', lines: ["It comes from npm, the public package library.", "Fingerprint K+tFV0R89WhjOczL, of this package only."],
+      yes: "Install", approve: "install", expiresAt: Date.now() + 600000,
+      facts: { name: "dino-pkg", version: "1.2.3", integrity: digest },
+    });
+    const first = show(integrity);
+    const second = show("sha512-" + createHash("sha512").update("other bytes\n").digest("base64"));
+    check("the same words and other bytes are a different question", first.fingerprint !== second.fingerprint);
+    eq("and the new question names the bytes it acts on", second.facts.integrity.startsWith("sha512-"), true);
+    eq("the old question's fingerprint is not the new one's", first.fingerprint === second.fingerprint, false);
+
     // --- a version npm does not have: the door's word, in a person's words --
     acts.answer = () => ({ ok: false, code: "not_found" });
     const missing = await ask({ requestId: "pp_missing", source: "ghost-pkg@9.9.9", name: "ghost-pkg", version: "9.9.9" }, "p3");
