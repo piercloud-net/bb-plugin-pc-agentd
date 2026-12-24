@@ -947,6 +947,8 @@ export function fakeAgentd(options: any = {}) {
       emit(conversation, { type: "turn.completed", turn: turnId, status: "completed" });
       emit(conversation, { type: "state", state: "idle" });
     },
+    // notice is a quiet line for the person: of no turn, so it may come while the chat is idle.
+    notice: (conversation: any, notice: any) => emit(conversation, { type: "notice", ...notice }),
     // push writes one frame to every open socket, unrecorded: a frame the
     // client must refuse because the watch it names is closed.
     push: (value: any) => { for (const socket of sockets) socket.write(encode(value)); },

@@ -2331,6 +2331,7 @@
                 "account.switched",
                 "accounts.resting",
                 "accounts.exhausted",
+                "notice",
                 "helper.open",
                 "subagent.report"
               ]
@@ -3140,6 +3141,33 @@
                 "line",
                 "base",
                 "accounts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "description": "A quiet line for the person, which no model reads: the pc.chat-notice entry. text is what this chat says; above, when present, is what the main chat over it says, because this chat is an agent's and only the client knows whose. It belongs to no turn. line is the entry's id, the same on every read, so a client draws one notice once. A client that does not know this type ignores it.",
+              "properties": {
+                "type": {
+                  "const": "notice"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "above": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "type",
+                "line",
+                "text"
               ],
               "additionalProperties": false
             }

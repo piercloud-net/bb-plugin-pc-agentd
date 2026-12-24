@@ -55,6 +55,7 @@ const KEEP_WARM_CLAIM = "the keep-warm switch is shown only where the row caches
 const ACCOUNT_WORDS_CLAIM = "an account is called what the person calls it and a time is on their own clock";
 const ACCOUNT_SETTING_CLAIM = "the accounts block changes the harness's setting, adds beside the first account and removes only the one it names";
 const ACCOUNT_CHAT_CLAIM = "one message is one bb turn whichever account answers it, with one line per switch";
+const QUIET_NOTICE_CLAIM = "a quiet line of the agent is drawn once, in its own chat and in the main chat over it";
 const ACCOUNT_PAGE_CLAIM = "the accounts block sends each control's one change, asks before Remove and offers no control that cannot work";
 const KEEP_WARM_WORDS_CLAIM = "the keep-warm switch says Roam's words in the Model key settings";
 const MODELS_CLAIM = "the model catalog satisfies bb's availableModelSchema";
@@ -4904,6 +4905,13 @@ const ACCOUNTS_MUTANTS = ([
   [ACCOUNT_PAGE_CLAIM, "up moves down", "src/app.ts", "order: movedOrder(ids, account.id, -1)", "order: movedOrder(ids, account.id, 1)", "accountsPage"],
   [ACCOUNT_PAGE_CLAIM, "controls are drawn where the harness cannot keep them", "src/app.ts", "several && row.managed ? [", "several ? [", "accountsPage"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+const QUIET_NOTICE_MUTANTS = ([
+  [QUIET_NOTICE_CLAIM, "an agent's line never reaches the main chat", "src/host.ts", 'if (typeof place.main === "string" && typeof event.above === "string") sayWarning(place.main, event.above);', "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a line drawn before is drawn again", "src/host.ts", "if (place?.show !== true) return;", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "a drawn line is not remembered", "src/server.ts", "await kv.set(NOTICES_SHOWN_KEY, [...shown, mark].slice(-NOTICES_SHOWN_KEPT));", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "two at once lose one", "src/server.ts", "noticesTail = answer.catch(() => undefined);", "", "quietNotice"],
+  [QUIET_NOTICE_CLAIM, "the list of drawn lines grows for ever", "src/server.ts", "[...shown, mark].slice(-NOTICES_SHOWN_KEPT)", "[...shown, mark]", "quietNotice"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 // Lane turn-watch: the frozen row (NEW-175-A) and the 409 its close was filed with.
 // Lane chat-cut (2026-12-22): a bb restart is not the end of the turn. Pier's
 // slice cut a 330 s bash tool by restarting bb, bb interred the thread, and his
@@ -4974,7 +4982,7 @@ const MACHINE_USABLE_MUTANTS = ([
   [WINDOW_BEAT_CLAIM, "any refusal clears the marker", "src/app.ts", 'error.status === 409) holderClear(node)', 'error.status !== 0) holderClear(node)', "windowBeat"],
   [MACHINE_AGAIN_CLAIM, "only the hostname ties two rows, so a machine whose host id is the same keeps its old entry", "src/app.ts", '  const hostId = typeof doc.host_id === "string" ? doc.host_id.trim() : "";', '  const hostId = "";', "machinesUsable"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
