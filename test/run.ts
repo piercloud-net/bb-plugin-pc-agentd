@@ -381,7 +381,10 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // (src/apps.ts), so the harness that imports a copy of app.ts needs that copy too.
   // The pi package card's own file travels too: the card's words and facts and the line above the composer
   // both read src/package-card.ts (2026-12-24).
-  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "question.ts", "package-card.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
+  // ... and the page-safe rule the card reads (src/who-says-owner.ts, 2026-12-24): the card decides whether to draw
+  // a button with the same rule the name chip uses, and that rule lives apart from whoami.ts because a page module must
+  // not reach node:fs. A copy of other-apps.ts without it does not load.
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "question.ts", "package-card.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -5376,7 +5379,7 @@ cases.app = async () => {
   // The rendered strings are the tenant's copy, and the r2 fold added four
   // ; comments keep theirs — the scan
   // reads literals only, so a dash in a comment is not copy.
-  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "questions.ts", "question.ts", "package-card.ts"]) {
+  for (const file of ["app.ts", "server.ts", "accounts.ts", "apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "questions.ts", "question.ts", "package-card.ts"]) {
     const literals = stringLiterals(readFileSync(join(pluginDir, "src", file), "utf8"));
     check(file + " carries no em dash in a string literal",
       literals.every((literal) => !literal.includes("\u2014")),
