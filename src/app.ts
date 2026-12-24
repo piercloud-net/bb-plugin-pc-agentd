@@ -3088,7 +3088,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // (unattended-upgrades, which pc-tenant's baseline enables); the others are not
   // security fixes, and nothing installs them by itself. With automatic updates
   // off, the pledge is not made here: DETAILS draws patchUnattendedOff.
-  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "") => {
+  patchWaiting: (count: any, security: any, unattended: any, nextRun: any = "", passOff: any = false) => {
     const one = count === 1;
     const head = String(count) + " " + (security ? "security update" : "other update") + (one ? " is" : "s are") + " waiting.";
     if (!security) {
@@ -3115,6 +3115,15 @@ export const UPDATE_COPY: Record<string, any> = {
     // promise at all: "by itself" is the fact, the hour is not invented.
     if (typeof nextRun === "string" && nextRun !== "") {
       return head + " " + (one ? "It installs " : "They install ") + nextRun + ".";
+    }
+    // ... AND THE PASS THAT IS OFF IS NOT A PASS THAT WILL COME (main's package-door-reader,
+    // 2026-12-24): with the timer disabled or masked, "Your piercloud installs them by
+    // itself" promised an install that nothing on the machine would make. The count stays,
+    // the promise goes, and the sentence names what is true -- they wait for the pass to be
+    // back on. A timer this build could not READ draws the old sentence: "cannot tell" is
+    // not "off", and silence there would be this card guessing.
+    if (passOff === true) {
+      return head + " " + (one ? "It waits" : "They wait") + " until the daily install pass is turned back on.";
     }
     return head + " Your piercloud installs " + (one ? "it" : "them") + " by itself.";
   },
@@ -4872,7 +4881,9 @@ export function patchWaitingLines(patch: any = undefined, now: any = undefined) 
   // window zone beside the hour), so every surface that draws these words says them in the
   // tenant's zone and no caller has to carry one.
   const next = installNextText(patch.install_pass, now);
-  if (Number.isInteger(security) && security > 0) lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next));
+  if (Number.isInteger(security) && security > 0) {
+    lines.push(UPDATE_COPY.patchWaiting(security, true, patch.unattended, next, patch.install_pass_off === true));
+  }
   const pending = patch.pending;
   if (Number.isInteger(security) && Number.isInteger(pending) && pending > security) {
     lines.push(UPDATE_COPY.patchWaiting(pending - security, false, patch.unattended));

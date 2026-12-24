@@ -1255,11 +1255,12 @@ function installTimerWanted() {
 }
 
 // installPassSchedule is that timer's one daily instant and its jitter, in minutes; null when
-// no unit could be read, the calendar is not the one daily form this card can date, or the
-// timer is not wanted (see installTimerWanted): the hour is a promise only an enabled timer
-// keeps. systemd's own next elapse is not on disk -- it lives on D-Bus and moves with every
-// activation -- so what this build can read is the link, the mask and the calendar, and the
-// next occurrence is drawn from those.
+// no unit could be read or the calendar is not the one daily form this card can date. "off" is
+// the other half of the answer: the units were read and systemd is not wanted to start this
+// timer (see installTimerWanted), so there is no hour AND no install coming until it is turned
+// back on -- two different things a card may not say with one blank. systemd's own next elapse
+// is not on disk (it lives on D-Bus and moves with every activation), so the next occurrence is
+// drawn from the link, the mask and the calendar.
 export function installPassSchedule() {
   const files = [APT_INSTALL_TIMER];
   try {
@@ -1295,8 +1296,11 @@ export function installPassSchedule() {
   if (!read) return null;
   const at = /^\*-\*-\*\s+([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/.exec(calendar);
   if (at === null || Number(at[1]) > 23) return null;
-  if (!installTimerWanted()) return null;
-  return { at: String(Number(at[1])).padStart(2, "0") + ":" + at[2], jitter_minutes: Math.round(jitter / 60) };
+  return {
+    at: String(Number(at[1])).padStart(2, "0") + ":" + at[2],
+    jitter_minutes: Math.round(jitter / 60),
+    off: !installTimerWanted(),
+  };
 }
 
 function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
@@ -1330,6 +1334,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
       at: installPass.at,
       jitter_minutes: Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 && installPass.jitter_minutes < 1440
         ? installPass.jitter_minutes : 0,
+      off: installPass.off === true,
     }
     : null;
   // Read once: both answers below are about the same run, and the history log is a bounded
@@ -1365,7 +1370,11 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     // The daily package pass, when this build could read the machine's timer: its instant and
     // the jitter the timer itself carries. null is "no clock this card can state", and the
     // card then says what the packages do and gives no time.
-    install_pass: pass === null ? null : { ...pass, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
+    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
+    // ... AND WHETHER THE PASS IS COMING AT ALL: true only when this build READ the units and
+    // systemd is not wanted to start them. A unit it could not read says false (not "off"),
+    // because "cannot tell" must never become "nothing will install them".
+    install_pass_off: pass !== null && pass.off === true,
     // ... AND THE RUN ITSELF: when the install pass last finished, and whether it
     // installed anything. "" / null is "this machine cannot tell", and the line then
     // falls back to the newest of apt's stamps, which is what it always dated.
