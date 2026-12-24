@@ -28,6 +28,8 @@ export type Account = {
   budget: "plan" | "api" | "";
   /** False when the relay can't serve it any more: it needs a new sign-in or key. */
   usable: boolean;
+  /** Signed in, but the person hasn't said yes with their passkey yet (gatesignins.ts), so no chat uses it. */
+  confirm: boolean;
   /** Epoch ms this piercloud tries the account again, or 0 when it isn't resting. */
   until: number;
   /** WHY it rests, as the harness classified it: "limit", "credit", "signed-out",
@@ -357,6 +359,7 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       kind: held.auth === "subscription" ? "subscription" : "key",
       budget: held.budget === "plan" || held.budget === "api" ? held.budget : "",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
+      confirm: held.confirm === true,
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
       why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",
       reset: Number.isInteger(live?.resting?.reset) ? live.resting.reset : 0,

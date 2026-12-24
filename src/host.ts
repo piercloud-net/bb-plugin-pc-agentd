@@ -33,6 +33,7 @@ import { QUESTION_CONTRACT, QUESTION_COPY, QUESTION_KIND, openQuestions, questio
 // door itself is src/acts.ts, whose two ops are the same ones Pi Roam's package card asks.
 import { PACKAGE_COPY, PACKAGE_KIND, packageFactsFrom, packageRefusalText } from "./package-card.ts";
 import { checkPackage, installPackage } from "./acts.ts";
+import { withSignIn } from "./gatesignins.ts";
 
 /** The row's own header while the rewind runs and after it lands: bb draws the label,
  * the glyph and the title (the presentation contract), this plugin draws the body. */
@@ -2342,7 +2343,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 export { awayWords, backWords, messageWaitsWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
-  const status = said === undefined && /model/.test(String(event.error || "")) ? await relayStatus() : null;
+  const status = said === undefined && /model/.test(String(event.error || "")) ? await withSignIn(await relayStatus()) : null;
   const words = said ?? failedTurnWords(event.error, status);
   const key = { providerItemId: (event.turn || "turn") + ":failure" };
   sendDeltas(threadId, [
@@ -6396,7 +6397,7 @@ async function dispatch(message: any = undefined) {
       // answered {"status":"ready"} always, so bb's setup guide drew "Pi
       // (durable) Ready" over a piercloud with no model key, whose agent cannot
       // answer a turn at all.
-      sendResult(id, { supported: true, health: providerHealth(await relayStatus()) });
+      sendResult(id, { supported: true, health: providerHealth(await withSignIn(await relayStatus())) });
       return;
     case "provider/usage":
       sendResult(id, { supported: false });
