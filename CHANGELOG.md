@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.101] - 2026-12-24
+
+<!-- USER-EDITABLE SECTION START -->
+A message sent while your piercloud's agent is not answering now waits for it. The chat says so after a moment, the message runs once when the agent is back, and Stop still gives it up. Before, it was shown as failed after five seconds and answered anyway, so sending it again ran it twice. And the access you give a computer lasts while its page is open.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A computer access lasts while the page is open (closes #581)
+- A message waits for a stalled agent and runs once (closes #583)
+
+
 ## [0.2.100] - 2026-12-24
 
 <!-- USER-EDITABLE SECTION START -->
