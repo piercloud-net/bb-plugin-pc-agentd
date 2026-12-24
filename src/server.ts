@@ -5364,9 +5364,12 @@ function handlers(bb: any = undefined) {
     "helper.open": async (input: any) => {
       const sdk = pluginSdk(bb);
       let projectId: any;
+      let environmentId: any;
       try {
         const listed = await sdk.threads.list({ threadIds: [input.sourceThreadId], limit: 1 });
-        projectId = Array.isArray(listed) ? listed[0]?.projectId : undefined;
+        const parent = Array.isArray(listed) ? listed[0] : undefined;
+        projectId = parent?.projectId;
+        environmentId = parent?.environmentId;
       } catch {
         projectId = undefined;
       }
@@ -5384,7 +5387,12 @@ function handlers(bb: any = undefined) {
       const thread = await sdk.threads.spawn({
         projectId,
         providerId: "pi-durable",
-        environment: { type: "project-default" },
+        // The parent's own folder, as spawnAgentThread does. bb's default for a child
+        // of a chat in a git repo is a new worktree, which runs the repo's setup
+        // script as bb's user, and a slice has that plugin off: bb then answers 409.
+        environment: typeof environmentId === "string" && environmentId !== ""
+          ? { type: "reuse", environmentId }
+          : { type: "project-default" },
         parentThreadId: input.sourceThreadId,
         lifecycleOwnerThreadId: input.sourceThreadId,
         parentNotifications: "off",
