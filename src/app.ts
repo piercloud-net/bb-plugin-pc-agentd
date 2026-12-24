@@ -8363,6 +8363,18 @@ export const ACCESS_COPY: Record<string, any> = {
   replaceGo: "Replace my passkey",
   cancel: "Cancel",
   doorDown: "Admin access is not running on your piercloud right now. It starts again by itself.",
+  // A door the person switched off does not come back by itself, and nothing here starts it.
+  doorOff: "Admin access is switched off on your piercloud. It stays off until you ask the agent to switch it on.",
+  // The door's own data is gone, so its guard keeps it down until the owner accepts a new
+  // start. The press is that acceptance (pc-teleport-door, state "reset"), and the first start
+  // makes new certificates, which is the wait.
+  resetHeadline: "Your admin access was reset.",
+  resetBody: "Its data is gone from your piercloud, so your earlier passkeys no longer sign in. Set it up again to make a new one. This can take a minute or two.",
+  resetGo: "Set it up again",
+  // One press at a time: the page that pressed, another one, and a second press all read this.
+  settingUp: "Terminal and admin access is being set up. This can take a minute or two, and there is nothing to press meanwhile.",
+  resetFailed: (why: string) => "That did not work. Your piercloud says: " + why,
+  homeReset: "Terminal and admin access was reset. Your earlier passkeys no longer sign in.",
   unreadable: "We cannot show your admin access right now. Reload this page in a minute.",
   failed: "That did not work. Try again in a minute.",
   // The door admits one call per five seconds, so a double tap is answered 429
@@ -8396,6 +8408,8 @@ async function accessEnroll(mode: any = undefined) {
   if (!res.ok) {
     const busy: any = new Error(String(res.status));
     busy.status = res.status;
+    const said = await res.json().catch(() => null);
+    busy.why = said !== null && typeof said === "object" && typeof said.why === "string" ? said.why : "";
     throw busy;
   }
   return res.json();
@@ -8491,7 +8505,7 @@ function useAdminAccess() {
   // slowly otherwise, and at once when this tab regains focus.
   const state = view === null ? "loading" : view.state;
   useEffect(() => {
-    const every = state === "pending" ? 2500 : 30000;
+    const every = state === "pending" || state === "starting" ? 2500 : 30000;
     const id = setInterval(() => { void refresh(); }, every);
     const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus);
@@ -8536,7 +8550,9 @@ function useAdminAccess() {
     } catch (err: any) {
       tab.close();
       setMessage(err !== null && typeof err === "object" && err.status === 429
-        ? ACCESS_COPY.slowDown : ACCESS_COPY.failed);
+        ? ACCESS_COPY.slowDown
+        : err !== null && typeof err === "object" && typeof err.why === "string" && err.why !== ""
+          ? ACCESS_COPY.resetFailed(err.why) : ACCESS_COPY.failed);
     } finally {
       setBusy(false);
     }
@@ -8550,7 +8566,7 @@ function useAdminAccess() {
 // that mints one, wearing the same words, so there is never a claim about a
 // page this code opened.
 function AccessOpen(props: any = undefined) {
-  const { busy, invite, start } = props;
+  const { busy, invite, start, label } = props;
   if (invite !== "") {
     return h("a", {
       href: invite, target: "_blank", rel: "noreferrer", className: ACCESS_PRIMARY,
@@ -8559,19 +8575,22 @@ function AccessOpen(props: any = undefined) {
   return h("button", {
     type: "button", disabled: busy, className: ACCESS_PRIMARY,
     onClick: () => { void start("first"); },
-  }, busy ? ACCESS_COPY.starting : ACCESS_COPY.openAgain);
+  }, busy ? ACCESS_COPY.starting : label || ACCESS_COPY.openAgain);
 }
 
 // The home's needs-action line: draws only while a passkey is waiting to be
-// made, and carries the same control as the panel's pending state (the link
-// once the invitation exists, the tap that mints it until then).
+// made or the access was reset (the alert for that sends the person here), and
+// carries the same control as the panel's pending state (the link once the
+// invitation exists, the tap that mints it until then).
 export function AdminAccessHomeLine() {
-  const { state, busy, message, invite, start } = useAdminAccess();
-  if (state !== "pending") return null;
+  const { view, state, busy, message, invite, start } = useAdminAccess();
+  const reset = state === "reset" && view.held !== true;
+  if (state === "starting" || (reset && busy)) return h("p", { className: "text-sm" }, ACCESS_COPY.settingUp);
+  if (state !== "pending" && !reset) return null;
   return h("div", { className: "flex flex-col gap-2 text-sm" },
     h("div", { className: "flex flex-wrap items-center gap-2" },
-      h("p", { className: "flex-1" }, ACCESS_COPY.homeLine),
-      h(AccessOpen, { busy, invite, start })),
+      h("p", { className: "flex-1" }, reset ? ACCESS_COPY.homeReset : ACCESS_COPY.homeLine),
+      h(AccessOpen, { busy, invite, start, label: reset ? ACCESS_COPY.resetGo : "" })),
     message === "" ? null : h("p", { className: "text-muted-foreground" }, message));
 }
 
@@ -8586,8 +8605,16 @@ export function AdminAccessPanel() {
 
   if (state === "loading") {
     body.push(muted(ACCESS_COPY.loading, "loading"));
+  } else if ((state === "door_down" || state === "reset") && view.held === true) {
+    body.push(muted(ACCESS_COPY.doorOff, "held"));
   } else if (state === "door_down") {
     body.push(muted(ACCESS_COPY.doorDown, "down"));
+  } else if (state === "starting" || (state === "reset" && busy)) {
+    body.push(muted(ACCESS_COPY.settingUp, "starting"));
+  } else if (state === "reset") {
+    body.push(h("p", { key: "h", className: "font-medium" }, ACCESS_COPY.resetHeadline));
+    body.push(muted(ACCESS_COPY.resetBody, "b"));
+    body.push(h(AccessOpen, { key: "open", busy, invite, start, label: ACCESS_COPY.resetGo }));
   } else if (state === "unreadable") {
     body.push(muted(ACCESS_COPY.unreadable, "unreadable"));
   } else if (state === "off") {
