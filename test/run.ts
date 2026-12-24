@@ -17,7 +17,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fakeAgentd, fakeAdminRelay, fakeBb, helloResult, listResult, tempSocketDir } from "./fakes.ts";
 import { QUESTION_CONTRACT, QUESTION_COPY, openQuestions, questionFrom } from "../src/question.ts";
-import { askEverywhere, lostCard, shownFrame } from "../src/questions.ts";
 import {
   BB_DEFAULT_REASONING_LEVEL,
   bundleDefaultReasoningLevel,
@@ -27,6 +26,11 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pluginDir = resolve(process.env.PC_PLUGIN_DIR || join(here, ".."));
+// THE QUEUE'S OWN MODULE COMES FROM THE TREE UNDER TEST, not from beside this file: a mutant runner copies the plugin
+// to PC_PLUGIN_DIR and mutates the copy, and a STATIC import here read the original, so a mutant in src/questions.ts
+// could never go red (lane bb-package-card, 2026-12-24 — the fingerprint's preimage had exactly that hole). Loaded
+// like loadHost loads host.ts, from pluginDir, and eagerly because the cases below use it.
+const { askEverywhere, lostCard, shownFrame } = await import(pathToFileURL(join(pluginDir, "src", "questions.ts")).href);
 const repoRoot = resolve(join(here, ".."));
 // The shared schema lives at the repo root. mutants.ts runs this file from a
 // copy of the plugin alone, where that root does not exist, so it names the
@@ -20191,7 +20195,7 @@ cases.questions = async () => {
       if (row.state === "answered" && params.do === "failed") row.state = "failed";
       return { questions: over.gone ? [] : [{ ...row }] };
     };
-    const answer = askEverywhere((signal) => new Promise((resolve) => {
+    const answer = askEverywhere((signal: any) => new Promise((resolve) => {
       press = resolve;
       signal.addEventListener("abort", () => { closed = true; resolve({ outcome: "cancelled", reason: "interrupted" }); });
     }), call, question);

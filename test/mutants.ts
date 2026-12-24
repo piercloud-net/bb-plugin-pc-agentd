@@ -2321,12 +2321,18 @@ const allMutants = [
     case: "piPackage",
   },
   {
-    // NOTE (lane bb-package-card, 2026-12-24): no mutant for the fingerprint's preimage lives here, and that is a GAP
-    // in this harness rather than a judgement: run.ts imports ../src/questions.ts STATICALLY, so a copy of the plugin
-    // under PC_PLUGIN_DIR has no effect on it and a mutant there can never go red. The case that guards it
-    // ("the same words and other bytes are a different question") was proved red by hand against a hand-mutated
-    // tree; the fix is to load questions.ts through PC_PLUGIN_DIR like loadHost does, and then this mutant belongs
-    // here. Owed to the night list.
+    // THE FINGERPRINT IS OF WHAT A YES ACTS ON (main's condition, 2026-12-24): without the facts in the preimage, a
+    // second show of one request with the same words and other bytes keeps the FIRST record's answer, so a card can
+    // show a digest its record does not hold. run.ts now loads src/questions.ts from PC_PLUGIN_DIR, which is what
+    // lets this one go red at all.
+    claim: PI_RECORD_CLAIM,
+    name: "the fingerprint is of the words only, so other bytes read as the same question",
+    file: "src/questions.ts",
+    from: 'update(JSON.stringify([question.kind, subject, lines, facts]))',
+    to: 'update(JSON.stringify([question.kind, subject, lines]))',
+    case: "piPackage",
+  },
+  {
     // A daemon that cannot carry the facts refuses the very frame the yes depends on: a card there is a question whose
     // answer lands nowhere (main's condition, 2026-12-24).
     claim: PI_DOOR_CLAIM,
