@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - The missing key is said once, not twice (closes #651)
+- Ready only when a key really works, not because the plugin is installed (closes #653)
 
 
 ## [0.2.111] - 2026-12-24
