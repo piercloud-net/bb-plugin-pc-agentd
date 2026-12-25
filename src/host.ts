@@ -2082,7 +2082,23 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
 const MODEL_ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 const MODEL_KEY_PLACE = "Settings → Pi (durable) → Model key";
 
+// A PIERCLOUD WITHOUT THE MODEL RELAY (pc-tenant's slice_agent_model_relay_off): the
+// same switch src/server.ts answers on. There is no unit on this socket at all, so this
+// side reads nothing and says so, instead of drawing a relay's silence over a piercloud
+// that has none: the person would read "the model relay did not answer" while the truth
+// is that the keys are in Secrets and bb cannot see them from here.
+const MODEL_RELAY_OFF = process.env.PC_MODEL_RELAY_OFF_FILE || "/etc/pc/model-relay-off";
+function relayOff(): boolean {
+  try {
+    statSync(MODEL_RELAY_OFF);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function relayStatus() {
+  if (relayOff()) return Promise.resolve(null);
   return new Promise((resolve) => {
     const req = httpRequest({ socketPath: MODEL_ADMIN_SOCKET, path: "/v1/status", method: "GET", timeout: 3000 }, (res) => {
       const chunks: any = [];
@@ -2171,6 +2187,16 @@ function providerHealth(status: any = undefined) {
     loginCommand: null,
   };
   if (status === null || typeof status !== "object") {
+    // The switch's own sentence: not "a read failed", which is what "unknown" draws (and
+    // what a person then retries forever). "unauthenticated" is the bare row a key
+    // nothing has proven gets, and the line says what is true of THIS piercloud.
+    if (relayOff()) {
+      return {
+        ...base,
+        status: "unauthenticated",
+        statusMessage: "Your piercloud keeps its AI keys in Secrets now, so bb cannot read here whether your agent can answer a turn. Start a chat: it answers, or says what it needs.",
+      };
+    }
     return {
       ...base,
       status: "unknown",

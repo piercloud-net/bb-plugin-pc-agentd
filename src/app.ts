@@ -41,7 +41,7 @@ import {
   useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { ACCOUNTS_PLACE, MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { ACCOUNTS_PLACE, KEYS_IN_SECRETS, MODEL_WALK_COPY, PROVIDERS_FROM_RELEASE, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
@@ -795,6 +795,15 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
   const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));
   const lines = state.lines;
 
+  // A PIERCLOUD WITHOUT THE MODEL RELAY (/etc/pc/model-relay-off): the secret gate keeps
+  // the keys, and the form has nowhere to put one. The card then says where a key is set
+  // now, in the words Pi Roam's Accounts screen uses, instead of drawing tiles that cannot
+  // work. Every hook above has run: this return changes no hook order.
+  if (read?.status?.relay_off === true) {
+    return h("section", { className: "flex flex-col gap-2", "data-relay-off": "keys" },
+      h("p", { className: "text-sm text-muted-foreground" }, KEYS_IN_SECRETS));
+  }
+
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
       "No AI connected yet. You can connect one later in Settings, under Pi (durable), Configuration, Model.");
@@ -1487,12 +1496,16 @@ function ProviderRows() {
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
+  // A piercloud without the model relay takes its providers from its own release: no
+  // row is added or edited, and this box says that instead of offering a dead Add.
+  const [off, setOff] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const listed: any = await rpc.call("provider.list");
       setRows((listed.providers ?? []).filter((entry: any) => entry.custom === true));
       setVersion(Number.isInteger(listed.rows_version) ? listed.rows_version : 0);
+      setOff(listed.relay_off === true);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
       setTone("error");
@@ -1519,6 +1532,12 @@ function ProviderRows() {
       setBusy(false);
     }
   };
+
+  if (off) {
+    return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm", "data-relay-off": "providers" },
+      h("p", { className: "font-medium" }, "Your own providers"),
+      h("p", { className: LABEL_CLASS }, PROVIDERS_FROM_RELEASE));
+  }
 
   if (editing !== null) {
     return h(ProviderEditor, {
