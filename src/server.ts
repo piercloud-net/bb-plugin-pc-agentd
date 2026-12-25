@@ -3490,6 +3490,23 @@ const emptyInput = objectSchema((value: any) => {
   return null;
 });
 
+/** The Updates read's ONE field (376-A): the load a page makes by opening it says so, because that
+ * load is the question the console is asked for (the handler and updateIntentRead below). It is
+ * declared HERE and not only in the handler: bb validates a plugin rpc's input against this
+ * schema BEFORE the handler runs, so a mount read over `emptyInput` would be refused as "unknown
+ * field", the handler would never run, and the two pages that open onto this question would lose
+ * their whole update state (the reader's finding on #714, 2026-12-25). Absent stays the tick's
+ * answer, which asks nothing. */
+const updatesStatusInput = objectSchema((value: any) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "open") return "unknown field " + JSON.stringify(key);
+  }
+  if (value.open !== undefined && typeof value.open !== "boolean") return "open must be true or false";
+  return null;
+});
+
 /** Which account of its provider a key or a sign-in is for. Absent is the first one,
  * as it always was; "new" adds one, with the person's own name for it; an account id
  * replaces that account's key or sign-in in place, so its name and its place in the
@@ -5973,7 +5990,7 @@ const contract = {
   "seen.status": { input: emptyInput, output: statusOutput },
   // The updates card (T-C, an earlier fix): the read of the root tool's
   // document and the three taps that write the spool it already answers.
-  "updates.status": { input: emptyInput, output: updatesOutput },
+  "updates.status": { input: updatesStatusInput, output: updatesOutput },
   "updates.apply": { input: tapInput, output: tapOutput },
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },

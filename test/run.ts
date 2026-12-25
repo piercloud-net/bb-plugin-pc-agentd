@@ -17584,6 +17584,18 @@ cases.updatesOpenAsksAgain = async () => {
     rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
   });
   const open = () => registered.handlers["updates.status"]({ open: true });
+  // THE FIELD IS ON THE CONTRACT, NOT ONLY IN THE HANDLER (the reviewer's finding on #714,
+  // 2026-12-25): bb validates a plugin rpc's input against this schema BEFORE the handler, so a
+  // mount read passing {open:true} over `emptyInput` is refused as "unknown field", the handler
+  // never runs, and the two pages this change is for would draw nothing at all. The schema is
+  // asked here, exactly as bb asks it.
+  const accepts = (input: any) => {
+    const answer: any = registered.contract["updates.status"].input["~standard"].validate(input);
+    return answer === null || answer === undefined || answer.issues === undefined;
+  };
+  eq("... and the contract accepts the open read the page makes", accepts({ open: true }), true);
+  eq("... and no field at all, which is every tick of the card", [accepts({}), accepts(undefined)], [true, true]);
+  eq("... and refuses a field this read does not have", accepts({ opens: true }), false);
   try {
     // 07:44:12 -- the walk's first load of the page: it asks, and the console answers the
     // withdrawal.
