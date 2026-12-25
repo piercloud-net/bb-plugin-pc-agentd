@@ -17524,6 +17524,110 @@ cases.updatesReleasePress = async () => {
     "Try again with your passkey");
 };
 
+// THE PAGE A PERSON OPENS ASKS THE CONSOLE ITSELF (376-A, user walk run 376, tenant test,
+// 2026-12-25 07:44:12-07:46:57Z). The console's own card read "Version 0.3.249 is ready for your
+// approval" at 07:45:05. A fresh tab opened on the piercloud's Settings > Updates at 07:45:30 drew
+// 0.3.248's withdrawal, and only a load at 07:46:57 drew the offer: the answer another load had
+// left in this server's memory was inside its minute (UPDATE_INTENT_TTL_MS), and the second load
+// was answered as one read of the first. A page's open is the one load that is a QUESTION, so an
+// open read answers from memory only while that memory is UPDATE_INTENT_OPEN_MS old and otherwise
+// is the read itself -- once, and never faster than the floor that already keeps one page from
+// asking the console twice in five seconds.
+cases.updatesOpenAsksAgain = async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pc-open-asks-"));
+  const statusPath = join(dir, "update-status.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // THE CONSOLE'S TWO ANSWERS, in the order the walk met them: the withdrawal of 0.3.248 that
+  // test's own 07:44 check drew, and -- from 07:45:05 -- the offer of 0.3.249.
+  const withdrawn = { state: "withdrawn", from: "0.3.247", to: "0.3.248", running: "0.3.247" };
+  const offered = { state: "available", from: "0.3.247", to: "0.3.249", signed_by: "piercloud" };
+  let answer: any = withdrawn;
+  const asks: string[] = [];
+  const intent = createHttpServer((req, res) => {
+    asks.push(String(req.url || ""));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answer));
+  });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before = {
+    status: process.env.PC_UPDATE_STATUS_FILE, spool: process.env.PC_UPDATE_SPOOL,
+    url: process.env.PC_UPDATE_INTENT_URL, alias: process.env.PC_TENANT_USER,
+    failed: process.env.PC_CONVERGE_FAILED_FILE, reason: process.env.PC_CONVERGE_REASON_FILE,
+    stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "test";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // THE SLICE'S OWN RECORD AT 07:44, as the walk read it: 0.3.247 running, its pass at 0.3.248
+  // stopped, and the answer its own check brought back at 07:44:00Z.
+  writeFileSync(statusPath, JSON.stringify({
+    v: 1, state: "failed", generated_at: "2026-12-25T07:44:00Z",
+    running: { version: "0.3.247" },
+    last_result: { action: "apply", version: "0.3.248", at: "2026-12-25T07:39:10Z", outcome: "failed" },
+    console_offer: { answer: "withdrawn", checked_at: "2026-12-25T07:44:00Z" },
+  }) + "\n");
+  // The wall clock the walk read, frozen, and ONE server module for all four loads: the plugin's
+  // server half outlives every page, which is the whole of this defect.
+  const realNow = Date.now;
+  const wall = (iso: any) => { Date.now = () => Date.parse(iso); };
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const open = () => registered.handlers["updates.status"]({ open: true });
+  try {
+    // 07:44:12 -- the walk's first load of the page: it asks, and the console answers the
+    // withdrawal.
+    wall("2026-12-25T07:44:12Z");
+    const first = await open();
+    eq("the page's open asks the console", asks.length, 1);
+    eq("... and what it draws is the console's own withdrawal", first.platform.state, "withdrawn");
+    // 07:44:16 -- a load four seconds later is inside the open read's own floor: one page, one ask.
+    wall("2026-12-25T07:44:16Z");
+    eq("... and a load four seconds later is answered without a second ask",
+      [(await open()).platform.state, asks.length], ["withdrawn", 1]);
+    // 07:44:20 -- and eight seconds after that ask the page's own answer is older than the open
+    // read's memory, so this one asks again: the window is five seconds, NOT the minute a page
+    // inside its load cache gets (that minute is what the walk's 07:45:30 tab read).
+    wall("2026-12-25T07:44:20Z");
+    eq("... and an open load eight seconds later does ask again",
+      [(await open()).platform.state, asks.length], ["withdrawn", 2]);
+    // 07:45:05 -- the console offers 0.3.249, exactly as its own card read.
+    answer = offered;
+    // 07:45:30 -- the fresh tab the walk opened. It asks, because the answer it would have drawn
+    // was from before the offer, and the offer is what it draws.
+    wall("2026-12-25T07:45:30Z");
+    const opened = await open();
+    eq("... a page opened 25 seconds after the offer asks again", asks.length, 3);
+    eq("... and draws the offer the console is making, not the answer from before it",
+      [opened.platform.state, opened.platform.offer], ["available", "0.3.249"]);
+    // ... AND NOBODY POLLS THE CONSOLE FASTER (main's bound on the fix): the tick a card draws on
+    // is not an open, and it keeps the answer it holds without asking again.
+    wall("2026-12-25T07:45:31Z");
+    await registered.handlers["updates.status"]({});
+    eq("... while the card's own tick asks nothing", asks.length, 3);
+  } finally {
+    Date.now = realNow;
+    intent.close();
+    if (before.status === undefined) delete process.env.PC_UPDATE_STATUS_FILE; else process.env.PC_UPDATE_STATUS_FILE = before.status;
+    if (before.spool === undefined) delete process.env.PC_UPDATE_SPOOL; else process.env.PC_UPDATE_SPOOL = before.spool;
+    if (before.url === undefined) delete process.env.PC_UPDATE_INTENT_URL; else process.env.PC_UPDATE_INTENT_URL = before.url;
+    if (before.alias === undefined) delete process.env.PC_TENANT_USER; else process.env.PC_TENANT_USER = before.alias;
+    if (before.failed === undefined) delete process.env.PC_CONVERGE_FAILED_FILE; else process.env.PC_CONVERGE_FAILED_FILE = before.failed;
+    if (before.reason === undefined) delete process.env.PC_CONVERGE_REASON_FILE; else process.env.PC_CONVERGE_REASON_FILE = before.reason;
+    if (before.stopped === undefined) delete process.env.PC_CONVERGE_STOPPED_FILE; else process.env.PC_CONVERGE_STOPPED_FILE = before.stopped;
+  }
+};
+
 cases.updatesReleaseRoute = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-release-route-"));
   const statusPath = join(dir, "update-status.json");

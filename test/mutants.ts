@@ -5064,7 +5064,17 @@ const RELEASE_PRESS_MUTANTS = ([
   [RELEASE_PRESS_CLAIM, "the label is rewritten on its way to the page, so one press has two names", "src/server.ts", "  return { kind: \"approve\", label: action.label, version: action.version };", "  return { kind: \"approve\", label: action.label + \".\", version: action.version };", "updatesReleasePress"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any).concat(RELEASE_PRESS_MUTANTS as any);
+// A PAGE THAT OPENS ASKS ITS OWN QUESTION (376-A, user walk run 376, tenant test 2026-12-25): the
+// console's card read the offer of 0.3.249 at 07:45:05, and a fresh tab opened on the piercloud's
+// Settings > Updates at 07:45:30 drew the withdrawal from before it -- two loads inside a minute
+// were answered as one read.
+const OPEN_ASKS_CLAIM = "a page that opens asks the console itself, and the answer it draws is the one made for its own question";
+const OPEN_ASKS_MUTANTS = ([
+  [OPEN_ASKS_CLAIM, "an open page is answered from the minute's memory again, so the offer waits for a later load", "src/server.ts", "  const fresh = sameQuestion && now - held.at < (open === true ? UPDATE_INTENT_OPEN_MS : UPDATE_INTENT_TTL_MS);", "  const fresh = sameQuestion && now - held.at < UPDATE_INTENT_TTL_MS;", "updatesOpenAsksAgain"],
+  [OPEN_ASKS_CLAIM, "the page does not wait for the read its own open started, so it draws the answer from before it", "src/server.ts", "      if (open === true) return start();", "      start();", "updatesOpenAsksAgain"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any).concat(RELEASE_PRESS_MUTANTS as any).concat(OPEN_ASKS_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
