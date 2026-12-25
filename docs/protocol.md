@@ -104,6 +104,24 @@ prompt stay byte-identical to what a dedicated slice sent before.
 
 ## When the daemon is not there
 
-The plugin is a client: with no socket, \`thread/start\` is refused with a sentence naming the daemon, the
-path it tried and the check to run (\`systemctl status pc-agentd\` on a slice). It never reports a bare
-\`ENOENT\`, and it does not retry forever.
+The plugin is a client, and a piercloud's first minutes are a START rather than a fault: its Home opens
+about 80 s after the passkey press, its agent's first answer comes about 200 s later, and nothing is
+listening at `PC_AGENT_SOCKET` in between. So a request that needs the agent is tried again instead of
+failing on its first try, and how long it waits is one rule (`patienceFor` in `src/host.ts`):
+
+- a **start** (bb's `thread/start`, which is a chat's first message) waits up to **100 s** while this
+  bridge has never heard the agent (`hello`). That sits under bb's own 2-minute thread-creation bound
+  (`packages/agent-runtime/src/runtime.ts`, `DEFAULT_THREAD_CREATION_REQUEST_TIMEOUT_MS`), because a
+  wait bb cuts is a second, worse error over the one the plugin owes the person. A retry cannot fork
+  the chat: `create` reuses a conversation that never ran and the schema says so itself
+  (`protocol/pc-agent-1.json`, `create.fresh`: "a retried start never forks").
+- once the agent has answered this bridge, a start and every `submit`/`steer` wait the shorter, older
+  bounds — **30 s** when nothing is listening, **75 s** when the daemon takes the request and says
+  nothing — because a silence there is the daemon going away, not coming.
+- past the bound the chat says what happened, in words a tenant can act on. A start that never saw the
+  agent ends with `agent-not-started` ("did not start yet ... press Resend"), never the Restart card
+  over an agent that is on its way; a start that waited over an agent which had answered keeps its own
+  refusal. In both, bb's own Resend keeps the words.
+
+Nothing is reported as a bare `ENOENT`, and nothing retries forever. A start that needs longer than bb's
+own bound is a change in bb (a provider asking for a longer one), not in this plugin.

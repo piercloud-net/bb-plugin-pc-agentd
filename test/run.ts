@@ -1536,59 +1536,91 @@ cases.frameCaps = async () => {
 // spins forever and even the interrupt cannot cancel it. Three wedges are
 // pinned: no answer to hello, no answer to create after a completed handshake,
 // and a hello that names another proto.
+//
+// A START IS TRIED AGAIN SINCE 2026-12-25 (startWithPatience), so what a silent
+// daemon produces is a RETRIED START with one bound at its end — never a refusal
+// at the first exchange's 5 s. While this bridge has never heard the agent the
+// retries run for the start's own patience (100 s, inside bb's own 2-minute
+// thread-creation bound), and they end in the plain sentence, never the Restart
+// card. cases.startWait drives the same rule from the other side.
 cases.timeout = async () => {
   // (1) the handshake bound: a daemon that answers nothing, not even hello.
   const silent = fakeAgentd({ silent: true });
   await silent.listen();
   const silentHost = await loadHost(silent.socketPath);
   const silentOut = captureStdout();
+  const silentClock = fakeClock();
   try {
-    const started = Date.now();
     silentHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_silent", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a bounded refusal from a silent daemon", () => silentOut.messages.some((m: any) => m.id === 1), 12000);
+    // The one line, before any bound: the person is told this is a start, not a fault.
+    await silentClock.until("the waiting line of a start", () => deltasFor(silentOut.messages, "thr_silent").some((d: any) => d.kind === "provider.warning"), 5000);
+    eq("a start that waits says so, in the start's own words",
+      deltasFor(silentOut.messages, "thr_silent").filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary), [silentHost.messageWaitsWords(true)]);
+    // Past one exchange's bound and NOT failed: the same create is written again.
+    await silentClock.advance(20000);
+    eq("the start is not refused at one exchange's bound", silentOut.messages.filter((m: any) => m.id === 1).length, 0);
+    check("the start dialled again", silent.state.connections > 1, String(silent.state.connections));
+    // The handshake went out and was never answered, so no attempt got as far as
+    // writing create: the bound covers the dial and the handshake too.
+    eq("no create reached a daemon that answers nothing", silent.state.frames.filter((f: any) => f.op !== "hello"), []);
+    check("the connection the bound gave up on was torn down", silent.state.closed >= 1, String(silent.state.closed));
+    // The end: the plain sentence, inside bb's own thread-creation bound.
+    await silentClock.until("the plain end of a start that never saw the agent", () => silentOut.messages.some((m: any) => m.id === 1), 130000);
     const answer = silentOut.messages.find((m: any) => m.id === 1);
-    check("a silent daemon fails the request instead of hanging",
-      /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
-    check("the refusal arrives inside the bound", Date.now() - started < 15000, String(Date.now() - started) + " ms");
-    // The handshake went out and was never answered, so the request never got
-    // as far as writing create: the bound covers the dial and the handshake too.
-    eq("only the handshake reached the daemon", silent.state.frames.map((f: any) => f.op), ["hello"]);
-    await waitFor("the torn-down connection", () => silent.state.closed >= 1, 5000);
+    eq("a start that never saw the agent ends in the plain sentence", answer.error?.message, silentHost.startEndWords());
+    check("... never the Restart card over an agent that is only starting",
+      !String(answer.error?.message).includes("restart your piercloud") && !String(answer.error?.message).includes("is not running"),
+      answer.error?.message);
+    check("... and inside bb's own 2-minute thread-creation bound", silentClock.now < 120000, String(silentClock.now) + " ms of virtual time");
   } finally {
+    silentClock.restore();
     silentOut.restore();
     await silent.close();
   }
 
   // (2) the per-request bound: hello is answered, create is not. The connection
-  // is dropped and the next request dials again instead of writing into the
-  // dead socket. The fake wakes up for that second request, so the recovery is
-  // asserted end to end and not just the failure.
+  // is dropped and the start writes the same frame again on the next dial
+  // instead of giving the chat up. The fake wakes up for a later attempt, so the
+  // recovery is asserted end to end and not just the failure.
   const options: any = { silentAfterHello: true };
   const half = fakeAgentd(options);
   await half.listen();
   const halfHost = await loadHost(half.socketPath);
   const halfOut = captureStdout();
+  const halfClock = fakeClock();
+  const creates = () => half.state.frames.filter((f: any) => f.op === "create");
   try {
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a bounded refusal from a daemon that answered hello", () => halfOut.messages.some((m: any) => m.id === 1), 12000);
+    // The handshake is the agent's first word, so this bridge HAS spoken to it:
+    // the start's longer bound does not apply and nothing is said about a start.
+    await halfClock.advance(2000);
+    eq("no waiting line over an agent that answered once", deltasFor(halfOut.messages, "thr_half").filter((d: any) => d.kind === "provider.warning").length, 0);
+    await halfClock.until("the start's own retry", () => creates().length >= 2, 20000);
+    eq("... the same thread every time, so a start that never ran is reused",
+      [...new Set(creates().map((f: any) => f.thread))], ["thr_half"]);
+    eq("the start is not refused inside the older bound", halfOut.messages.filter((m: any) => m.id === 1).length, 0);
+    await halfClock.until("a daemon that answers hello and nothing else", () => halfOut.messages.some((m: any) => m.id === 1), 90000);
     const answer = halfOut.messages.find((m: any) => m.id === 1);
-    check("a daemon that answers hello and nothing else fails the request",
+    check("a daemon that answers hello and nothing else fails the start inside the older bound",
       /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal names no frame payload", !/thr_half|conv-/.test(answer.error?.message ?? ""));
-    eq("the handshake ran once", half.state.frames.filter((f: any) => f.op === "hello").length, 1);
-    await waitFor("the torn-down connection", () => half.state.closed >= 1, 5000);
+    check("... and it is the bound's own words, never a start's sentence",
+      answer.error?.message !== halfHost.startEndWords(), answer.error?.message);
+    check("the connection the bound gave up on was torn down", half.state.closed >= 1, String(half.state.closed));
 
     options.silentAfterHello = false;
     // turn/start carries no cwd, so it cannot retry a create the drop lost —
     // the thread is announced again first, then the turn goes through.
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the retried thread", () => halfOut.messages.some((m: any) => m.id === 2), 12000);
+    await halfClock.until("the thread the retried start never made", () => halfOut.messages.some((m: any) => m.id === 2), 20000);
+    check("the chat opens once the daemon reads again",
+      typeof halfOut.messages.find((m: any) => m.id === 2)?.result?.providerThreadId === "string", JSON.stringify(halfOut.messages.find((m: any) => m.id === 2)));
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_half", clientRequestId: "turn-half", input: [{ type: "text", text: "go" }], options: {} } }));
-    await waitFor("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d: any) => d.kind === "turn.boundary"), 20000);
-    eq("the next request dialled again", half.state.connections, 2);
+    await halfClock.until("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d: any) => d.kind === "turn.boundary"), 30000);
     eq("the turn after the drop completed",
       deltasFor(halfOut.messages, "thr_half").filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
   } finally {
+    halfClock.restore();
     halfOut.restore();
     await half.close();
   }
@@ -1609,6 +1641,84 @@ cases.timeout = async () => {
   } finally {
     otherOut.restore();
     await other.close();
+  }
+};
+
+// cases.startWait: A CHAT'S FIRST MESSAGE WAITS FOR ITS AGENT (2026-12-25). On a new piercloud the
+// door opens about 80 s after the passkey press and the agent's first answer comes about 200 s later,
+// so the minutes in between are a START. thread/start was one create with no retry: the chat answered
+// "your piercloud's agent is not running ... restart your piercloud" over a piercloud that was still
+// starting, and the message sat behind a Resend nobody had pressed. Three things are pinned here: a
+// start waits past the bound a departed daemon gets and opens by itself once the agent is up; a bridge
+// that has already spoken to the agent does NOT wait the start's long bound; and a person's Stop ends
+// the wait.
+cases.startWait = async () => {
+  const options: any = {};
+  const agent = fakeAgentd(options);
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const clock = fakeClock();
+  const start = (id: number, threadId: string) =>
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
+  const said = (threadId: string) => deltasFor(out.messages, threadId).filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+  try {
+    // (a) THE MEASURED SHAPE: the door is open and nothing is listening yet.
+    start(1, "thr_start");
+    await clock.until("the line that names a start", () => said("thr_start").length === 1, 5000);
+    eq("the person is told it is a start, in the start's own words", said("thr_start"), [host.messageWaitsWords(true)]);
+    // A minute of it: past the bound an agent that went away gets, and not failed.
+    await clock.advance(60000);
+    eq("a start is not failed while the agent has never been up", out.messages.filter((m: any) => m.id === 1).length, 0);
+    eq("... and nothing was written to a socket nobody is listening on", agent.state.frames.length, 0);
+    // The agent comes up: the same start answers by itself, with one conversation.
+    await agent.listen();
+    await clock.until("the start answering by itself", () => out.messages.some((m: any) => m.id === 1), 40000);
+    const opened = out.messages.find((m: any) => m.id === 1);
+    eq("the chat opens with no second command and no error", opened.error, undefined);
+    check("... naming the conversation the daemon made", typeof opened.result?.providerThreadId === "string", JSON.stringify(opened.result));
+    eq("a start that was retried never forked the chat", agent.state.conversations.size, 1);
+    eq("... and the person was told once, not once per try", said("thr_start"), [host.messageWaitsWords(true)]);
+
+    // (b) THE BOUND IS THE AGENT'S: this bridge has spoken to the agent now, so a start waits the
+    // older bound (75 s when the daemon takes the create and says nothing), never the start's own
+    // 100 s, and it says nothing about a start.
+    options.silentAfterHello = true;
+    const at = clock.now;
+    start(2, "thr_wedged");
+    await clock.advance(2000);
+    eq("no line about a start over an agent that answered once", said("thr_wedged"), []);
+    await clock.until("the older bound over an agent that answered once", () => out.messages.some((m: any) => m.id === 2), 95000);
+    const wedged = out.messages.find((m: any) => m.id === 2);
+    check("... the end is never a start's sentence", wedged.error?.message !== host.startEndWords(), wedged.error?.message);
+    check("... and the wait was the older bound, not the start's", clock.now - at < 95000, String(clock.now - at) + " ms of virtual time");
+
+    // (c) A PERSON'S STOP ENDS THE WAIT: a start that goes on after a Stop is work nobody is
+    // waiting for. (The daemon still takes every create and says nothing.)
+    start(3, "thr_stopped");
+    await clock.advance(2000);
+    eq("the Stop arrives while the start still waits", out.messages.filter((m: any) => m.id === 3).length, 0);
+    const stoppedAt = clock.now;
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/stop", params: { threadId: "thr_stopped", intent: "interrupt" } }));
+    await clock.until("a person's Stop ending the start's wait", () => out.messages.some((m: any) => m.id === 3), 10000);
+    check("a start ends at a person's Stop", out.messages.find((m: any) => m.id === 3).error !== undefined, JSON.stringify(out.messages.find((m: any) => m.id === 3)));
+    check("... on the next try, not at the bound", clock.now - stoppedAt < 10000, String(clock.now - stoppedAt) + " ms of virtual time");
+
+    // (d) AN AGENT THAT ANSWERED ONCE AND IS GONE FOR GOOD: the older bound again (30 s), and the
+    // sentence is the not-running one — never a start's, and never the transport's own words.
+    await agent.close();
+    const goneAt = clock.now;
+    start(5, "thr_really_gone");
+    await clock.until("the older bound over an agent that is gone", () => out.messages.some((m: any) => m.id === 5), 40000);
+    const gone = out.messages.find((m: any) => m.id === 5);
+    check("the chat is told the agent is not running, in plain words", String(gone.error?.message ?? "").includes("is not running"), gone.error?.message);
+    check("... never the transport's own words", !/pc-agentd|ENOENT|ECONNREFUSED|socket/i.test(String(gone.error?.message ?? "")), gone.error?.message);
+    check("... never a start's sentence", gone.error?.message !== host.startEndWords(), gone.error?.message);
+    check("... after the older bound, not the start's", clock.now - goneAt < 40000, String(clock.now - goneAt) + " ms of virtual time");
+  } finally {
+    clock.restore();
+    out.restore();
+    await agent.close();
   }
 };
 
@@ -10255,15 +10365,20 @@ cases.agentGone = async () => {
   const host = await loadHost(join(dir, "agent.sock"));
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
+  const clock = fakeClock();
   try {
     bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_gone", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
+    // A START IS TRIED AGAIN (2026-12-25), so this bridge — which has never heard the agent — waits
+    // the start's own bound before it answers (cases.startWait drives the same rule). The walk this
+    // case came from is unchanged: the person gets the bridge's own sentence and never the
+    // transport's, which stay on the error's raw field and on stderr under PC_AGENT_DEBUG.
+    await clock.until("the start's own bound with no daemon there", () => out.messages.some((m: any) => m.id === 1), 130000);
     const answer = out.messages.find((m: any) => m.id === 1);
-    eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
+    eq("the chat is told, in plain words, that the agent has not started", answer.error?.message, host.startEndWords());
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
+    clock.restore();
     // The same failure as the card reads it: the CLASS, never the words.
     const app = await loadAppInTemp("j4c-agent-gone-card-");
     try {
@@ -10273,6 +10388,7 @@ cases.agentGone = async () => {
       rmSync(app.dir, { recursive: true, force: true });
     }
   } finally {
+    clock.restore();
     out.restore();
     rmSync(dir, { recursive: true, force: true });
   }
