@@ -10866,12 +10866,15 @@ export default definePluginApp((app: any) => {
   }
   // THE OTHER APPS' QUESTIONS, ABOVE THE MESSAGE BOX (2026-12-25). It is the second customization and not a fourth
   // banner of the rewind one, because that one is scoped to a thread and a question from Pi Roam arrives on Home too.
-  // No `scopes`: bb draws the banner wherever it draws a composer, which is where the person's box is — the card used
-  // to be a fixed box in the window's corner and lay ON the box on a phone (other-apps.ts's header). A bb without the
+  // The two kinds are NAMED: "new-thread" is Home's composer and "thread" is a chat's, and bb's third kind — the
+  // composer an inline edit of a QUEUED message gets, which stands beside the thread's own — is left out on purpose,
+  // because a card in both would be two cards, two looks at the queue and two presses on one question. The card used to
+  // be a fixed box in the window's corner and lay ON the box on a phone (other-apps.ts's header). A bb without the
   // composer slot draws only the corner box (the app overlay below), so nothing here invents a place.
   if (app.composer && typeof app.composer.customize === "function") {
     app.composer.customize({
       id: "other-apps-questions",
+      scopes: ["new-thread", "thread"],
       banners: [{ id: "other-apps-questions", chrome: "bare", component: OtherAppsQuestionsBanner }],
     });
   }
