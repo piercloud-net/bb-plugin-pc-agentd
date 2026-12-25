@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A chat's first message waits for the agent, and a start is not a failure (closes #689)
+
+
 ## [0.2.117] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
