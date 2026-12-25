@@ -41,6 +41,10 @@ export type Account = {
    * tries again, which is ours — on 2026-12-23 two keys out of credit were shown
    * as "At its limit until 06:25", an hour we invented. */
   reset: number;
+  /** The gate keeps it and nothing uses it yet (a key nobody said yes to, or one it cannot
+   * carry). True only on a piercloud without the relay: there, "not on" is a fact of its own
+   * and the page says only that, never a cause the gate did not state. */
+  off?: boolean;
 };
 export type AccountRow = {
   row: string;
@@ -370,6 +374,7 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       kind: held.auth === "subscription" ? "subscription" : "key",
       budget: held.budget === "plan" || held.budget === "api" ? held.budget : "",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
+      off: held.off === true,
       confirm: held.confirm === true,
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
       why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",

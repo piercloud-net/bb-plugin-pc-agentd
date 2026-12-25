@@ -68,7 +68,13 @@ function broker(ask: Record<string, unknown>): Promise<any> {
       let answer: any = null;
       try { answer = JSON.parse(text.slice(0, end)); } catch { answer = null; }
       if (answer?.ok === true) finish(answer, undefined);
-      else finish(null, new Error(typeof answer?.message === "string" && answer.message !== "" ? answer.message : SILENT));
+      else {
+        // The broker's own refusal is a sentence, and it is BOUNDED and cleaned before a
+        // page prints it (gatesignins' broker does the same): the peer's text is not this
+        // side's copy, and an unbounded one would fill the card.
+        const said = sentence(answer?.message, 400);
+        finish(null, new Error(said !== "" ? said : SILENT));
+      }
     });
   });
 }
@@ -84,14 +90,16 @@ function sentence(value: unknown, cap: number): string {
 function account(one: any, row: string): GateAccount {
   const id = sentence(one?.id, 64);
   const secret = sentence(one?.secret, 64);
-  const kind = one?.kind === "signin" ? "signin" : "key";
+  // A kind this build does not know is no account: Pi Roam's Accounts screen refuses one
+  // too, and guessing "key" would print a key's words over a sign-in.
+  if (one?.kind !== "key" && one?.kind !== "signin") throw new Error(SILENT);
   if (id === "" || secret === "" || typeof one?.on !== "boolean" || typeof one?.ended !== "boolean") {
     throw new Error(SILENT);
   }
   // The id names its own row: a list that disagrees with itself is no list.
   if (id !== row && !id.startsWith(row + "-")) throw new Error(SILENT);
   return {
-    id, secret, kind,
+    id, secret, kind: one.kind,
     number: Number.isInteger(one?.number) && one.number > 0 ? one.number : 1,
     nickname: typeof one?.nickname === "string" ? sentence(one.nickname, 64) : "",
     person: sentence(one?.person, 200),
@@ -150,9 +158,13 @@ export function statusOf(list: GateAccounts): any {
     budget: "",
     account: one.person,
     servable: one.on && !one.ended,
-    // Stored and not on yet: the person's passkey is what turns it on. One the
-    // provider ended is a sign-in to make again, not a passkey to press.
-    confirm: !one.on && !one.ended,
+    // "Needs your passkey" is a SIGN-IN's word and only a sign-in's: a stored sign-in the
+    // person has not said yes to. A key that is off is not waiting for a passkey here (the
+    // broker does not say why it is off), and claiming it would send a person to a sign-in
+    // page that answers "this sign-in is gone". Pi Roam's list draws the same rule.
+    confirm: one.kind === "signin" && !one.on && !one.ended,
+    // A key the gate keeps and nothing uses yet: one word, and it is the true one.
+    off: one.kind === "key" && !one.on,
     state: one.on ? "in use" : "",
   })));
   const rows = list.providers.map((row) => ({ provider: row.id, order: row.accounts.map((one) => one.id) }));

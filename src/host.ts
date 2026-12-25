@@ -34,6 +34,7 @@ import { QUESTION_CONTRACT, QUESTION_COPY, QUESTION_KIND, openQuestions, questio
 import { PACKAGE_COPY, PACKAGE_KIND, packageFactsFrom, packageRefusalText } from "./package-card.ts";
 import { checkPackage, installPackage } from "./acts.ts";
 import { withSignIn } from "./gatesignins.ts";
+import { PROVIDERS_FROM_RELEASE } from "./accounts.ts";
 
 /** The row's own header while the rewind runs and after it lands: bb draws the label,
  * the glyph and the title (the presentation contract), this plugin draws the body. */
@@ -4005,6 +4006,9 @@ function relaySentence(doc: any = undefined) {
  * The answer never rejects: a status of 0 is the socket being unreachable, and
  * every caller has its own sentence for that. */
 function relayRowAnswer(method: any, path: any, body: any): Promise<any> {
+  // A piercloud without the model relay has no rows to ask about, and dialling its socket
+  // would hand the agent "cannot reach the relay's admin socket" (see relayStatus).
+  if (relayOff()) return Promise.resolve({ status: 0, doc: null, message: PROVIDERS_FROM_RELEASE });
   return new Promise((resolve) => {
     const payload = body === undefined ? null : Buffer.from(String(body), "utf8");
     const req = httpRequest({

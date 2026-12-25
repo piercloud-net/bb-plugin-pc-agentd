@@ -1180,6 +1180,9 @@ export const ACCOUNTS_COPY = {
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
   confirm: "Needs your passkey",
+  // A key the gate keeps and nothing uses yet. The broker does not say WHY it is off
+  // (no passkey yet, or a value it cannot carry), so the page states the one fact it has.
+  notInUse: "Not in use yet",
   finish: "Finish signing in",
   signInAgain: "Sign in again",
   replaceKey: "Replace key",
@@ -1218,6 +1221,7 @@ export function walletWord(budget: any = undefined) {
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
   const wallet = walletWord(account?.budget);
   const line = (state: string) => (wallet === "" ? state : state === "" ? wallet : wallet + " · " + state);
+  if (account.off === true) return line(ACCOUNTS_COPY.notInUse);
   if (account.confirm === true) return line(ACCOUNTS_COPY.confirm);
   if (account.usable !== true) return line(account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey);
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
@@ -1431,6 +1435,9 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const [adding, setAdding] = useState("");
   const [renewing, setRenewing] = useState("");
   const [error, setError] = useState("");
+  // relay_off rides accounts.list: the model walk's switch lives with the relay, so it is
+  // not drawn where it cannot work (its own sentence says where that lives).
+  const [off, setOff] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1441,6 +1448,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
         : method === "accounts.remove" ? await rpc.call("accounts.remove", input)
           : await rpc.call("accounts.list");
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
+      setOff(answer?.relay_off === true);
       setNow(Date.now());
       setRemoving("");
       if (typeof answer?.error === "string") setError(answer.error);
@@ -1472,7 +1480,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
-    h(ModelWalk, { busy }),
+    off ? null : h(ModelWalk, { busy }),
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
@@ -5485,7 +5493,9 @@ function SitesRow() {
   useEffect(() => {
     let live = true;
     rpc.call("model.status").then((next: any) => {
-      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+      // A piercloud without the relay says nothing about a key here: "no key set" would be a
+      // claim over an answer that carries none (relay_off), and this row renders no notice.
+      if (live) setKeySet(next?.relay_off === true ? null : next !== null && typeof next === "object" && next.key_set === true);
     }).catch(() => {
       if (live) setKeySet(null);
     });

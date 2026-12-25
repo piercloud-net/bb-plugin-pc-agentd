@@ -5789,9 +5789,11 @@ const gateLogins = new Map<string, GateLogin>();
  * new sign-in and a new key both get their number here. The agent also knows a key that only the gate has. */
 async function knownAccounts(): Promise<Map<string, "subscription" | "key">> {
   const [status, signIns, harness]: any = await Promise.all([
-    adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
+    // WITHOUT THE RELAY the same list the Accounts card draws, so a sign-in the gate holds
+    // still gets its number (and "Sign in again" is not refused with a keys sentence).
+    relayOff() ? modelgate.accounts().then((list: any) => modelgate.statusOf(list)) : adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
     gate.kept(),
-    agentRequest("accounts").catch(() => null),
+    harnessAccounts(),
   ]);
   return new Map([
     ...(harness?.rows ?? []).flatMap((row: any) => (row?.accounts ?? []).map((one: any) => [one?.id, "key"])),
@@ -6613,7 +6615,9 @@ function handlers(bb: any = undefined) {
       return answer === null ? { supported: false, questions: [] } : { supported: true, questions: answer.questions };
     },
     // questions.answer is NOT an op (question-answer.ts): the press has to be named, and an op is handed no request.
-    "accounts.list": async () => ({ rows: await accountsView(bb) }),
+    // relay_off rides the list so a control that cannot work is not drawn: the model walk's
+    // own settings live with the relay (modelsView), and its switch would answer the sentence.
+    "accounts.list": async () => ({ rows: await accountsView(bb), ...(relayOff() ? { relay_off: true } : {}) }),
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the
     // owner's page: the admin socket admits root and group pc-model-admin, and
