@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A push that publishes no release is not a red run (closes #709)
+- The release route publishes the story's one press beside its sentences (closes #711)
+
+### 📚 Documentation
+
+- V0.2.119's live-proof rows, the own providers the card leaves out and the release's four assets (closes #707)
+
+
 ## [0.2.119] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
