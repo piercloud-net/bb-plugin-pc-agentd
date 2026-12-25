@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.122] - 2026-12-25
+
+<!-- USER-EDITABLE SECTION START -->
+A question an agent in Pi Roam asks now stands above bb's message box instead of over it. Before, on a phone-shaped
+window, the "An agent in Pi Roam asks" card lay on the message box: a tap at the box's own place landed on the card,
+the box stayed empty, and a person could not type a word until they answered a question that can wait. The card is
+read above the box now, on Home and in a chat, and answered or put away there without touching the box. One card is
+drawn at a time and it says how many questions wait after it, because a second card's buttons were off a phone's
+screen. On the pages with no message box (Settings, a panel) the card keeps its place in the corner, where it covers
+nothing. "Later", and the sentence a press leaves, are the page's: a question put away on Home stays put away there
+when a chat opens.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The other apps' question card stands above the message box, and the corner box stays for the pages without one (closes #721)
+
+
+
 ## [0.2.121] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
