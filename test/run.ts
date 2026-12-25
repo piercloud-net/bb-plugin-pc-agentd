@@ -5687,21 +5687,22 @@ cases.app = async () => {
   check("the app's fetch base is the one same-origin prefix",
     /const ACCESS_BASE = "\/pc-admin-access\/";/.test(source));
   check("the app never reads the environment", !/process\.env/.test(source));
-  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN, AND IT NAMES NO WINDOW (lane machine-kind,
-  // 2026-12-23, #505): the tab that opened a window marks it in sessionStorage, which is per
-  // tab and dies with it, so a second tab cannot keep an access alive. Nothing personal is in
-  // it (the machine's uuid, nothing else), and the older surfaces' refusal of every storage
+  // THE ONE STORAGE THIS APP USES IS THE TAB'S OWN (lane machine-kind, 2026-12-23, #505), and it
+  // holds the marker only between a page and its reload (pc-tenant #7996): a browser copies it
+  // into a duplicated tab. Nothing personal is in it (the machine's uuid and the access's end),
+  // and the older surfaces' refusal of every storage
   // stands for the rest: no localStorage, no indexedDB.
   check("the app has no local storage beyond the tab's own window marker",
     !/localStorage|indexedDB/.test(source) && /sessionStorage/.test(source));
   // WHAT THE MARKER CARRIES, not what the file says about it (plugin-release, 2026-12-23): the
   // first cut of this check looked for the word "secret" in the whole artifact, so it read the
   // app's prose as if it were a value and went red over a sentence. The claim is the value: one
-  // write site, and the thing it writes is the machine's uuid and nothing beside it.
-  check("... and the tab's marker is written in one place, and carries the machine's uuid alone",
+  // write site, and the thing it writes is the marker and nothing beside it.
+  check("... and the tab's marker is written in one place, and is the machine's uuid and the access's end",
     (source.match(/sessionStorage\.setItem\(/g) ?? []).length === 1
     && (source.match(/sessionStorage\.removeItem\(/g) ?? []).length >= 1
-    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*node\)/.test(source));
+    && /sessionStorage\.setItem\(WINDOW_HOLDER_KEY,\s*mark\)/.test(source)
+    && /windowHeld\.mark = named \? d\.node \+ " " \+ d\.expires : ""/.test(source));
   // Seven since the updates surface landed (#1413 added updates.status to the
   // source and this pin kept six: day/bb-section re-derives it from the file
   // rather than restating the old set).
@@ -11186,6 +11187,9 @@ cases.windowBeat = async () => {
   const realFetch = globalThis.fetch;
   const realStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const kept = new Map<string, string>();
+  const on: any = {};
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener: (name: string, run: any) => { on[name] = run; } } });
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => { kept.set(key, value); },
@@ -11201,20 +11205,48 @@ cases.windowBeat = async () => {
     }) as any;
     await loaded.windowBeat();
     eq("a tab that opened no window sends no beat", sent, []);
+    const mine = { state: "open", node: "uuid-a", expires: "2026-12-25T10:00:00Z", kind: "computer" };
+    const held = "uuid-a 2026-12-25T10:00:00Z";
     const after = async (what: any) => {
-      loaded.holderMark("uuid-a");
+      loaded.holderMark(mine);
       answer = what;
       await loaded.windowBeat();
       return loaded.holderNode();
     };
-    eq("a beat the slice took keeps the tab's marker", await after([200, { state: "open", lease: "1", grace: "120" }]), "uuid-a");
-    eq("... and it is the window's own beat", sent, [["/pc-admin-access/window", { mode: "beat" }]]);
-    eq("a door that is restarting is not a closed window", await after([200, { state: "door_down" }]), "uuid-a");
-    eq("a lost network is not a closed window", await after(null), "uuid-a");
-    eq("an error of the slice is not a closed window", await after([500, { error: "window" }]), "uuid-a");
-    eq("a window that is over clears the marker", await after([409, { error: "window", why: "no window is open" }]), "");
+    eq("a beat the slice took keeps the tab's marker", await after([200, { state: "open", lease: "1", grace: "120" }]), held);
+    eq("... and it names the access this tab opened", sent,
+      [["/pc-admin-access/window", { mode: "beat", node: "uuid-a", expires: "2026-12-25T10:00:00Z" }]]);
+    eq("... in memory, so a duplicated tab inherits nothing", [...kept], []);
+    eq("the tab that opened it reads that it holds it", loaded.windowHoldLine({ ...mine, expires: "2026-12-25T10:00:00.000Z" }), loaded.WINDOW_COPY.holdsComputer);
+    eq("... and not another access to the same computer", loaded.windowHoldLine({ ...mine, expires: "2026-12-25T11:00:00Z" }), loaded.WINDOW_COPY.holdsElsewhere);
+    eq("a door that is restarting is not a closed window", await after([200, { state: "door_down" }]), held);
+    eq("a lost network is not a closed window", await after(null), held);
+    eq("an error of the slice is not a closed window", await after([500, { error: "window" }]), held);
+    eq("nothing is said while it lasts", loaded.windowEndedLine(), "");
+    eq("a window that is over clears the marker", await after([409, { error: "window", why: "that access has ended" }]), "");
+    eq("... and the tab says so", loaded.windowEndedLine(), loaded.WINDOW_COPY.ended);
+    loaded.holderMark(mine);
+    eq("... until it opens another", loaded.windowEndedLine(), "");
+    // THE SAME TAB, ANOTHER PAGE: what a page puts down as it goes is what the next one holds.
+    on.pagehide();
+    eq("a page that goes puts its marker down", [...kept.values()], [held]);
+    loaded.windowHeld.ready = false;
+    eq("... and the reloaded page takes it up", [loaded.holderNode(), kept.size], [held, 0]);
+    kept.set(loaded.WINDOW_HOLDER_KEY, "uuid-b 2026-12-25T11:00:00Z");
+    on.pageshow({ persisted: true });
+    eq("a page the browser brings back holds what the tab holds now", [loaded.holderNode(), kept.size], ["uuid-b 2026-12-25T11:00:00Z", 0]);
+    on.pageshow({ persisted: true });
+    eq("... which is nothing after a Stop", loaded.holderNode(), "");
+    kept.set(loaded.WINDOW_HOLDER_KEY, "uuid-a");
+    loaded.windowHeld.ready = false;
+    eq("a marker of an older build names no access", loaded.holderNode(), "");
+    loaded.windowHeld.ended = true;
+    loaded.holderMark({ ...mine, kind: "server" });
+    eq("a server is held by no page, and opening one ends the old sentence", [loaded.holderNode(), loaded.windowEndedLine()], ["", ""]);
   } finally {
     globalThis.fetch = realFetch;
+    if (realWindow === undefined) delete (globalThis as any).window;
+    else Object.defineProperty(globalThis, "window", realWindow);
     if (realStorage === undefined) delete (globalThis as any).sessionStorage;
     else Object.defineProperty(globalThis, "sessionStorage", realStorage);
     rmSync(dir, { recursive: true, force: true });

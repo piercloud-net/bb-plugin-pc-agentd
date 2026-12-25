@@ -9314,7 +9314,7 @@ export function machinesDrawn(rows: any = undefined) {
 // after the last beat the access is over. The lease is the page's, never a verb's: a beat
 // cannot open a window, cannot move its end, and cannot exist without one.
 //
-// AND THE BEAT COMES FROM THE TAB THAT OPENED IT (sessionStorage, which is per tab): a
+// AND THE BEAT COMES FROM THE TAB THAT OPENED IT, and names the access it opened: a
 // second tab of the same page must not be able to keep an access alive that its own
 // person did not open, and neither may any other page of this app. The marker is the
 // tab's own word, it is written on the press that opened the window, and it is cleared
@@ -9337,6 +9337,8 @@ export const WINDOW_COPY: Record<string, any> = {
   under: "less than a minute left",
   noEnd: "until its limit",
   holdsComputer: "It also ends when this page closes.",
+  holdsElsewhere: "It also ends when the page that opened it closes.",
+  ended: "The access this page opened has ended.",
   holdsServer: "Closing this page changes nothing.",
   unknownMachine: "one of your machines",
 };
@@ -9375,7 +9377,8 @@ export function windowHeadline(doc: any = undefined, name: any = undefined, nowM
 /** The sentence under it: what else ends this window, in the kind's own words. */
 export function windowHoldLine(doc: any = undefined) {
   const d = doc !== null && typeof doc === "object" ? doc : {};
-  return windowHeldByPage(d) ? WINDOW_COPY.holdsComputer : WINDOW_COPY.holdsServer;
+  if (!windowHeldByPage(d)) return WINDOW_COPY.holdsServer;
+  return holderHolds(d) ? WINDOW_COPY.holdsComputer : WINDOW_COPY.holdsElsewhere;
 }
 
 /** The row's name for the machine the window names: the uuid the window carries is the
@@ -9390,40 +9393,89 @@ export function windowMachineName(doc: any = undefined, rows: any = undefined) {
   return match === undefined ? "" : machineShownName(match);
 }
 
-/** The tab's own marker: the uuid of the machine whose window THIS tab opened, or "".
- * sessionStorage is per tab, so a second tab of this page never inherits it. Every read
- * and write is guarded: a browser that refuses storage answers no marker rather than
- * throwing inside a press. */
+/** The tab's own marker: WHICH access this tab opened, as "<the machine's uuid> <its end>", or "".
+ * Both come from the door's own answer to the press, and together they name one opening: the
+ * same computer opened again is another one (pc-tenant #7996).
+ *
+ * IT LIVES IN THE PAGE'S MEMORY, and in sessionStorage only while the tab has no page: a browser
+ * copies sessionStorage into a duplicated tab, so a marker left there would let the copy hold the
+ * access too. The page puts it down as it goes (pagehide) and the next page of the same tab, a
+ * reload, takes it up. A tab the browser killed put nothing down: its access ends one grace later. */
 export const WINDOW_HOLDER_KEY = "pc.window.holder";
+export const windowHeld: any = { mark: "", ended: false, ready: false };
 
-export function holderMark(node: any) {
+function holderStore(mark: any) {
   try {
     if (typeof sessionStorage === "undefined") return;
-    if (typeof node === "string" && node !== "") sessionStorage.setItem(WINDOW_HOLDER_KEY, node);
+    if (mark !== "") sessionStorage.setItem(WINDOW_HOLDER_KEY, mark);
     else sessionStorage.removeItem(WINDOW_HOLDER_KEY);
   } catch {
-    // no storage, no marker: the window then ends one grace after the page stops beating,
-    // which is the stricter answer.
+    // no storage: a reload then holds nothing, and the access ends one grace later, which is
+    // the stricter answer.
   }
+}
+
+/** Takes up what this tab's page before this one put down, and leaves nothing behind to copy. */
+function holderTake() {
+  windowHeld.ended = false;
+  try {
+    const mark = typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
+    // A marker of a build before this one names a machine and no end: it names no access.
+    windowHeld.mark = /^\S+ \S+$/.test(mark) ? mark : "";
+  } catch {
+    windowHeld.mark = "";
+  }
+  holderStore("");
+}
+
+function holderReady() {
+  if (windowHeld.ready) return;
+  windowHeld.ready = true;
+  holderTake();
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("pagehide", () => { holderStore(windowHeld.mark); });
+  // Back from the browser's page cache: another page of this tab may have opened or stopped an
+  // access meanwhile, so what that page put down counts and not this page's old memory.
+  window.addEventListener("pageshow", (event: any) => { if (event.persisted) holderTake(); });
+}
+
+/** Every open's answer comes here. Only an access to a computer is held by a page. */
+export function holderMark(answer: any) {
+  holderReady();
+  const d = answer !== null && typeof answer === "object" ? answer : {};
+  const named = d.kind === "computer" && typeof d.node === "string" && d.node !== "" && typeof d.expires === "string" && d.expires !== "";
+  windowHeld.mark = named ? d.node + " " + d.expires : "";
+  windowHeld.ended = false;
 }
 
 export function holderNode() {
-  try {
-    return typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
-  } catch {
-    return "";
-  }
+  holderReady();
+  return windowHeld.mark;
 }
 
-export function holderClear(node: any = undefined) {
-  try {
-    if (typeof sessionStorage === "undefined") return;
-    if (node === undefined || sessionStorage.getItem(WINDOW_HOLDER_KEY) === node) {
-      sessionStorage.removeItem(WINDOW_HOLDER_KEY);
-    }
-  } catch {
-    // nothing to clear, or no storage: neither is a window to keep.
-  }
+export function holderClear() {
+  holderReady();
+  windowHeld.mark = "";
+  windowHeld.ended = false;
+}
+
+/** Whether the open window is the one THIS tab opened. The end is compared as a moment: the
+ * door's two answers may write the same one differently. */
+export function holderHolds(doc: any = undefined) {
+  const d = doc !== null && typeof doc === "object" ? doc : {};
+  const [node, expires] = holderNode().split(" ");
+  return node !== "" && node === d.node && Date.parse(expires) === Date.parse(d.expires);
+}
+
+/** What a tab whose access ended says, quietly, until it opens another. "" otherwise. */
+export function windowEndedLine() {
+  return windowHeld.ended ? WINDOW_COPY.ended : "";
+}
+
+/** The press that opens an access. "names" tells the door that this page's beats name what they
+ * hold; a page from before that is asked to reload, not given an access it cannot keep. */
+export function windowOpen(node: any, ttl: any) {
+  return { mode: "open", node, ttl, names: true };
 }
 
 /** The window's own press, for the two things a beat and a Stop say. It is the same
@@ -9464,16 +9516,22 @@ export const WINDOW_BEAT_MS = 20000;
  * the person can go to a chat, and the access their own press opened stays alive because
  * the tab is still open. It draws nothing at all.
  *
- * WHAT ENDS IT: a beat the slice refuses because no window is open (409). Nothing else is
+ * WHAT ENDS IT: a beat the slice refuses because the access it names is over (409). Nothing else is
  * that answer: not a lost network, not a door that is restarting (a 200 with its own word),
  * not a person who is not the owner. The next beat tries again, and the grace covers the gap. */
 export async function windowBeat() {
-  const node = holderNode();
-  if (node === "") return;
+  const mark = holderNode();
+  if (mark === "") return;
+  const [node, expires] = mark.split(" ");
   try {
-    await windowPress({ mode: "beat" });
+    await windowPress({ mode: "beat", node, expires });
   } catch (error: any) {
-    if (error !== null && typeof error === "object" && error.status === 409) holderClear(node);
+    // The slice says this access is over, whatever else is open now. A press made while the beat
+    // was under way has its own marker, and keeps it.
+    if (error !== null && typeof error === "object" && error.status === 409 && windowHeld.mark === mark) {
+      windowHeld.mark = "";
+      windowHeld.ended = true;
+    }
   }
 }
 
@@ -9642,6 +9700,7 @@ export function MachinesPanel() {
     if (rows.length === 0) {
       body.push(muted(MACHINES_COPY.empty, "empty"));
     }
+    if (windowEndedLine() !== "") body.push(muted(windowEndedLine(), "window-ended"));
     // The open window comes before the rows: it is the access an agent is using now, and
     // the one thing on this page a person may end from here.
     if (pressable && windowDoc !== null) {
@@ -9739,17 +9798,13 @@ export function MachinesPanel() {
             h("button", {
               type: "button", disabled: busy, className: ACCESS_PRIMARY,
               onClick: () => {
-                void press("window", { mode: "open", node: row.node, ttl: "1h" }, () => {
-                  if (row.machine === "computer") holderMark(row.node);
-                });
+                void press("window", windowOpen(row.node, "1h"), holderMark);
               },
             }, WINDOW_COPY.oneHour),
             h("button", {
               type: "button", disabled: busy, className: ACCESS_BUTTON,
               onClick: () => {
-                void press("window", { mode: "open", node: row.node, ttl: "8h" }, () => {
-                  if (row.machine === "computer") holderMark(row.node);
-                });
+                void press("window", windowOpen(row.node, "8h"), holderMark);
               },
             }, WINDOW_COPY.eightHours))
           : null));
