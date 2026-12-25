@@ -3851,8 +3851,17 @@ cases.app = async () => {
     // the section's name, and the missing key is drawn in the banner's own
     // words instead of nothing at all.
     eq("the section is the one the home banner names, in its own words", section?.title, "Model key");
-    eq("the section's description says which key it is",
-      /\. Your model key and your sign-in stay encrypted/.test(String(section?.description)), true);
+    // THE SECTION DECLARES NO DESCRIPTION SINCE 2026-12-25 (main's reading, and the card's form): a
+    // declared line is one string for every piercloud, and where the keys live in Secrets the line
+    // promised a pasted key and a sign-in the card has no form for. The card draws the line and picks
+    // it, so the words are required from the table the card draws from instead.
+    eq("the section declares no description of its own", section?.description, undefined);
+    eq("the model-key line is still the one a piercloud with a relay reads", loaded.MODEL_KEY_LINE,
+      "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.");
+    eq("the accounts line where the relay is there still offers adding", loaded.ACCOUNTS_LINE,
+      "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.");
+    eq("and where the keys live in Secrets it says what the page still does", loaded.ACCOUNTS_OFF_LINE,
+      "The AI accounts your chats may use, in the order they are tried. Move an account, or remove one.");
     eq("a piercloud with no key says so in the banner's words",
       loaded.noKeyLine({ key_set: false, provider: "", kv_version: 0, store_ok: true, last_upstream_status: 0 }),
       "No model key is set yet, so your agent cannot answer. Pick a provider below and paste its key.");

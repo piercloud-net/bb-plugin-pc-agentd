@@ -737,7 +737,7 @@ function SignIn({ card, account = undefined, nickname = "", onDone, onCancel }: 
 
 const CONNECT_PRIMARY = "self-start rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground no-underline";
 
-export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = null }: any = {}) {
+export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = null, onRelayOff = null }: any = {}) {
   const rpc = useRpc();
   // ONE ANSWER, OR NONE (NEW-72-B). status, the rows and the sign-ins are three
   // facts of ONE read (a single Promise.all, one batch of setState), so the page
@@ -760,6 +760,9 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
     try {
       const [nextStatus, listed]: any = await Promise.all([rpc.call("model.status"), rpc.call("provider.list")]);
       setRead({ status: nextStatus, rows: listed.providers ?? [], logins: listed.logins ?? [] });
+      // The page's own line lives with the card (see MODEL_KEY_LINE): the card is what knows whether
+      // this piercloud keeps its keys in Secrets, so it says which line fits.
+      if (typeof onRelayOff === "function") onRelayOff(nextStatus?.relay_off === true);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
     }
@@ -800,8 +803,7 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
   // now, in the words Pi Roam's Accounts screen uses, instead of drawing tiles that cannot
   // work. Every hook above has run: this return changes no hook order.
   if (read?.status?.relay_off === true) {
-    return h("section", { className: "flex flex-col gap-2", "data-relay-off": "keys" },
-      h("p", { className: "text-sm text-muted-foreground" }, KEYS_IN_SECRETS));
+    return h("section", { className: "flex flex-col gap-2", "data-relay-off": "keys" }, keysInSecretsLine());
   }
 
   if (later) {
@@ -1176,6 +1178,10 @@ export const ACCOUNTS_COPY = {
   autoHint: "Your chat moves to the next account in this order and says so.",
   one: "Add a second account and your chats can move to it when this one runs out.",
   unmanaged: "Your piercloud needs an update before it can switch between these accounts.",
+  // A sign-in this window cannot start, in the words Pi Roam's Accounts screen uses for the same state
+  // (2026-12-25): the gate's sign-in is not switched on for this piercloud, and Secrets holds no sign-in
+  // at all, so there is no place to send the person and the card does not pretend there is.
+  signInOff: "Signing in on this piercloud is not switched on yet, so no new sign-in is started here.",
   inUse: "In use",
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
@@ -1343,6 +1349,8 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
             ? h(AddAccount, { row, account, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onRenew("") })
           : !account.usable && repair !== ""
             ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" }, repair)
+          : !account.usable && account.kind === "subscription"
+            ? h("p", { className: "text-xs text-muted-foreground", "data-signin-off": account.id }, ACCOUNTS_COPY.signInOff)
           : resting && row.managed
             ? h("div", { className: "flex items-center gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
@@ -1354,7 +1362,10 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
         ? h(AddAccount, { row, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onAdd("") })
         : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add))
       : null,
-    !several ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
+    // "Add a second account and your chats can move to it" only where a second one can actually be
+    // added (main's reading, 2026-12-25): with the switch a row of keys has no form, and the line
+    // would offer something the card cannot do. A row of sign-ins keeps it where the gate keeps them.
+    !several && addHere ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
       : !row.managed ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.unmanaged)
         : h("label", { className: "flex min-h-11 items-start gap-3" },
           h("input", { type: "checkbox", role: "switch", checked: row.auto, disabled: busy, "data-accounts-auto": row.row,
@@ -1438,7 +1449,7 @@ export function ModelWalk({ busy = false }: any = undefined) {
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error));
 }
 
-export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}) {
+export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff = null }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
   // A credential saved in the models section is an account this list has not read
   // yet, and Pi Roam's entry lands on this same page: one word between the two.
@@ -1481,6 +1492,9 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
         setOff(answer?.relay_off === true);
         setSigninsOnGate(answer?.signins_on_gate === true);
         setWalkHere(answer?.relay_off !== true);
+        // The section's own grey line is drawn by AccountsSection, and it says which piercloud this
+        // is: the list is the one answer that says it, so it is the one that tells it.
+        if (typeof onRelayOff === "function") onRelayOff(answer?.relay_off === true);
       }
       setNow(Date.now());
       setRemoving("");
@@ -1490,7 +1504,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     } finally {
       setBusy(false);
     }
-  }, [rpc]);
+  }, [rpc, onRelayOff]);
   useEffect(() => { void run("accounts.list"); }, [run, reload, said]);
   // An account that is back stops saying it rests without a reload.
   useEffect(() => {
@@ -1501,9 +1515,8 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const changed = () => { if (typeof onChanged === "function") onChanged(); };
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
-    // WITH THE SWITCH the key forms are not drawn: their save is the relay's, and Secrets is
-    // where a key is added or replaced. The list itself is the gate's, so it is drawn whole.
-    off ? h("p", { className: "text-muted-foreground" }, KEYS_IN_SECRETS) : null,
+    // THE SENTENCE IS DRAWN ONCE ON THIS PAGE, under Model key (main, 2026-12-25). The card below
+    // it draws the gate's own list, and its own line above says what can be done here.
     rows.map((row: any) => h(AccountsBlock, {
       key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, keysInSecrets: off, signInsHere: !off || signinsOnGate, onRenew: setRenewing,
       onSet: (input: any) => { void run("accounts.set", input); },
@@ -1520,6 +1533,31 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
+
+/** WHERE A KEY IS ADDED, REPLACED OR REMOVED on a piercloud that keeps its keys in Secrets: the
+ * panel the piercloud installs for them (pc-tenant's bb-plugin-pc-secrets, a nav panel whose own
+ * path is "secrets") and bb serves a plugin's panel at /plugins/<plugin id>/<path>; pc-tenant's own
+ * featured card already opens it at that address (ansible/roles/slice_bb/files/pc-featured/src/
+ * featured.js, panel: "/plugins/pc-secrets/secrets"). One word of the shared sentence becomes the way
+ * there: the words stay KEYS_IN_SECRETS, character for character. */
+const SECRETS_PAGE_PATH = "/plugins/pc-secrets/secrets";
+
+/** The one sentence, with "Secrets" as a link (main's reading, 2026-12-25: a person who reads
+ * "your piercloud keeps keys in Secrets" does not know where that is). */
+function keysInSecretsLine(className: any = "text-sm text-muted-foreground") {
+  const parts = KEYS_IN_SECRETS.split("Secrets");
+  const before = parts[0] ?? "";
+  const after = parts.length > 1 ? parts.slice(1).join("Secrets") : "";
+  return h("p", { className, "data-keys-in-secrets": "" },
+    before,
+    h("a", { href: SECRETS_PAGE_PATH, className: "font-medium underline underline-offset-4", "data-secrets-link": "" }, "Secrets"),
+    after);
+}
+
+/** The Model key section's own grey line, drawn by the card so that it can be absent where it would
+ * be false: it promises a pasted key and a sign-in, and with the switch file the card has a form for
+ * neither (main's reading, 2026-12-25). Without the switch the words are exactly today's. */
+export const MODEL_KEY_LINE = "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.";
 
 /** Tells the piercloud the person's time zone, once per window: the chat's switch
  * line is written on the server, and "until 17:00" must be their 17:00. */
@@ -1644,8 +1682,13 @@ function ConnectAISettings() {
   // be findable by name. A sign-in saved here is a new account on that page, and bb
   // mounts the two sections independently, so the save says so out loud and the
   // accounts section reads again (ACCOUNTS_CHANGED).
-  return h("div", { className: "flex flex-col gap-4" },
-    h(ConnectAI, { inGuide: false, onSaved: () => sayAccountsChanged() }),
+  // THE LINE ABOVE THE CARDS IS THE CARD'S OWN (main, 2026-12-25): with the switch there it promised a
+  // pasted key and a sign-in this page has no form for, so the settings section declares none and
+  // the card draws it — today's words where the relay is there, and no promise where it is not.
+  const [off, setOff] = useState(false);
+  return h("div", { className: "flex flex-col gap-4", "data-model-key-settings": "" },
+    off ? null : h("p", { className: "text-sm text-muted-foreground", "data-model-key-line": "" }, MODEL_KEY_LINE),
+    h(ConnectAI, { inGuide: false, onSaved: () => sayAccountsChanged(), onRelayOff: setOff }),
     h(KeepWarmSettings, {}),
     h(ProviderRows, {}),
   );
@@ -1669,6 +1712,11 @@ function ConnectAISettings() {
 export function AccountsSection() {
   const here = browserHost();
   const asked = accountArrival(here);
+  // THE ACCOUNTS LINE IS DRAWN HERE, NOT DECLARED IN THE SETTINGS SLOT (main, 2026-12-25): it said
+  // "add an account with a sign-in or a key, or remove one" and with the switch file there is no form
+  // for either, so it would promise what the card cannot do. The card knows which piercloud it is on
+  // and says so; today's words are the ones a person reads where the relay is there.
+  const [off, setOff] = useState(false);
   // NO SCROLL HERE, AND THAT IS A MEASUREMENT (2026-12-23, a real bb): the id below
   // names the section, and the browser's own hash handling is what a person's address
   // works with — but an explicit scrollIntoView on this page moves NOTHING. Measured
@@ -1687,9 +1735,19 @@ export function AccountsSection() {
           ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.backNowhere)
           : h("a", { href: asked.returnTo, className: ACCOUNT_BUTTON + " self-start no-underline" }, ACCOUNTS_COPY.back))
       : null,
-    h(AccountsSettings, {}),
+    off ? h("p", { className: "text-sm text-muted-foreground", "data-accounts-line": "off" }, ACCOUNTS_OFF_LINE)
+      : h("p", { className: "text-sm text-muted-foreground", "data-accounts-line": "relay" }, ACCOUNTS_LINE),
+    h(AccountsSettings, { onRelayOff: setOff }),
   );
 }
+
+/** The accounts line where the relay is there: exactly the words it had as a slot description. */
+export const ACCOUNTS_LINE = "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.";
+
+/** And where the keys live in Secrets: what this page still does — the order and the removal — and
+ * nothing about adding (that happens in Secrets) and nothing about the model walk, which such a
+ * piercloud does not draw at all. */
+export const ACCOUNTS_OFF_LINE = "The AI accounts your chats may use, in the order they are tried. Move an account, or remove one.";
 
 /** The id the arriving page scrolls to, and the address's anchor. */
 const ACCOUNTS_ANCHOR = "accounts";
@@ -10653,7 +10711,8 @@ export default definePluginApp((app: any) => {
     // term every other surface already prints: the Sites page's no-key notice,
     // the failed-turn sentence, the banner's own button.
     title: "Model key",
-    description: "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.",
+    // NO DESCRIPTION: the card draws its own line (MODEL_KEY_LINE) because with the switch file there
+    // the one declared here promised a pasted key and a sign-in this page has no form for.
     component: ConnectAISettings,
   });
   // THE ACCOUNTS, BY NAME (lane roam-signin, 2026-12-23). One page for both apps: this
@@ -10666,7 +10725,8 @@ export default definePluginApp((app: any) => {
   app.slots.settingsSection({
     id: "accounts",
     title: ACCOUNTS_COPY.title,
-    description: "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.",
+    // NO DESCRIPTION: the section draws its own line (ACCOUNTS_LINE / ACCOUNTS_OFF_LINE), for the same
+    // reason: "add an account with a sign-in or a key" is false once the keys live in Secrets.
     component: AccountsSection,
   });
   // The same component as the first section of bb's setup guide. bb mounts a
