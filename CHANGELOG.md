@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.121] - 2026-12-25
+
+<!-- USER-EDITABLE SECTION START -->
+Agents' access to your computer is held only by the page that opened it. Before, an old tab whose access was
+already stopped, or a copy of the tab, could keep a newer access open after you closed the page it came from. It
+now ends two minutes after that page closes, and at the latest after the 1 or 8 hours you chose. Every other page
+says "It also ends when the page that opened it closes", and a page whose access is over says so.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Agents' access to a computer is held only by the tab that opened it (closes #717)
+
+
 ## [0.2.120] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
