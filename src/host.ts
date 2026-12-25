@@ -79,6 +79,15 @@ const AGENT_COPY: Record<string, any> = {
   // is "your piercloud page" (pc-control, templates/console_repair.html: "open your piercloud
   // page and press Restart"), and its Restart card is /your-pc#your-pc-restart.
   notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
+  // THE END OF A WAIT THAT NEVER SAW THE AGENT (2026-12-25): a piercloud's first minutes are a start,
+  // so this is not the Restart card — but it is TRUE OF A START AND OF A CRASH (a reader's finding, 2026-12-25): everReady belongs to this bridge
+  // process, and bb retires an idle one, so a bridge on an old piercloud whose agent died reads exactly
+  // like a piercloud whose agent is still coming. The sentence is true of both and promises neither: it
+  // says what is missing (an answer), where the words are (kept here) and what to do when the agent is
+  // up (press Resend). It never names a start, so it cannot be read as "this will go out by itself".
+  // 83 characters: on a phone (390 px) bb's row shows about 85 per line before "Show more" cuts it, and this
+  // sentence has to be read whole by a person deciding whether to press Resend (main, 2026-12-25, from the picture).
+  didNotStart: "Your piercloud's agent did not answer. Your message is kept here: press Resend.",
 };
 
 function agentUnreachable(cause: any = undefined) {
@@ -108,6 +117,30 @@ class AgentTimeout extends Error {
 // to 60 s for its own store (a disk stall, 2026-12-24) and then starts again, so a message that gave
 // up at REQUEST_TIMEOUT_MS was shown as failed and answered anyway, and sending it again doubled it.
 const MESSAGE_PATIENCE_MS: Record<string, number> = { "agent-timeout": 75000, "agent-unreachable": 30000 };
+// HOW LONG A CHAT'S FIRST MESSAGE WAITS FOR AN AGENT THAT HAS NEVER BEEN UP (2026-12-25). Home opens
+// about 80 s after the passkey press and the agent's first answer comes about 200 s later, so the
+// minutes in between are a START and not a fault. thread/start was ONE create with no retry: the
+// person read "Your piercloud's agent is not running ... restart your piercloud" over a piercloud that
+// was still starting, and the message sat behind a Resend nobody had pressed. A start is tried again
+// now, for this long, and its end is the plain sentence (AGENT_COPY.didNotStart), never the Restart
+// card. Once this bridge has spoken to the agent (everReady) the shorter, older bounds stand, because
+// there a silence means the daemon went away, not that it is coming.
+//
+// 100 s, NOT MORE, AND THE NUMBER IS bb's (read, 2026-12-25): bb bounds a provider's thread creation
+// itself at 2 minutes — packages/agent-runtime/src/runtime.ts "DEFAULT_THREAD_CREATION_REQUEST_TIMEOUT_MS
+// = 2 * 60_000", and no production caller gives options.threadCreation.requestTimeoutMs (only tests
+// do) — with the same runtime's turn-start watchdog at 120 s. A longer wait here would be cut by bb,
+// which is a second, worse error over the one this bridge owes the person. 75 s for a silent agent is
+// under the same ceiling for the same reason. A start that needs longer than bb's own bound is a
+// change in bb (a provider may ask for a longer one), not in this file.
+const AGENT_START_PATIENCE_MS = 100 * 1000;
+// AND IT IS THE SUITE'S TO TUNE DOWN, through tightenOnly (below, the helper the staging caps already
+// use): a bound of a minute and a half cannot be waited out in a suite, and a bound no case can reach is
+// a rule no case can turn red. tightenOnly may only SHORTEN a shipped number, so a slice — where the
+// variable is unset, or set to nonsense — can never be told to wait longer than the 100 s here.
+function agentStartPatienceMs() {
+  return tightenOnly("PC_AGENT_START_PATIENCE_MS", AGENT_START_PATIENCE_MS);
+}
 const MESSAGE_RETRY_MS = 1000;
 // How long a message waits before the chat says so.
 const MESSAGE_WAIT_SAID_MS = 1500;
@@ -312,6 +345,12 @@ class AgentClient {
   declare onClose: any;
   declare onReady: any;
   declare handshaked: any;
+  // EVER READY: has this bridge talked to the daemon at all in this process's life? A piercloud that
+  // has just opened its door has its agent still to come, and the words for those minutes are not
+  // the words for an agent that went away (see MESSAGE_PATIENCE_MS). One flag, set by the handshake
+  // and never cleared by a later outage: it answers "has this piercloud's agent EVER been up?",
+  // which is the question a message written in the first minutes is asking.
+  declare everReady: any;
   declare handshake: any;
   declare features: any;
   declare dialing: any;
@@ -332,6 +371,7 @@ class AgentClient {
     // The hello handshake is per connection, and one dial is shared by every
     // request that arrives while it is in flight.
     this.handshaked = false;
+    this.everReady = false;
     this.handshake = null;
     // What the daemon SAID it can carry: the hello answer's `features`, an
     // OPTIONAL list a daemon older than the marker does not send. Empty until a
@@ -468,6 +508,7 @@ class AgentClient {
           await this.exchange(said, { v: PROTOCOL, id: said, op: "hello", features: [AGENT_REQUEST_FEATURE, AGENT_FORK_FEATURE].filter((word) => this.features.includes(word)) });
         }
         this.handshaked = true;
+        this.everReady = true;
         if (this.onReady) this.onReady();
       });
       const clear = () => { this.handshake = null; };
@@ -2367,7 +2408,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, backWords, messageWaitsWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { agentStartPatienceMs, awayWords, backWords, messageWaitsWords, startEndWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await withSignIn(await relayStatus()) : null;
@@ -6149,7 +6190,7 @@ async function sendMessage(op: "submit" | "steer", threadId: any, frame: any): P
         return await state.client.request(op, frame);
       } catch (error: any) {
         const code = String(error?.code);
-        const patience = MESSAGE_PATIENCE_MS[code];
+        const patience = patienceFor(code);
         since[code] ??= began;
         if (patience === undefined || Date.now() - since[code] >= patience) throw error;
         await new Promise((resolve) => setTimeout(resolve, MESSAGE_RETRY_MS));
@@ -6163,8 +6204,105 @@ async function sendMessage(op: "submit" | "steer", threadId: any, frame: any): P
   }
 }
 
-function messageWaitsWords() {
+// startEndWords is the sentence a start that never saw the agent ends with, exported for the suite the
+// way the rest of the copy is: the case reads the words from the source instead of repeating them.
+function startEndWords() {
+  return AGENT_COPY.didNotStart;
+}
+
+function messageWaitsWords(starting: boolean = false) {
+  // ONE LINE, AND IT NAMES THE TRUTH IT KNOWS: an agent that has never answered is starting (the
+  // piercloud is minutes old, or this bridge is new and the agent is gone), one that answered and
+  // stopped is away. Both keep the message and both say so, so nobody sends it twice. The starting
+  // line promises nothing PAST its bound: the wait is 100 s, and the row that follows says Resend, so
+  // "you don't need to do anything" would be a promise this side cannot keep.
+  if (starting) {
+    // 85 characters, the width of two lines on a phone (main, 2026-12-25): a sentence cut after "when the agent ..."
+    // is a sentence that did not say what happens to the message.
+    return "Your piercloud's agent is still starting. Your message goes out by itself when it's up.";
+  }
   return "Your piercloud's agent is not answering at the moment. Your message is kept and is sent again by itself; you don't need to do anything.";
+}
+
+// patienceFor is the one place a wait's length is decided, so a submit, a steer and a chat's first
+// message (thread/start) cannot wait by three different rules. A START is the one wait that can be for
+// an agent that has never been up, so it is the only one that gets the start's bound: a submit or a
+// steer needs a conversation, a conversation here exists only because a create answered, and a create
+// answers only after the handshake — so every other wait is for an agent this bridge has spoken to,
+// and a silence there is the daemon going away, never a piercloud still starting.
+function patienceFor(code: any, forStart: boolean = false) {
+  const patience = messagePatience(code);
+  if (patience === undefined) return undefined;
+  if (!forStart || state.client.everReady === true) return patience;
+  return agentStartPatienceMs();
+}
+
+// messagePatience is MESSAGE_PATIENCE_MS with the suite's own knob over it (PC_MESSAGE_PATIENCE_MS,
+// the same shape as PC_TURN_START_TIMEOUT_MS): a case that drives a 30 s or 75 s wait names a shorter
+// one instead of spending it, because a bound the suite cannot reach is a rule it cannot turn red.
+// A code the table does not know stays unknown, so a refusal is never retried by accident.
+function messagePatience(code: any) {
+  if (MESSAGE_PATIENCE_MS[code] === undefined) return undefined;
+  return tightenOnly("PC_MESSAGE_PATIENCE_MS", MESSAGE_PATIENCE_MS[code]);
+}
+
+// gaveUpOnStart is the error a wait ends with when the agent NEVER came up: the plain end the
+// person can act on (bb's own row offers Resend beside it), never "restart your piercloud" over a
+// piercloud that is still starting.
+function gaveUpOnStart(error: any = undefined) {
+  const ended: any = new Error(AGENT_COPY.didNotStart);
+  ended.name = "AgentNotStarted";
+  ended.code = "agent-not-started";
+  ended.raw = String(error?.raw ?? error?.message ?? error ?? "");
+  return ended;
+}
+
+// startWithPatience is thread/start's own wait (2026-12-25). A NEW chat's first message is a create,
+// and it used to be tried ONCE: on a piercloud whose door was open while its agent was still coming,
+// the chat answered "Command thread.start failed / Your piercloud's agent is not running ... restart
+// your piercloud", and the person's words sat behind a Resend nobody had pressed. thread/start ends
+// before any message is written, so a retry is the same frame every time and cannot fork the chat nor
+// run the message twice (protocol/pc-agent-1.json, create.fresh: "a conversation that never ran is
+// reused, so a retried start never forks"). The bound is patienceFor's — a start, for as long as the
+// agent has never been up — and the end is gaveUpOnStart's, never the Restart card.
+async function startWithPatience(threadId: any, frame: any) {
+  // ONE DEADLINE FOR THE WHOLE START (a reader's finding, 2026-12-25): it is set by the FIRST failure's
+  // code and never moved. Per-code clocks would let 90 s of refused dials be followed by a silent socket
+  // that starts a SECOND clock and passes bb's own 2 minutes under a command bb is still waiting on.
+  let deadline: number | undefined;
+  let said = false;
+  const saying = setTimeout(() => {
+    if (said) return;
+    said = true;
+    // bb draws "Working…" over a start it is waiting for; this line says what is really happening,
+    // and only while the agent has never been up (a piercloud two seconds from its agent needs no
+    // warning). A line bb will not take costs the line, never the start.
+    if (state.client.everReady === true) return;
+    try { sayWarning(threadId, messageWaitsWords(true)); } catch (error: any) { debugLine("start wait line " + threadId + ": " + String(error?.message ?? error)); }
+  }, MESSAGE_WAIT_SAID_MS);
+  if (typeof saying.unref === "function") saying.unref();
+  try {
+    for (;;) {
+      const began = Date.now();
+      try {
+        return await state.client.request("create", frame);
+      } catch (error: any) {
+        const code = String(error?.code);
+        const patience = patienceFor(code, true);
+        // A refusal is never a wait, whatever the deadline says: only the codes the table knows are
+        // retried, and a code it does not know ends the start with the daemon's own words.
+        if (patience === undefined) throw error;
+        // Typed as one number: tightenOnly answers a bound, and a sum this file's own helper built is
+        // the deadline, never "possibly undefined" (tsc --strict is the check).
+        const until: number = began + patience;
+        if (deadline === undefined) deadline = until;
+        if (Date.now() >= deadline) throw state.client.everReady === true ? error : gaveUpOnStart(error);
+        await new Promise((resolve) => setTimeout(resolve, MESSAGE_RETRY_MS));
+      }
+    }
+  } finally {
+    clearTimeout(saying);
+  }
 }
 
 // submitTurn() opens one durable turn for a bb clientRequestId: the input
@@ -6251,7 +6389,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   } catch (error: any) {
     // The message is taken: an agent that went quiet since is the watch's own
     // outage, tried again until it is back, and never this message's failure.
-    if (MESSAGE_PATIENCE_MS[String(error?.code)] === undefined) throw error;
+    if (messagePatience(String(error?.code)) === undefined) throw error;
     resumeWatch(threadId);
   }
   // The bound starts once the watch is live: a turn that began before it is the
@@ -6447,7 +6585,8 @@ async function dispatch(message: any = undefined) {
         // still names the old conversation.
         if (hasChoiceOption(params?.options)) await ensureChoiceMode();
         const frame = startFrame(params);
-        const result = await state.client.request("create", frame);
+        // The same wait a submit gets: a start that is only slow is not an error (startWithPatience).
+        const result = await startWithPatience(params.threadId, frame);
         const held = threadRecord(params.threadId);
         if (held !== null && held.conversation !== result.conversation) {
           stopWatch(params.threadId);

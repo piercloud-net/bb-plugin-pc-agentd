@@ -1536,8 +1536,22 @@ cases.frameCaps = async () => {
 // spins forever and even the interrupt cannot cancel it. Three wedges are
 // pinned: no answer to hello, no answer to create after a completed handshake,
 // and a hello that names another proto.
+//
+// A START IS TRIED AGAIN SINCE 2026-12-25 (startWithPatience), so what a silent
+// daemon produces is a RETRIED START with one bound at its end — never a refusal
+// at the first exchange's 5 s. While this bridge has never heard the agent the
+// retries run for the start's own patience (100 s, inside bb's own 2-minute
+// thread-creation bound), and they end in the plain sentence, never the Restart
+// card. cases.startWait drives the same rule from the other side.
 cases.timeout = async () => {
   // (1) the handshake bound: a daemon that answers nothing, not even hello.
+  //
+  // THE START'S BOUND IS TUNED DOWN FOR THIS CASE (PC_AGENT_START_PATIENCE_MS over
+  // agentStartPatienceMs, the suite's knob, as PC_TURN_START_TIMEOUT_MS is for the turn's): one exchange
+  // against a silent daemon costs its own 5 s before the start can fail, so a shorter patience is spent
+  // at that first failure. What the case holds is the END of the wait, not a minute of it.
+  const patienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
+  process.env.PC_AGENT_START_PATIENCE_MS = "1600";
   const silent = fakeAgentd({ silent: true });
   await silent.listen();
   const silentHost = await loadHost(silent.socketPath);
@@ -1545,55 +1559,105 @@ cases.timeout = async () => {
   try {
     const started = Date.now();
     silentHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_silent", cwd: "/", options: {}, instructionMode: "default" } }));
+    // The one line, before any bound: the person is told this is a start, not a fault.
+    await waitFor("the waiting line of a start", () => deltasFor(silentOut.messages, "thr_silent").some((d: any) => d.kind === "provider.warning"), 5000);
+    eq("a start that waits says so, in the start's own words",
+      deltasFor(silentOut.messages, "thr_silent").filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary), [silentHost.messageWaitsWords(true)]);
+    // The handshake went out and was never answered, so no attempt got as far as
+    // writing create: the bound covers the dial and the handshake too.
     await waitFor("a bounded refusal from a silent daemon", () => silentOut.messages.some((m: any) => m.id === 1), 12000);
     const answer = silentOut.messages.find((m: any) => m.id === 1);
-    check("a silent daemon fails the request instead of hanging",
-      /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
-    check("the refusal arrives inside the bound", Date.now() - started < 15000, String(Date.now() - started) + " ms");
-    // The handshake went out and was never answered, so the request never got
-    // as far as writing create: the bound covers the dial and the handshake too.
-    eq("only the handshake reached the daemon", silent.state.frames.map((f: any) => f.op), ["hello"]);
+    eq("a start that never saw the agent ends in the plain sentence", answer.error?.message, silentHost.startEndWords());
+    check("... never the Restart card over an agent that is only starting",
+      !String(answer.error?.message).includes("restart your piercloud") && !String(answer.error?.message).includes("is not running"),
+      answer.error?.message);
+    eq("no create reached a daemon that answers nothing", silent.state.frames.filter((f: any) => f.op !== "hello"), []);
+    // The drop is the plugin's own and the daemon hears it a tick later: waited for, never sampled.
     await waitFor("the torn-down connection", () => silent.state.closed >= 1, 5000);
+    check("... and the wait ran inside bb's own 2-minute thread-creation bound", Date.now() - started < 120000, String(Date.now() - started) + " ms");
   } finally {
+    if (patienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = patienceBefore;
     silentOut.restore();
     await silent.close();
   }
 
   // (2) the per-request bound: hello is answered, create is not. The connection
-  // is dropped and the next request dials again instead of writing into the
-  // dead socket. The fake wakes up for that second request, so the recovery is
-  // asserted end to end and not just the failure.
+  // is dropped and the start writes the same frame again on the next dial
+  // instead of giving the chat up. The fake wakes up for a later attempt, so the
+  // recovery is asserted end to end and not just the failure.
+  //
+  // THE TABLE IS TUNED FOR THIS CASE (PC_MESSAGE_PATIENCE_MS, the suite's knob over messagePatience):
+  // 7 s is past one exchange, so a second create is really written, and far below the 75 s a silent
+  // agent gets on a slice. The agent has answered the handshake, so this is the older bound, not the
+  // start's.
+  const messagePatienceBefore = process.env.PC_MESSAGE_PATIENCE_MS;
+  process.env.PC_MESSAGE_PATIENCE_MS = "7000";
   const options: any = { silentAfterHello: true };
   const half = fakeAgentd(options);
   await half.listen();
   const halfHost = await loadHost(half.socketPath);
   const halfOut = captureStdout();
+  const creates = () => half.state.frames.filter((f: any) => f.op === "create");
   try {
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("a bounded refusal from a daemon that answered hello", () => halfOut.messages.some((m: any) => m.id === 1), 12000);
+    await waitFor("the start's own retry", () => creates().length >= 2, 9000);
+    eq("... the same thread every time, so a start that never ran is reused",
+      [...new Set(creates().map((f: any) => f.thread))], ["thr_half"]);
+    eq("no waiting line over an agent that answered once", deltasFor(halfOut.messages, "thr_half").filter((d: any) => d.kind === "provider.warning").length, 0);
+    await waitFor("a daemon that answers hello and nothing else", () => halfOut.messages.some((m: any) => m.id === 1), 15000);
     const answer = halfOut.messages.find((m: any) => m.id === 1);
-    check("a daemon that answers hello and nothing else fails the request",
+    check("a daemon that answers hello and nothing else fails the start inside the older bound",
       /did not answer create within 5000 ms/.test(answer.error?.message ?? ""), answer.error?.message);
     check("the refusal names no frame payload", !/thr_half|conv-/.test(answer.error?.message ?? ""));
-    eq("the handshake ran once", half.state.frames.filter((f: any) => f.op === "hello").length, 1);
+    check("... and it is the bound's own words, never a start's sentence",
+      answer.error?.message !== halfHost.startEndWords(), answer.error?.message);
     await waitFor("the torn-down connection", () => half.state.closed >= 1, 5000);
 
     options.silentAfterHello = false;
     // turn/start carries no cwd, so it cannot retry a create the drop lost —
     // the thread is announced again first, then the turn goes through.
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/start", params: { threadId: "thr_half", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the retried thread", () => halfOut.messages.some((m: any) => m.id === 2), 12000);
+    await waitFor("the thread the retried start never made", () => halfOut.messages.some((m: any) => m.id === 2), 12000);
+    check("the chat opens once the daemon reads again",
+      typeof halfOut.messages.find((m: any) => m.id === 2)?.result?.providerThreadId === "string", JSON.stringify(halfOut.messages.find((m: any) => m.id === 2)));
     halfHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "turn/start", params: { threadId: "thr_half", clientRequestId: "turn-half", input: [{ type: "text", text: "go" }], options: {} } }));
     await waitFor("the turn after the drop", () => deltasFor(halfOut.messages, "thr_half").some((d: any) => d.kind === "turn.boundary"), 20000);
-    eq("the next request dialled again", half.state.connections, 2);
     eq("the turn after the drop completed",
       deltasFor(halfOut.messages, "thr_half").filter((d: any) => d.kind === "turn.boundary").map((d: any) => d.status), ["completed"]);
   } finally {
+    if (messagePatienceBefore === undefined) delete process.env.PC_MESSAGE_PATIENCE_MS; else process.env.PC_MESSAGE_PATIENCE_MS = messagePatienceBefore;
     halfOut.restore();
     await half.close();
   }
 
-  // (3) the version gate: pc-agent/1 or nothing. A hello naming another proto
+  // (3) ONE DEADLINE FOR THE WHOLE START (2026-12-25): the patience is the FIRST failure's, and a later
+  // code never starts a second clock. The same start hears refused dials first and a socket that answers
+  // nothing after, so a per-code clock would hand it a fresh 12 s from the switch and pass bb's 2
+  // minutes under one command. Its own bound is tuned to 12 s, and the switch happens halfway through.
+  const startPatienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
+  process.env.PC_AGENT_START_PATIENCE_MS = "12000";
+  const late = fakeAgentd({ silent: true });
+  const lateHost = await loadHost(late.socketPath);   // a path with nothing behind it: refused dials
+  const lateOut = captureStdout();
+  try {
+    const startedAt = Date.now();
+    lateHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_late", cwd: "/", options: {}, instructionMode: "default" } }));
+    await new Promise((resolve) => setTimeout(resolve, 8000));
+    eq("the start is still waiting on refused dials halfway through its bound", lateOut.messages.some((m: any) => m.id === 1), false);
+    // The socket comes up and answers nothing: the second code arrives under the same command.
+    await late.listen();
+    await waitFor("the start ending where it began", () => lateOut.messages.some((m: any) => m.id === 1), 8000);
+    check("one deadline decides the whole start, whatever code comes next",
+      Date.now() - startedAt < 18000, String(Date.now() - startedAt) + " ms");
+    const lateAnswer = lateOut.messages.find((m: any) => m.id === 1);
+    eq("... and it is still the plain sentence", lateAnswer.error?.message, lateHost.startEndWords());
+  } finally {
+    if (startPatienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = startPatienceBefore;
+    lateOut.restore();
+    await late.close();
+  }
+
+  // (4) the version gate: pc-agent/1 or nothing. A hello naming another proto
   // refuses the connection before a single create is written.
   const other = fakeAgentd({ proto: 2 });
   await other.listen();
@@ -1609,6 +1673,71 @@ cases.timeout = async () => {
   } finally {
     otherOut.restore();
     await other.close();
+  }
+};
+
+// cases.startWait: A CHAT'S FIRST MESSAGE WAITS FOR ITS AGENT (2026-12-25). On a new piercloud the
+// door opens about 80 s after the passkey press and the agent's first answer comes about 200 s later,
+// so the minutes in between are a START. thread/start was one create with no retry: the chat answered
+// "your piercloud's agent is not running ... restart your piercloud" over a piercloud that was still
+// starting, and the message sat behind a Resend nobody had pressed. Two things are pinned here: a
+// start waits past the bound a departed daemon gets and opens by itself once the agent is up, and a
+// bridge that has already spoken to the agent does NOT wait the start's long bound. (A person's Stop
+// through a start is bb's own: it sends thread/stop intent interrupt only with an active turn, and it
+// throws before a provider id exists, so no frame arrives here to honour.)
+cases.startWait = async () => {
+  const startPatienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
+  const messagePatienceBefore = process.env.PC_MESSAGE_PATIENCE_MS;
+  const agent = fakeAgentd({});
+  const host = await loadHost(agent.socketPath);
+  const bridge = host.experimental_providerBridge;
+  const out = captureStdout();
+  const start = (id: number, threadId: string) =>
+    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id, method: "thread/start", params: { threadId, cwd: "/", options: {}, instructionMode: "default" } }));
+  const said = (threadId: string) => deltasFor(out.messages, threadId).filter((d: any) => d.kind === "provider.warning").map((d: any) => d.summary);
+  const answered = (id: number) => out.messages.some((m: any) => m.id === id);
+  try {
+    // (a) THE MEASURED SHAPE, with no bound tuned: the door is open and nothing is listening yet. The
+    // start's own 100 s is the shipped one, and the agent appears a second and a half in: the chat
+    // opens by itself, in ONE conversation, with one line and no error. This is the walk's bug — the
+    // one create that used to fail here — in the shape it was measured.
+    start(1, "thr_start");
+    await waitFor("the line that names a start", () => said("thr_start").length === 1, 5000);
+    eq("the person is told it is a start, in the start's own words", said("thr_start"), [host.messageWaitsWords(true)]);
+    check("the start's own bound is under bb's 2-minute thread-creation bound and past a departed agent's 30 s",
+      host.agentStartPatienceMs() > 30000 && host.agentStartPatienceMs() < 120000, String(host.agentStartPatienceMs()));
+    eq("nothing answers while nothing is listening", answered(1), false);
+    eq("... and nothing was written to a socket nobody is listening on", agent.state.frames.length, 0);
+    await agent.listen();
+    await waitFor("the start answering by itself", () => answered(1), 10000);
+    const opened = out.messages.find((m: any) => m.id === 1);
+    eq("the chat opens with no second command and no error", opened.error, undefined);
+    check("... naming the conversation the daemon made", typeof opened.result?.providerThreadId === "string", JSON.stringify(opened.result));
+    eq("a start that was retried never forked the chat", agent.state.conversations.size, 1);
+    eq("... and the person was told once, not once per try", said("thr_start"), [host.messageWaitsWords(true)]);
+
+    // (b) THE BOUND IS THE AGENT'S, NOT THE TUNING: this bridge has spoken to the agent now, so a
+    // start waits the older bound and never the start's own — proved by tuning the start's bound DOWN
+    // (800 ms) and the older one to 4 s: an agent that answered once answers at 4 s, not at 0.8 s.
+    process.env.PC_AGENT_START_PATIENCE_MS = "800";
+    process.env.PC_MESSAGE_PATIENCE_MS = "4000";
+    await agent.close();
+    const goneAt = Date.now();
+    start(2, "thr_gone");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    eq("no answer inside the start's tuned bound", answered(2), false);
+    eq("no line about a start over an agent that answered once", said("thr_gone"), []);
+    await waitFor("the older bound over an agent that answered once", () => answered(2), 10000);
+    const gone = out.messages.find((m: any) => m.id === 2);
+    check("the chat is told the agent is not running, in plain words", String(gone.error?.message ?? "").includes("is not running"), gone.error?.message);
+    check("... never the transport's own words", !/pc-agentd|ENOENT|ECONNREFUSED|socket/i.test(String(gone.error?.message ?? "")), gone.error?.message);
+    check("... never a start's sentence", gone.error?.message !== host.startEndWords(), gone.error?.message);
+    check("... and after the older bound, not the tuned start's", Date.now() - goneAt >= 2000, String(Date.now() - goneAt) + " ms");
+  } finally {
+    if (startPatienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = startPatienceBefore;
+    if (messagePatienceBefore === undefined) delete process.env.PC_MESSAGE_PATIENCE_MS; else process.env.PC_MESSAGE_PATIENCE_MS = messagePatienceBefore;
+    out.restore();
+    await agent.close();
   }
 };
 
@@ -10255,13 +10384,20 @@ cases.agentGone = async () => {
   const host = await loadHost(join(dir, "agent.sock"));
   const bridge = host.experimental_providerBridge;
   const out = captureStdout();
+  // THE START'S BOUND IS TUNED FOR THIS CASE (PC_AGENT_START_PATIENCE_MS, the suite's knob): a dial
+  // with nothing behind it fails at once, so 1.2 s of patience is the whole wait here.
+  const patienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
+  process.env.PC_AGENT_START_PATIENCE_MS = "1200";
   try {
     bridge.start({ pluginId: "provider-pi-durable", dataDir: dir, tempDir: dir });
     bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_gone", cwd: "/", options: {}, instructionMode: "default" } }));
-    await waitFor("the refused thread start", () => out.messages.some((m: any) => m.id === 1));
+    // A START IS TRIED AGAIN (2026-12-25), so this bridge — which has never heard the agent — waits
+    // the start's own bound before it answers (cases.startWait drives the same rule). The walk this
+    // case came from is unchanged: the person gets the bridge's own sentence and never the
+    // transport's, which stay on the error's raw field and on stderr under PC_AGENT_DEBUG.
+    await waitFor("the start's own bound with no daemon there", () => out.messages.some((m: any) => m.id === 1), 8000);
     const answer = out.messages.find((m: any) => m.id === 1);
-    eq("the chat is told the agent is not running, in plain words", answer.error?.message,
-      "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.");
+    eq("the chat is told, in plain words, that the agent has not started", answer.error?.message, host.startEndWords());
     check("... and never the transport's own words",
       !/pc-agentd|Command |ENOENT|ECONNREFUSED|socket|connection/i.test(String(answer.error?.message)), answer.error?.message);
     // The same failure as the card reads it: the CLASS, never the words.
@@ -10273,6 +10409,7 @@ cases.agentGone = async () => {
       rmSync(app.dir, { recursive: true, force: true });
     }
   } finally {
+    if (patienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = patienceBefore;
     out.restore();
     rmSync(dir, { recursive: true, force: true });
   }
