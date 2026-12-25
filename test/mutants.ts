@@ -1789,7 +1789,10 @@ const allMutants = [
     file: "src/host.ts",
     from: '  const error: any = new Error(AGENT_COPY.notRunning);',
     to: '  const error: any = new Error("pc-agentd connection failed");',
-    case: "agentGone",
+    // The ever-ready start (cases.startWait's (d)) is the one the changed file answers with THIS
+    // sentence: a start over an agent that has never been up ends in the start's own words instead
+    // (2026-12-25), which cases.agentGone holds.
+    case: "startWait",
   },
   {
     claim: COPY_CLAIM,
@@ -5033,7 +5036,25 @@ const MACHINE_USABLE_MUTANTS = ([
   [MACHINE_NAME_CLAIM, "the row falls back to the id the cluster made, which is the id nobody knows their computer by", "src/app.ts", '  return addr === "" ? which : which + " (" + addr + ")";', '  return typeof doc.node === "string" ? doc.node + ": " + machineKindWord(doc.machine) : which;', "machinesUsable"],
   [MACHINE_NAME_CLAIM, "the window's own sentence names the machine by a dash", "src/app.ts", '  return match === undefined ? "" : machineShownName(match);', '  return match === undefined ? "" : String(match.name ?? "");', "machinesUsable"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any);
+// A CHAT'S FIRST MESSAGE WAITS FOR ITS AGENT (2026-12-25): on a new piercloud the door opens about
+// 80 s after the passkey press and the agent's first answer comes about 200 s later, so the minutes in
+// between are a START. thread/start was one create with no retry, so a person writing there read
+// "restart your piercloud" over a piercloud that was still starting and the message sat behind a
+// Resend nobody had pressed. The wait is the start's own (patienceFor, forStart), on ONE deadline for
+// the whole start, and its bound is bb's 2-minute thread-creation even a minute under.
+const FIRST_MESSAGE_CLAIM = "a chat's first message waits for an agent that has not started yet, and ends in plain words, never over an agent that has answered";
+const START_WAIT_MUTANTS = ([
+  [FIRST_MESSAGE_CLAIM, "the start is tried once, so a new piercloud's first message is lost", "src/host.ts", "        const patience = patienceFor(code, true);", "        const patience: any = undefined;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "a start waits the short bound over an agent that has never been up", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  return patience;", "timeout"],
+  [FIRST_MESSAGE_CLAIM, "the start's bound is given to an agent that answered once", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  if (!forStart) return patience;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "our 100 s start bound becomes an eight-minute one", "src/host.ts", "const AGENT_START_PATIENCE_MS = 100 * 1000;", "const AGENT_START_PATIENCE_MS = 8 * 60 * 1000;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "every code starts its own clock, so a start can outlast its deadline", "src/host.ts", "        const until: number = began + patience;\n        if (deadline === undefined) deadline = until;", "        const until: number = began + patience;\n        deadline = until;", "timeout"],
+  [FIRST_MESSAGE_CLAIM, "the waiting line is drawn over an agent that answered once", "src/host.ts", "    if (state.client.everReady === true) return;", "    if (false) return;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "a start that never saw the agent sends the person to Restart", "src/host.ts", "throw state.client.everReady === true ? error : gaveUpOnStart(error);", "throw error;", "timeout"],
+  [FIRST_MESSAGE_CLAIM, "a start that never saw the agent is answered in the transport's words", "src/host.ts", "  didNotStart: \"Your piercloud's agent did not answer. Your message is kept here: press Resend.\",", '  didNotStart: "pc-agentd connection failed",', "agentGone"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
@@ -5058,15 +5079,18 @@ if (onlyCase !== null && mutants.length === 0) {
 // mutant's verdict lands where it diverged instead of after the case's
 // clock-bound tail, and the bound below is left with nothing slow to kill.
 // Two cases still spend a clock before they go red (resume, timeout), and what
-// they spend it on is the CASE's own waitFor, never a product bound: measured at
+// they spend it on is the CASE's own wait, never a product bound: measured at
 // this head, the resume mutant exits 1 after 15 114 ms on "Error: timed out
-// waiting for resumed boundary" (cases.resume's 15 000 ms wait) and the timeout
-// mutant after 12 068 ms on "Error: timed out waiting for a bounded refusal from
-// a silent daemon" (cases.timeout's 12 000 ms wait). The plugin's own
-// REQUEST_TIMEOUT_MS cannot be the red for timeout — that mutant replaces the
-// 5 s bound with 2147483647 — and RESUME_CLAIM is not a bound at all, so both
-// reds are a test-side wait expiring. An expired waitFor is counted and the run
-// exits 1; a case that answers on its own bound throws from that same wait.
+// waiting for resumed boundary" (cases.resume's 15 000 ms wait). The timeout
+// mutant is the same shape since 2026-12-25: a start is tried again, so its red is
+// cases.timeout's own "a bounded refusal from a silent daemon" wait, spent at the
+// FIRST exchange's 5 s — the case tunes the start's patience down
+// (PC_AGENT_START_PATIENCE_MS) instead of waiting a minute and a half for it. The
+// plugin's own REQUEST_TIMEOUT_MS cannot be the red for timeout — that
+// mutant replaces the 5 s bound with 2147483647 — and RESUME_CLAIM is not a
+// bound at all, so both reds are a test-side wait expiring. An expired wait is
+// counted and the run exits 1; a case that answers on its own bound throws from
+// that same wait.
 const WIDTH = 4;
 const CASE_BOUND_MS = 200000;
 const outcomes = new Array(mutants.length);
