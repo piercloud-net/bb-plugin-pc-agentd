@@ -5575,14 +5575,17 @@ cases.app = async () => {
   // 350-A): test's home read "Checked for a new piercloud version yesterday at 23:27 (37 minutes
   // ago)." -- true, and wrong at half past midnight. Under twelve hours the clock is the date and
   // the age says how fresh it is; from twelve hours the day is named as every other instant is.
+  // AND THE CLOCK IS INTRODUCED BY "AT" (main, 2026-12-25; user walk 366-A): without it the bare
+  // "05:28" sat right after the word "version" and read as version 05:28, on three loads of test's
+  // card and on tutto's mid-install. The day word still stays away under twelve hours.
   {
     const justPastMidnight = Date.parse("2026-12-21T00:04:00Z");
     const lateLastNight = "2026-12-20T23:27:00Z";
     const local = new Date(lateLastNight);
     const clock = String(local.getHours()).padStart(2, "0") + ":" + String(local.getMinutes()).padStart(2, "0");
-    eq("... under twelve hours the check names its clock and no day",
+    eq("... under twelve hours the check says at its clock and no day",
       loaded.releaseCheckLine({ ...upToDate, generated_at: lateLastNight }, justPastMidnight),
-      "Checked for a new piercloud version " + clock + " (37 minutes ago).");
+      "Checked for a new piercloud version at " + clock + " (37 minutes ago).");
     // ... and a check older than twelve hours keeps the day it happened on, in the card's one style.
     const yesterdayMorning = "2026-12-20T09:00:00Z";
     eq("... past twelve hours it names its day, as every other instant here does",
