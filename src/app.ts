@@ -1436,7 +1436,8 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const [renewing, setRenewing] = useState("");
   const [error, setError] = useState("");
   // relay_off rides accounts.list: the model walk's switch lives with the relay, so it is
-  // not drawn where it cannot work (its own sentence says where that lives).
+  // not drawn where it cannot work (its own sentence says where that lives). Set by the list
+  // alone, never by a write's answer.
   const [off, setOff] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
@@ -1448,7 +1449,9 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
         : method === "accounts.remove" ? await rpc.call("accounts.remove", input)
           : await rpc.call("accounts.list");
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
-      setOff(answer?.relay_off === true);
+      // ONLY the list says it: accounts.set and accounts.remove answer { rows } alone, and a
+      // press of either would otherwise turn the model walk back on under the person.
+      if (method === "accounts.list") setOff(answer?.relay_off === true);
       setNow(Date.now());
       setRemoving("");
       if (typeof answer?.error === "string") setError(answer.error);
