@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.120] - 2026-12-25
+
+<!-- USER-EDITABLE SECTION START -->
+Settings › Updates now draws the press the update page draws. Where an update has stopped and your piercloud
+can be tried again, the sentence that says you can still try it yourself carries the same control, in the same
+words, as a link to your piercloud's own page — the one whose passkey takes it. A piercloud whose page reads an
+older plugin, a release that was withdrawn, a newer one offered, and a run under way all draw exactly what they
+drew before: no button, no empty row. And a page you open asks your piercloud itself, so a version its console
+offered seconds earlier is drawn at once instead of up to half a minute later.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A push that publishes no release is not a red run (closes #709)
+- The release route publishes the story's one press beside its sentences (closes #711)
+- A page that opens asks the console itself (closes #713)
+
+### 📚 Documentation
+
+- V0.2.119's live-proof rows, the own providers the card leaves out and the release's four assets (closes #707)
+
+
 ## [0.2.119] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
