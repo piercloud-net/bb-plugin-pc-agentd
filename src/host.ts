@@ -84,7 +84,9 @@ const AGENT_COPY: Record<string, any> = {
   // like a piercloud whose agent is still coming. The sentence is true of both and promises neither: it
   // says what is missing (an answer), where the words are (kept here) and what to do when the agent is
   // up (press Resend). It never names a start, so it cannot be read as "this will go out by itself".
-  didNotStart: "Your piercloud's agent did not answer. Your message is kept here: press Resend when your piercloud's agent is up.",
+  // 83 characters: on a phone (390 px) bb's row shows about 85 per line before "Show more" cuts it, and this
+  // sentence has to be read whole by a person deciding whether to press Resend (main, 2026-12-25, from the picture).
+  didNotStart: "Your piercloud's agent did not answer. Your message is kept here: press Resend.",
 };
 
 function agentUnreachable(cause: any = undefined) {
@@ -6185,7 +6187,9 @@ function messageWaitsWords(starting: boolean = false) {
   // line promises nothing PAST its bound: the wait is 100 s, and the row that follows says Resend, so
   // "you don't need to do anything" would be a promise this side cannot keep.
   if (starting) {
-    return "Your piercloud's agent is still starting. Your message is kept here and goes out by itself when the agent is up.";
+    // 85 characters, the width of two lines on a phone (main, 2026-12-25): a sentence cut after "when the agent ..."
+    // is a sentence that did not say what happens to the message.
+    return "Your piercloud's agent is still starting. Your message goes out by itself when it's up.";
   }
   return "Your piercloud's agent is not answering at the moment. Your message is kept and is sent again by itself; you don't need to do anything.";
 }

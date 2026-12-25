@@ -121,7 +121,7 @@ while the agent is down is refused at that moment, in the older sentence.
   bounds — **30 s** when nothing is listening, **75 s** when the daemon takes the request and says
   nothing — because a silence there is the daemon going away, not coming.
 - past the bound the chat says what happened, in words a tenant can act on. A start that never saw the
-  agent ends with `agent-not-started` ("did not answer ... press Resend when your agent is up"), never
+  agent ends with `agent-not-started` ("did not answer ... press Resend"), never
   the Restart card; a start that waited over an agent which had answered keeps its own refusal, where
   restarting is the right advice. In both, bb's own Resend keeps the words.
 
