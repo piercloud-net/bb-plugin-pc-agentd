@@ -8,9 +8,8 @@ All notable changes to this project will be documented in this file.
 A chat's first message is no longer lost on a piercloud whose agent is still coming: the chat says in
 one line that the agent is still starting and that the message goes out by itself when it is up, the
 message is sent by itself the moment the agent answers, once, and an answer follows without anyone
-pressing anything. The same holds while an update restarts the agent. If the agent does not come up,
-the chat says the message is kept and offers Resend, and it no longer names a restart over a piercloud
-that was only starting.
+pressing anything. If the agent does not come up, the chat says the message is kept and offers Resend,
+and it no longer names a restart over a piercloud that was only starting.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
