@@ -1362,7 +1362,10 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
         ? h(AddAccount, { row, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onAdd("") })
         : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add))
       : null,
-    !several ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
+    // "Add a second account and your chats can move to it" only where a second one can actually be
+    // added (main's reading, 2026-12-25): with the switch a row of keys has no form, and the line
+    // would offer something the card cannot do. A row of sign-ins keeps it where the gate keeps them.
+    !several && addHere ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
       : !row.managed ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.unmanaged)
         : h("label", { className: "flex min-h-11 items-start gap-3" },
           h("input", { type: "checkbox", role: "switch", checked: row.auto, disabled: busy, "data-accounts-auto": row.row,
