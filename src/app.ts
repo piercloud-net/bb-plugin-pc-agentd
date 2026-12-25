@@ -1300,8 +1300,10 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
   // TWO FORMS, TWO HOMES. A key's form saves through the RELAY (model.set): with the switch on
   // there is no client for it, and the section's sentence names Secrets. A sign-in's form is the
   // GATE's own verbs (login.confirm and friends), so it is drawn wherever the piercloud says the
-  // gate keeps sign-ins (signins_on_gate, on the list), relay or no relay. Remove, the order, the
-  // switch and "use it anyway" are the harness's own and stay. A form that cannot save is not drawn.
+  // gate keeps sign-ins (signins_on_gate, on the list), relay or no relay. A form that cannot save
+  // is not drawn. The rest stays: Remove is the BROKER's delete of that secret where the switch is
+  // there (the relay's own, or the gate's for a sign-in, without it), and the order, the automatic
+  // switch and "use it anyway" are the HARNESS's accounts op (accounts.set).
   const keyFormHere = !keysInSecrets;
   const signInFormHere = signInsHere;
   const addHere = (row.login === true && signInFormHere) || keyFormHere;
