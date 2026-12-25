@@ -46,7 +46,7 @@ import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
-import { OtherAppsQuestions } from "./other-apps.ts";
+import { OtherAppsQuestions, OtherAppsQuestionsBanner } from "./other-apps.ts";
 import { storyActionTransport } from "./story-action.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
@@ -10862,6 +10862,20 @@ export default definePluginApp((app: any) => {
         { id: "question", chrome: "bare", component: QuestionBanner },
         { id: "pi-package", chrome: "bare", component: PackageLineBanner },
       ],
+    });
+  }
+  // THE OTHER APPS' QUESTIONS, ABOVE THE MESSAGE BOX (2026-12-25). It is the second customization and not a fourth
+  // banner of the rewind one, because that one is scoped to a thread and a question from Pi Roam arrives on Home too.
+  // The two kinds are NAMED: "new-thread" is Home's composer and "thread" is a chat's, and bb's third kind — the
+  // composer an inline edit of a QUEUED message gets, which stands beside the thread's own — is left out on purpose,
+  // because a card in both would be two cards, two looks at the queue and two presses on one question. The card used to
+  // be a fixed box in the window's corner and lay ON the box on a phone (other-apps.ts's header). A bb without the
+  // composer slot draws only the corner box (the app overlay below), so nothing here invents a place.
+  if (app.composer && typeof app.composer.customize === "function") {
+    app.composer.customize({
+      id: "other-apps-questions",
+      scopes: ["new-thread", "thread"],
+      banners: [{ id: "other-apps-questions", chrome: "bare", component: OtherAppsQuestionsBanner }],
     });
   }
   // THE APPS BUTTON (owner, 2026-12-23, decision C: "only bb's official sidebar-footer
