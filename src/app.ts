@@ -1458,6 +1458,11 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   // The gate keeps the sign-ins on such a piercloud (#682), so a sign-in's form still saves: the
   // list says which (signins_on_gate). Set by the list alone, like off.
   const [signinsOnGate, setSigninsOnGate] = useState(false);
+  // The model walk's own switch lives with the relay, so it is drawn only on a list that ANSWERED
+  // and did not carry relay_off. A list that failed says nothing about the relay, and a walk drawn
+  // then offers a switch whose save the relay answers with the sentence: a refused write under the
+  // person's hand. Here the walk waits for the next answer.
+  const [walkHere, setWalkHere] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1473,6 +1478,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       if (method === "accounts.list") {
         setOff(answer?.relay_off === true);
         setSigninsOnGate(answer?.signins_on_gate === true);
+        setWalkHere(answer?.relay_off !== true);
       }
       setNow(Date.now());
       setRemoving("");
@@ -1508,7 +1514,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
-    off ? null : h(ModelWalk, { busy }),
+    walkHere ? h(ModelWalk, { busy }) : null,
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
