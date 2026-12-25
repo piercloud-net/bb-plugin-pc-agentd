@@ -1236,7 +1236,7 @@ export function accountState(account: any = undefined, now: any = undefined, zon
 /** Add one account to a row: a name if they want one, then the same sign-in or key
  * every first account uses. With an account it renews that one instead, in the way
  * it signs in already, and asks for no name: its name and place stay. */
-export function AddAccount({ row, account = undefined, onDone, onCancel }: any = undefined) {
+export function AddAccount({ row, account = undefined, keyAllowed = true, onDone, onCancel }: any = undefined) {
   const [name, setName] = useState("");
   const [step, setStep] = useState(account === undefined ? "" : account.kind === "subscription" ? "login" : "key");
   const [key, setKey] = useState("");
@@ -1282,7 +1282,9 @@ export function AddAccount({ row, account = undefined, onDone, onCancel }: any =
       keyStep
         ? h("button", { type: "submit", disabled: busy || key === "", className: ACCOUNT_BUTTON }, busy ? "Saving…" : "Save")
         : h("button", { type: "button", onClick: () => setStep("login"), className: ACCOUNT_BUTTON }, "Sign in"),
-      row.login === true && row.key === true && !keyStep
+      // A key pasted here is saved through the relay, so where this window has none the step
+      // is not offered at all (the section's sentence names Secrets).
+      keyAllowed && row.login === true && row.key === true && !keyStep
         ? h("button", { type: "button", onClick: () => setStep("key"), className: ACCOUNT_BUTTON }, "Paste a key instead")
         : null,
       h("button", { type: "button", disabled: busy, onClick: onCancel, className: "min-h-11 rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Cancel")),
@@ -1291,15 +1293,30 @@ export function AddAccount({ row, account = undefined, onDone, onCancel }: any =
 }
 
 /** One provider's block, drawn from facts alone: AccountsSettings holds the calls. */
-export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing = "", onSet, onAskRemove, onRemove, onAdd, onAdded, onRenew }: any = undefined) {
+export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing = "", keysInSecrets = false, signInsHere = true, onSet, onAskRemove, onRemove, onAdd, onAdded, onRenew }: any = undefined) {
   const inUse = accountInUse(row, now);
   const ids = row.accounts.map((account: any) => account.id);
   const several = ids.length > 1;
+  // TWO FORMS, TWO HOMES. A key's form saves through the RELAY (model.set): with the switch on
+  // there is no client for it, and the section's sentence names Secrets. A sign-in's form is the
+  // GATE's own verbs (login.confirm and friends), so it is drawn wherever the piercloud says the
+  // gate keeps sign-ins (signins_on_gate, on the list), relay or no relay. A form that cannot save
+  // is not drawn. The rest stays: Remove is the BROKER's delete of that secret where the switch is
+  // there (the relay's own, or the gate's for a sign-in, without it), and the order, the automatic
+  // switch and "use it anyway" are the HARNESS's accounts op (accounts.set).
+  const keyFormHere = !keysInSecrets;
+  const signInFormHere = signInsHere;
+  const addHere = (row.login === true && signInFormHere) || keyFormHere;
   return h("section", { className: "flex flex-col gap-3", "data-accounts": row.row, "aria-label": row.label + " accounts" },
     h("p", { className: "font-medium" }, row.label),
     h("ol", { className: "flex flex-col gap-2" }, row.accounts.map((account: any, index: number) => {
       const name = accountName(account, row.accounts);
       const resting = account.usable && account.until > now;
+      // What a person can do about an account that cannot be used: a sign-in is finished or redone
+      // on the gate, a key is replaced here only where this window can save one.
+      const repair = account.confirm ? (signInFormHere ? ACCOUNTS_COPY.finish : "")
+        : account.kind === "subscription" ? (signInFormHere ? ACCOUNTS_COPY.signInAgain : "")
+          : keyFormHere ? ACCOUNTS_COPY.replaceKey : "";
       return h("li", { key: account.id, className: "flex flex-col gap-2 rounded-md border border-border p-3", "data-account-place": String(index + 1) },
         h("div", { className: "flex flex-wrap items-center gap-2" },
           h("div", { className: "min-w-0 flex-1 basis-32" },
@@ -1320,22 +1337,23 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
             h("div", { className: "flex flex-wrap gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onRemove(account.id), className: ACCOUNT_BUTTON + " text-destructive" }, "Remove"),
               h("button", { type: "button", disabled: busy, onClick: () => onAskRemove(""), className: ACCOUNT_BUTTON }, "Keep it")))
-          : renewing === account.id && account.confirm
+          : renewing === account.id && account.confirm && signInFormHere
             ? h(ConfirmPasskey, { account: account.id, person: account.email, onDone: onAdded, onCancel: () => onRenew("") })
-          : renewing === account.id
-            ? h(AddAccount, { row, account, onDone: onAdded, onCancel: () => onRenew("") })
-          : !account.usable
-            ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" },
-              account.confirm ? ACCOUNTS_COPY.finish : account.kind === "subscription" ? ACCOUNTS_COPY.signInAgain : ACCOUNTS_COPY.replaceKey)
+          : renewing === account.id && (account.kind === "subscription" ? signInFormHere : keyFormHere)
+            ? h(AddAccount, { row, account, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onRenew("") })
+          : !account.usable && repair !== ""
+            ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" }, repair)
           : resting && row.managed
             ? h("div", { className: "flex items-center gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
               h("span", { className: "min-w-0 flex-1 text-xs text-muted-foreground" }, "It may be refused" + untilWords(account.until, now, zone) + "."))
             : null);
     })),
-    adding
-      ? h(AddAccount, { row, onDone: onAdded, onCancel: () => onAdd("") })
-      : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add),
+    addHere
+      ? (adding
+        ? h(AddAccount, { row, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onAdd("") })
+        : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add))
+      : null,
     !several ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
       : !row.managed ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.unmanaged)
         : h("label", { className: "flex min-h-11 items-start gap-3" },
@@ -1439,6 +1457,14 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   // not drawn where it cannot work (its own sentence says where that lives). Set by the list
   // alone, never by a write's answer.
   const [off, setOff] = useState(false);
+  // The gate keeps the sign-ins on such a piercloud (#682), so a sign-in's form still saves: the
+  // list says which (signins_on_gate). Set by the list alone, like off.
+  const [signinsOnGate, setSigninsOnGate] = useState(false);
+  // The model walk's own switch lives with the relay, so it is drawn only on a list that ANSWERED
+  // and did not carry relay_off. A list that failed says nothing about the relay, and a walk drawn
+  // then offers a switch whose save the relay answers with the sentence: a refused write under the
+  // person's hand. Here the walk waits for the next answer.
+  const [walkHere, setWalkHere] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1451,7 +1477,11 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
       // ONLY the list says it: accounts.set and accounts.remove answer { rows } alone, and a
       // press of either would otherwise turn the model walk back on under the person.
-      if (method === "accounts.list") setOff(answer?.relay_off === true);
+      if (method === "accounts.list") {
+        setOff(answer?.relay_off === true);
+        setSigninsOnGate(answer?.signins_on_gate === true);
+        setWalkHere(answer?.relay_off !== true);
+      }
       setNow(Date.now());
       setRemoving("");
       if (typeof answer?.error === "string") setError(answer.error);
@@ -1471,8 +1501,11 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const changed = () => { if (typeof onChanged === "function") onChanged(); };
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
+    // WITH THE SWITCH the key forms are not drawn: their save is the relay's, and Secrets is
+    // where a key is added or replaced. The list itself is the gate's, so it is drawn whole.
+    off ? h("p", { className: "text-muted-foreground" }, KEYS_IN_SECRETS) : null,
     rows.map((row: any) => h(AccountsBlock, {
-      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, onRenew: setRenewing,
+      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, keysInSecrets: off, signInsHere: !off || signinsOnGate, onRenew: setRenewing,
       onSet: (input: any) => { void run("accounts.set", input); },
       onAskRemove: setRemoving,
       // With its kind: a sign-in and a key can have one name, and this list may be old.
@@ -1483,7 +1516,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
-    off ? null : h(ModelWalk, { busy }),
+    walkHere ? h(ModelWalk, { busy }) : null,
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
