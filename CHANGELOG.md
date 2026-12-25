@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - With the keys in Secrets, the sentence is one link, the grey lines stop promising, and a sign-in has a way out (closes #695)
 - The check line says "at 05:28", so a clock cannot be read as a version (closes #701)
+- A provider the person added that can't be used says why (closes #703)
 
 ### 📚 Documentation
 
