@@ -19236,6 +19236,31 @@ cases.quietNotice = async () => {
   }
 };
 
+// A provider the person added themselves that doesn't count, from the broker's list (modelaccounts.ts).
+cases.ownProvidersOff = async () => {
+  const dir = tempSocketDir("pc-own-off-");
+  let off: any = [{ name: "Acme", why: "Its address has the port 8443." }, { name: "", why: "It is left out." }, { name: "x", why: "" }, 3];
+  const broker = createNetServer((socket) => {
+    socket.once("data", () => socket.end(JSON.stringify({ ok: true, rev: "r1", default: "", providers: [], ...(off === undefined ? {} : { off }) }) + "\n"));
+  });
+  await new Promise<void>((resolve) => { broker.listen(join(dir, "broker"), () => resolve()); });
+  process.env.PC_SECRETS_ADMIN_SOCKET = join(dir, "broker");
+  const { loaded } = await loadAppInTemp("j4c-own-off-", { captureTree: true });
+  try {
+    const gate = await import(pathToFileURL(join(pluginDir, "src", "modelaccounts.ts")).href);
+    const list = (await gate.accounts()).off;
+    eq("each one that can be read, and no other", list, [{ name: "Acme", why: "Its address has the port 8443." }, { name: "", why: "It is left out." }]);
+    const drawn = JSON.stringify(loaded.ownOffRows(list));
+    check("the card has the name, the reason, and a word for one without a name",
+      ["Acme", "Its address has the port 8443.", "Your own provider", "It is left out."].every((one) => drawn.includes(one)), drawn);
+    off = undefined;
+    eq("a broker from before has none", (await gate.accounts()).off, []);
+  } finally {
+    delete process.env.PC_SECRETS_ADMIN_SOCKET;
+    broker.close();
+  }
+};
+
 // The page: what each control sends, and that Remove asks first.
 // Sign-ins on the secret gate (gatesignins.ts): the gate's door and the broker, faked by their own shapes
 // (pc-tenant gate/internal/signin/{door,start}.go, slice_secrets/files/pc-secrets).
