@@ -5690,25 +5690,26 @@ async function accountRenewed(bb: any = undefined, row: string, id: string) {
   await agentRequest("accounts", { row, wake: id }).catch(() => null);
 }
 
+/** The person's order and auto switch, from the harness (accountsetting.ts), or null
+ * when the agent is down. ONE place: an agent that is down must not take the accounts
+ * with it, on either kind of piercloud -- they are still the person's, they just cannot
+ * be ordered until it is back. */
+function harnessAccounts(): Promise<any> {
+  return agentRequest("accounts").catch(() => null);
+}
+
 async function accountsView(bb: any = undefined) {
   // WITHOUT THE RELAY the list is the secret gate's own (model-accounts), in the shape
   // this module's accountRows already draws: which accounts exist, what each is, and
   // whether a chat may use it now. A gate that does not answer is an empty card, never
   // a card of somebody else's accounts.
   if (relayOff()) {
-    const [list, harness]: any = await Promise.all([
-      modelgate.accounts(),
-      // The person's order and switch live in the harness (accountsetting.ts): an agent
-      // that is down must not take the accounts with it, they just cannot be ordered.
-      agentRequest("accounts").catch(() => null),
-    ]);
+    const [list, harness]: any = await Promise.all([modelgate.accounts(), harnessAccounts()]);
     return accountRows(modelgate.statusOf(list), harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS), await signedOutAccounts(bb));
   }
   const [relays, harness, signIns]: any = await Promise.all([
     adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
-    // An agent that is down must not take the list with it: the accounts are still
-    // the person's, they just cannot be ordered until it is back.
-    agentRequest("accounts").catch(() => null),
+    harnessAccounts(),
     gate.onGate() ? gate.kept() : [],
   ]);
   const status = gate.withKept(relays, signIns);
