@@ -41,7 +41,7 @@ import {
   useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { ACCOUNTS_PLACE, MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { ACCOUNTS_PLACE, KEYS_IN_SECRETS, MODEL_WALK_COPY, PROVIDERS_FROM_RELEASE, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
@@ -795,6 +795,15 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
   const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));
   const lines = state.lines;
 
+  // A PIERCLOUD WITHOUT THE MODEL RELAY (/etc/pc/model-relay-off): the secret gate keeps
+  // the keys, and the form has nowhere to put one. The card then says where a key is set
+  // now, in the words Pi Roam's Accounts screen uses, instead of drawing tiles that cannot
+  // work. Every hook above has run: this return changes no hook order.
+  if (read?.status?.relay_off === true) {
+    return h("section", { className: "flex flex-col gap-2", "data-relay-off": "keys" },
+      h("p", { className: "text-sm text-muted-foreground" }, KEYS_IN_SECRETS));
+  }
+
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
       "No AI connected yet. You can connect one later in Settings, under Pi (durable), Configuration, Model.");
@@ -1171,6 +1180,9 @@ export const ACCOUNTS_COPY = {
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
   confirm: "Needs your passkey",
+  // A key the gate keeps and nothing uses yet. The broker does not say WHY it is off
+  // (no passkey yet, or a value it cannot carry), so the page states the one fact it has.
+  notInUse: "Not in use yet",
   finish: "Finish signing in",
   signInAgain: "Sign in again",
   replaceKey: "Replace key",
@@ -1209,6 +1221,7 @@ export function walletWord(budget: any = undefined) {
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
   const wallet = walletWord(account?.budget);
   const line = (state: string) => (wallet === "" ? state : state === "" ? wallet : wallet + " · " + state);
+  if (account.off === true) return line(ACCOUNTS_COPY.notInUse);
   if (account.confirm === true) return line(ACCOUNTS_COPY.confirm);
   if (account.usable !== true) return line(account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey);
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
@@ -1422,6 +1435,10 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const [adding, setAdding] = useState("");
   const [renewing, setRenewing] = useState("");
   const [error, setError] = useState("");
+  // relay_off rides accounts.list: the model walk's switch lives with the relay, so it is
+  // not drawn where it cannot work (its own sentence says where that lives). Set by the list
+  // alone, never by a write's answer.
+  const [off, setOff] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1432,6 +1449,9 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
         : method === "accounts.remove" ? await rpc.call("accounts.remove", input)
           : await rpc.call("accounts.list");
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
+      // ONLY the list says it: accounts.set and accounts.remove answer { rows } alone, and a
+      // press of either would otherwise turn the model walk back on under the person.
+      if (method === "accounts.list") setOff(answer?.relay_off === true);
       setNow(Date.now());
       setRemoving("");
       if (typeof answer?.error === "string") setError(answer.error);
@@ -1463,7 +1483,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
-    h(ModelWalk, { busy }),
+    off ? null : h(ModelWalk, { busy }),
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
@@ -1487,12 +1507,16 @@ function ProviderRows() {
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
+  // A piercloud without the model relay takes its providers from its own release: no
+  // row is added or edited, and this box says that instead of offering a dead Add.
+  const [off, setOff] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const listed: any = await rpc.call("provider.list");
       setRows((listed.providers ?? []).filter((entry: any) => entry.custom === true));
       setVersion(Number.isInteger(listed.rows_version) ? listed.rows_version : 0);
+      setOff(listed.relay_off === true);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
       setTone("error");
@@ -1519,6 +1543,12 @@ function ProviderRows() {
       setBusy(false);
     }
   };
+
+  if (off) {
+    return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm", "data-relay-off": "providers" },
+      h("p", { className: "font-medium" }, "Your own providers"),
+      h("p", { className: LABEL_CLASS }, PROVIDERS_FROM_RELEASE));
+  }
 
   if (editing !== null) {
     return h(ProviderEditor, {
@@ -5484,7 +5514,9 @@ function SitesRow() {
   useEffect(() => {
     let live = true;
     rpc.call("model.status").then((next: any) => {
-      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+      // A piercloud without the relay says nothing about a key here: "no key set" would be a
+      // claim over an answer that carries none (relay_off), and this row renders no notice.
+      if (live) setKeySet(next?.relay_off === true ? null : next !== null && typeof next === "object" && next.key_set === true);
     }).catch(() => {
       if (live) setKeySet(null);
     });

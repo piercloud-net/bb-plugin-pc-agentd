@@ -34,6 +34,7 @@ import { QUESTION_CONTRACT, QUESTION_COPY, QUESTION_KIND, openQuestions, questio
 import { PACKAGE_COPY, PACKAGE_KIND, packageFactsFrom, packageRefusalText } from "./package-card.ts";
 import { checkPackage, installPackage } from "./acts.ts";
 import { withSignIn } from "./gatesignins.ts";
+import { PROVIDERS_FROM_RELEASE } from "./accounts.ts";
 
 /** The row's own header while the rewind runs and after it lands: bb draws the label,
  * the glyph and the title (the presentation contract), this plugin draws the body. */
@@ -2082,7 +2083,23 @@ function onEvent(threadId: any = undefined, frame: any = undefined) {
 const MODEL_ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
 const MODEL_KEY_PLACE = "Settings → Pi (durable) → Model key";
 
+// A PIERCLOUD WITHOUT THE MODEL RELAY (pc-tenant's slice_agent_model_relay_off): the
+// same switch src/server.ts answers on. There is no unit on this socket at all, so this
+// side reads nothing and says so, instead of drawing a relay's silence over a piercloud
+// that has none: the person would read "the model relay did not answer" while the truth
+// is that the keys are in Secrets and bb cannot see them from here.
+const MODEL_RELAY_OFF = process.env.PC_MODEL_RELAY_OFF_FILE || "/etc/pc/model-relay-off";
+function relayOff(): boolean {
+  try {
+    statSync(MODEL_RELAY_OFF);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function relayStatus() {
+  if (relayOff()) return Promise.resolve(null);
   return new Promise((resolve) => {
     const req = httpRequest({ socketPath: MODEL_ADMIN_SOCKET, path: "/v1/status", method: "GET", timeout: 3000 }, (res) => {
       const chunks: any = [];
@@ -2171,6 +2188,16 @@ function providerHealth(status: any = undefined) {
     loginCommand: null,
   };
   if (status === null || typeof status !== "object") {
+    // The switch's own sentence: not "a read failed", which is what "unknown" draws (and
+    // what a person then retries forever). "unauthenticated" is the bare row a key
+    // nothing has proven gets, and the line says what is true of THIS piercloud.
+    if (relayOff()) {
+      return {
+        ...base,
+        status: "unauthenticated",
+        statusMessage: "Your piercloud keeps its AI keys in Secrets now, so bb cannot read here whether your agent can answer a turn. Start a chat: it answers, or says what it needs.",
+      };
+    }
     return {
       ...base,
       status: "unknown",
@@ -3979,6 +4006,9 @@ function relaySentence(doc: any = undefined) {
  * The answer never rejects: a status of 0 is the socket being unreachable, and
  * every caller has its own sentence for that. */
 function relayRowAnswer(method: any, path: any, body: any): Promise<any> {
+  // A piercloud without the model relay has no rows to ask about, and dialling its socket
+  // would hand the agent "cannot reach the relay's admin socket" (see relayStatus).
+  if (relayOff()) return Promise.resolve({ status: 0, doc: null, message: PROVIDERS_FROM_RELEASE });
   return new Promise((resolve) => {
     const payload = body === undefined ? null : Buffer.from(String(body), "utf8");
     const req = httpRequest({
