@@ -99,6 +99,16 @@ something this workflow can ask for. What it buys is the fast-forward.
 
 **The release row above, on v0.2.118** (verified by hand after the tag, 2026-12-25): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118 (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
 
+### The page a person opens asks its own question (v0.2.120, 2026-12-25)
+
+The console's card read "Version 0.3.249 is ready for your approval" at 07:45:05; a fresh tab opened on the piercloud's own Settings > Updates at 07:45:30 drew the withdrawal of 0.3.248 from before it, and only a load at 07:46:57 drew the offer (user walk run 376, 376-A, tenant test, 2026-12-25).
+
+The console's answer is held for a minute because two loads inside it are one read (`UPDATE_INTENT_TTL_MS`), and the load a person makes by opening a page is not one of those: it is the question. `updates.status` now takes `{open: true}`, and an open read is answered from memory only while that memory is five seconds old (`UPDATE_INTENT_OPEN_MS`, the floor this server already puts between two asks) and otherwise by the read itself — awaited, bounded by the same two-second ceiling, and resolved to "unknown" like every other read that does not answer, which draws the slice's own document as it always did. The two pages that open onto this question say so on their mount read: the plugin's own Updates page and the home card (`src/app.ts`), and the `/update-release` route, whose one caller is pc-tenant's Settings > Updates. Their ticks do not: an open costs the console one read, and no poll of a card that stays on screen asks it again.
+
+The case is `updatesOpenAsksAgain` in `test/run.ts`, over the slice's own record as the walk read it and a console that answers the withdrawal and then the offer. Mutants, in `test/mutants.ts`: an open page answered from the minute's memory again; the page not waiting for the read its own open started.
+
+**Owed live, on the release that carries this:** a page opened on a piercloud while the console offers a release it has not been told about yet draws that offer on the load of the open, and a card left on screen asks the console no more often than it did.
+
 ### The press beside a stopped update's own sentences (v0.2.120, 2026-12-25)
 
 `GET /update-release` (this plugin's own answer for a page that cannot reach the door — pc-tenant's Settings > Updates) published the decider's sentences about an update that stopped and dropped the story's ONE action, so that page read "… Your piercloud will not try again by itself, because it would most likely stop at the same place. You can still try it yourself." and offered nothing to press, while the Updates card one URL away offered "Try again with your passkey" (user walk 374-C on pier, issue #711).
