@@ -5698,13 +5698,13 @@ function harnessAccounts(): Promise<any> {
   return agentRequest("accounts").catch(() => null);
 }
 
-async function accountsView(bb: any = undefined) {
+async function accountsView(bb: any = undefined, asked: modelgate.GateAccounts | undefined = undefined) {
   // WITHOUT THE RELAY the list is the secret gate's own (model-accounts), in the shape
   // this module's accountRows already draws: which accounts exist, what each is, and
   // whether a chat may use it now. A gate that does not answer is an empty card, never
   // a card of somebody else's accounts.
   if (relayOff()) {
-    const [list, harness]: any = await Promise.all([modelgate.accounts(), harnessAccounts()]);
+    const [list, harness]: any = await Promise.all([asked ?? modelgate.accounts(), harnessAccounts()]);
     return accountRows(modelgate.statusOf(list), harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS), await signedOutAccounts(bb));
   }
   const [relays, harness, signIns]: any = await Promise.all([
@@ -6622,10 +6622,12 @@ function handlers(bb: any = undefined) {
     // (model.set) and has no client here without it, while a sign-in's is the GATE's own verbs
     // (login.confirm and friends), which answer without the relay wherever the piercloud says
     // the gate keeps them (gate.onGate(), the switch #682 reads).
-    "accounts.list": async () => ({
-      rows: await accountsView(bb),
-      ...(relayOff() ? { relay_off: true, signins_on_gate: gate.onGate() } : {}),
-    }),
+    // own_off is what to say of the providers the person added themselves that don't count (modelaccounts.ts).
+    "accounts.list": async () => {
+      if (!relayOff()) return { rows: await accountsView(bb) };
+      const list = await modelgate.accounts();
+      return { rows: await accountsView(bb, list), relay_off: true, signins_on_gate: gate.onGate(), own_off: list.off };
+    },
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the
     // owner's page: the admin socket admits root and group pc-model-admin, and

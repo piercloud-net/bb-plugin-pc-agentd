@@ -38,7 +38,10 @@ export type GateAccount = {
   ended: boolean;
 };
 export type GateRow = { id: string; name: string; signin: boolean; accounts: GateAccount[] };
-export type GateAccounts = { rev: string; default: string; providers: GateRow[] };
+/** A provider the person added themselves that doesn't count: their name for it ("" when it can't be read that far) and
+ * the broker's sentence why. */
+export type OwnOff = { name: string; why: string };
+export type GateAccounts = { rev: string; default: string; providers: GateRow[]; off: OwnOff[] };
 
 /** One request to the secrets broker: one JSON line each way. A refusal is the
  * broker's own sentence, and an answer this build cannot read is no answer. */
@@ -127,6 +130,10 @@ export async function accounts(): Promise<GateAccounts> {
     rev: sentence(answer.rev, 64),
     default: sentence(answer.default, 64),
     providers: providers.filter((row) => row.accounts.length > 0),
+    // Nothing is pressed beside one of these, so one this build can't read is left out alone. An older broker has none.
+    off: (Array.isArray(answer.off) ? answer.off : [])
+      .map((one: any) => ({ name: sentence(one?.name, 200), why: sentence(one?.why, 600) }))
+      .filter((one: OwnOff) => one.why !== ""),
   };
 }
 
