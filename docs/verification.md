@@ -99,6 +99,16 @@ something this workflow can ask for. What it buys is the fast-forward.
 
 **The release row above, on v0.2.118** (verified by hand after the tag, 2026-12-25): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118 (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
 
+### The press beside a stopped update's own sentences (v0.2.120, 2026-12-25)
+
+`GET /update-release` (this plugin's own answer for a page that cannot reach the door — pc-tenant's Settings > Updates) published the decider's sentences about an update that stopped and dropped the story's ONE action, so that page read "… Your piercloud will not try again by itself, because it would most likely stop at the same place. You can still try it yourself." and offered nothing to press, while the Updates card one URL away offered "Try again with your passkey" (user walk 374-C on pier, issue #711).
+
+`updateReleaseFacts` now publishes `action: {kind: "approve", label, version}` beside those sentences: the decider's story action, the label word for word, and only where the piercloud's own update page is what takes it (`src/story-action.ts`'s "page" transport — `chain`, `install`, `approve`, the same split `storyCardAction` draws the card's link from). The restart an own machine owes is the card's own tap in bb ("tap"), so no action is published for it: a page of bb's never presses for the piercloud. The field is absent, never empty, wherever the story carries no action — a console's account (one composer, one press), an up-to-date slice, a reader from before this release — so the page grows no empty button.
+
+The case is `updatesReleasePress` in `test/run.ts`. Mutants, in `test/mutants.ts`: the press published over a console's account; the card's own restart published as the page's press; the label rewritten on its way to the page.
+
+**Owed live, on the release that carries this (v0.2.120):** one stopped update read at `/settings/updates` on a piercloud, with the press beside the decider's sentences carrying the card's own label, and the same page over an up-to-date piercloud with no press at all.
+
 ### The own providers the card leaves out (v0.2.119, 2026-12-25)
 
 `ebc4d56` (the plugin's #704, its issue #703) ends bb's Accounts card with each provider the person added themselves that cannot be used: its name — or "Your own provider" where the broker cannot be read as far as a name — and the broker's own sentence why, and nothing to press. The broker sends them as `off` in its `model-accounts` answer (pc-tenant #7839); `accounts.list` passes them on as `own_off`; a broker from before that has none sends none, and on a piercloud where the model relay is there the card is as it was.

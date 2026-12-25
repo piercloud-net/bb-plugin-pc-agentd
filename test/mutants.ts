@@ -5054,7 +5054,17 @@ const START_WAIT_MUTANTS = ([
   [FIRST_MESSAGE_CLAIM, "a start that never saw the agent is answered in the transport's words", "src/host.ts", "  didNotStart: \"Your piercloud's agent did not answer. Your message is kept here: press Resend.\",", '  didNotStart: "pc-agentd connection failed",', "agentGone"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 
-const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any);
+// A STOPPED UPDATE'S ONE PRESS REACHES A PAGE OF bb's (defect 3, main 2026-12-25; the user walk's
+// 374-C). Settings > Updates printed the decider's own account -- "... You can still try it
+// yourself." -- and offered nothing to press while the card one URL away offered it.
+const RELEASE_PRESS_CLAIM = "a stopped update's one press is published beside the sentences it belongs to, word for word, and only where the piercloud's own page takes it";
+const RELEASE_PRESS_MUTANTS = ([
+  [RELEASE_PRESS_CLAIM, "the press is published over a console's account too, so two composers name what is owed", "src/server.ts", "  if (story.length > 0 && consoleStory.length === 0) {", "  if (story.length > 0) {", "updatesReleasePress"],
+  [RELEASE_PRESS_CLAIM, "the restart this card taps in bb is published as the page's press", "src/server.ts", "  if (storyActionTransport(action.kind) !== \"page\") return null;", "  if (false) return null;", "updatesReleasePress"],
+  [RELEASE_PRESS_CLAIM, "the label is rewritten on its way to the page, so one press has two names", "src/server.ts", "  return { kind: \"approve\", label: action.label, version: action.version };", "  return { kind: \"approve\", label: action.label + \".\", version: action.version };", "updatesReleasePress"],
+] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
+
+const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any).concat(RELEASE_PRESS_MUTANTS as any);
 const mutants = onlyCase === null ? allMutantsWithProvenance : allMutantsWithProvenance.filter((mutant: any) => mutant.case === onlyCase);
 if (onlyCase !== null && mutants.length === 0) {
   console.error("unknown mutant case " + onlyCase);
