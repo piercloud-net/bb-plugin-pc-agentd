@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
 ### 💼 Other
 
 - With the keys in Secrets, the sentence is one link, the grey lines stop promising, and a sign-in has a way out (closes #695)
+- The check line says "at 05:28", so a clock cannot be read as a version (closes #701)
+
+### 📚 Documentation
+
+- The start wait's live proof and v0.2.118's four assets (closes #699)
 
 
 ## [0.2.118] - 2026-12-25
