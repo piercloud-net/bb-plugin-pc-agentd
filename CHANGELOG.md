@@ -5,19 +5,20 @@ All notable changes to this project will be documented in this file.
 ## [0.2.117] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
-Where your piercloud keeps its keys in its own secret gate, bb's Model key and Accounts cards read that
-gate's list instead of the model relay: each account keeps its kind, its nickname and its state, a key
-that is not in use reads "Not in use yet", and one sentence points at Secrets to add, replace or remove
-one. No button on those cards reaches the model relay any more: the form that pasted a key is gone and
-what cannot save is not drawn, while a sign-in still works wherever the gate keeps the sign-ins. Where
-the switch is not there, the cards are as they were, save that a list which does not answer leaves the
-model walk out instead of drawing a switch the relay would refuse.
+Where your piercloud keeps its keys in its own secret gate, the Model key card says where a key is set
+now, and the Accounts card lists the accounts from the gate instead of the model relay: each account
+keeps its kind, its nickname and its state, a key that is not in use reads "Not in use yet", and the
+sentence points at Secrets to add, replace or remove one. No button on those cards reaches the model
+relay any more: the form that pasted a key is gone and what cannot save is not drawn, while a sign-in
+still works wherever the gate keeps the sign-ins. Where the switch is not there, the cards are as they
+were, save that a list which does not answer leaves the model walk out.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
 
 - The model key and accounts cards read the secret gate where the piercloud has no model relay (closes #687)
 - updates card: the window's lines name the version they are about (closes #685)
+- The Accounts card draws no form that cannot save where the keys live in Secrets (closes #693)
 
 
 ## [0.2.116] - 2026-12-25
