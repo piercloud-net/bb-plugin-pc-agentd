@@ -41,7 +41,7 @@ import {
   useComposer,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import { ACCOUNTS_PLACE, MODEL_WALK_COPY, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
+import { ACCOUNTS_PLACE, KEYS_IN_SECRETS, MODEL_WALK_COPY, PROVIDERS_FROM_RELEASE, accountInUse, accountName, modelLabel, movedOrder, nicknameFrom, providerName, removeWords, restCause, untilWords } from "./accounts.ts";
 import { QUESTION_COPY, QUESTION_NAME, openQuestions } from "./question.ts";
 import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
@@ -795,6 +795,15 @@ export function ConnectAI({ inGuide = false, onSetupStarted = null, onSaved = nu
   const state = connectState(read, message, gaveUpFor(attempt, gaveUpAttempt));
   const lines = state.lines;
 
+  // A PIERCLOUD WITHOUT THE MODEL RELAY (/etc/pc/model-relay-off): the secret gate keeps
+  // the keys, and the form has nowhere to put one. The card then says where a key is set
+  // now, in the words Pi Roam's Accounts screen uses, instead of drawing tiles that cannot
+  // work. Every hook above has run: this return changes no hook order.
+  if (read?.status?.relay_off === true) {
+    return h("section", { className: "flex flex-col gap-2", "data-relay-off": "keys" },
+      h("p", { className: "text-sm text-muted-foreground" }, KEYS_IN_SECRETS));
+  }
+
   if (later) {
     return h("p", { className: "text-sm text-muted-foreground" },
       "No AI connected yet. You can connect one later in Settings, under Pi (durable), Configuration, Model.");
@@ -1171,6 +1180,9 @@ export const ACCOUNTS_COPY = {
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
   confirm: "Needs your passkey",
+  // A key the gate keeps and nothing uses yet. The broker does not say WHY it is off
+  // (no passkey yet, or a value it cannot carry), so the page states the one fact it has.
+  notInUse: "Not in use yet",
   finish: "Finish signing in",
   signInAgain: "Sign in again",
   replaceKey: "Replace key",
@@ -1209,6 +1221,7 @@ export function walletWord(budget: any = undefined) {
 export function accountState(account: any = undefined, now: any = undefined, zone: any = undefined) {
   const wallet = walletWord(account?.budget);
   const line = (state: string) => (wallet === "" ? state : state === "" ? wallet : wallet + " · " + state);
+  if (account.off === true) return line(ACCOUNTS_COPY.notInUse);
   if (account.confirm === true) return line(ACCOUNTS_COPY.confirm);
   if (account.usable !== true) return line(account.kind === "subscription" ? ACCOUNTS_COPY.signIn : ACCOUNTS_COPY.newKey);
   const kind = account.kind === "subscription" ? "Signed in" : "API key";
@@ -1223,7 +1236,7 @@ export function accountState(account: any = undefined, now: any = undefined, zon
 /** Add one account to a row: a name if they want one, then the same sign-in or key
  * every first account uses. With an account it renews that one instead, in the way
  * it signs in already, and asks for no name: its name and place stay. */
-export function AddAccount({ row, account = undefined, onDone, onCancel }: any = undefined) {
+export function AddAccount({ row, account = undefined, keyAllowed = true, onDone, onCancel }: any = undefined) {
   const [name, setName] = useState("");
   const [step, setStep] = useState(account === undefined ? "" : account.kind === "subscription" ? "login" : "key");
   const [key, setKey] = useState("");
@@ -1269,7 +1282,9 @@ export function AddAccount({ row, account = undefined, onDone, onCancel }: any =
       keyStep
         ? h("button", { type: "submit", disabled: busy || key === "", className: ACCOUNT_BUTTON }, busy ? "Saving…" : "Save")
         : h("button", { type: "button", onClick: () => setStep("login"), className: ACCOUNT_BUTTON }, "Sign in"),
-      row.login === true && row.key === true && !keyStep
+      // A key pasted here is saved through the relay, so where this window has none the step
+      // is not offered at all (the section's sentence names Secrets).
+      keyAllowed && row.login === true && row.key === true && !keyStep
         ? h("button", { type: "button", onClick: () => setStep("key"), className: ACCOUNT_BUTTON }, "Paste a key instead")
         : null,
       h("button", { type: "button", disabled: busy, onClick: onCancel, className: "min-h-11 rounded-md px-3 py-2 text-sm text-muted-foreground" }, "Cancel")),
@@ -1278,15 +1293,30 @@ export function AddAccount({ row, account = undefined, onDone, onCancel }: any =
 }
 
 /** One provider's block, drawn from facts alone: AccountsSettings holds the calls. */
-export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing = "", onSet, onAskRemove, onRemove, onAdd, onAdded, onRenew }: any = undefined) {
+export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing = "", keysInSecrets = false, signInsHere = true, onSet, onAskRemove, onRemove, onAdd, onAdded, onRenew }: any = undefined) {
   const inUse = accountInUse(row, now);
   const ids = row.accounts.map((account: any) => account.id);
   const several = ids.length > 1;
+  // TWO FORMS, TWO HOMES. A key's form saves through the RELAY (model.set): with the switch on
+  // there is no client for it, and the section's sentence names Secrets. A sign-in's form is the
+  // GATE's own verbs (login.confirm and friends), so it is drawn wherever the piercloud says the
+  // gate keeps sign-ins (signins_on_gate, on the list), relay or no relay. A form that cannot save
+  // is not drawn. The rest stays: Remove is the BROKER's delete of that secret where the switch is
+  // there (the relay's own, or the gate's for a sign-in, without it), and the order, the automatic
+  // switch and "use it anyway" are the HARNESS's accounts op (accounts.set).
+  const keyFormHere = !keysInSecrets;
+  const signInFormHere = signInsHere;
+  const addHere = (row.login === true && signInFormHere) || keyFormHere;
   return h("section", { className: "flex flex-col gap-3", "data-accounts": row.row, "aria-label": row.label + " accounts" },
     h("p", { className: "font-medium" }, row.label),
     h("ol", { className: "flex flex-col gap-2" }, row.accounts.map((account: any, index: number) => {
       const name = accountName(account, row.accounts);
       const resting = account.usable && account.until > now;
+      // What a person can do about an account that cannot be used: a sign-in is finished or redone
+      // on the gate, a key is replaced here only where this window can save one.
+      const repair = account.confirm ? (signInFormHere ? ACCOUNTS_COPY.finish : "")
+        : account.kind === "subscription" ? (signInFormHere ? ACCOUNTS_COPY.signInAgain : "")
+          : keyFormHere ? ACCOUNTS_COPY.replaceKey : "";
       return h("li", { key: account.id, className: "flex flex-col gap-2 rounded-md border border-border p-3", "data-account-place": String(index + 1) },
         h("div", { className: "flex flex-wrap items-center gap-2" },
           h("div", { className: "min-w-0 flex-1 basis-32" },
@@ -1307,22 +1337,23 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
             h("div", { className: "flex flex-wrap gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onRemove(account.id), className: ACCOUNT_BUTTON + " text-destructive" }, "Remove"),
               h("button", { type: "button", disabled: busy, onClick: () => onAskRemove(""), className: ACCOUNT_BUTTON }, "Keep it")))
-          : renewing === account.id && account.confirm
+          : renewing === account.id && account.confirm && signInFormHere
             ? h(ConfirmPasskey, { account: account.id, person: account.email, onDone: onAdded, onCancel: () => onRenew("") })
-          : renewing === account.id
-            ? h(AddAccount, { row, account, onDone: onAdded, onCancel: () => onRenew("") })
-          : !account.usable
-            ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" },
-              account.confirm ? ACCOUNTS_COPY.finish : account.kind === "subscription" ? ACCOUNTS_COPY.signInAgain : ACCOUNTS_COPY.replaceKey)
+          : renewing === account.id && (account.kind === "subscription" ? signInFormHere : keyFormHere)
+            ? h(AddAccount, { row, account, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onRenew("") })
+          : !account.usable && repair !== ""
+            ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" }, repair)
           : resting && row.managed
             ? h("div", { className: "flex items-center gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
               h("span", { className: "min-w-0 flex-1 text-xs text-muted-foreground" }, "It may be refused" + untilWords(account.until, now, zone) + "."))
             : null);
     })),
-    adding
-      ? h(AddAccount, { row, onDone: onAdded, onCancel: () => onAdd("") })
-      : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add),
+    addHere
+      ? (adding
+        ? h(AddAccount, { row, keyAllowed: keyFormHere, onDone: onAdded, onCancel: () => onAdd("") })
+        : h("button", { type: "button", disabled: busy, onClick: () => onAdd(row.row), className: ACCOUNT_BUTTON + " self-start" }, ACCOUNTS_COPY.add))
+      : null,
     !several ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.one)
       : !row.managed ? h("p", { className: "text-xs text-muted-foreground" }, ACCOUNTS_COPY.unmanaged)
         : h("label", { className: "flex min-h-11 items-start gap-3" },
@@ -1422,6 +1453,18 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const [adding, setAdding] = useState("");
   const [renewing, setRenewing] = useState("");
   const [error, setError] = useState("");
+  // relay_off rides accounts.list: the model walk's switch lives with the relay, so it is
+  // not drawn where it cannot work (its own sentence says where that lives). Set by the list
+  // alone, never by a write's answer.
+  const [off, setOff] = useState(false);
+  // The gate keeps the sign-ins on such a piercloud (#682), so a sign-in's form still saves: the
+  // list says which (signins_on_gate). Set by the list alone, like off.
+  const [signinsOnGate, setSigninsOnGate] = useState(false);
+  // The model walk's own switch lives with the relay, so it is drawn only on a list that ANSWERED
+  // and did not carry relay_off. A list that failed says nothing about the relay, and a walk drawn
+  // then offers a switch whose save the relay answers with the sentence: a refused write under the
+  // person's hand. Here the walk waits for the next answer.
+  const [walkHere, setWalkHere] = useState(false);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1432,6 +1475,13 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
         : method === "accounts.remove" ? await rpc.call("accounts.remove", input)
           : await rpc.call("accounts.list");
       setRows(Array.isArray(answer?.rows) ? answer.rows : []);
+      // ONLY the list says it: accounts.set and accounts.remove answer { rows } alone, and a
+      // press of either would otherwise turn the model walk back on under the person.
+      if (method === "accounts.list") {
+        setOff(answer?.relay_off === true);
+        setSigninsOnGate(answer?.signins_on_gate === true);
+        setWalkHere(answer?.relay_off !== true);
+      }
       setNow(Date.now());
       setRemoving("");
       if (typeof answer?.error === "string") setError(answer.error);
@@ -1451,8 +1501,11 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
   const changed = () => { if (typeof onChanged === "function") onChanged(); };
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
+    // WITH THE SWITCH the key forms are not drawn: their save is the relay's, and Secrets is
+    // where a key is added or replaced. The list itself is the gate's, so it is drawn whole.
+    off ? h("p", { className: "text-muted-foreground" }, KEYS_IN_SECRETS) : null,
     rows.map((row: any) => h(AccountsBlock, {
-      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, onRenew: setRenewing,
+      key: row.row, row, now, zone: browserZone(), busy, removing, adding: adding === row.row, renewing, keysInSecrets: off, signInsHere: !off || signinsOnGate, onRenew: setRenewing,
       onSet: (input: any) => { void run("accounts.set", input); },
       onAskRemove: setRemoving,
       // With its kind: a sign-in and a key can have one name, and this list may be old.
@@ -1463,7 +1516,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0 }: any = {}
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
-    h(ModelWalk, { busy }),
+    walkHere ? h(ModelWalk, { busy }) : null,
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error),
   );
 }
@@ -1487,12 +1540,16 @@ function ProviderRows() {
   const [message, setMessage] = useState("");
   const [tone, setTone] = useState("");
   const [busy, setBusy] = useState(false);
+  // A piercloud without the model relay takes its providers from its own release: no
+  // row is added or edited, and this box says that instead of offering a dead Add.
+  const [off, setOff] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const listed: any = await rpc.call("provider.list");
       setRows((listed.providers ?? []).filter((entry: any) => entry.custom === true));
       setVersion(Number.isInteger(listed.rows_version) ? listed.rows_version : 0);
+      setOff(listed.relay_off === true);
     } catch (error: any) {
       setMessage(error instanceof Error ? error.message : String(error));
       setTone("error");
@@ -1519,6 +1576,12 @@ function ProviderRows() {
       setBusy(false);
     }
   };
+
+  if (off) {
+    return h("div", { className: "flex flex-col gap-3 rounded-lg border border-border p-3 text-sm", "data-relay-off": "providers" },
+      h("p", { className: "font-medium" }, "Your own providers"),
+      h("p", { className: LABEL_CLASS }, PROVIDERS_FROM_RELEASE));
+  }
 
   if (editing !== null) {
     return h(ProviderEditor, {
@@ -2978,7 +3041,18 @@ export const UPDATE_COPY: Record<string, any> = {
   // update was installing and that an update was waiting for a press. The sentence is about the
   // schedule -- with no window, nothing installs by itself -- and the one that is installing now
   // is not waiting for anything, so it says which update it means.
-  windowNone: "No window is set, so the next update waits for your approval.",
+  //
+  // ... AND IT NAMES WHICH UPDATE, BECAUSE ITS NEIGHBOUR IS A DIFFERENT ONE (user-walk 301-A,
+  // tutto, 2026-12-24 06:44Z; still on tutto's card in run 358). The waiting-count sentence a
+  // few lines above this one promises the security packages install themselves; this one said
+  // "the next update waits for your approval", and one bare word carried two installs — the
+  // reader takes the promise and the wait as one fact about one thing. The window governs a
+  // PIERCLOUD VERSION (windowSet, the other arm of this same line, already says "A new piercloud
+  // version installs by itself"); the packages go in the machine's own daily pass (patchPass).
+  // So this arm names its subject the way that one does, and keeps "next": the word is what
+  // makes the sentence true over a converge this arm cannot see (updateInFlight reads the root
+  // tool's state alone), and it is what the two comments below rely on.
+  windowNone: "No window is set, so the next piercloud version waits for your approval.",
   // A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
   // 15:10:01Z). The sentence above is withheld while an update installs (walk row 243-A: it
   // is about the update that comes NEXT, and this minute's is not waiting for a press), and
@@ -3007,7 +3081,10 @@ export const UPDATE_COPY: Record<string, any> = {
   windowZone: "Time zone",
   windowSave: "Save window",
   windowSaving: "Saving…",
-  windowSaved: "Your window is saved. An update installs inside it.",
+  // THE TOAST IS THE SAME PROMISE, SO IT NAMES THE SAME THING (301-A): one press away from
+  // the paragraph above, and "an update" there is the word this change exists to stop using
+  // over the packages.
+  windowSaved: "Your window is saved. A new piercloud version installs inside it.",
   windowFailed: "We could not save your window. Try again.",
   // THE WAY BACK OUT (Pier's own BYOH slice, 2026-12-20). A saved window is a
   // STANDING authorisation: while a slot is open, a release this piercloud stages
@@ -3016,7 +3093,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // waits for your approval" — the only route left was a hand edit on the slice.
   windowClear: "Remove window",
   windowClearing: "Removing…",
-  windowCleared: "The window is removed: an update waits for your approval again.",
+  // ... AND THE SAME SUBJECT IN THE ARM THAT ANSWERS THE REMOVE PRESS (301-A): the sentence
+  // that comes back after a window is taken away is the standing one above, so it names the
+  // same thing, or the two arms of one line would say two things.
+  windowCleared: "The window is removed: the next piercloud version waits for your approval again.",
   windowClearFailed: "We could not remove your window. Try again.",
   // AND THE CARD DOES NOT DENY A TAP IT HAS JUST TAKEN (roll-0170, 03:00Z). The
   // window line is drawn from the slice's document, which only its NEXT updater run
@@ -4513,9 +4593,10 @@ function UpdatesSection() {
   const windowFormOff = busy || !windowReadable;
   // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
   // main 2026-12-23). While an install runs, this card drew the window's form under its own
-  // "installing now" story, and with no window set it also read "No window is set, so the next
-  // update waits for your approval" three lines under an update that was installing at that
-  // minute: a schedule nobody set, offered over a release nobody scheduled. The next update is
+  // "installing now" story, and with no window set it also read the unset-window line (then
+  // "…so the next update waits for your approval", now windowNone) three lines under an update
+  // that was installing at that minute: a schedule nobody set, offered over a release nobody
+  // scheduled. The next update is
   // a question for after this one lands, so neither the form nor that sentence is drawn while
   // one installs; the window's own facts (what is set, what it restarts) stay where they are.
   const windowInstalling = updateInFlight(view);
@@ -4530,8 +4611,8 @@ function UpdatesSection() {
       const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
-        // ... and not while one installs (windowInstalling): "the next update waits for your
-        // approval" is true and is not this minute's answer. What may not happen is the one
+        // ... and not while one installs (windowInstalling): the unset-window line is true and
+        // is not this minute's answer. What may not happen is the one
         // thing that arm used to do -- draw NOTHING (NEW-256-A): a heading with no body is a
         // section a person cannot read, so the fact is said in a sentence that promises
         // nothing about the next update.
@@ -5466,7 +5547,9 @@ function SitesRow() {
   useEffect(() => {
     let live = true;
     rpc.call("model.status").then((next: any) => {
-      if (live) setKeySet(next !== null && typeof next === "object" && next.key_set === true);
+      // A piercloud without the relay says nothing about a key here: "no key set" would be a
+      // claim over an answer that carries none (relay_off), and this row renders no notice.
+      if (live) setKeySet(next?.relay_off === true ? null : next !== null && typeof next === "object" && next.key_set === true);
     }).catch(() => {
       if (live) setKeySet(null);
     });
