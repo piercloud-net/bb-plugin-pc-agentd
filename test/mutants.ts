@@ -5040,18 +5040,17 @@ const MACHINE_USABLE_MUTANTS = ([
 // 80 s after the passkey press and the agent's first answer comes about 200 s later, so the minutes in
 // between are a START. thread/start was one create with no retry, so a person writing there read
 // "restart your piercloud" over a piercloud that was still starting and the message sat behind a
-// Resend nobody had pressed. The wait is the start's own (patienceFor, forStart), its bound is bb's
-// 2-minute thread-creation even a minute under, and a person's Stop ends it.
+// Resend nobody had pressed. The wait is the start's own (patienceFor, forStart), on ONE deadline for
+// the whole start, and its bound is bb's 2-minute thread-creation even a minute under.
 const FIRST_MESSAGE_CLAIM = "a chat's first message waits for an agent that has not started yet, and ends in plain words, never over an agent that has answered";
 const START_WAIT_MUTANTS = ([
   [FIRST_MESSAGE_CLAIM, "the start is tried once, so a new piercloud's first message is lost", "src/host.ts", "        const patience = patienceFor(code, true);", "        const patience: any = undefined;", "startWait"],
   [FIRST_MESSAGE_CLAIM, "a start waits the short bound over an agent that has never been up", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  return patience;", "timeout"],
   [FIRST_MESSAGE_CLAIM, "the start's bound is given to an agent that answered once", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  if (!forStart) return patience;", "startWait"],
-  [FIRST_MESSAGE_CLAIM, "the start's bound is bb's own eight-minute wait", "src/host.ts", "const AGENT_START_PATIENCE_MS = 100 * 1000;", "const AGENT_START_PATIENCE_MS = 8 * 60 * 1000;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "the start's bound leaves bb's own 100 s for eight minutes", "src/host.ts", "const AGENT_START_PATIENCE_MS = 100 * 1000;", "const AGENT_START_PATIENCE_MS = 8 * 60 * 1000;", "startWait"],
   [FIRST_MESSAGE_CLAIM, "the waiting line is drawn over an agent that answered once", "src/host.ts", "    if (state.client.everReady === true) return;", "    if (false) return;", "startWait"],
   [FIRST_MESSAGE_CLAIM, "a start that never saw the agent sends the person to Restart", "src/host.ts", "throw state.client.everReady === true ? error : gaveUpOnStart(error);", "throw error;", "timeout"],
-  [FIRST_MESSAGE_CLAIM, "a start that never saw the agent is answered in the transport's words", "src/host.ts", "  didNotStart: \"Your piercloud's agent did not start yet. Your message is kept here: press Resend when your piercloud has finished starting.\",", '  didNotStart: "pc-agentd connection failed",', "agentGone"],
-  [FIRST_MESSAGE_CLAIM, "a person's Stop does not end a start's wait", "src/host.ts", "        // A person's Stop ends the wait the way it ends a message's (sendMessage): the Stop is the last\n        // word, and a start that goes on after it is a chat nobody is waiting for any more.\n        if (state.stops.get(threadId) !== stops) throw error;", "        if (false) throw error;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "a start that never saw the agent is answered in the transport's words", "src/host.ts", "  didNotStart: \"Your piercloud's agent did not answer. Your message is kept here: press Resend when your piercloud's agent is up.\",", '  didNotStart: "pc-agentd connection failed",', "agentGone"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 
 const allMutantsWithProvenance = allMutants.concat(PROVENANCE_MUTANTS as any).concat(MEMBER_FRAME_MUTANTS as any).concat(MODEL_CHOICE_MUTANTS as any).concat(KEEP_WARM_MUTANTS as any).concat(ACCOUNTS_MUTANTS as any).concat(QUIET_NOTICE_MUTANTS as any).concat(TURN_WATCH_MUTANTS as any).concat(TURN_REATTACH_MUTANTS as any).concat(MACHINE_USABLE_MUTANTS as any).concat(WAKE_MUTANTS as any).concat(REPLAY_FINISHED_MUTANTS as any).concat(START_WAIT_MUTANTS as any);

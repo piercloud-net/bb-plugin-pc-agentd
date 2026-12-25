@@ -79,9 +79,12 @@ const AGENT_COPY: Record<string, any> = {
   // page and press Restart"), and its Restart card is /your-pc#your-pc-restart.
   notRunning: "Your piercloud's agent is not running. Send your message again when it is back; if it does not come back, restart your piercloud from your piercloud page in the console.",
   // THE END OF A WAIT THAT NEVER SAW THE AGENT (2026-12-25): a piercloud's first minutes are a start,
-  // so the sentence names the start and the one thing that keeps the words, and never sends a person
-  // to a Restart card over an agent that is on its way.
-  didNotStart: "Your piercloud's agent did not start yet. Your message is kept here: press Resend when your piercloud has finished starting.",
+  // so this is not the Restart card — but it is TRUE OF A START AND OF A CRASH (a reader's finding, 2026-12-25): everReady belongs to this bridge
+  // process, and bb retires an idle one, so a bridge on an old piercloud whose agent died reads exactly
+  // like a piercloud whose agent is still coming. The sentence is true of both and promises neither: it
+  // says what is missing (an answer), where the words are (kept here) and what to do when the agent is
+  // up (press Resend). It never names a start, so it cannot be read as "this will go out by itself".
+  didNotStart: "Your piercloud's agent did not answer. Your message is kept here: press Resend when your piercloud's agent is up.",
 };
 
 function agentUnreachable(cause: any = undefined) {
@@ -128,12 +131,12 @@ const MESSAGE_PATIENCE_MS: Record<string, number> = { "agent-timeout": 75000, "a
 // under the same ceiling for the same reason. A start that needs longer than bb's own bound is a
 // change in bb (a provider may ask for a longer one), not in this file.
 const AGENT_START_PATIENCE_MS = 100 * 1000;
-// AND IT IS THE SUITE'S TO TUNE DOWN, the way the turn's own two numbers are (turnStartNoticeMs and
-// turnStartTimeoutMs below read PC_TURN_START_*): a bound of a minute and a half cannot be waited out in
-// a suite, and a bound no case can reach is a rule no case can turn red. Unset on every slice, where it
-// is the 100 s above.
+// AND IT IS THE SUITE'S TO TUNE DOWN, through tightenOnly (below, the helper the staging caps already
+// use): a bound of a minute and a half cannot be waited out in a suite, and a bound no case can reach is
+// a rule no case can turn red. tightenOnly may only SHORTEN a shipped number, so a slice — where the
+// variable is unset, or set to nonsense — can never be told to wait longer than the 100 s here.
 function agentStartPatienceMs() {
-  return positiveMs(process.env.PC_AGENT_START_PATIENCE_MS, AGENT_START_PATIENCE_MS);
+  return tightenOnly("PC_AGENT_START_PATIENCE_MS", AGENT_START_PATIENCE_MS);
 }
 const MESSAGE_RETRY_MS = 1000;
 // How long a message waits before the chat says so.
@@ -6177,10 +6180,12 @@ function startEndWords() {
 
 function messageWaitsWords(starting: boolean = false) {
   // ONE LINE, AND IT NAMES THE TRUTH IT KNOWS: an agent that has never answered is starting (the
-  // piercloud is minutes old), one that answered and stopped is away. Both keep the message, and
-  // both say so, so nobody sends it twice.
+  // piercloud is minutes old, or this bridge is new and the agent is gone), one that answered and
+  // stopped is away. Both keep the message and both say so, so nobody sends it twice. The starting
+  // line promises nothing PAST its bound: the wait is 100 s, and the row that follows says Resend, so
+  // "you don't need to do anything" would be a promise this side cannot keep.
   if (starting) {
-    return "Your piercloud's agent is still starting. Your message is kept and goes out by itself when it is up; you don't need to do anything.";
+    return "Your piercloud's agent is still starting. Your message is kept here and goes out by itself when the agent is up.";
   }
   return "Your piercloud's agent is not answering at the moment. Your message is kept and is sent again by itself; you don't need to do anything.";
 }
@@ -6204,7 +6209,7 @@ function patienceFor(code: any, forStart: boolean = false) {
 // A code the table does not know stays unknown, so a refusal is never retried by accident.
 function messagePatience(code: any) {
   if (MESSAGE_PATIENCE_MS[code] === undefined) return undefined;
-  return positiveMs(process.env.PC_MESSAGE_PATIENCE_MS, MESSAGE_PATIENCE_MS[code]);
+  return tightenOnly("PC_MESSAGE_PATIENCE_MS", MESSAGE_PATIENCE_MS[code]);
 }
 
 // gaveUpOnStart is the error a wait ends with when the agent NEVER came up: the plain end the
@@ -6227,8 +6232,10 @@ function gaveUpOnStart(error: any = undefined) {
 // reused, so a retried start never forks"). The bound is patienceFor's — a start, for as long as the
 // agent has never been up — and the end is gaveUpOnStart's, never the Restart card.
 async function startWithPatience(threadId: any, frame: any) {
-  const stops = state.stops.get(threadId);
-  const since: Record<string, number> = {};
+  // ONE DEADLINE FOR THE WHOLE START (a reader's finding, 2026-12-25): it is set by the FIRST failure's
+  // code and never moved. Per-code clocks would let 90 s of refused dials be followed by a silent socket
+  // that starts a SECOND clock and passes bb's own 2 minutes under a command bb is still waiting on.
+  let deadline: number | undefined;
   let said = false;
   const saying = setTimeout(() => {
     if (said) return;
@@ -6248,13 +6255,12 @@ async function startWithPatience(threadId: any, frame: any) {
       } catch (error: any) {
         const code = String(error?.code);
         const patience = patienceFor(code, true);
-        since[code] ??= began;
+        // A refusal is never a wait, whatever the deadline says: only the codes the table knows are
+        // retried, and a code it does not know ends the start with the daemon's own words.
         if (patience === undefined) throw error;
-        if (Date.now() - since[code] >= patience) throw state.client.everReady === true ? error : gaveUpOnStart(error);
+        if (deadline === undefined) deadline = began + patience;
+        if (Date.now() >= deadline) throw state.client.everReady === true ? error : gaveUpOnStart(error);
         await new Promise((resolve) => setTimeout(resolve, MESSAGE_RETRY_MS));
-        // A person's Stop ends the wait the way it ends a message's (sendMessage): the Stop is the last
-        // word, and a start that goes on after it is a chat nobody is waiting for any more.
-        if (state.stops.get(threadId) !== stops) throw error;
       }
     }
   } finally {

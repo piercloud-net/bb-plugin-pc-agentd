@@ -1652,10 +1652,11 @@ cases.timeout = async () => {
 // door opens about 80 s after the passkey press and the agent's first answer comes about 200 s later,
 // so the minutes in between are a START. thread/start was one create with no retry: the chat answered
 // "your piercloud's agent is not running ... restart your piercloud" over a piercloud that was still
-// starting, and the message sat behind a Resend nobody had pressed. Three things are pinned here: a
-// start waits past the bound a departed daemon gets and opens by itself once the agent is up; a bridge
-// that has already spoken to the agent does NOT wait the start's long bound; and a person's Stop ends
-// the wait.
+// starting, and the message sat behind a Resend nobody had pressed. Two things are pinned here: a
+// start waits past the bound a departed daemon gets and opens by itself once the agent is up, and a
+// bridge that has already spoken to the agent does NOT wait the start's long bound. (A person's Stop
+// through a start is bb's own: it sends thread/stop intent interrupt only with an active turn, and it
+// throws before a provider id exists, so no frame arrives here to honour.)
 cases.startWait = async () => {
   const startPatienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
   const messagePatienceBefore = process.env.PC_MESSAGE_PATIENCE_MS;
@@ -1704,19 +1705,6 @@ cases.startWait = async () => {
     check("... never the transport's own words", !/pc-agentd|ENOENT|ECONNREFUSED|socket/i.test(String(gone.error?.message ?? "")), gone.error?.message);
     check("... never a start's sentence", gone.error?.message !== host.startEndWords(), gone.error?.message);
     check("... and after the older bound, not the tuned start's", Date.now() - goneAt >= 2000, String(Date.now() - goneAt) + " ms");
-
-    // (c) A PERSON'S STOP ENDS THE WAIT: a start that goes on after a Stop is work nobody is waiting
-    // for. Both bounds are back to the shipped ones, so nothing but the Stop can end this wait.
-    delete process.env.PC_AGENT_START_PATIENCE_MS;
-    delete process.env.PC_MESSAGE_PATIENCE_MS;
-    start(3, "thr_stopped");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    eq("the Stop arrives while the start still waits", answered(3), false);
-    const stoppedAt = Date.now();
-    bridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 4, method: "thread/stop", params: { threadId: "thr_stopped", intent: "interrupt" } }));
-    await waitFor("a person's Stop ending the start's wait", () => answered(3), 6000);
-    check("a start ends at a person's Stop", out.messages.find((m: any) => m.id === 3).error !== undefined, JSON.stringify(out.messages.find((m: any) => m.id === 3)));
-    check("... on the next try, not at a bound", Date.now() - stoppedAt < 4000, String(Date.now() - stoppedAt) + " ms");
   } finally {
     if (startPatienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = startPatienceBefore;
     if (messagePatienceBefore === undefined) delete process.env.PC_MESSAGE_PATIENCE_MS; else process.env.PC_MESSAGE_PATIENCE_MS = messagePatienceBefore;
