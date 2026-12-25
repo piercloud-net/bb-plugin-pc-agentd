@@ -128,6 +128,13 @@ const MESSAGE_PATIENCE_MS: Record<string, number> = { "agent-timeout": 75000, "a
 // under the same ceiling for the same reason. A start that needs longer than bb's own bound is a
 // change in bb (a provider may ask for a longer one), not in this file.
 const AGENT_START_PATIENCE_MS = 100 * 1000;
+// AND IT IS THE SUITE'S TO TUNE DOWN, the way the turn's own two numbers are (turnStartNoticeMs and
+// turnStartTimeoutMs below read PC_TURN_START_*): a bound of a minute and a half cannot be waited out in
+// a suite, and a bound no case can reach is a rule no case can turn red. Unset on every slice, where it
+// is the 100 s above.
+function agentStartPatienceMs() {
+  return positiveMs(process.env.PC_AGENT_START_PATIENCE_MS, AGENT_START_PATIENCE_MS);
+}
 const MESSAGE_RETRY_MS = 1000;
 // How long a message waits before the chat says so.
 const MESSAGE_WAIT_SAID_MS = 1500;
@@ -2369,7 +2376,7 @@ function failedTurnWords(reason: any = undefined, status: any = undefined) {
 // Exported for the test harness only: the sentences are the claim (run.ts's
 // failed-turn and never-started cases read them through these names, the way the
 // app cases read connectedLine). Nothing else imports them.
-export { awayWords, backWords, messageWaitsWords, startEndWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
+export { agentStartPatienceMs, awayWords, backWords, messageWaitsWords, startEndWords, failedTurnWords, keptWorkingWords, providerHealth, turnStartNoticeMs, turnStartNoticeWords, turnStartStepWords, turnStartTimeoutMs, turnStartWords };
 
 async function explainFailedTurn(threadId: any = undefined, event: any = undefined, said: any = undefined) {
   const status = said === undefined && /model/.test(String(event.error || "")) ? await withSignIn(await relayStatus()) : null;
@@ -6185,10 +6192,19 @@ function messageWaitsWords(starting: boolean = false) {
 // answers only after the handshake — so every other wait is for an agent this bridge has spoken to,
 // and a silence there is the daemon going away, never a piercloud still starting.
 function patienceFor(code: any, forStart: boolean = false) {
-  const patience = MESSAGE_PATIENCE_MS[code];
+  const patience = messagePatience(code);
   if (patience === undefined) return undefined;
   if (!forStart || state.client.everReady === true) return patience;
-  return Math.max(patience, AGENT_START_PATIENCE_MS);
+  return agentStartPatienceMs();
+}
+
+// messagePatience is MESSAGE_PATIENCE_MS with the suite's own knob over it (PC_MESSAGE_PATIENCE_MS,
+// the same shape as PC_TURN_START_TIMEOUT_MS): a case that drives a 30 s or 75 s wait names a shorter
+// one instead of spending it, because a bound the suite cannot reach is a rule it cannot turn red.
+// A code the table does not know stays unknown, so a refusal is never retried by accident.
+function messagePatience(code: any) {
+  if (MESSAGE_PATIENCE_MS[code] === undefined) return undefined;
+  return positiveMs(process.env.PC_MESSAGE_PATIENCE_MS, MESSAGE_PATIENCE_MS[code]);
 }
 
 // gaveUpOnStart is the error a wait ends with when the agent NEVER came up: the plain end the
@@ -6330,7 +6346,7 @@ async function submitTurn(threadId: any = undefined, record: any = undefined, cl
   } catch (error: any) {
     // The message is taken: an agent that went quiet since is the watch's own
     // outage, tried again until it is back, and never this message's failure.
-    if (MESSAGE_PATIENCE_MS[String(error?.code)] === undefined) throw error;
+    if (messagePatience(String(error?.code)) === undefined) throw error;
     resumeWatch(threadId);
   }
   // The bound starts once the watch is live: a turn that began before it is the

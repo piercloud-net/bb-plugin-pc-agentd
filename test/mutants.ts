@@ -5045,8 +5045,10 @@ const MACHINE_USABLE_MUTANTS = ([
 const FIRST_MESSAGE_CLAIM = "a chat's first message waits for an agent that has not started yet, and ends in plain words, never over an agent that has answered";
 const START_WAIT_MUTANTS = ([
   [FIRST_MESSAGE_CLAIM, "the start is tried once, so a new piercloud's first message is lost", "src/host.ts", "        const patience = patienceFor(code, true);", "        const patience: any = undefined;", "startWait"],
-  [FIRST_MESSAGE_CLAIM, "a start waits the short bound over an agent that has never been up", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  return patience;", "startWait"],
-  [FIRST_MESSAGE_CLAIM, "the start's long bound is given to an agent that answered once", "src/host.ts", "    if (state.client.everReady === true) return;", "    if (false) return;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "a start waits the short bound over an agent that has never been up", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  return patience;", "timeout"],
+  [FIRST_MESSAGE_CLAIM, "the start's bound is given to an agent that answered once", "src/host.ts", "  if (!forStart || state.client.everReady === true) return patience;", "  if (!forStart) return patience;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "the start's bound is bb's own eight-minute wait", "src/host.ts", "const AGENT_START_PATIENCE_MS = 100 * 1000;", "const AGENT_START_PATIENCE_MS = 8 * 60 * 1000;", "startWait"],
+  [FIRST_MESSAGE_CLAIM, "the waiting line is drawn over an agent that answered once", "src/host.ts", "    if (state.client.everReady === true) return;", "    if (false) return;", "startWait"],
   [FIRST_MESSAGE_CLAIM, "a start that never saw the agent sends the person to Restart", "src/host.ts", "throw state.client.everReady === true ? error : gaveUpOnStart(error);", "throw error;", "timeout"],
   [FIRST_MESSAGE_CLAIM, "a start that never saw the agent is answered in the transport's words", "src/host.ts", "  didNotStart: \"Your piercloud's agent did not start yet. Your message is kept here: press Resend when your piercloud has finished starting.\",", '  didNotStart: "pc-agentd connection failed",', "agentGone"],
   [FIRST_MESSAGE_CLAIM, "a person's Stop does not end a start's wait", "src/host.ts", "        // A person's Stop ends the wait the way it ends a message's (sendMessage): the Stop is the last\n        // word, and a start that goes on after it is a chat nobody is waiting for any more.\n        if (state.stops.get(threadId) !== stops) throw error;", "        if (false) throw error;", "startWait"],
@@ -5080,11 +5082,11 @@ if (onlyCase !== null && mutants.length === 0) {
 // they spend it on is the CASE's own wait, never a product bound: measured at
 // this head, the resume mutant exits 1 after 15 114 ms on "Error: timed out
 // waiting for resumed boundary" (cases.resume's 15 000 ms wait). The timeout
-// mutant is the other shape since 2026-12-25: a start is tried again, so
-// cases.timeout drives the retries on its own virtual clock (fakeClock) and its
-// red is that clock's budget — "timed out waiting for the plain end of a start
-// that never saw the agent" — whose WALL time the night run owes a measurement
-// for. The plugin's own REQUEST_TIMEOUT_MS cannot be the red for timeout — that
+// mutant is the same shape since 2026-12-25: a start is tried again, so its red is
+// cases.timeout's own "a bounded refusal from a silent daemon" wait, spent at the
+// FIRST exchange's 5 s — the case tunes the start's patience down
+// (PC_AGENT_START_PATIENCE_MS) instead of waiting a minute and a half for it. The
+// plugin's own REQUEST_TIMEOUT_MS cannot be the red for timeout — that
 // mutant replaces the 5 s bound with 2147483647 — and RESUME_CLAIM is not a
 // bound at all, so both reds are a test-side wait expiring. An expired wait is
 // counted and the run exits 1; a case that answers on its own bound throws from
