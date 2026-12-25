@@ -6617,7 +6617,15 @@ function handlers(bb: any = undefined) {
     // questions.answer is NOT an op (question-answer.ts): the press has to be named, and an op is handed no request.
     // relay_off rides the list so a control that cannot work is not drawn: the model walk's
     // own settings live with the relay (modelsView), and its switch would answer the sentence.
-    "accounts.list": async () => ({ rows: await accountsView(bb), ...(relayOff() ? { relay_off: true } : {}) }),
+    // relay_off rides the list so a control that cannot work is not drawn; signins_on_gate rides
+    // it too, because the two forms have different homes: a pasted key's save is the RELAY's
+    // (model.set) and has no client here without it, while a sign-in's is the GATE's own verbs
+    // (login.confirm and friends), which answer without the relay wherever the piercloud says
+    // the gate keeps them (gate.onGate(), the switch #682 reads).
+    "accounts.list": async () => ({
+      rows: await accountsView(bb),
+      ...(relayOff() ? { relay_off: true, signins_on_gate: gate.onGate() } : {}),
+    }),
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the
     // owner's page: the admin socket admits root and group pc-model-admin, and
