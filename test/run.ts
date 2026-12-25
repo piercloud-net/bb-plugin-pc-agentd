@@ -16085,14 +16085,17 @@ cases.updatesInstallingCopy = async () => {
     // that is installing; a sentence about the next one is true with and without an install
     // running.
     //
-    // ... AND IT NAMES WHICH UPDATE (user-walk 301-A): the same card promises, nine lines up,
-    // that the security packages install by themselves within a day, so a bare "update" here
-    // was read as that promise contradicted. The window governs a new VERSION -- the subject
-    // windowSet names in the other arm of this line -- and the packages go in their own pass.
+    // ... AND IT NAMES WHICH UPDATE (user-walk 301-A): the waiting counts a few lines up promise
+    // that the security packages install by themselves, so a bare "update" here was read as that
+    // promise contradicted. The window governs a PIERCLOUD VERSION -- the subject windowSet names
+    // in the other arm of this line -- and the packages go in their own pass. "next" stays: it is
+    // what keeps the sentence true over a converge updateInFlight cannot see.
     eq("the window's line names the version it is about", copy.windowNone,
-      "No window is set, so a new version waits for your approval.");
+      "No window is set, so the next piercloud version waits for your approval.");
     eq("... and the line that answers Remove window names the same thing", copy.windowCleared,
-      "The window is removed: a new version waits for your approval again.");
+      "The window is removed: the next piercloud version waits for your approval again.");
+    eq("... and so does the toast that follows Save window", copy.windowSaved,
+      "Your window is saved. A new piercloud version installs inside it.");
     // (3) THE INSTALL SAYS IT IS APPROVED, and it still names the release, the position and
     // when the attempt began -- the three facts the sentence had before this change.
     const said = copy.installing("0.3.194", { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },

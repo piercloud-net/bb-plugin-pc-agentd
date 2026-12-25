@@ -2980,14 +2980,16 @@ export const UPDATE_COPY: Record<string, any> = {
   // is not waiting for anything, so it says which update it means.
   //
   // ... AND IT NAMES WHICH UPDATE, BECAUSE ITS NEIGHBOUR IS A DIFFERENT ONE (user-walk 301-A,
-  // tutto, 2026-12-24 06:44Z, carried into run 358). The card read "10 security updates are
-  // waiting. Your piercloud installs them by itself, usually within a day." nine lines above
-  // "No window is set, so the next update waits for your approval.": one word, two installs,
-  // and a reader takes the promise and the wait as one fact about one thing. The window governs
-  // a NEW PIERCLOUD VERSION (windowSet says "A new piercloud version installs by itself" in the
-  // other arm of this same line); the security packages go in the machine's own daily pass
-  // (patchPass). So this arm names its subject the way that one does.
-  windowNone: "No window is set, so a new version waits for your approval.",
+  // tutto, 2026-12-24 06:44Z; still on tutto's card in run 358). The waiting-count sentence a
+  // few lines above this one promises the security packages install themselves; this one said
+  // "the next update waits for your approval", and one bare word carried two installs — the
+  // reader takes the promise and the wait as one fact about one thing. The window governs a
+  // PIERCLOUD VERSION (windowSet, the other arm of this same line, already says "A new piercloud
+  // version installs by itself"); the packages go in the machine's own daily pass (patchPass).
+  // So this arm names its subject the way that one does, and keeps "next": the word is what
+  // makes the sentence true over a converge this arm cannot see (updateInFlight reads the root
+  // tool's state alone), and it is what the two comments below rely on.
+  windowNone: "No window is set, so the next piercloud version waits for your approval.",
   // A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
   // 15:10:01Z). The sentence above is withheld while an update installs (walk row 243-A: it
   // is about the update that comes NEXT, and this minute's is not waiting for a press), and
@@ -3016,7 +3018,10 @@ export const UPDATE_COPY: Record<string, any> = {
   windowZone: "Time zone",
   windowSave: "Save window",
   windowSaving: "Saving…",
-  windowSaved: "Your window is saved. An update installs inside it.",
+  // THE TOAST IS THE SAME PROMISE, SO IT NAMES THE SAME THING (301-A): one press away from
+  // the paragraph above, and "an update" there is the word this change exists to stop using
+  // over the packages.
+  windowSaved: "Your window is saved. A new piercloud version installs inside it.",
   windowFailed: "We could not save your window. Try again.",
   // THE WAY BACK OUT (Pier's own BYOH slice, 2026-12-20). A saved window is a
   // STANDING authorisation: while a slot is open, a release this piercloud stages
@@ -3028,7 +3033,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // ... AND THE SAME SUBJECT IN THE ARM THAT ANSWERS THE REMOVE PRESS (301-A): the sentence
   // that comes back after a window is taken away is the standing one above, so it names the
   // same thing, or the two arms of one line would say two things.
-  windowCleared: "The window is removed: a new version waits for your approval again.",
+  windowCleared: "The window is removed: the next piercloud version waits for your approval again.",
   windowClearFailed: "We could not remove your window. Try again.",
   // AND THE CARD DOES NOT DENY A TAP IT HAS JUST TAKEN (roll-0170, 03:00Z). The
   // window line is drawn from the slice's document, which only its NEXT updater run
@@ -4525,9 +4530,10 @@ function UpdatesSection() {
   const windowFormOff = busy || !windowReadable;
   // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
   // main 2026-12-23). While an install runs, this card drew the window's form under its own
-  // "installing now" story, and with no window set it also read "No window is set, so the next
-  // update waits for your approval" three lines under an update that was installing at that
-  // minute: a schedule nobody set, offered over a release nobody scheduled. The next update is
+  // "installing now" story, and with no window set it also read the unset-window line (then
+  // "…so the next update waits for your approval", now windowNone) three lines under an update
+  // that was installing at that minute: a schedule nobody set, offered over a release nobody
+  // scheduled. The next update is
   // a question for after this one lands, so neither the form nor that sentence is drawn while
   // one installs; the window's own facts (what is set, what it restarts) stay where they are.
   const windowInstalling = updateInFlight(view);
@@ -4542,8 +4548,8 @@ function UpdatesSection() {
       const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
       const shown = saved ? windowNudged : window;
       if (shown === null || typeof shown !== "object") {
-        // ... and not while one installs (windowInstalling): "the next update waits for your
-        // approval" is true and is not this minute's answer. What may not happen is the one
+        // ... and not while one installs (windowInstalling): the unset-window line is true and
+        // is not this minute's answer. What may not happen is the one
         // thing that arm used to do -- draw NOTHING (NEW-256-A): a heading with no body is a
         // section a person cannot read, so the fact is said in a sentence that promises
         // nothing about the next update.
