@@ -4563,11 +4563,16 @@ function UpdatesSection() {
   // ... AND A READ THAT NEVER ANSWERS IS REFUSED (H3): readWithin bounds it, so the failure
   // is counted and the 5 s tick keeps trying instead of the card waiting on a promise nobody
   // will answer.
-  const refresh = useCallback(async () => {
+  // AND THE LOAD A PAGE OPENS WITH ASKS THE CONSOLE ITSELF (376-A, user walk run 376): a card
+  // drawn from the answer another page's load left in memory showed the withdrawal of 0.3.248
+  // over the console's own offer of 0.3.249, on the surface the person had just opened to ask.
+  // The open read says so (server.ts's updateIntentRead); the tick below does not, so a card that
+  // stays on screen asks the console no faster than it did.
+  const refresh = useCallback(async (open = false) => {
     let doc: any = null;
     let error: any = undefined;
     try {
-      doc = await readWithin(() => rpc.call("updates.status"));
+      doc = await readWithin(() => rpc.call("updates.status", open === true ? { open: true } : {}));
     } catch (rejection: any) {
       doc = null;
       error = rejection;
@@ -4575,7 +4580,7 @@ function UpdatesSection() {
     setRead((before: any) => updatesRemember(updatesAfterRead(before, doc, error)));
   }, [rpc]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(true); }, [refresh]);
   const moving = updateMoving(read);
   useEffect(() => {
     if (moving === 0) return undefined;
@@ -8460,11 +8465,16 @@ function PiercloudHome() {
   // The home card's own read, with the same bound the section's card has (H3, readWithin):
   // "Checking for updates…" is a sentence for a read that is coming, never for one that was
   // never answered.
-  const refresh = useCallback(async () => {
+  // AND THE LOAD A PAGE OPENS WITH ASKS THE CONSOLE ITSELF (376-A, user walk run 376): a card
+  // drawn from the answer another page's load left in memory showed the withdrawal of 0.3.248
+  // over the console's own offer of 0.3.249, on the surface the person had just opened to ask.
+  // The open read says so (server.ts's updateIntentRead); the tick below does not, so a card that
+  // stays on screen asks the console no faster than it did.
+  const refresh = useCallback(async (open = false) => {
     let doc: any = null;
     let error: any = undefined;
     try {
-      doc = await readWithin(() => rpc.call("updates.status"));
+      doc = await readWithin(() => rpc.call("updates.status", open === true ? { open: true } : {}));
     } catch (rejection: any) {
       doc = null;
       error = rejection;
@@ -8472,7 +8482,7 @@ function PiercloudHome() {
     setRead((before: any) => updatesRemember(updatesAfterRead(before, doc, error)));
   }, [rpc]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(true); }, [refresh]);
   const moving = updateMoving(read);
   useEffect(() => {
     if (moving === 0) return undefined;

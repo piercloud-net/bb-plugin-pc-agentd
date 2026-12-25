@@ -2652,6 +2652,15 @@ const UPDATE_INTENT_URL = (typeof process.env.PC_UPDATE_INTENT_URL === "string"
 // not a pace: a warm cache answers in the same tick.
 const UPDATE_INTENT_TIMEOUT_MS = 2000;
 const UPDATE_INTENT_TTL_MS = 30_000;
+// A PAGE THAT HAS JUST OPENED IS NOT ONE OF THE LOADS INSIDE THIS ANSWER'S MINUTE (376-A, user
+// walk run 376 on test, 2026-12-25 07:45:05-07:46:57Z). The console's card read "Version 0.3.249
+// is ready for your approval" at 07:45:05; a fresh tab opened on the piercloud's own Settings >
+// Updates at 07:45:30 and read the answer from BEFORE the offer, because the two loads were inside
+// this cache's window and were answered as one read. The page was opened to ask the question. So a
+// read a page opens with may not be answered from memory older than this: five seconds, which is
+// also the floor this server already puts between two asks (UPDATE_INTENT_RETRY_MS), so an open
+// page spends no more of the console's reads than an install's own poll would.
+const UPDATE_INTENT_OPEN_MS = 5_000;
 const UPDATE_INTENT_BYTES = 8 * 1024;
 // The four states pc-control's own view declares (pcUpdateIntentView): available (a tap
 // can be made), current (the slice already boots the offered release or a newer one),
@@ -2951,8 +2960,16 @@ async function updateIntentRefusal(response: any): Promise<string> {
  * answer WITHOUT its instant would be claiming a fresher check than it made, which is why the pair
  * travels together instead of the value alone (the handler used to read the cache's write instant
  * for the stamp and the returned value for the facts, so a failed read at 08:20:05 made the card
- * date an 08:17:48 answer with 08:20:05). */
-function updateIntentRead(now: number = Date.now(), staged: string = "") {
+ * date an 08:17:48 answer with 08:20:05).
+ *
+ * AND A PAGE THAT OPENS ASKS ITS OWN QUESTION (open, 376-A): the cache's window is a minute of
+ * LOADS, and a person opening the page is the one load that is a question. An open read is answered
+ * from memory only while that memory is younger than UPDATE_INTENT_OPEN_MS, and otherwise it is the
+ * read itself (still bounded by UPDATE_INTENT_TIMEOUT_MS, so a console that is not answering costs
+ * the page its ceiling and no more), because the answer it would have drawn is the answer from
+ * before it asked. An open read never waits for a second read: a read already in flight for this
+ * question is returned, and the retry floor below still bounds how often one page can ask. */
+function updateIntentRead(now: number = Date.now(), staged: string = "", open: boolean = false) {
   const want = updateVersion(staged);
   const held = updateIntentAnswer;
   // THE CACHE IS ONE QUESTION'S ANSWER: the console's answer is about the release the
@@ -2960,7 +2977,8 @@ function updateIntentRead(now: number = Date.now(), staged: string = "") {
   // previous release's answer (a withdrawal of 0.3.199 must not sit unasked behind an
   // "available 0.3.198" read, and vice versa).
   const sameQuestion = held.value !== null && held.staged === want;
-  const fresh = sameQuestion && now - held.at < UPDATE_INTENT_TTL_MS;
+  // AN OPEN READ'S MEMORY IS FIVE SECONDS, NOT A MINUTE (376-A): the page was opened to ask.
+  const fresh = sameQuestion && now - held.at < (open === true ? UPDATE_INTENT_OPEN_MS : UPDATE_INTENT_TTL_MS);
   if (fresh) return Promise.resolve(held);
   const start = () => {
     updateIntentTriedAt = now;
@@ -2984,8 +3002,15 @@ function updateIntentRead(now: number = Date.now(), staged: string = "") {
   };
   const pendingHere = updateIntentPending !== null && updateIntentPendingFor === want ? updateIntentPending : null;
   if (sameQuestion) {
-    // The newest answer stands while a refresh that is due runs beside it.
-    if (now - updateIntentTriedAt >= UPDATE_INTENT_RETRY_MS && pendingHere === null) start();
+    // ... AND THE PAGE THAT OPENED WAITS FOR ITS OWN READ (376-A): a stale answer may not stand
+    // while a refresh runs BESIDE it when the refresh is what the page's open was for. The read is
+    // the one the console's own budget and the retry floor already allow, and a console that does
+    // not answer resolves it to "unknown", which the caller draws as it draws it today (the
+    // slice's own document, never a claim).
+    if (now - updateIntentTriedAt >= UPDATE_INTENT_RETRY_MS && pendingHere === null) {
+      if (open === true) return start();
+      start();
+    }
     return Promise.resolve(held);
   }
   if (pendingHere !== null) return pendingHere;
@@ -3462,6 +3487,23 @@ const emptyInput = objectSchema((value: any) => {
   if (value === undefined || value === null) return null;
   if (typeof value !== "object" || Array.isArray(value)) return "expected an object";
   for (const key of Object.keys(value)) return "unknown field " + JSON.stringify(key);
+  return null;
+});
+
+/** The Updates read's ONE field (376-A): the load a page makes by opening it says so, because that
+ * load is the question the console is asked for (the handler and updateIntentRead below). It is
+ * declared HERE and not only in the handler: bb validates a plugin rpc's input against this
+ * schema BEFORE the handler runs, so a mount read over `emptyInput` would be refused as "unknown
+ * field", the handler would never run, and the two pages that open onto this question would lose
+ * their whole update state (the reader's finding on #714, 2026-12-25). Absent stays the tick's
+ * answer, which asks nothing. */
+const updatesStatusInput = objectSchema((value: any) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) return "expected an object";
+  for (const key of Object.keys(value)) {
+    if (key !== "open") return "unknown field " + JSON.stringify(key);
+  }
+  if (value.open !== undefined && typeof value.open !== "boolean") return "open must be true or false";
   return null;
 });
 
@@ -5948,7 +5990,7 @@ const contract = {
   "seen.status": { input: emptyInput, output: statusOutput },
   // The updates card (T-C, an earlier fix): the read of the root tool's
   // document and the three taps that write the spool it already answers.
-  "updates.status": { input: emptyInput, output: updatesOutput },
+  "updates.status": { input: updatesStatusInput, output: updatesOutput },
   "updates.apply": { input: tapInput, output: tapOutput },
   "updates.restart": { input: tapInput, output: tapOutput },
   "updates.setWindow": { input: windowInput, output: tapOutput },
@@ -6722,7 +6764,7 @@ function handlers(bb: any = undefined) {
     // updates.status reads the document and nothing else. A tap re-reads it
     // (tapRequest) so a version the document no longer offers cannot be
     // applied by a stale page.
-    "updates.status": async () => {
+    "updates.status": async (input: any = undefined) => {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
@@ -6740,7 +6782,11 @@ function handlers(bb: any = undefined) {
       // THE CONSOLE'S OWN WITHDRAWAL GATE IS ASKED ABOUT THE RELEASE THIS SLICE HOLDS,
       // with the same ?staged= the door sends (NEW-132-A/B, 2026-12-21 20:17Z): the
       // slice's own document/story still names 0.3.199 after the platform took it back.
-      const platform = await updateIntentRead(Date.now(), updateIntentStaged(read.doc, storyView, view.running));
+      // ... AND WHETHER THIS READ IS A PAGE'S OPEN (input.open, 376-A): the page of bb's and the
+      // piercloud's own Settings > Updates ask with it, the ticks that follow them do not, so one
+      // open costs the console one read and no poll ever does.
+      const platform = await updateIntentRead(Date.now(), updateIntentStaged(read.doc, storyView, view.running),
+        input !== null && typeof input === "object" && input.open === true);
       // THE ENDING THE SLICE PERSISTED FOR THIS CARD (NEW-91-A): the document's own run_end first,
       // and pc-install's record of the ending the door is drawing where the document has none. Read
       // through the same validator the document's block goes through (updateRunEnd), so a file this
@@ -7313,7 +7359,12 @@ export function registerUpdateReleaseRoute(bb: any = undefined, handlers: any = 
     "GET",
     UPDATE_RELEASE_ROUTE,
     async () => {
-      const view = await handlers["updates.status"]({});
+      // THE CALLER OF THIS ROUTE IS A PAGE THAT HAS JUST OPENED (pc-tenant's Settings > Updates, and
+      // the one read it makes on mount), so its answer is the read the console is asked for
+      // (376-A). The route is also what that page's ten-second wait re-reads while a check is
+      // in flight; the retry floor inside updateIntentRead keeps those re-reads to one a console
+      // read, exactly as they are today.
+      const view = await handlers["updates.status"]({ open: true });
       return new Response(JSON.stringify(updateReleaseFacts(view)), {
         status: 200,
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
