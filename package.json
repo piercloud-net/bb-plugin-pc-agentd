@@ -22,7 +22,7 @@
     "test": "node test/run.ts",
     "test:mutants": "node test/mutants.ts",
     "test:real-agentd": "node test/real-agentd.ts",
-    "check": "npm exec --yes --package typescript@5.9 --package @types/node@22 -- tsc --noEmit -p tsconfig.json"
+    "check": "npm exec --yes --package typescript@7.2 --package @types/node@22 -- tsc --noEmit -p tsconfig.json"
   },
   "bb": {
     "name": "Pi (durable)",
