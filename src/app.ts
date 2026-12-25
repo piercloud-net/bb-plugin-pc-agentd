@@ -3695,14 +3695,23 @@ export function updateWhen(value: any = undefined, now: any = undefined) {
 const UPDATE_CHECK_DAY_MS = 12 * 3600 * 1000;
 
 // updateCheckWhen is the instant the release check line draws, and it is the ONE composer for it:
-// "Checked for a new piercloud version 23:27 (37 minutes ago)." under twelve hours, and the day
+// "Checked for a new piercloud version at 23:27 (37 minutes ago)." under twelve hours, and the day
 // word after that. The walls are updateWhen's, unchanged and read here rather than copied: an
 // instant this card may not print is refused before any naming, and a value with no instant gets
 // no clock.
 //
-// THE OTHER DRAWER OF THIS SENTENCE ALREADY SPEAKS THIS WAY (pc-tenant's Pi Roam updates page,
-// update_page.html's time(): "15:08" today, the day AND the clock on any other day, and no day
-// word at all). One sentence, one style, whichever page a person opens.
+// THE WORD "AT" IS WHAT MAKES IT A TIME (main, 2026-12-25; user walk run 366-A, test at 04:24Z and
+// tutto mid-install). The twelve-hour arm printed the bare clock right after the word "version",
+// so three loads running read "Checked for a new piercloud version 05:28." -- a sentence a person
+// can only read one way: that the product checked for version 05:28. It is the first line of the
+// Updates card. "At 05:28" cannot be a release number, so the sentence says it, and the age
+// beside it says how fresh the look is. THE DAY WORD STAYS AWAY UNDER TWELVE HOURS (2026-12-24's
+// ruling above, and it still holds): "at" is the smallest word that fixes the reading without
+// bringing back "yesterday" for a check 37 minutes old.
+//
+// THE OTHER DRAWER OF THIS SENTENCE SAYS IT THE SAME WAY (pc-tenant's Pi Roam updates page,
+// update_page.html: "at 15:08" under twelve hours, the day word after that). One sentence, one
+// style, whichever page a person opens.
 export function updateCheckWhen(value: any = undefined, now: any = undefined) {
   const when = updateWhen(value, now);
   if (when === "") return "";
@@ -3711,7 +3720,7 @@ export function updateCheckWhen(value: any = undefined, now: any = undefined) {
   // where it somehow does, its words stand rather than a clock this file cannot draw.
   if (!Number.isFinite(parsed)) return when;
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
-  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return updateClock(new Date(parsed));
+  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return "at " + updateClock(new Date(parsed));
   return when;
 }
 
