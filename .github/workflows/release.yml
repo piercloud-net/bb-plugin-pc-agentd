@@ -52,6 +52,15 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # WHAT A RUN PUBLISHED, FOR THE JOB BELOW (2026-12-25). The action answers "did this commit
+    # warrant a release" itself: it diffs the last tag against HEAD leaving README.md, CHANGELOG.md,
+    # .github/ and docs/ out. A docs-only push therefore tags nothing — and the artifacts job below
+    # ran anyway and died in its first step ("no tag points at <sha>, so no release was published by
+    # this run"), which turned a correct no-op into a red run on main twice in one night: #700's push
+    # at 03:56Z (run 51720612520) and #708's at 05:41Z (run 51733713569), both with the release job
+    # itself green. Its one output is the answer both jobs read.
+    outputs:
+      has_changes: ${{ steps.semver.outputs.has_changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +75,7 @@ jobs:
           echo "This run is a push to ${GITHUB_REF#refs/heads/}, not main."
           echo "release/from-v<version> is main's accumulation branch: this run writes nothing, and the release it belongs to is main's to tag."
       - name: Compute the version, tag the release, and maintain the accumulation branch
+        id: semver
         if: github.ref == 'refs/heads/main'
         uses: cad0p/semver-calver-release/release@b57af46335825afcbf8173a9fa0a32dbee8d1a01 # v1.2.7
         with:
@@ -74,7 +84,12 @@ jobs:
   artifacts:
     name: artifacts (tarball + sha256 + signature)
     needs: release
-    if: github.ref == 'refs/heads/main'
+    # A COMMIT THE ACTION DID NOT TAG HAS NO ARTIFACTS TO ATTACH (2026-12-25). Without the second
+    # half this job runs on every push to main, and on a docs-only one it fails at "Resolve the tag
+    # this run published" because nothing points at the commit: a red run that says nothing about
+    # the tree, on a release nobody asked for. The guard below it stays exactly as it is — a commit
+    # the action DID tag but that carries no release is still a failure, by name.
+    if: github.ref == 'refs/heads/main' && needs.release.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
