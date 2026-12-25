@@ -10,7 +10,8 @@ gate's list instead of the model relay: each account keeps its kind, its nicknam
 that is not in use reads "Not in use yet", and one sentence points at Secrets to add, replace or remove
 one. No button on those cards reaches the model relay any more: the form that pasted a key is gone and
 what cannot save is not drawn, while a sign-in still works wherever the gate keeps the sign-ins. Where
-the switch is not there, the cards behave exactly as before.
+the switch is not there, the cards are as they were, save that a list which does not answer leaves the
+model walk out instead of drawing a switch the relay would refuse.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
