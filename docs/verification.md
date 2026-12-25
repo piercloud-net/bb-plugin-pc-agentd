@@ -99,6 +99,21 @@ something this workflow can ask for. What it buys is the fast-forward.
 
 **The release row above, on v0.2.118** (verified by hand after the tag, 2026-12-25): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118 (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
 
+### The own providers the card leaves out (v0.2.119, 2026-12-25)
+
+`ebc4d56` (the plugin's #704, its issue #703) ends bb's Accounts card with each provider the person added themselves that cannot be used: its name — or "Your own provider" where the broker cannot be read as far as a name — and the broker's own sentence why, and nothing to press. The broker sends them as `off` in its `model-accounts` answer (pc-tenant #7839); `accounts.list` passes them on as `own_off`; a broker from before that has none sends none, and on a piercloud where the model relay is there the card is as it was.
+
+The case is `ownProvidersOff` in `test/run.ts`: the broker's list through `modelaccounts.accounts()` (a row the build may not read, one with no name and a non-object are each left out alone) and the card's own rows holding the name, the reason and the stand-in name. **This claim has no mutant in `test/mutants.ts`**, so §1's bar does not hold on it yet: the hole is the filter `off` applies to a row whose `why` is empty, dropped, so a row with no sentence reaches the card.
+
+**The card was opened, and the gate's answer was made up.** On 2026-12-25, before v0.2.119 was cut, this card was drawn in `tools/bb-sandbox` with the pinned bb `0.51.1-nightly.48446888482.1` and this tree's plugin at `ebc4d56`. A bb sandbox on a laptop has **no secret gate** — no pc-secrets, no admin socket, no store — so the answer the card drew was a made-up broker of the lane's own, a unix socket answering the one op this plugin sends (`PC_SECRETS_ADMIN_SOCKET`), carrying two rows the person would have added: one whose name the broker cannot read and one whose name it can. The switch was a file of the lane's own (`PC_MODEL_RELAY_OFF_FILE`), and one account of each kind sat beside them, so the card was the whole card. The page, the card and this plugin were the real ones, built by that bb from this tree.
+
+- At 1280x1000 and 390x900, light and dark, each of the two rows draws its name in the card's own weight and the reason in its muted grey, inside the Accounts card under the accounts; nothing inside either row is a control (0 buttons, links or inputs), and nothing overflows the card at 390.
+- The four pictures are `/data/tmp/plugin-0219/shots/CARD-1280-light.png`, `CARD-1280-dark.png`, `CARD-390-light.png` and `CARD-390-dark.png`; the sandbox was stopped and its data removed afterwards, so the pictures are the record and a rerun needs the same two made-up inputs.
+
+**Owed live, on the release that carries this (v0.2.119):** the same card on a piercloud whose own secret gate really holds a provider that does not count — its name and the gate's sentence on the card, with nothing to press — and, on a piercloud where the model relay is there, the card drawn as it was.
+
+**The release row above, on v0.2.119** (verified by hand after the tag, 2026-12-25): the four assets exist on a release that is neither a draft nor a pre-release, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and the file is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's own `package.json` reads 0.2.119 (tarball sha256 `6e70ec07…bf65`, 1054927 bytes).
+
 ### Rows added after the live run of 2026-12-18
 
 `suite` and `mutants` hold two claims the owner's own run put on this plugin (the Sites page and the key form), each with a mutant of its own in `test/mutants.ts`:
