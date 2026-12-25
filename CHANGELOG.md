@@ -2,10 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.117] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Where your piercloud keeps its keys in its own secret gate, bb's Model key and Accounts cards read that
+gate's list instead of the model relay: each account keeps its kind, its nickname and its state, an
+account that is not in use reads "Not in use yet", and one sentence points at Secrets to add, replace
+or remove a key. No button on those cards reaches the relay any more, so nothing is left half-working;
+where the switch is not there, the cards behave exactly as before.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
