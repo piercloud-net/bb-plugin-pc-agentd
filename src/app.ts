@@ -2978,7 +2978,16 @@ export const UPDATE_COPY: Record<string, any> = {
   // update was installing and that an update was waiting for a press. The sentence is about the
   // schedule -- with no window, nothing installs by itself -- and the one that is installing now
   // is not waiting for anything, so it says which update it means.
-  windowNone: "No window is set, so the next update waits for your approval.",
+  //
+  // ... AND IT NAMES WHICH UPDATE, BECAUSE ITS NEIGHBOUR IS A DIFFERENT ONE (user-walk 301-A,
+  // tutto, 2026-12-24 06:44Z, carried into run 358). The card read "10 security updates are
+  // waiting. Your piercloud installs them by itself, usually within a day." nine lines above
+  // "No window is set, so the next update waits for your approval.": one word, two installs,
+  // and a reader takes the promise and the wait as one fact about one thing. The window governs
+  // a NEW PIERCLOUD VERSION (windowSet says "A new piercloud version installs by itself" in the
+  // other arm of this same line); the security packages go in the machine's own daily pass
+  // (patchPass). So this arm names its subject the way that one does.
+  windowNone: "No window is set, so a new version waits for your approval.",
   // A HEADING IS NEVER LEFT ALONE (user-walk run 256, NEW-256-A, tenant test, 2026-12-23
   // 15:10:01Z). The sentence above is withheld while an update installs (walk row 243-A: it
   // is about the update that comes NEXT, and this minute's is not waiting for a press), and
@@ -3016,7 +3025,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // waits for your approval" — the only route left was a hand edit on the slice.
   windowClear: "Remove window",
   windowClearing: "Removing…",
-  windowCleared: "The window is removed: an update waits for your approval again.",
+  // ... AND THE SAME SUBJECT IN THE ARM THAT ANSWERS THE REMOVE PRESS (301-A): the sentence
+  // that comes back after a window is taken away is the standing one above, so it names the
+  // same thing, or the two arms of one line would say two things.
+  windowCleared: "The window is removed: a new version waits for your approval again.",
   windowClearFailed: "We could not remove your window. Try again.",
   // AND THE CARD DOES NOT DENY A TAP IT HAS JUST TAKEN (roll-0170, 03:00Z). The
   // window line is drawn from the slice's document, which only its NEXT updater run

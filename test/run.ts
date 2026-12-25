@@ -16080,11 +16080,19 @@ cases.updatesInstallingCopy = async () => {
     check("... and it still says what the pane is for",
       /updates/.test(copy.sectionDescription) && /window/.test(copy.sectionDescription),
       copy.sectionDescription);
-    // (2) THE WINDOW'S LINE IS ABOUT THE NEXT UPDATE, and it is the sentence the walk read
-    // under a live install. "an update waits for your approval" is false over one that is
-    // installing; "the next update" is true with and without an install running.
-    eq("the window's line names the update it is about", copy.windowNone,
-      "No window is set, so the next update waits for your approval.");
+    // (2) THE WINDOW'S LINE IS ABOUT THE NEXT ONE OF ITS OWN KIND, and it is the sentence the
+    // walk read under a live install. "an update waits for your approval" is false over one
+    // that is installing; a sentence about the next one is true with and without an install
+    // running.
+    //
+    // ... AND IT NAMES WHICH UPDATE (user-walk 301-A): the same card promises, nine lines up,
+    // that the security packages install by themselves within a day, so a bare "update" here
+    // was read as that promise contradicted. The window governs a new VERSION -- the subject
+    // windowSet names in the other arm of this line -- and the packages go in their own pass.
+    eq("the window's line names the version it is about", copy.windowNone,
+      "No window is set, so a new version waits for your approval.");
+    eq("... and the line that answers Remove window names the same thing", copy.windowCleared,
+      "The window is removed: a new version waits for your approval again.");
     // (3) THE INSTALL SAYS IT IS APPROVED, and it still names the release, the position and
     // when the attempt began -- the three facts the sentence had before this change.
     const said = copy.installing("0.3.194", { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },
