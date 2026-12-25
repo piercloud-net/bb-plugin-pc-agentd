@@ -1572,7 +1572,8 @@ cases.timeout = async () => {
       !String(answer.error?.message).includes("restart your piercloud") && !String(answer.error?.message).includes("is not running"),
       answer.error?.message);
     eq("no create reached a daemon that answers nothing", silent.state.frames.filter((f: any) => f.op !== "hello"), []);
-    check("the connection the bound gave up on was torn down", silent.state.closed >= 1, String(silent.state.closed));
+    // The drop is the plugin's own and the daemon hears it a tick later: waited for, never sampled.
+    await waitFor("the torn-down connection", () => silent.state.closed >= 1, 5000);
     check("... and the wait ran inside bb's own 2-minute thread-creation bound", Date.now() - started < 120000, String(Date.now() - started) + " ms");
   } finally {
     if (patienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = patienceBefore;
@@ -1610,7 +1611,7 @@ cases.timeout = async () => {
     check("the refusal names no frame payload", !/thr_half|conv-/.test(answer.error?.message ?? ""));
     check("... and it is the bound's own words, never a start's sentence",
       answer.error?.message !== halfHost.startEndWords(), answer.error?.message);
-    check("the connection the bound gave up on was torn down", half.state.closed >= 1, String(half.state.closed));
+    await waitFor("the torn-down connection", () => half.state.closed >= 1, 5000);
 
     options.silentAfterHello = false;
     // turn/start carries no cwd, so it cannot retry a create the drop lost —
@@ -1629,7 +1630,34 @@ cases.timeout = async () => {
     await half.close();
   }
 
-  // (3) the version gate: pc-agent/1 or nothing. A hello naming another proto
+  // (3) ONE DEADLINE FOR THE WHOLE START (2026-12-25): the patience is the FIRST failure's, and a later
+  // code never starts a second clock. The same start hears refused dials first and a socket that answers
+  // nothing after, so a per-code clock would hand it a fresh 12 s from the switch and pass bb's 2
+  // minutes under one command. Its own bound is tuned to 12 s, and the switch happens halfway through.
+  const startPatienceBefore = process.env.PC_AGENT_START_PATIENCE_MS;
+  process.env.PC_AGENT_START_PATIENCE_MS = "12000";
+  const late = fakeAgentd({ silent: true });
+  const lateHost = await loadHost(late.socketPath);   // a path with nothing behind it: refused dials
+  const lateOut = captureStdout();
+  try {
+    const startedAt = Date.now();
+    lateHost.experimental_providerBridge.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { threadId: "thr_late", cwd: "/", options: {}, instructionMode: "default" } }));
+    await new Promise((resolve) => setTimeout(resolve, 8000));
+    eq("the start is still waiting on refused dials halfway through its bound", lateOut.messages.some((m: any) => m.id === 1), false);
+    // The socket comes up and answers nothing: the second code arrives under the same command.
+    await late.listen();
+    await waitFor("the start ending where it began", () => lateOut.messages.some((m: any) => m.id === 1), 8000);
+    check("one deadline decides the whole start, whatever code comes next",
+      Date.now() - startedAt < 18000, String(Date.now() - startedAt) + " ms");
+    const lateAnswer = lateOut.messages.find((m: any) => m.id === 1);
+    eq("... and it is still the plain sentence", lateAnswer.error?.message, lateHost.startEndWords());
+  } finally {
+    if (startPatienceBefore === undefined) delete process.env.PC_AGENT_START_PATIENCE_MS; else process.env.PC_AGENT_START_PATIENCE_MS = startPatienceBefore;
+    lateOut.restore();
+    await late.close();
+  }
+
+  // (4) the version gate: pc-agent/1 or nothing. A hello naming another proto
   // refuses the connection before a single create is written.
   const other = fakeAgentd({ proto: 2 });
   await other.listen();

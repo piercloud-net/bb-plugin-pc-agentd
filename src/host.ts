@@ -6258,7 +6258,10 @@ async function startWithPatience(threadId: any, frame: any) {
         // A refusal is never a wait, whatever the deadline says: only the codes the table knows are
         // retried, and a code it does not know ends the start with the daemon's own words.
         if (patience === undefined) throw error;
-        if (deadline === undefined) deadline = began + patience;
+        // Typed as one number: tightenOnly answers a bound, and a sum this file's own helper built is
+        // the deadline, never "possibly undefined" (tsc --strict is the check).
+        const until: number = began + patience;
+        if (deadline === undefined) deadline = until;
         if (Date.now() >= deadline) throw state.client.everReady === true ? error : gaveUpOnStart(error);
         await new Promise((resolve) => setTimeout(resolve, MESSAGE_RETRY_MS));
       }
