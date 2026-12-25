@@ -9415,10 +9415,9 @@ function holderStore(mark: any) {
   }
 }
 
-/** Takes up what this tab's page before a reload put down. Once per page, before anything else. */
-function holderReady() {
-  if (windowHeld.ready) return;
-  windowHeld.ready = true;
+/** Takes up what this tab's page before this one put down, and leaves nothing behind to copy. */
+function holderTake() {
+  windowHeld.ended = false;
   try {
     const mark = typeof sessionStorage === "undefined" ? "" : sessionStorage.getItem(WINDOW_HOLDER_KEY) || "";
     // A marker of a build before this one names a machine and no end: it names no access.
@@ -9427,16 +9426,24 @@ function holderReady() {
     windowHeld.mark = "";
   }
   holderStore("");
-  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-  window.addEventListener("pagehide", () => { holderStore(windowHeld.mark); });
-  // Back from the browser's page cache: the memory is still here, so the storage is emptied again.
-  window.addEventListener("pageshow", () => { holderStore(""); });
 }
 
+function holderReady() {
+  if (windowHeld.ready) return;
+  windowHeld.ready = true;
+  holderTake();
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("pagehide", () => { holderStore(windowHeld.mark); });
+  // Back from the browser's page cache: another page of this tab may have opened or stopped an
+  // access meanwhile, so what that page put down counts and not this page's old memory.
+  window.addEventListener("pageshow", (event: any) => { if (event.persisted) holderTake(); });
+}
+
+/** Every open's answer comes here. Only an access to a computer is held by a page. */
 export function holderMark(answer: any) {
   holderReady();
   const d = answer !== null && typeof answer === "object" ? answer : {};
-  const named = typeof d.node === "string" && d.node !== "" && typeof d.expires === "string" && d.expires !== "";
+  const named = d.kind === "computer" && typeof d.node === "string" && d.node !== "" && typeof d.expires === "string" && d.expires !== "";
   windowHeld.mark = named ? d.node + " " + d.expires : "";
   windowHeld.ended = false;
 }
@@ -9791,17 +9798,13 @@ export function MachinesPanel() {
             h("button", {
               type: "button", disabled: busy, className: ACCESS_PRIMARY,
               onClick: () => {
-                void press("window", windowOpen(row.node, "1h"), (answer: any) => {
-                  if (row.machine === "computer") holderMark(answer);
-                });
+                void press("window", windowOpen(row.node, "1h"), holderMark);
               },
             }, WINDOW_COPY.oneHour),
             h("button", {
               type: "button", disabled: busy, className: ACCESS_BUTTON,
               onClick: () => {
-                void press("window", windowOpen(row.node, "8h"), (answer: any) => {
-                  if (row.machine === "computer") holderMark(answer);
-                });
+                void press("window", windowOpen(row.node, "8h"), holderMark);
               },
             }, WINDOW_COPY.eightHours))
           : null));

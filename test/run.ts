@@ -11187,6 +11187,9 @@ cases.windowBeat = async () => {
   const realFetch = globalThis.fetch;
   const realStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const kept = new Map<string, string>();
+  const on: any = {};
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener: (name: string, run: any) => { on[name] = run; } } });
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => { kept.set(key, value); },
@@ -11224,8 +11227,26 @@ cases.windowBeat = async () => {
     eq("... and the tab says so", loaded.windowEndedLine(), loaded.WINDOW_COPY.ended);
     loaded.holderMark(mine);
     eq("... until it opens another", loaded.windowEndedLine(), "");
+    // THE SAME TAB, ANOTHER PAGE: what a page puts down as it goes is what the next one holds.
+    on.pagehide();
+    eq("a page that goes puts its marker down", [...kept.values()], [held]);
+    loaded.windowHeld.ready = false;
+    eq("... and the reloaded page takes it up", [loaded.holderNode(), kept.size], [held, 0]);
+    kept.set(loaded.WINDOW_HOLDER_KEY, "uuid-b 2026-12-25T11:00:00Z");
+    on.pageshow({ persisted: true });
+    eq("a page the browser brings back holds what the tab holds now", [loaded.holderNode(), kept.size], ["uuid-b 2026-12-25T11:00:00Z", 0]);
+    on.pageshow({ persisted: true });
+    eq("... which is nothing after a Stop", loaded.holderNode(), "");
+    kept.set(loaded.WINDOW_HOLDER_KEY, "uuid-a");
+    loaded.windowHeld.ready = false;
+    eq("a marker of an older build names no access", loaded.holderNode(), "");
+    loaded.windowHeld.ended = true;
+    loaded.holderMark({ ...mine, kind: "server" });
+    eq("a server is held by no page, and opening one ends the old sentence", [loaded.holderNode(), loaded.windowEndedLine()], ["", ""]);
   } finally {
     globalThis.fetch = realFetch;
+    if (realWindow === undefined) delete (globalThis as any).window;
+    else Object.defineProperty(globalThis, "window", realWindow);
     if (realStorage === undefined) delete (globalThis as any).sessionStorage;
     else Object.defineProperty(globalThis, "sessionStorage", realStorage);
     rmSync(dir, { recursive: true, force: true });
