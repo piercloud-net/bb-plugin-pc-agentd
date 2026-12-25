@@ -1178,9 +1178,10 @@ export const ACCOUNTS_COPY = {
   autoHint: "Your chat moves to the next account in this order and says so.",
   one: "Add a second account and your chats can move to it when this one runs out.",
   unmanaged: "Your piercloud needs an update before it can switch between these accounts.",
-  // A sign-in this window cannot start (the piercloud keeps its sign-ins in Secrets, so this card has
-  // no form for one): the press that would otherwise be missing, pointing where it is done.
-  signInInSecrets: "Sign in again in Secrets",
+  // A sign-in this window cannot start, in the words Pi Roam's Accounts screen uses for the same state
+  // (2026-12-25): the gate's sign-in is not switched on for this piercloud, and Secrets holds no sign-in
+  // at all, so there is no place to send the person and the card does not pretend there is.
+  signInOff: "Signing in on this piercloud is not switched on yet, so no new sign-in is started here.",
   inUse: "In use",
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
@@ -1349,7 +1350,7 @@ export function AccountsBlock({ row, now, zone, busy, removing, adding, renewing
           : !account.usable && repair !== ""
             ? h("button", { type: "button", disabled: busy, onClick: () => onRenew(account.id), className: ACCOUNT_BUTTON + " self-start" }, repair)
           : !account.usable && account.kind === "subscription"
-            ? h("a", { href: SECRETS_PAGE_PATH, className: ACCOUNT_BUTTON + " self-start no-underline", "data-signin-in-secrets": account.id }, ACCOUNTS_COPY.signInInSecrets)
+            ? h("p", { className: "text-xs text-muted-foreground", "data-signin-off": account.id }, ACCOUNTS_COPY.signInOff)
           : resting && row.managed
             ? h("div", { className: "flex items-center gap-2" },
               h("button", { type: "button", disabled: busy, onClick: () => onSet({ row: row.row, wake: account.id }), className: ACCOUNT_BUTTON + " shrink-0" }, ACCOUNTS_COPY.anyway),
@@ -1532,9 +1533,11 @@ export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff
 
 /** WHERE A KEY IS ADDED, REPLACED OR REMOVED on a piercloud that keeps its keys in Secrets: the
  * panel the piercloud installs for them (pc-tenant's bb-plugin-pc-secrets, a nav panel whose own
- * path is "secrets", so the address is the piercloud's own origin + /secrets). One word of the
- * shared sentence becomes the way there: the words stay KEYS_IN_SECRETS, character for character. */
-const SECRETS_PAGE_PATH = "/secrets";
+ * path is "secrets") and bb serves a plugin's panel at /plugins/<plugin id>/<path>; pc-tenant's own
+ * featured card already opens it at that address (ansible/roles/slice_bb/files/pc-featured/src/
+ * featured.js, panel: "/plugins/pc-secrets/secrets"). One word of the shared sentence becomes the way
+ * there: the words stay KEYS_IN_SECRETS, character for character. */
+const SECRETS_PAGE_PATH = "/plugins/pc-secrets/secrets";
 
 /** The one sentence, with "Secrets" as a link (main's reading, 2026-12-25: a person who reads
  * "your piercloud keeps keys in Secrets" does not know where that is). */
@@ -1551,7 +1554,7 @@ function keysInSecretsLine(className: any = "text-sm text-muted-foreground") {
 /** The Model key section's own grey line, drawn by the card so that it can be absent where it would
  * be false: it promises a pasted key and a sign-in, and with the switch file the card has a form for
  * neither (main's reading, 2026-12-25). Without the switch the words are exactly today's. */
-const MODEL_KEY_LINE = "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.";
+export const MODEL_KEY_LINE = "Connect the AI you already pay for, or paste an API key. Your model key and your sign-in stay encrypted in your piercloud and are never shown again.";
 
 /** Tells the piercloud the person's time zone, once per window: the chat's switch
  * line is written on the server, and "until 17:00" must be their 17:00. */
@@ -1736,11 +1739,12 @@ export function AccountsSection() {
 }
 
 /** The accounts line where the relay is there: exactly the words it had as a slot description. */
-const ACCOUNTS_LINE = "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.";
+export const ACCOUNTS_LINE = "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Add an account with a sign-in or a key, or remove one.";
 
 /** And where the keys live in Secrets: what this page still does — the order and the removal — and
- * nothing about adding, which happens in Secrets (the sentence on the Model key card says so). */
-const ACCOUNTS_OFF_LINE = "The AI accounts your chats may use, in the order they are tried, and the models a chat may go on with when one is used up. Move an account, or remove one.";
+ * nothing about adding (that happens in Secrets) and nothing about the model walk, which such a
+ * piercloud does not draw at all. */
+export const ACCOUNTS_OFF_LINE = "The AI accounts your chats may use, in the order they are tried. Move an account, or remove one.";
 
 /** The id the arriving page scrolls to, and the address's anchor. */
 const ACCOUNTS_ANCHOR = "accounts";
