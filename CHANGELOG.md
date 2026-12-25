@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - A push that publishes no release is not a red run (closes #709)
 - The release route publishes the story's one press beside its sentences (closes #711)
+- A page that opens asks the console itself (closes #713)
 
 ### 📚 Documentation
 
