@@ -88,6 +88,17 @@ the tip it writes on top of. The fix is the workflow's and not the ruleset's, an
 renamed: its name is the action's own, computed from `package.json`, so a fresh name per release is not
 something this workflow can ask for. What it buys is the fast-forward.
 
+### The start wait, proven on a slice (v0.2.118, 2026-12-25 03:15Z)
+
+4043c01 gives a chat's first message a wait for the agent's start (`AGENT_START_PATIENCE_MS` = 100 s), and the live proof was taken on the tenant **test** slice before v0.2.118, with the plugin laid by hand over a piercloud whose agent was stopped:
+
+- `pc-agentd` **stopped at 03:15:14Z**; a new chat was opened and its first message written **03:15:19Z**. The chat drew the warning "Your piercloud's agent is still starting. Your message goes out by itself when it's up." and nothing failed, nothing was resent, and no restart was named.
+- `pc-agentd` **started at 03:15:32Z** (13 s later): that message **went out by itself** (the turn ran a tool and answered) and **one answer** came back, to **one** message, with **no press of Resend**.
+- The thread is `/threads/thr_zwzatyr7n` on that slice and still carries the answer after a reload. **Pictures do not exist** (the tab was reaped before the shots); the evidence is the transcript text and that thread.
+- The laid plugin was undone afterwards (`pc-bb-plugin lay provider-pi-durable --from .../provider-pi-durable.previous` → 0.2.115), so the slice was not left on a hand-laid build.
+
+**Owed on v0.2.118 itself** (the release row above, filled after the tag): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118. Verified by hand on 2026-12-25: all four hold (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
+
 ### Rows added after the live run of 2026-12-18
 
 `suite` and `mutants` hold two claims the owner's own run put on this plugin (the Sites page and the key form), each with a mutant of its own in `test/mutants.ts`:
