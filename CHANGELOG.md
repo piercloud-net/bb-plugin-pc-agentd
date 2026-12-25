@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 <!-- Add your curated release notes here. -->
 <!-- USER-EDITABLE SECTION END -->
 
+### 💼 Other
+
+- The model key and accounts cards read the secret gate where the piercloud has no model relay (closes #687)
+
 
 ## [0.2.116] - 2026-12-25
 
