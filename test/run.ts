@@ -5575,14 +5575,17 @@ cases.app = async () => {
   // 350-A): test's home read "Checked for a new piercloud version yesterday at 23:27 (37 minutes
   // ago)." -- true, and wrong at half past midnight. Under twelve hours the clock is the date and
   // the age says how fresh it is; from twelve hours the day is named as every other instant is.
+  // AND THE CLOCK IS INTRODUCED BY "AT" (main, 2026-12-25; user walk 366-A): without it the bare
+  // "05:28" sat right after the word "version" and read as version 05:28, on three loads of test's
+  // card and on tutto's mid-install. The day word still stays away under twelve hours.
   {
     const justPastMidnight = Date.parse("2026-12-21T00:04:00Z");
     const lateLastNight = "2026-12-20T23:27:00Z";
     const local = new Date(lateLastNight);
     const clock = String(local.getHours()).padStart(2, "0") + ":" + String(local.getMinutes()).padStart(2, "0");
-    eq("... under twelve hours the check names its clock and no day",
+    eq("... under twelve hours the check says at its clock and no day",
       loaded.releaseCheckLine({ ...upToDate, generated_at: lateLastNight }, justPastMidnight),
-      "Checked for a new piercloud version " + clock + " (37 minutes ago).");
+      "Checked for a new piercloud version at " + clock + " (37 minutes ago).");
     // ... and a check older than twelve hours keeps the day it happened on, in the card's one style.
     const yesterdayMorning = "2026-12-20T09:00:00Z";
     eq("... past twelve hours it names its day, as every other instant here does",
@@ -19230,6 +19233,31 @@ cases.quietNotice = async () => {
     eq("the list of drawn lines stays bounded", store.get("notices:shown").length, 500);
   } finally {
     await relay.close();
+  }
+};
+
+// A provider the person added themselves that doesn't count, from the broker's list (modelaccounts.ts).
+cases.ownProvidersOff = async () => {
+  const dir = tempSocketDir("pc-own-off-");
+  let off: any = [{ name: "Acme", why: "Its address has the port 8443." }, { name: "", why: "It is left out." }, { name: "x", why: "" }, 3];
+  const broker = createNetServer((socket) => {
+    socket.once("data", () => socket.end(JSON.stringify({ ok: true, rev: "r1", default: "", providers: [], ...(off === undefined ? {} : { off }) }) + "\n"));
+  });
+  await new Promise<void>((resolve) => { broker.listen(join(dir, "broker"), () => resolve()); });
+  process.env.PC_SECRETS_ADMIN_SOCKET = join(dir, "broker");
+  const { loaded } = await loadAppInTemp("j4c-own-off-", { captureTree: true });
+  try {
+    const gate = await import(pathToFileURL(join(pluginDir, "src", "modelaccounts.ts")).href);
+    const list = (await gate.accounts()).off;
+    eq("each one that can be read, and no other", list, [{ name: "Acme", why: "Its address has the port 8443." }, { name: "", why: "It is left out." }]);
+    const drawn = JSON.stringify(loaded.ownOffRows(list));
+    check("the card has the name, the reason, and a word for one without a name",
+      ["Acme", "Its address has the port 8443.", "Your own provider", "It is left out."].every((one) => drawn.includes(one)), drawn);
+    off = undefined;
+    eq("a broker from before has none", (await gate.accounts()).off, []);
+  } finally {
+    delete process.env.PC_SECRETS_ADMIN_SOCKET;
+    broker.close();
   }
 };
 

@@ -1182,6 +1182,8 @@ export const ACCOUNTS_COPY = {
   // (2026-12-25): the gate's sign-in is not switched on for this piercloud, and Secrets holds no sign-in
   // at all, so there is no place to send the person and the card does not pretend there is.
   signInOff: "Signing in on this piercloud is not switched on yet, so no new sign-in is started here.",
+  // Over what is wrong with a provider the person added, when it can't be read as far as its name.
+  ownProvider: "Your own provider",
   inUse: "In use",
   signIn: "Needs a new sign-in",
   newKey: "Needs a new key",
@@ -1449,6 +1451,13 @@ export function ModelWalk({ busy = false }: any = undefined) {
     error === "" ? null : h("p", { className: "text-sm text-destructive", role: "alert" }, error));
 }
 
+/** The providers the person added themselves that don't count: the name and why. There is nothing to press. */
+export function ownOffRows(off: any[]) {
+  return off.map((one: any, index: number) => h("section", { key: "own-off-" + index, className: "flex flex-col gap-1", "data-own-off": "" },
+    h("p", { className: "break-words font-medium" }, one.name === "" ? ACCOUNTS_COPY.ownProvider : one.name),
+    h("p", { className: "break-words text-muted-foreground" }, one.why)));
+}
+
 export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff = null }: any = {}) {
   const [rows, setRows] = useState([] as any[]);
   // A credential saved in the models section is an account this list has not read
@@ -1476,6 +1485,8 @@ export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff
   // then offers a switch whose save the relay answers with the sentence: a refused write under the
   // person's hand. Here the walk waits for the next answer.
   const [walkHere, setWalkHere] = useState(false);
+  // The person's own providers that don't count, each with the sentence why. Set by the list alone, like off.
+  const [ownOff, setOwnOff] = useState([] as any[]);
   const [now, setNow] = useState(Date.now());
   const rpc = useRpc();
   const run = useCallback(async (method: any, input: any = undefined) => {
@@ -1491,6 +1502,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff
       if (method === "accounts.list") {
         setOff(answer?.relay_off === true);
         setSigninsOnGate(answer?.signins_on_gate === true);
+        setOwnOff(Array.isArray(answer?.own_off) ? answer.own_off : []);
         setWalkHere(answer?.relay_off !== true);
         // The section's own grey line is drawn by AccountsSection, and it says which piercloud this
         // is: the list is the one answer that says it, so it is the one that tells it.
@@ -1511,7 +1523,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
-  if (rows.length === 0 && error === "") return null;
+  if (rows.length === 0 && ownOff.length === 0 && error === "") return null;
   const changed = () => { if (typeof onChanged === "function") onChanged(); };
   return h("div", { className: "flex flex-col gap-4 rounded-lg border border-border p-3 text-sm", "aria-busy": busy },
     h("p", { className: "font-medium" }, ACCOUNTS_COPY.title),
@@ -1526,6 +1538,7 @@ export function AccountsSettings({ onChanged = undefined, reload = 0, onRelayOff
       onAdd: setAdding,
       onAdded: () => { setAdding(""); setRenewing(""); void run("accounts.list").then(changed); },
     })),
+    ownOffRows(ownOff),
     // THE MODEL WALK IS THIS SECTION'S, NOT THE MODELS FORM'S: it is what a chat may
     // go on with when a model's accounts are spent, and the person sent here because
     // an account ran out is the one who needs it (both apps link to this page).
@@ -3695,14 +3708,23 @@ export function updateWhen(value: any = undefined, now: any = undefined) {
 const UPDATE_CHECK_DAY_MS = 12 * 3600 * 1000;
 
 // updateCheckWhen is the instant the release check line draws, and it is the ONE composer for it:
-// "Checked for a new piercloud version 23:27 (37 minutes ago)." under twelve hours, and the day
+// "Checked for a new piercloud version at 23:27 (37 minutes ago)." under twelve hours, and the day
 // word after that. The walls are updateWhen's, unchanged and read here rather than copied: an
 // instant this card may not print is refused before any naming, and a value with no instant gets
 // no clock.
 //
-// THE OTHER DRAWER OF THIS SENTENCE ALREADY SPEAKS THIS WAY (pc-tenant's Pi Roam updates page,
-// update_page.html's time(): "15:08" today, the day AND the clock on any other day, and no day
-// word at all). One sentence, one style, whichever page a person opens.
+// THE WORD "AT" IS WHAT MAKES IT A TIME (main, 2026-12-25; user walk run 366-A, test at 04:24Z and
+// tutto mid-install). The twelve-hour arm printed the bare clock right after the word "version",
+// so three loads running read "Checked for a new piercloud version 05:28." -- a sentence a person
+// can only read one way: that the product checked for version 05:28. It is the first line of the
+// Updates card. "At 05:28" cannot be a release number, so the sentence says it, and the age
+// beside it says how fresh the look is. THE DAY WORD STAYS AWAY UNDER TWELVE HOURS (2026-12-24's
+// ruling above, and it still holds): "at" is the smallest word that fixes the reading without
+// bringing back "yesterday" for a check 37 minutes old.
+//
+// THE OTHER DRAWER OF THIS SENTENCE SAYS IT THE SAME WAY (pc-tenant's Pi Roam updates page,
+// update_page.html: "at 15:08" under twelve hours, the day word after that). One sentence, one
+// style, whichever page a person opens.
 export function updateCheckWhen(value: any = undefined, now: any = undefined) {
   const when = updateWhen(value, now);
   if (when === "") return "";
@@ -3711,7 +3733,7 @@ export function updateCheckWhen(value: any = undefined, now: any = undefined) {
   // where it somehow does, its words stand rather than a clock this file cannot draw.
   if (!Number.isFinite(parsed)) return when;
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
-  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return updateClock(new Date(parsed));
+  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return "at " + updateClock(new Date(parsed));
   return when;
 }
 
