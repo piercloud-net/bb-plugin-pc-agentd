@@ -384,7 +384,9 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // ... and the page-safe rule the card reads (src/who-says-owner.ts, 2026-12-24): the card decides whether to draw
   // a button with the same rule the name chip uses, and that rule lives apart from whoami.ts because a page module must
   // not reach node:fs. A copy of other-apps.ts without it does not load.
-  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "question.ts", "package-card.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
+  // ... and where a story's one press is taken (src/story-action.ts, 2026-12-25): the card's own
+  // link-or-tap split, which the route publishes the same answer from.
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "question.ts", "package-card.ts", "story-action.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -17465,6 +17467,61 @@ cases.updateStoryOneAccount = async () => {
   eq("... and a later install's own story replaces the failure it followed",
     server.updateReleaseFacts(installedSince).story,
     ["Your piercloud is running version 0.3.222."]);
+};
+
+// THE ONE PRESS BESIDE A STOPPED UPDATE'S OWN SENTENCES (defect 3, main 2026-12-25; the user
+// walk's 374-C on pier). pc-tenant's Settings > Updates printed the decider's account -- "... You
+// can still try it yourself." -- and offered nothing to press, while the card one URL away offered
+// the story's action ("Try again with your passkey"). What is pinned here:
+//
+//   * the story's action is published beside those sentences, word for word, where the
+//     piercloud's own update page is what takes it (chain, install, approve);
+//   * the restart an own machine owes is NOT published: the card taps it in bb, and a page of
+//     bb's cannot take it and must not pretend to;
+//   * a console's account carries no press, whatever the slice's own story said beside it (one
+//     composer, one press);
+//   * and every view with no press in its story publishes no action at all, so a page read by an
+//     older plugin, or a slice with nothing to say, draws exactly what it drew before.
+cases.updatesReleasePress = async () => {
+  const server = await loadServer(undefined);
+  const sentences = [
+    "The update to version 0.3.221 did not finish.",
+    "You can still try it yourself.",
+  ];
+  const story = (action: any) => ({ state: "failed", version: "0.3.221",
+    headline: "The update to version 0.3.221 stopped", sentences, action });
+  const view = (action: any) => ({ running: "0.3.220", state: "failed", offers: [], last_result: null,
+    story: story(action) });
+  const press = { kind: "approve", label: "Try again with your passkey", version: "0.3.221" };
+  eq("a stopped update's own press is published beside its sentences, in the story's own words",
+    server.updateReleaseFacts(view(press)).action, press);
+  for (const kind of ["chain", "install"]) {
+    eq("... and the same press for a " + kind + ", which the piercloud's own page takes",
+      server.updateReleaseFacts(view({ ...press, kind })).action, press);
+  }
+  eq("... and the restart this card taps in bb is never published as the page's press",
+    server.updateReleaseFacts(view({ kind: "restart", label: "Restart now", version: "0.3.221" })).action,
+    undefined);
+  eq("... and a story with no action publishes none",
+    server.updateReleaseFacts(view(null)).action, undefined);
+  eq("... and a slice with no story at all says nothing about a press",
+    server.updateReleaseFacts({ running: "0.3.220", state: "up_to_date", story: null }).action, undefined);
+  // ONE COMPOSER, ONE PRESS: where the console wrote the account, its sentences are what this
+  // page prints and it composes no press of its own.
+  const consoleView = { running: "0.3.220", state: "failed", offers: [], last_result: null,
+    platform: { state: "withdrawn", to: "0.3.221", said: "Version 0.3.221 was withdrawn.",
+      story: ["The update to version 0.3.221 stopped.",
+        "Version 0.3.221 was withdrawn, so nothing offers it again."] },
+    story: story(press) };
+  const consoleFacts = server.updateReleaseFacts(consoleView);
+  eq("... and a console's account carries no press, whatever the slice's own story said",
+    consoleFacts.action, undefined);
+  check("... while its account is still the one this page prints",
+    Array.isArray(consoleFacts.story) && consoleFacts.story.length === 2, JSON.stringify(consoleFacts.story));
+  // THE LABEL IS THE CARD'S, WORD FOR WORD: no mapping, no full stop, no shortening.
+  eq("... and the label is carried exactly as the decider wrote it",
+    server.updateReleaseFacts(view({ ...press, label: "Try again with your passkey" })).action.label,
+    "Try again with your passkey");
 };
 
 cases.updatesReleaseRoute = async () => {

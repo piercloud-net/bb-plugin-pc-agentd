@@ -47,6 +47,7 @@ import { REWIND_KIND, REWIND_NAME, rewindTitle } from "./rewind.ts";
 import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
 import { OtherAppsQuestions } from "./other-apps.ts";
+import { storyActionTransport } from "./story-action.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -7025,10 +7026,15 @@ export function storyRunningLine(story: any = null, running: any = "") {
 // the slice's restart tap. The label stays verbatim.
 function storyCardAction(story: any = undefined) {
   if (story === null || story === undefined || story.action === null) return null;
-  if (story.action.kind === "chain" || story.action.kind === "install" || story.action.kind === "approve") {
+  // WHICH PRESS IT IS COMES FROM story-action.ts, NOT FROM HERE (2026-12-25): the route a page of
+  // bb's reads publishes the same action, and a second split in this file could name a press one
+  // surface offers and another cannot take. This adds only the address a window owns.
+  const transport = storyActionTransport(story.action.kind);
+  if (transport === "page") {
     return { kind: "approve", href: approvalPageURL(), label: story.action.label, version: story.action.version };
   }
-  return { kind: "restart", label: story.action.label, version: story.action.version };
+  if (transport === "tap") return { kind: "restart", label: story.action.label, version: story.action.version };
+  return null;
 }
 
 export function updateAnswer(view: any = undefined) {

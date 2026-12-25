@@ -31,6 +31,7 @@ import { registerQuestionsAnswerRoute, type AnswerInput } from "./question-answe
 import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
 import { queueCaller } from "./queue-link.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
+import { storyActionTransport } from "./story-action.ts";
 import * as gate from "./gatesignins.ts";
 import * as modelgate from "./modelaccounts.ts";
 import { KEYS_IN_SECRETS, MAX_MODEL_ORDER, MODEL_ENTRY, accountName, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
@@ -7162,7 +7163,58 @@ export function updateReleaseFacts(view: any = undefined) {
   // not know the word (the rule the story field above already keeps).
   const move = updateMoveView((source as any).move);
   if (move !== null) facts.move = move;
+  // THE ONE PRESS THAT GOES BESIDE THOSE SENTENCES (defect 3, main 2026-12-25; the user walk's
+  // 374-C). pc-tenant's Settings > Updates drew the decider's own account of a stopped update --
+  // "... Your piercloud will not try again by itself, because it would most likely stop at the same
+  // place. You can still try it yourself." -- and offered NOTHING to press, while the card one URL
+  // away offered the story's one action ("Try again with your passkey"). A page that prints the
+  // invitation and no door is the defect; the fix is this field, in the card's own words and under
+  // the card's own condition, so one answer says the same thing on every surface.
+  //
+  // IT IS THE STORY'S ACTION AND NOT THE CARD'S: updateAnswer also builds presses of its own for
+  // the view's other states (an offer's approval, a boot chain, a countdown), and those are drawn
+  // where the offer is read -- this projection feeds a page with one line and one door, and it may
+  // only ever name the press the decider published WITH the sentences it is printing. It is absent,
+  // never empty, wherever the story carries none, so every page and every test that does not know
+  // the word reads exactly the shape it read before.
+  // ... AND NOT BESIDE A CONSOLE'S ACCOUNT: where the console composed the story, the console
+  // decided what is owed and it composes no press (updateStoryFromConsole) -- the sentences this
+  // field would stand beside are the console's, not the decider's. One composer, one press.
+  if (story.length > 0 && consoleStory.length === 0) {
+    const press = updateReleasePress(source.story);
+    if (press !== null) facts.action = press;
+  }
   return facts;
+}
+
+/**
+ * updateReleasePress is THE ONE PRESS a page that cannot reach the door may draw beside the
+ * decider's own sentences, or null: the story's action, in the story's words, where the piercloud's
+ * own update page is what takes it.
+ *
+ * WHAT MAKES AN ACTION A PRESS ON A PAGE OF bb's (main's condition, 2026-12-25): only the kinds
+ * whose one control on this plugin's own card is a LINK to id.<alias>/pc-update/
+ * (story-action.ts's "page" transport -- a boot chain's consent, a slice install, a hosted slice's
+ * restart). The restart an own machine owes is the card's own TAP in bb ("tap"), which a page of
+ * bb's cannot take for it and must never pretend to: no field is published for it, and that page
+ * draws no press where the card draws a button. A kind neither list names is no press at all.
+ *
+ * THE SHAPE IS RE-READ, NOT TRUSTED (the discipline of every reader in this file): updateStoryView
+ * is the one reader of the decider's story, so the action published here is the one that reader
+ * vouched for -- a resource key bounded, a kind it knows, a label that is text -- and never a
+ * second opinion about what the decider wrote. Nothing is mapped, shortened or punctuated: the
+ * label is the card's, word for word, because two names for one press is how one door came to be
+ * called two things (NEW-216-B).
+ *
+ * THE ADDRESS IS NOT HERE: the page composes id.<alias> from its own origin, the same rule the
+ * card's approvalPageURL applies, because this file runs in bb's server, which has no window.
+ */
+export function updateReleasePress(raw: any = undefined) {
+  const story = updateStoryView(raw);
+  const action = story === null ? null : story.action;
+  if (action === null || action === undefined) return null;
+  if (storyActionTransport(action.kind) !== "page") return null;
+  return { kind: "approve", label: action.label, version: action.version };
 }
 
 /**
