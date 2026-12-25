@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [calver-released]
+
+<!-- USER-EDITABLE SECTION START -->
+<!-- Add your curated release notes here. -->
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- With the keys in Secrets, the sentence is one link, the grey lines stop promising, and a sign-in has a way out (closes #695)
+
+
 ## [0.2.118] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
