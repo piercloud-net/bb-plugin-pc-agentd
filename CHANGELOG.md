@@ -2,10 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.119] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+On a piercloud that keeps its keys in its own secret gate, the Model key page stops drawing what it cannot
+do: the sentence about Secrets is one link, the grey lines no longer offer a form, and a sign-in this
+window cannot start says so in one line. The Updates card's check line reads "Checked for a new piercloud
+version at 05:28", so a clock cannot be read as a version number. And the Accounts card says why a
+provider you added yourself cannot be used — its name and the reason, with nothing to press — where it
+used to leave it out of the list.
 <!-- USER-EDITABLE SECTION END -->
 
 ### 💼 Other
