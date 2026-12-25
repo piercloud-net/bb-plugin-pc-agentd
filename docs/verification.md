@@ -97,7 +97,7 @@ something this workflow can ask for. What it buys is the fast-forward.
 - The thread is `/threads/thr_zwzatyr7n` on that slice and still carries the answer after a reload. **Pictures do not exist** (the tab was reaped before the shots); the evidence is the transcript text and that thread.
 - The laid plugin was undone afterwards (`pc-bb-plugin lay provider-pi-durable --from .../provider-pi-durable.previous` → 0.2.115), so the slice was not left on a hand-laid build.
 
-**Owed on v0.2.118 itself** (the release row above, filled after the tag): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118. Verified by hand on 2026-12-25: all four hold (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
+**The release row above, on v0.2.118** (verified by hand after the tag, 2026-12-25): the four assets exist, `sha256sum -c` passes, the signature verifies against the published `release-key.pub.pem`, that key's fingerprint is `27f8dc3f…f04332` and it is byte-identical to `docs/release-key.pub.pem` at the tag, and the tarball's `package.json` reads 0.2.118 (tarball sha256 `cb211dfd…fc19`, 1050975 bytes).
 
 ### Rows added after the live run of 2026-12-18
 
