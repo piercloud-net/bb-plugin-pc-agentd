@@ -32,9 +32,25 @@ import { askEverywhere, lostCard, refusedCard } from "./questions.ts";
 import { queueCaller } from "./queue-link.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
 import * as gate from "./gatesignins.ts";
-import { MAX_MODEL_ORDER, MODEL_ENTRY, accountName, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
+import * as modelgate from "./modelaccounts.ts";
+import { KEYS_IN_SECRETS, MAX_MODEL_ORDER, MODEL_ENTRY, accountName, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
+// THE SWITCH (pc-tenant's slice_agent_model_relay_off): while this file is there the
+// piercloud runs WITHOUT the model relay, the secret gate keeps the keys and the
+// accounts, and nothing in this plugin may call the relay's socket. Every relay call
+// goes through adminRequest, so that one guard is what makes "no call" structural;
+// the two reads a page draws (model.status, provider.list) answer the gate's facts
+// instead, and the card says where a key is set now.
+const MODEL_RELAY_OFF = process.env.PC_MODEL_RELAY_OFF_FILE || "/etc/pc/model-relay-off";
+function relayOff(): boolean {
+  try {
+    statSync(MODEL_RELAY_OFF);
+    return true;
+  } catch {
+    return false;
+  }
+}
 // The relay's own provider-id rule: a
 // set request's provider is validated here before it is ever written to the
 // socket, and the relay validates it again against the offered table.
@@ -287,6 +303,9 @@ const ADMIN_READ_TIMEOUT_MS = 5000;
 // than the relay's good behaviour. options.timeoutMs bounds the one call (a
 // READ's bound is ADMIN_READ_TIMEOUT_MS); the default is the write's 30 s.
 function adminRequest(method: any = undefined, path: any = undefined, body: any = undefined, options: any = undefined) {
+  // A piercloud without the model relay has nothing on this socket: the refusal is
+  // the sentence a person reads, not a transport error about a unit that is gone.
+  if (relayOff()) return Promise.reject(new Error(KEYS_IN_SECRETS));
   const bound = Number.isInteger(options?.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 30000;
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(body, "utf8");
@@ -5213,6 +5232,8 @@ function providerRowProblem(row: any = undefined) {
  * "x" upstream "y" is not https") is what tells them which field to fix. One
  * line, bounded, no control characters. */
 function adminRowRequest(method: any = undefined, path: any = undefined, body: any = undefined): Promise<any> {
+  // The same switch the key path answers to (see adminRequest): no relay, no row call.
+  if (relayOff()) return Promise.resolve({ status: 0, doc: null, message: KEYS_IN_SECRETS });
   return new Promise((resolve) => {
     const payload = body === undefined ? null : Buffer.from(body, "utf8");
     const req = request({
@@ -5669,12 +5690,26 @@ async function accountRenewed(bb: any = undefined, row: string, id: string) {
   await agentRequest("accounts", { row, wake: id }).catch(() => null);
 }
 
+/** The person's order and auto switch, from the harness (accountsetting.ts), or null
+ * when the agent is down. ONE place: an agent that is down must not take the accounts
+ * with it, on either kind of piercloud -- they are still the person's, they just cannot
+ * be ordered until it is back. */
+function harnessAccounts(): Promise<any> {
+  return agentRequest("accounts").catch(() => null);
+}
+
 async function accountsView(bb: any = undefined) {
+  // WITHOUT THE RELAY the list is the secret gate's own (model-accounts), in the shape
+  // this module's accountRows already draws: which accounts exist, what each is, and
+  // whether a chat may use it now. A gate that does not answer is an empty card, never
+  // a card of somebody else's accounts.
+  if (relayOff()) {
+    const [list, harness]: any = await Promise.all([modelgate.accounts(), harnessAccounts()]);
+    return accountRows(modelgate.statusOf(list), harness, await knownEmails(bb), Object.keys(LOGIN_PROVIDERS), await signedOutAccounts(bb));
+  }
   const [relays, harness, signIns]: any = await Promise.all([
     adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
-    // An agent that is down must not take the list with it: the accounts are still
-    // the person's, they just cannot be ordered until it is back.
-    agentRequest("accounts").catch(() => null),
+    harnessAccounts(),
     gate.onGate() ? gate.kept() : [],
   ]);
   const status = gate.withKept(relays, signIns);
@@ -5754,9 +5789,11 @@ const gateLogins = new Map<string, GateLogin>();
  * new sign-in and a new key both get their number here. The agent also knows a key that only the gate has. */
 async function knownAccounts(): Promise<Map<string, "subscription" | "key">> {
   const [status, signIns, harness]: any = await Promise.all([
-    adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
+    // WITHOUT THE RELAY the same list the Accounts card draws, so a sign-in the gate holds
+    // still gets its number (and "Sign in again" is not refused with a keys sentence).
+    relayOff() ? modelgate.accounts().then((list: any) => modelgate.statusOf(list)) : adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }),
     gate.kept(),
-    agentRequest("accounts").catch(() => null),
+    harnessAccounts(),
   ]);
   return new Map([
     ...(harness?.rows ?? []).flatMap((row: any) => (row?.accounts ?? []).map((one: any) => [one?.id, "key"])),
@@ -6412,7 +6449,11 @@ function handlers(bb: any = undefined) {
     // THE TWO READS A SETTINGS PAGE DRAWS WAIT ON A READ'S BOUND, NOT A WRITE'S
     // (NEW-115-B): see ADMIN_READ_TIMEOUT_MS. One line of copy may not hold a page for
     // thirty seconds, and on tutto it held one for as long as the socket would wait.
-    "model.status": async () => statusView(await gate.withSignIn(await adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }))),
+    // WITHOUT THE RELAY there is no status to read: the answer carries relay_off, the card
+    // draws where the keys are, and no field of a relay is invented.
+    "model.status": async () => relayOff()
+      ? { ...statusView({}), relay_off: true }
+      : statusView(await gate.withSignIn(await adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS }))),
     "model.set": async (input: any) => {
       // The key is used once, here, and dropped with this stack frame. The
       // provider and the key always change together: the relay binds the
@@ -6444,7 +6485,11 @@ function handlers(bb: any = undefined) {
       await adminRequest("DELETE", "/v1/model");
       return { ok: true };
     },
-    "provider.list": async () => providersView(await adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })),
+    // A piercloud's providers come from its own release without the relay: no row is
+    // added or edited here, and the answer says so rather than drawing an empty form.
+    "provider.list": async () => relayOff()
+      ? { providers: [], logins: [], relay_off: true }
+      : providersView(await adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })),
     // The Models form's three row verbs (lane classifier-models, #2815 item 7).
     // The agent has no route to any of them: an agent's row reaches this socket
     // through the owner's card and nothing else, and a delete is not something an
@@ -6570,7 +6615,9 @@ function handlers(bb: any = undefined) {
       return answer === null ? { supported: false, questions: [] } : { supported: true, questions: answer.questions };
     },
     // questions.answer is NOT an op (question-answer.ts): the press has to be named, and an op is handed no request.
-    "accounts.list": async () => ({ rows: await accountsView(bb) }),
+    // relay_off rides the list so a control that cannot work is not drawn: the model walk's
+    // own settings live with the relay (modelsView), and its switch would answer the sentence.
+    "accounts.list": async () => ({ rows: await accountsView(bb), ...(relayOff() ? { relay_off: true } : {}) }),
     // The model walk: pi's half reads it from the accounts document, so this verb
     // writes the relay's own document (PUT /v1/models, whose one client is the
     // owner's page: the admin socket admits root and group pc-model-admin, and
@@ -6593,6 +6640,22 @@ function handlers(bb: any = undefined) {
       return { rows: await accountsView(bb) };
     },
     "accounts.remove": async (input: any) => {
+      // WITHOUT THE RELAY an account IS a secret in Secrets: the removal is the broker's
+      // own delete of that secret (modelaccounts.drop), named by the account's id, and
+      // the account beyond it is read fresh so a stale page cannot remove another one.
+      if (relayOff()) {
+        const list = await modelgate.accounts();
+        const one = list.providers.flatMap((row) => row.accounts).find((entry) => entry.id === input.id);
+        const kind = one === undefined ? "" : one.kind === "signin" ? "subscription" : "key";
+        // A sign-in and a key can have one name, and the person pressed on the one their page showed.
+        if (one === undefined || input.kind !== kind) {
+          return { rows: await accountsView(bb), error: "This account has changed, so nothing was removed. Look again." };
+        }
+        await modelgate.drop(one.secret);
+        await rememberEmail(bb, input.id, "");
+        await markSignedOut(bb, input.id, false);
+        return { rows: await accountsView(bb) };
+      }
       let relays = true;
       if (gate.onGate()) {
         const [signIns, status]: any = await Promise.all([gate.kept(), adminRequest("GET", "/v1/status", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })]);

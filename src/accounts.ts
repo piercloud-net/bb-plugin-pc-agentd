@@ -41,6 +41,10 @@ export type Account = {
    * tries again, which is ours — on 2026-12-23 two keys out of credit were shown
    * as "At its limit until 06:25", an hour we invented. */
   reset: number;
+  /** The gate keeps it and nothing uses it yet (a key nobody said yes to, or one it cannot
+   * carry). True only on a piercloud without the relay: there, "not on" is a fact of its own
+   * and the page says only that, never a cause the gate did not state. */
+  off?: boolean;
 };
 export type AccountRow = {
   row: string;
@@ -76,6 +80,17 @@ export function accountInUse(row: AccountRow, now: number): string {
 
 /** The place a person changes any of this, as every other sentence names it. */
 export const ACCOUNTS_PLACE = "Settings → Pi (durable) → Model key";
+
+/** Where a key is set on a piercloud that runs WITHOUT the model relay: the secret
+ * gate keeps it, in Secrets. The same sentence Pi Roam's Accounts screen draws (pc-tenant
+ * lane relay-screens), so the two apps name one place, and the card that cannot set a
+ * key says this instead of drawing a form with nowhere to go. */
+export const KEYS_IN_SECRETS = "Your piercloud keeps keys in Secrets now: add, replace or remove one there.";
+
+/** And the same for a model provider a person added themselves: on such a piercloud
+ * the providers come from its own release (pc-tenant open-asks 76j: nobody on pier,
+ * tutto or test has one, and none is offered once the relay goes). */
+export const PROVIDERS_FROM_RELEASE = "Your piercloud's model providers come with its own release now: none is added or edited here.";
 
 /** The four reasons a rest may carry (protocol/pc-agent-1.json's enum, the
  * harness's own vocabulary). Anything else on the wire is dropped, never guessed:
@@ -359,6 +374,7 @@ export function accountRows(status: any, harness: any, emails: Record<string, st
       kind: held.auth === "subscription" ? "subscription" : "key",
       budget: held.budget === "plan" || held.budget === "api" ? held.budget : "",
       usable: held.servable === true && live?.servable !== false && !signedOut.includes(held.provider),
+      off: held.off === true,
       confirm: held.confirm === true,
       until: Number.isInteger(live?.resting?.until) ? live.resting.until : 0,
       why: REST_WHY.includes(live?.resting?.why) ? live.resting.why : "",
