@@ -10007,6 +10007,10 @@ cases.updatesClock = async () => {
     let view = await registered.handlers["updates.status"]({});
     eq("a stamp the slice can vouch for is published as an instant",
       [view.patch?.last_success, view.patch?.last_success_untrusted], ["2026-12-19T06:00:00Z", false]);
+    doc({ ...honest, reboot_required: true, reboot_packages: ["libc6", "Not a name", 7, "libstdc++6"] });
+    view = await registered.handlers["updates.status"]({});
+    eq("a restart's packages reach the card only as names dpkg could have written",
+      view.patch?.reboot_packages, ["libc6", "libstdc++6"]);
     const wrapped = { ...honest, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: true };
     doc(wrapped);
     view = await registered.handlers["updates.status"]({});
