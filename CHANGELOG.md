@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.123] - 2026-12-28
+
+<!-- USER-EDITABLE SECTION START -->
+Sign out and Switch account work when bb is at home-bb.<alias>. A piercloud can open Pi Roam at home and bb at
+home-bb. There, bb didn't know the sign-in's address: Sign out ended only bb's own session, and the page was signed in
+again at once, without a word. Now both lead to the sign-in's own question, as they do when bb is at home.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- Sign out works at home-bb too: whoami names the sign-in server there (closes #726)
+
+
+
 ## [0.2.122] - 2026-12-25
 
 <!-- USER-EDITABLE SECTION START -->
