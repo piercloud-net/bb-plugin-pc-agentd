@@ -4445,6 +4445,9 @@ cases.app = async () => {
     eq("a kernel-only reboot is the release's, never a restart to wait for",
       loaded.patchRebootClaim({ reboot_required: true, reboot_kernel_only: true }, false, everyDay), loaded.UPDATE_COPY.patchRebootKernel);
     eq("no reboot owed claims nothing", loaded.patchRebootClaim({ reboot_required: false }, false, everyDay), "");
+    eq("the restart says which update it is for, and no more than fits a line",
+      [["libc6"], ["dbus", "libc6", "libssl3t64", "systemd"]].map((reboot_packages) => loaded.patchRebootClaim({ ...patchOwed, reboot_packages }, false, null).split(". ")[0]),
+      ["An installed update (libc6) needs a restart", "An installed update (dbus, libc6 and 2 more) needs a restart"]);
     // (8) THE RESTART THE CARD OWES HAS ONE CONTROL, AND IT SAYS "RESTART NOW".
     const owedRestart = loaded.updateAnswer({ state: "up_to_date", running: "0.3.115001", offers: [], restart_owed: true });
     eq("the owed restart's action is the slice's own restart", owedRestart?.action?.kind, "restart");
