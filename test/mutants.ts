@@ -339,6 +339,7 @@ const HOME_VERSION_CLAIM = "the home card names the release it runs when nothing
 // system packages. "Everything" is a claim about the machine; the release was current
 // and the machine was waiting.
 const HOME_PACKAGES_CLAIM = "the home's one line never says everything is up to date over packages that are waiting, and its count is the Updates card's own sentence";
+const RESTART_NAMES_CLAIM = "the restart an update needs names that update, and only by names dpkg could have written";
 // W2 (user-walk 2026-12-20, all three slices): the Sites tab promised "what the last
 // check saw of each one" and drew a sentence and a button. The list is the sites app's
 // read of the receiver's snapshot, and this page keeps no copy of it.
@@ -1518,6 +1519,22 @@ const allMutants = [
     from: "      detail: waiting.join(\" \"),",
     to: "      detail: \"Some updates are waiting.\",",
     case: "app",
+  },
+  {
+    claim: RESTART_NAMES_CLAIM,
+    name: "the restart line leaves out which update it is for",
+    file: "src/app.ts",
+    from: "  if (names.length === 0) return said;",
+    to: "  return said;",
+    case: "app",
+  },
+  {
+    claim: RESTART_NAMES_CLAIM,
+    name: "whatever the updater wrote as a package name reaches the card",
+    file: "src/server.ts",
+    from: '.filter((name: any) => typeof name === "string" && /^[a-z0-9][a-z0-9+.-]{0,63}$/.test(name)).slice(0, 64),',
+    to: ".slice(0, 64),",
+    case: "updatesClock",
   },
   {
     claim: READ_DEADLINE_CLAIM,

@@ -1447,6 +1447,9 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     last_success_untrusted: lastSuccessUntrusted,
     reboot_required: apt.reboot_required === true,
     reboot_kernel_only: updateFlag(apt.reboot_kernel_only),
+    // The packages that asked for it, by the names dpkg gives them; an older updater sends none.
+    reboot_packages: (Array.isArray(apt.reboot_packages) ? apt.reboot_packages : [])
+      .filter((name: any) => typeof name === "string" && /^[a-z0-9][a-z0-9+.-]{0,63}$/.test(name)).slice(0, 64),
     last_restart: lastRestart,
     // an earlier fix, the severity feed: the counts the caps were computed from,
     // the feed's own state, and how many updates the feed did not name (those

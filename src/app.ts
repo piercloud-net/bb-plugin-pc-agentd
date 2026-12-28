@@ -5213,9 +5213,14 @@ function severityParts(counts: any = undefined) {
 export function patchRebootClaim(patch: any = undefined, inFlight: any = false, window: any = undefined) {
   if (patch === null || typeof patch !== "object" || patch.reboot_required !== true) return "";
   if (patch.reboot_kernel_only === true) return UPDATE_COPY.patchRebootKernel;
-  if (inFlight === true) return UPDATE_COPY.patchRebootAfterInstall;
   const text = window === null || typeof window !== "object" ? "" : windowText(window);
-  return text === "" ? UPDATE_COPY.patchRebootWindowNoWindow : UPDATE_COPY.patchRebootWindowAt(text);
+  const said = inFlight === true ? UPDATE_COPY.patchRebootAfterInstall
+    : text === "" ? UPDATE_COPY.patchRebootWindowNoWindow : UPDATE_COPY.patchRebootWindowAt(text);
+  // Which update, when the piercloud's updater says so (pc-tenant #8560): "An installed update (libc6) needs a restart."
+  const names: string[] = Array.isArray(patch.reboot_packages) ? patch.reboot_packages : [];
+  if (names.length === 0) return said;
+  const few = names.length > 3 ? names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " more" : names.join(", ");
+  return said.replace("An installed update", () => "An installed update (" + few + ")");
 }
 
 // patchWaitingLines is the waiting-count sentences, in this file's ONE place
