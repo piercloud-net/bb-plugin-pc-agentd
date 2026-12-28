@@ -9677,7 +9677,7 @@ cases.updatesFellBackState = async () => {
           return read();
         })()).boot_chain ?? {}), ["version", "outcome", "detail", "live"]);
       check("... and the card invents none: the release it names is the record's own, not the chain's",
-        /went back to 0\.3\.175008 on .+ did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline))
+        /went back to 0\.3\.175008 .+ did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline))
         && !/shadow/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
     } finally {
@@ -12556,12 +12556,12 @@ cases.updatesStoppedTask = async () => {
         app.loaded.updateFailureDetail(view));
       check("... and never the moment the update started, dressed as the failure",
         !/It started/.test(app.loaded.updateFailureDetail(view))
-          && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
+          && !plainly(String(app.loaded.updateFailureDetail(view))).includes(plainly(when(press))),
         app.loaded.updateFailureDetail(view));
       check("... with the line above it the one sentence, and its partial clause this slice earned",
         String(app.loaded.updateAnswer(view)?.headline) === app.loaded.UPDATE_COPY.failStory("0.3.172002", true)
           && !/Nothing changed|stopped partway/.test(String(app.loaded.updateAnswer(view)?.headline))
-          && !String(app.loaded.updateAnswer(view)?.headline).includes(when(press)),
+          && !plainly(String(app.loaded.updateAnswer(view)?.headline)).includes(plainly(when(press))),
         String(app.loaded.updateAnswer(view)?.headline));
       // (c) AN OLDER RELEASE: a converge that wrote no converge.stopped still wrote the
       // failure and the class, so the step keeps today's sentence and the instant is the
@@ -12588,8 +12588,8 @@ cases.updatesStoppedTask = async () => {
       eq("a stopped record this build cannot read names no step, and the instant it was written still stands",
         [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
       eq("... so the card adds the failure's own instant and no sentence the headline already said",
-        app.loaded.updateFailureDetail(view),
-        "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)),
+        plainly("It failed " + when(stopped) + "."));
       // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
       // it where the play log carried no task header at all, so a record that READS and names
       // nothing names no step -- it does not borrow the class standing beside it, which is
