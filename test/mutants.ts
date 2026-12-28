@@ -1626,10 +1626,10 @@ const allMutants = [
   },
   {
     claim: UPDATE_NEWS_CLAIM,
-    name: "the instant loses the record's own zone and says the browser's",
+    name: "a past instant is said in the reader's own clock again",
     file: "src/app.ts",
-    from: '  if (days === 0) return "today at " + clock;',
-    to: '  if (days === 0) return "today at " + when.toLocaleTimeString();',
+    from: '  if (when.getTime() - now < 60_000) return agoSaid(when.getTime(), now);\n',
+    to: '',
     case: "app",
   },
   {
@@ -2976,7 +2976,7 @@ const allMutants = [
     claim: RUN_NAMED_CLAIM,
     name: "the piercloud's own check is never dated, so nothing on the card shows the check is alive",
     file: "src/app.ts",
-    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
     to: '  return "";',
     case: "app",
   },
@@ -2984,8 +2984,8 @@ const allMutants = [
     claim: RUN_NAMED_CLAIM,
     name: "a document with no stamp invents a check",
     file: "src/app.ts",
-    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
-    to: '  return UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
+    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
+    to: '  return UPDATE_COPY.releaseCheck(checked);',
     case: "app",
   },
   {
@@ -3258,14 +3258,6 @@ const allMutants = [
     to: 'export function platformReplacesStaged(view: any = undefined, primary: any = undefined) {\n'
       + '  if (view === null || view === undefined || typeof view !== "object") return false;',
     case: "updatesWithheldPress",
-  },
-  {
-    claim: CHECK_AGE_CLAIM,
-    name: "the check line dates the check and says nothing about how old it is",
-    file: "src/app.ts",
-    from: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));',
-    to: '  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);',
-    case: "app",
   },
   {
     claim: CHECK_AGE_CLAIM,

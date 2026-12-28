@@ -28,7 +28,7 @@
 // bb's own Skills and Automations sections are built-in plugins' navPanels
 // (server/dist/builtin-plugins/{skills,automations} register exactly this),
 // so a section here costs no patch to bb's document at all.
-import { Component, createElement as h, useCallback, useEffect, useState } from "react";
+import { Component, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { registerAppsFooter } from "./apps.ts";
 import {
@@ -48,6 +48,7 @@ import { PACKAGE_COPY, PACKAGE_NAME, packageLineFrom } from "./package-card.ts";
 import { providerSummaryLines } from "./provider-summary.ts";
 import { OtherAppsQuestions, OtherAppsQuestionsBanner } from "./other-apps.ts";
 import { storyActionTransport } from "./story-action.ts";
+import { agoSaid, h } from "./said-when.ts";
 
 function labelFor(status: any = undefined, id: any = undefined) {
   const row = (status?.providers ?? []).find((entry: any) => entry.id === id);
@@ -2223,9 +2224,8 @@ export function caaLabel(node: any = undefined) {
 export const CERT_COPY: Record<string, any> = {
   unreadTitle: "What the last check could not read",
   unreadLead: "Nothing in this list needs doing: the check reads it again the next time it runs.",
-  // ... AND ITS INSTANT CARRIES ITS OWN DAY: "at " in front of a stamp that opens with one read
-  // "The check ran at today at 07:51", the doubled preposition the page's read line was fixed for
-  // on 2026-12-21. The stamp says when; the sentence says what happened.
+  // ... AND NO "at" IN FRONT OF ITS INSTANT ("The check ran 2h ago"): the stamp says when, the
+  // sentence says what happened.
   checkedUnread: "The check ran ",
   checkedUnreadUnknown: "The check ran, but the time of that run is not known",
   checkedRead: "Checked ",
@@ -2381,19 +2381,9 @@ export function sourcesLines(sources: any[] = []) {
 }
 
 export function when(value: any = undefined) {
-  // THE RECORD ROWS SPEAK THE CARD'S ONE STYLE (main's ruling on the walk's carried item,
-  // 2026-12-22). This helper dates every instant the plugin prints from a platform record: the
-  // seen rows, the certificates block's two "checked" lines, a source's own retry, the ledger's
-  // "last recorded" and the access card's "last used". It printed `toLocaleString()` — the
-  // browser's numeric day with a 12-hour clock, "12/20/2026, 4:00:52 AM": the same day in two
-  // orders, on the cards whose every other instant is "today at 21:02". It is `updateWhen` now,
-  // which is one style for the whole plugin and one home for it.
-  //
-  // The walls ride along, and that is the second half of the fix rather than a side effect: an
-  // instant before this tree's epoch or at 2100 and later is not a reading any clock here can
-  // vouch for, and an instant more than a day ahead of the reader's clock is a wrong clock, not a
-  // future one. The card has refused both since pier's guest clock wrapped into 2217 and its card
-  // printed "Last run 4/3/2217, 9:05:30 AM"; these rows printed the same string beside it.
+  // Every instant the plugin prints from a platform record, in the card's one style and behind its
+  // walls: one before this tree's epoch, at 2100 and later, or more than a day ahead of the reader's
+  // clock is a wrong clock and is not said (pier's guest clock once printed "Last run 4/3/2217").
   return updateWhen(value);
 }
 
@@ -2797,7 +2787,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // one that RUNS (owner ruling 2026-12-21 02:16Z, "the card shows ONE version"), and the
   // update it tried is the subject, never a second number.
   fellBackBack: (running: any, when: any) => "Your piercloud went back to " + running
-    + (String(when) === "" ? "" : " on " + when)
+    + (String(when) === "" ? "" : " " + when)
     + " when the update it tried did not take.",
   fellBackPledge: "Nothing was lost, and there is nothing here to press: the next release is offered when it arrives.",
   // AN UPDATE WHOSE BOOT CHAIN NOBODY APPROVED (pc-tenant #3914, ee8e94771; the state word
@@ -2836,7 +2826,7 @@ export const UPDATE_COPY: Record<string, any> = {
   updatingSince: (age: any) => "The update started " + age + ".",
   // THE STEP'S OWN CLOCK (pc-control #3020, main ruling 2026-12-21 20:56Z): the step's
   // number and when the executor began it (step_started_at), never the consent instant.
-  updatingStep: (n: any, when: any) => "step " + n + " since " + when,
+  updatingStep: (n: any, when: any) => "step " + n + ", started " + when,
   // THE SIDEBAR ROW'S NAME WHILE A MOVE RUNS (the same walk, the same minute): the row read
   // "Your piercloud" over a card that offered nothing, while tutto's said "An update to 0.3.188
   // needs your approval". The move is the newer business and it is what the row is a door to.
@@ -3324,10 +3314,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // where the slice records one, and where it does not, the start said for what it is. The
   // two are never interchanged: a card that dated a failure by the moment the update began
   // told its owner the machine had stopped eight minutes before it did.
-  // ... AND NO PREPOSITION IN FRONT OF A STAMP THAT CARRIES ITS OWN (NEW-111-C): every instant this
-  // card draws now opens with its day ("today at 14:47", "yesterday at 22:50", "on 12/18/2026 at
-  // 00:31"), so an "at" of the sentence's own would read "It failed at today at 14:47" -- the
-  // doubled preposition the page's own read line had. The sentence hands the stamp straight over.
+  // ... AND NO PREPOSITION IN FRONT OF A STAMP (NEW-111-C): "It failed 2h ago", never "at 2h ago".
   failedAt: (when: any) => "It failed " + when + ".",
   startedAt: (when: any) => "It started " + when + ".",
   lastRestarted: (when: any) => "Last restart requested " + when + ".",
@@ -3482,14 +3469,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // timer's own tick is what a stuck check would stop -- so the two numbers a reader
   // can compare are named for what they are: system patches (daily) here, the
   // piercloud's version check there.
-  // ... AND HOW LONG AGO IT WAS (user-walk run 67, NEW-67-A, 2026-12-20, tutto): the stamp was
-  // "12:00:01 AM" and nothing around it said whether that was a minute or an hour before the
-  // person opened the card, so a check the slice had stopped running read as a fresh one. The
-  // instant stays whole and the age rides beside it in brackets, drawn from the same rule
-  // (updateAge) and never invented: an unreadable instant, or one under a minute old, adds
-  // nothing.
-  releaseCheck: (when: any, age: any = "") => "Checked for a new piercloud version " + when
-    + (age === "" ? "" : " (" + age + ")") + ".",
+  releaseCheck: (when: any) => "Checked for a new piercloud version " + when + ".",
   // A CHECK THIS PAGE OPEN ASKED FOR, STILL PENDING (main's rule 4, 2026-12-23; see
   // server.ts's updateCheckAsk). It replaces the dated line for at most ten seconds, then the
   // dated line comes back -- which is why this sentence promises nothing beyond the ask and
@@ -3513,10 +3493,6 @@ export const UPDATE_COPY: Record<string, any> = {
   checkHourly: "Your piercloud checks once an hour.",
   // ... AND THE ONE ABOUT THIS PANE'S OWN READ (NEW-63-4): the slice's check is its updater's run and
   // can be an hour old on the card that most needs to say it read something (see pageReadLine).
-  // ... AND THE INSTANT THAT FOLLOWS IT ALREADY OPENS WITH ITS OWN PREPOSITION (NEW-111-C): every
-  // stamp on this card is the "today at 13:51" style now, so the "at" this sentence used to carry in
-  // front of a bare clock would have read "at today at 13:51". The sentence shows the stamp as the
-  // one style names it, and the sentence itself adds no second one.
   pageRead: (when: any) => "Last refreshed " + when + ".",
   patchUnattendedOff: "Automatic security updates are turned off on your piercloud.",
   patchBlacklist: "Your piercloud's update settings have changed: kernel updates may now install outside piercloud updates.",
@@ -3546,7 +3522,6 @@ export const UPDATE_COPY: Record<string, any> = {
   paneNotDrawn: "This page could not draw your piercloud's updates just now. It is still reading them, and what it last read is above.",
   paneLastRead: (age: any) => "It last read your piercloud " + age + ".",
   paneNeverRead: "It had not read your piercloud's updates before this.",
-  paneJustRead: "less than a minute ago",
   // THE UPDATE THAT IS IN PLACE OVER A CHAIN THAT DID NOT TAKE (lane
   // card-restart-truth, the standing BYOH canary slice-45925eed85f5, release
   // 0.3.166002, 18:27Z: the converge went green, PCREL-BOOT-INSTALL faulted at
@@ -3679,15 +3654,8 @@ export function updateInstant(value: any = undefined) {
   return Date.parse(WHEN_ZONELESS.test(text) ? text.replace(" ", "T") + "Z" : text);
 }
 
-// ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (user-walk run 111, NEW-111-C, test AND tutto,
-// 2026-12-21T13:17Z). The card put three instants on one screen in two formats -- "Updated to 0.3.193
-// today at 13:51" (24-hour, updateNewsWhen), "Checked for a new piercloud version 12/21/2026, 2:18:32
-// PM" and "This page last read your piercloud's updates at 12/21/2026, 2:18:44 PM" (this function's
-// browser locale string) -- and two of them dated the same act, a check, so one fact was told twice
-// in two alphabets, seconds apart, and only the second moved. The card now speaks the ONE style a
-// person says out loud, the news line's ("today at 13:51", "yesterday at 13:51", the day itself once
-// it is older), so no two lines of it can read as two accounts of one minute. What is NOT shared is
-// the walls: an instant this page may not print is still refused here, before any naming.
+// ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (updateNewsWhen), behind one set of walls:
+// an instant this page may not print is refused here, before any naming.
 export function updateWhen(value: any = undefined, now: any = undefined) {
   const parsed = updateInstant(value);
   if (!Number.isFinite(parsed)) return "";
@@ -3695,47 +3663,6 @@ export function updateWhen(value: any = undefined, now: any = undefined) {
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
   return updateNewsWhen(parsed, clockNow);
-}
-
-// UPDATE_CHECK_DAY_MS is when the release check's own instant starts needing its day named.
-//
-// THE DAY WORD IS FOR A CHECK A PERSON COULD HAVE LOST TRACK OF, NOT FOR ONE AN HOUR OLD (main,
-// 2026-12-24; user walk run 350-A, test's home and 30-card at 00:04Z): the card read "Checked for a
-// new piercloud version yesterday at 23:27 (37 minutes ago)." Every word of it was true -- the
-// check was at 23:27 and it was yesterday -- and it reads wrong at half past midnight, where
-// "yesterday" is the same evening the reader is still in. Under twelve hours the clock IS the
-// date, and the age beside it (updateAge) is what says how fresh the look is; from twelve hours the
-// day is named the way every other instant on this card names it (updateNewsWhen).
-const UPDATE_CHECK_DAY_MS = 12 * 3600 * 1000;
-
-// updateCheckWhen is the instant the release check line draws, and it is the ONE composer for it:
-// "Checked for a new piercloud version at 23:27 (37 minutes ago)." under twelve hours, and the day
-// word after that. The walls are updateWhen's, unchanged and read here rather than copied: an
-// instant this card may not print is refused before any naming, and a value with no instant gets
-// no clock.
-//
-// THE WORD "AT" IS WHAT MAKES IT A TIME (main, 2026-12-25; user walk run 366-A, test at 04:24Z and
-// tutto mid-install). The twelve-hour arm printed the bare clock right after the word "version",
-// so three loads running read "Checked for a new piercloud version 05:28." -- a sentence a person
-// can only read one way: that the product checked for version 05:28. It is the first line of the
-// Updates card. "At 05:28" cannot be a release number, so the sentence says it, and the age
-// beside it says how fresh the look is. THE DAY WORD STAYS AWAY UNDER TWELVE HOURS (2026-12-24's
-// ruling above, and it still holds): "at" is the smallest word that fixes the reading without
-// bringing back "yesterday" for a check 37 minutes old.
-//
-// THE OTHER DRAWER OF THIS SENTENCE SAYS IT THE SAME WAY (pc-tenant's Pi Roam updates page,
-// update_page.html: "at 15:08" under twelve hours, the day word after that). One sentence, one
-// style, whichever page a person opens.
-export function updateCheckWhen(value: any = undefined, now: any = undefined) {
-  const when = updateWhen(value, now);
-  if (when === "") return "";
-  const parsed = updateInstant(value);
-  // updateWhen vouched for this instant (its own walls), so an unreadable one cannot reach here;
-  // where it somehow does, its words stand rather than a clock this file cannot draw.
-  if (!Number.isFinite(parsed)) return when;
-  const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
-  if (clockNow - parsed < UPDATE_CHECK_DAY_MS) return "at " + updateClock(new Date(parsed));
-  return when;
 }
 
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
@@ -3770,8 +3697,29 @@ function updateClock(at: any) {
 // name unless the reader is in that zone. pc-tenant's update page and its Settings > Updates line
 // follow the same rule.
 const STORY_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// A time that has passed is said as how long ago it was: "Measured at 14:05 UTC", "Last good backup:
+// 24 Dec 2026, 03:58 UTC", "It was tried on 25 December at 13:34 UTC" and "After one try, which ended
+// at 04:45 UTC". Without its day an hour is
+// the last one that has passed, and without its year a day is.
+const STORY_PAST = /\b(Measured|[Ll]ast good backup(?: is from|:)|It was tried|(?:which|try that) ended)(?: at| on)? (?:(\d{1,2}) ([A-Z][a-z]{2})[a-z]*(?: (\d{4}),| at) )?(\d{2}):(\d{2}) UTC\b/gu;
+function pastTimes(text: string, now: number) {
+  return text.replace(STORY_PAST, (whole: string, before: any, day: any, month: any, year: any, hour: any, minute: any) => {
+    const today = new Date(now);
+    const m = day === undefined ? today.getUTCMonth() : STORY_MONTHS.indexOf(month);
+    if (m < 0) return whole;
+    const at = new Date(Date.UTC(year === undefined ? today.getUTCFullYear() : Number(year), m,
+      day === undefined ? today.getUTCDate() : Number(day), Number(hour), Number(minute)));
+    if (year === undefined && at.getTime() > now) {
+      if (day === undefined) at.setUTCDate(at.getUTCDate() - 1);
+      else at.setUTCFullYear(at.getUTCFullYear() - 1);
+    }
+    const said = agoSaid(at.getTime(), now);
+    return before.replace(/ is from$/u, " was") + " " + (before.endsWith(":") ? said.replace(/^on /u, "") : said);
+  });
+}
+
 export function readerTimes(text: string, now: any = Date.now()) {
-  const said = text.replace(/(?:\b(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), )?\b(\d{2}):(\d{2}) UTC\b/gu,
+  const said = pastTimes(text, now).replace(/(?:\b(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), )?\b(\d{2}):(\d{2}) UTC\b/gu,
     (whole: string, day: any, month: any, year: any, hour: any, minute: any) => {
       if (day === undefined) return utcHourHere(hour + ":" + minute, now);
       if (!STORY_MONTHS.includes(month)) return whole;
@@ -3799,27 +3747,18 @@ function dayStart(ms: any) {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 }
 
-// updateNewsWhen names the instant the way a person says it: "today at 21:02",
-// "yesterday at 21:02", and the day itself once it is older than that.
-//
-// THE DAY IS NAMED, NOT NUMBERED (user-walk, carried item on pier's card, 2026-12-22;
-// NEW-155-B). The third arm printed the browser's own numeric date -- pier's card read
-// "The last service restart for updates ran on 12/20/2026 at 04:00" -- and a numeric date
-// in that order is ambiguous by construction: the same sentence names 12 December in one
-// house and 20 December in another, on the card whose OTHER two arms already say their day
-// out loud ("today", "yesterday"). Every instant this arm draws rides it: the release
-// check, the news line and the restart line, so one fix and no second alphabet. The clock
-// is the card's own (updateClock, 24-hour, reader's zone): the locale picks the ORDER of
-// the day, the month and the year, and never whether the reader can tell them apart.
+// updateNewsWhen says a moment that has passed as every screen of the piercloud does: "2h ago", and a
+// tap says it in UTC (said-when.ts; Pier, 2026-12-28: "What happened to the time showing only relative
+// and a tap shows the absolute Z one? We need to stay consistent"). A moment still to come keeps the
+// reader's own clock: "today at 21:02", "on 24 Dec 2026 at 21:02". A slice's clock may be a little
+// ahead of the reader's, so the next minute is still "just now".
 export function updateNewsWhen(at: any, now: any = Date.now()) {
   const when = new Date(at);
   if (!Number.isFinite(when.getTime())) return "";
-  const days = Math.round((dayStart(now) - dayStart(at)) / 86400_000);
-  const clock = updateClock(when);
-  if (days === 0) return "today at " + clock;
-  if (days === 1) return "yesterday at " + clock;
-  return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
-    + " at " + clock;
+  if (when.getTime() - now < 60_000) return agoSaid(when.getTime(), now);
+  return (dayStart(now) === dayStart(at) ? "today"
+    : "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }))
+    + " at " + updateClock(when);
 }
 
 export function updateNews(view: any = undefined, now: any = Date.now()) {
@@ -4070,8 +4009,8 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   const stamp = own !== "" ? own
     : view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
       ? view.generated_at : "";
-  const checked = stamp === "" ? "" : updateCheckWhen(stamp, now);
-  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked, updateAge(stamp, now));
+  const checked = stamp === "" ? "" : updateWhen(stamp, now);
+  return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);
 }
 
 // releaseCheckDrawn is the line the card draws for the check itself, and the order of the two facts
@@ -4120,22 +4059,6 @@ export function checkWhyLine(view: any = undefined) {
   // happened and this function adds nothing to it.
   if (platformAnswered(view)) return "";
   return UPDATE_COPY.checkHourly;
-}
-
-// updateAge is how long ago an instant was, in the words a person uses for it: "" when the
-// instant cannot be read, and "" under a minute, where the clock beside it is the whole fact.
-// It is drawn only beside an instant the card already prints, so a page that keeps itself
-// fresh (updateMoving's minute, which any offer holds open) keeps the age honest with it.
-export function updateAge(at: any, now: any = Date.now()) {
-  const then = typeof at === "string" ? Date.parse(at) : NaN;
-  if (!Number.isFinite(then) || !Number.isFinite(now)) return "";
-  const minutes = Math.floor((now - then) / 60_000);
-  if (minutes < 1) return "";
-  if (minutes < 60) return minutes === 1 ? "1 minute ago" : minutes + " minutes ago";
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 hour ago" : hours + " hours ago";
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "1 day ago" : days + " days ago";
 }
 
 // updateLastLine is the muted sentence at the foot of the card: what became of
@@ -5760,10 +5683,8 @@ export function PaneLastKnew() {
   const answer = updatesLastKnew;
   const view = answer !== null && typeof answer === "object" ? answer.view : null;
   const at = answer !== null && typeof answer === "object" ? answer.at : NaN;
-  // THE AGE IS THE READ'S OWN INSTANT, and an answer read seconds ago is not one never read
-  // (updateAge answers "" under a minute, where the clock beside it is the whole fact -- here
-  // there is no clock, so the page says the smallest true thing instead).
-  const age = Number.isFinite(at) ? (updateAge(new Date(Number(at)).toISOString()) || UPDATE_COPY.paneJustRead) : "";
+  // THE AGE IS THE READ'S OWN INSTANT, and an answer read seconds ago is not one never read.
+  const age = Number.isFinite(at) ? agoSaid(Number(at)) : "";
   const known = view !== null && typeof view === "object" ? view : {};
   const story = updateStory(known);
   const headline = story !== null ? story.headline : "";
