@@ -10,10 +10,14 @@ declare module "react" {
   // nothing when its own render throws, and getDerivedStateFromError has no hook form
   // (src/app.ts's PaneBoundary).
   export const Component: any;
+  export const Fragment: any;
   export const createElement: any;
   export const useCallback: any;
   export const useEffect: any;
-  export const useState: any;
+  export const useState: (first?: any) => [any, (next: ((now: any) => any) | {} | null | undefined) => void];
+  export const useSyncExternalStore: any;
+  // For src/ago-time.ts, whose press stops at the time.
+  export type MouseEvent = { stopPropagation(): void };
 }
 
 // react-dom, for the one thing this plugin does with it: render the name chip INTO the seat the

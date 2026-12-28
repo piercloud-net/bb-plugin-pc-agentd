@@ -308,6 +308,8 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
     "  static getDerivedStateFromError() { return null; }",
     "  render() { return null; }",
     "}",
+    "export const Fragment = 'fragment';",
+    "export const useSyncExternalStore = (subscribe, read) => read();",
     "export const createElement = (type, props, ...children) => capture && capture.captureTree ? ({ type, props: props || {}, children }) : null;",
     "export const useCallback = (fn) => fn;",
     "export const useEffect = () => {};",
@@ -386,7 +388,7 @@ async function loadAppInTemp(prefix: any, options: any = {}) {
   // not reach node:fs. A copy of other-apps.ts without it does not load.
   // ... and where a story's one press is taken (src/story-action.ts, 2026-12-25): the card's own
   // link-or-tap split, which the route publishes the same answer from.
-  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "question.ts", "package-card.ts", "story-action.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
+  for (const file of ["apps.ts", "provider-summary.ts", "other-apps.ts", "who-says-owner.ts", "question.ts", "package-card.ts", "story-action.ts", "said-when.ts", "ago.ts", "ago-time.ts"]) cpSync(join(pluginDir, "src", file), join(dir, file));
   const loaded = await import(pathToFileURL(join(dir, "app.ts")).href);
   return { dir, loaded, capture, captureKey };
 }
@@ -410,6 +412,9 @@ function deltasTimed(messages: any = undefined, times: any = undefined, threadId
   }
   return out;
 }
+
+// A past time in a sentence carries its moment in characters nobody sees (src/said-when.ts); this is what is read.
+const plainly = (words: string) => words.replace(/[\u200b\u200c\u200d\u2060\u2062]/gu, "");
 
 const cases: any = {};
 
@@ -4794,7 +4799,7 @@ cases.app = async () => {
     // card, one clock: the instant goes through the same helper the siblings' do,
     // and an instant no clock can read prints no line rather than the raw string.
     eq("the timestamp is the owner's clock, in the same form as every sibling page",
-      loaded.cardModel(base).asOf, "Checked up to " + loaded.when("2026-11-20T03:00:00Z") + ", refreshed about every 10 minutes");
+      loaded.cardModel(base).asOf, "Checked up to " + loaded.when("2026-11-20T03:00:00Z").replace(/^on /u, "") + ", refreshed about every 10 minutes");
     check("... and never the raw stamp the snapshot was written with",
       !/T\d{2}:\d{2}:\d{2}Z/.test(loaded.cardModel(base).asOf), loaded.cardModel(base).asOf);
     eq("an instant no clock can read prints no freshness line at all",
@@ -4974,14 +4979,15 @@ cases.app = async () => {
     loaded.caaAllPinned([{ kind: "wildcard", verdict: "drift" }, { kind: "edge", verdict: "unpinned" }]), false);
   eq("nothing pinned is no claim", loaded.caaAllPinned([{ kind: "edge", verdict: "unpinned" }]), false);
   // The certificate logs, in the tenant's words.
+  const retry = new Date(Date.now() + 25 * 60_000).toISOString();
   eq("no log read says a new certificate would not show yet, then why each one failed",
     loaded.sourcesLines([
-      { id: "certspotter", state: "delayed", retry_after: "2026-12-17T18:20:00Z",
+      { id: "certspotter", state: "delayed", retry_after: retry,
         detail: "rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it" },
       { id: "crtsh", state: "blind", detail: "no-coverage: the source listed no certificate at all for names this piercloud holds certificates for" },
     ]), [
       "No certificate log could be read this check, so a new certificate for these names would not show here yet.",
-      "Cert Spotter: it allows only so many reads an hour, and they are used up. Your piercloud asks it again " + loaded.when("2026-12-17T18:20:00Z") + " or later.",
+      "Cert Spotter: it allows only so many reads an hour, and they are used up. Your piercloud asks it again " + loaded.updateWhen(retry, undefined, true) + " or later.",
       "crt.sh: it has no certificates on record for these names, though there are some.",
     ]);
   eq("one log read names it and still says why the other did not",
@@ -5310,9 +5316,10 @@ cases.app = async () => {
   const justAfter = at.getTime() + 15 * 60_000;
   const newsView = (fields: any) => ({ state: "up_to_date", running: "0.3.147001", offers: [], restart_owed: false, ...fields });
   const finished = { version: "0.3.147001", at: atISO, summary: "", chain: "confirmed" };
+  eq("a finished update says how long ago it was", plainly(loaded.updateWhen(atISO, justAfter)), "15 min ago");
   eq("a finished update is the card's first sentence, with its own instant",
     loaded.updateNews(newsView({ updated: finished }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ".", at: atISO, summary: "" });
   // "UPDATED TO" IS A CLAIM ABOUT THE BOOT (ruling 2026-12-17), and pc-tenant's
   // own page makes it for one word only: chain "confirmed" (the chain this
   // piercloud came from carried a different carrier). A record that cannot prove
@@ -5326,12 +5333,12 @@ cases.app = async () => {
   // so that record's name wins over a countdown that is still standing.
   eq("the finished update names the release it came from",
     loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ", from 0.3.145001.", at: atISO, summary: "" });
   eq("... and its own name wins over the countdown's",
     loaded.updateNews(newsView({ updated: { ...finished, from_version: "0.3.145001" },
       restart: { version: "0.3.147001", from_version: "0.3.144001", due_at: atISO, set_by: "default",
         unlock: "auto", remaining_seconds: 30 } }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ", from 0.3.145001.", at: atISO, summary: "" });
   // ... AND A FROM COMES FROM THE RECORD ITS INSTANT CAME FROM (user walk run 83,
   // NEW-83-B, tutto, 2026-12-21). The finished update beside a fresh apply is still the
   // PREVIOUS update's record -- it is written when a countdown is spent -- so its
@@ -5348,11 +5355,11 @@ cases.app = async () => {
   eq("the from of the update a countdown is finishing is not taken from the update before it",
     loaded.updateNews(newsView({ running: "0.3.186", updated: previousUpdate,
       last_result: applied186, restart: countdownFor186 }), justAfter),
-    { text: "Updated to 0.3.186 today at 21:02, from 0.3.175.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.186 " + loaded.updateWhen(atISO, justAfter) + ", from 0.3.175.", at: atISO, summary: "" });
   eq("... and where the countdown names none, the record behind it is not borrowed either",
     loaded.updateNews(newsView({ running: "0.3.186", updated: previousUpdate,
       last_result: applied186, restart: { ...countdownFor186, from_version: "" } }), justAfter),
-    { text: "Updated to 0.3.186 today at 21:02.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.186 " + loaded.updateWhen(atISO, justAfter) + ".", at: atISO, summary: "" });
   // The attempt as a release the platform installed leaves it: an APPLY that
   // converged, before any restart, and no "updated" record (only the consent
   // path writes one).
@@ -5362,25 +5369,25 @@ cases.app = async () => {
     loaded.updateNews(newsView({ updated: { ...finished, chain: "unknown" }, last_result: applied }), justAfter), null);
   eq("an apply that converged is the same sentence, and its log line is not",
     loaded.updateNews(newsView({ last_result: applied }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ".", at: atISO, summary: "" });
   // Pier's own document: the restart he asked for (or the window took) is the
   // record left standing, and it names the release this piercloud now runs.
   const restarted = { action: "restart", version: "0.3.147001", at: atISO, outcome: "restarting",
     detail: "restarting to finish the update" };
   eq("the restart that finished the update is the update, said",
     loaded.updateNews(newsView({ last_result: restarted }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ".", at: atISO, summary: "" });
   // A countdown record that names the release it came from has its name used;
   // one that names none claims none (the updater's own rule for the version it
   // could not name).
   eq("the release the update came from is named when the document names it",
     loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "0.3.145001",
       due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02, from 0.3.145001.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ", from 0.3.145001.", at: atISO, summary: "" });
   eq("... and an unnamed one is not invented",
     loaded.updateNews(newsView({ last_result: applied, restart: { version: "0.3.147001", from_version: "",
       due_at: atISO, set_by: "default", unlock: "auto", remaining_seconds: 30 } }), justAfter),
-    { text: "Updated to 0.3.147001 today at 21:02.", at: atISO, summary: "" });
+    { text: "Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ".", at: atISO, summary: "" });
   // HISTORY IS NOT NEWS: a record about a release this piercloud does not run,
   // a document that is not up to date, and an update older than the updater
   // keeps its own record (72 h, pc-tenant's updateUpdatedKeep).
@@ -5391,8 +5398,8 @@ cases.app = async () => {
   eq("an offer that waits for the person is not news either",
     loaded.updateNews({ ...newsView({ last_result: applied }), state: "staged" }, justAfter), null);
   eq("an update from the day before says so",
-    loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 26 * 3600_000),
-    { text: "Updated to 0.3.147001 yesterday at 21:02.", at: atISO, summary: "" });
+    plainly(loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 26 * 3600_000).text),
+    "Updated to 0.3.147001 1d ago.");
   eq("an update the updater no longer keeps is not news",
     loaded.updateNews(newsView({ last_result: applied }), at.getTime() + 4 * 86400_000), null);
 
@@ -5438,7 +5445,7 @@ cases.app = async () => {
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
   eq("... and the news comes before it",
     loaded.updateVersionLines(newsView({ last_result: applied }), justAfter).map((line: any) => line.text),
-    ["Updated to 0.3.147001 today at 21:02.", "Operating system packages are a separate thing."]);
+    ["Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ".", "Operating system packages are a separate thing."]);
   // THE RELEASE IS NAMED ONCE, EVEN BESIDE ITS OWN NEWS (user walk 2026-12-20, run
   // 41; test and tutto on 0.3.175 read "Your piercloud runs version 0.3.175." and,
   // two lines later, "Your piercloud runs version 0.3.175. It is up to date."). The
@@ -5446,7 +5453,7 @@ cases.app = async () => {
   // one -- so the sentence under it cannot open with the same number again. What it
   // keeps is the one fact the news does not carry, and it is the fact that stopped a
   // count of waiting packages contradicting "up to date".
-  const namedOnce = ["Updated to 0.3.147001 today at 21:02, from 0.3.145001.",
+  const namedOnce = ["Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + ", from 0.3.145001.",
     "Operating system packages are a separate thing."];
   eq("the news names the release, so the line under it does not name it again",
     loaded.updateVersionLines(newsView({ updated: { ...finished, from_version: "0.3.145001" } }), justAfter)
@@ -5460,7 +5467,7 @@ cases.app = async () => {
   eq("with an offer staged, the news is the only line the release gets",
     loaded.updateVersionLines({ ...newsView({ updated: finished }),
       offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter).map((line: any) => line.text),
-    ["Updated to 0.3.147001 today at 21:02."]);
+    ["Updated to 0.3.147001 " + loaded.updateWhen(atISO, justAfter) + "."]);
   eq("with an update waiting the version it runs is still its own line",
     loaded.updateVersionLines({ ...upToDate, offers: [{ kind: "release", version: "0.3.148001" }] }, justAfter)
       .map((line: any) => line.text),
@@ -5568,42 +5575,15 @@ cases.app = async () => {
   const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   eq("the card dates the piercloud's own version check, from the document",
     loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
-    "Checked for a new piercloud version " + loaded.updateCheckWhen(checkedAt) + " (1 hour ago).");
-  // ... AND HOW LONG AGO THAT WAS (NEW-67-A): a stamp with no reference read as a fresh check
-  // to the person opening the card, and the check is the one thing on it that can have stopped.
+    "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + ".");
+  // ... AND HOW LONG AGO THAT WAS (NEW-67-A), as every screen of the piercloud says it.
   const exactNow = Date.parse("2026-12-20T23:41:00Z");
-  eq("the check says how old it is, in the words a person uses for it",
-    loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-20T23:00:01Z" }, exactNow),
-    "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-20T23:00:01Z", exactNow)
-      + " (40 minutes ago).");
-  // THE DAY WORD IS FOR A CHECK A PERSON COULD HAVE LOST TRACK OF (main, 2026-12-24; user walk run
-  // 350-A): test's home read "Checked for a new piercloud version yesterday at 23:27 (37 minutes
-  // ago)." -- true, and wrong at half past midnight. Under twelve hours the clock is the date and
-  // the age says how fresh it is; from twelve hours the day is named as every other instant is.
-  // AND THE CLOCK IS INTRODUCED BY "AT" (main, 2026-12-25; user walk 366-A): without it the bare
-  // "05:28" sat right after the word "version" and read as version 05:28, on three loads of test's
-  // card and on tutto's mid-install. The day word still stays away under twelve hours.
-  {
-    const justPastMidnight = Date.parse("2026-12-21T00:04:00Z");
-    const lateLastNight = "2026-12-20T23:27:00Z";
-    const local = new Date(lateLastNight);
-    const clock = String(local.getHours()).padStart(2, "0") + ":" + String(local.getMinutes()).padStart(2, "0");
-    eq("... under twelve hours the check says at its clock and no day",
-      loaded.releaseCheckLine({ ...upToDate, generated_at: lateLastNight }, justPastMidnight),
-      "Checked for a new piercloud version at " + clock + " (37 minutes ago).");
-    // ... and a check older than twelve hours keeps the day it happened on, in the card's one style.
-    const yesterdayMorning = "2026-12-20T09:00:00Z";
-    eq("... past twelve hours it names its day, as every other instant here does",
-      loaded.releaseCheckLine({ ...upToDate, generated_at: yesterdayMorning }, justPastMidnight),
-      "Checked for a new piercloud version " + loaded.updateWhen(yesterdayMorning, justPastMidnight)
-        + " (15 hours ago).");
+  for (const [stamp, said] of [["2026-12-20T23:40:30Z", "just now"], ["2026-12-20T23:00:01Z", "40 min ago"],
+    ["2026-12-20T21:41:00Z", "2h ago"], ["2026-12-17T23:41:00Z", "3d ago"]] as const) {
+    eq("the check says how old it is (" + said + ")",
+      plainly(loaded.releaseCheckLine({ ...upToDate, generated_at: stamp }, exactNow)),
+      "Checked for a new piercloud version " + said + ".");
   }
-  eq("... an age in hours once it is hours", loaded.updateAge("2026-12-20T21:41:00Z", exactNow), "2 hours ago");
-  eq("... and in days once it is days", loaded.updateAge("2026-12-17T23:41:00Z", exactNow), "3 days ago");
-  eq("a check under a minute old adds no second word",
-    loaded.updateAge("2026-12-20T23:40:30Z", exactNow), "");
-  eq("... and an instant no clock can read is no age",
-    [loaded.updateAge("", exactNow), loaded.updateAge("yesterday", exactNow)], ["", ""]);
   eq("... and the release line it sits beside is unchanged by it",
     loaded.updateVersionLines({ ...upToDate, generated_at: checkedAt }, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
@@ -8879,7 +8859,7 @@ cases.updatesRestart = async () => {
       doc(null, { version: "0.3.107", at: stamp(chainAt), summary: "", chain: "confirmed", from_version: "0.3.106" });
       const proved = await registered.handlers["updates.status"]({});
       check("a proved chain says the update, with the release it came from",
-        /^Updated to 0.3.107 today at \d\d:\d\d, from 0.3.106\.$/.test(chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text ?? ""),
+        /^Updated to 0.3.107 just now, from 0.3.106\.$/.test(plainly(chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text ?? "")),
         chainApp.loaded.updateVersionLines(proved, chainAt)[0]?.text);
       // THE WHOLE PATH, on documents the server artifact really parsed (lane
       // card-chain-live): a release that armed its chain and a restart that came up
@@ -9082,9 +9062,7 @@ cases.updatesRestart = async () => {
       // is the card: it is the one line that names the release, which is the "named once" claim this
       // case makes. The row under this one shows the sentence returning with the console's answer.
       eq("the card says the update happened, first, and names the release once", lines, [
-        "Restarted to finish version 0.3.147001 today at "
-          + String(new Date(Date.parse(restartedAt)).getHours()).padStart(2, "0")
-          + ":" + String(new Date(Date.parse(restartedAt)).getMinutes()).padStart(2, "0") + ".",
+        "Restarted to finish version 0.3.147001 " + restartApp.loaded.updateWhen(restartedAt, restartedMs) + ".",
       ]);
       eq("... and with the console's own answer the version line comes back under it",
         restartApp.loaded.updateVersionLines({ ...view,
@@ -9229,7 +9207,7 @@ cases.updatesFellBack = async () => {
       // than a second number. The chain tail this sentence once carried ("the screens that
       // start and unlock your piercloud are still from version X") stays deleted.
       eq("... what it went back to and when", String(answer?.headline),
-        "Your piercloud went back to 0.3.175008 on " + app.loaded.updateWhen(fell.at)
+        "Your piercloud went back to 0.3.175008 " + app.loaded.updateWhen(fell.at)
         + " when the update it tried did not take. Nothing was lost, and there is nothing here"
         + " to press: the next release is offered when it arrives.");
       check("... naming the release that runs, never as a claim about the chain",
@@ -9606,7 +9584,7 @@ cases.updatesFellBackState = async () => {
       // THE RELEASE THAT BOOTED AND THE INSTANT, from the record (carried NW51-3/V1, run 87):
       // the state alone adds no sentence, and the record's own two facts are the sentence.
       check("the card says what did not take and what it went back to",
-        /went back to 0\.3\.175008 on .+ when the update it tried did not take/.test(String(answer?.headline)),
+        /went back to 0\.3\.175008 .+ when the update it tried did not take/.test(String(answer?.headline)),
         answer?.headline);
       eq("... with nothing to press", answer?.action, null);
       eq("... and the state alone adds no sentence: the same document under up_to_date reads the same",
@@ -9700,7 +9678,7 @@ cases.updatesFellBackState = async () => {
           return read();
         })()).boot_chain ?? {}), ["version", "outcome", "detail", "live"]);
       check("... and the card invents none: the release it names is the record's own, not the chain's",
-        /went back to 0\.3\.175008 on .+ did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline))
+        /went back to 0\.3\.175008 .+ did not take\. Nothing was lost/.test(String(app.loaded.updateAnswer(view)?.headline))
         && !/shadow/.test(String(app.loaded.updateAnswer(view)?.headline)),
         app.loaded.updateAnswer(view)?.headline);
     } finally {
@@ -10642,7 +10620,7 @@ cases.updatesProgress = async () => {
       // who watched it do that read it as a failure: the sentence says which pass,
       // and only when there is more than one (a single-pass run is one number).
       eq("the card says which pass, because the step count goes backwards at the boundary",
-        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000))),
         "Approved, and installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
         /^Approved, and installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
@@ -10653,7 +10631,7 @@ cases.updatesProgress = async () => {
       eq("a line with no pass pair is read as it always was",
         [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0, part: 0, parts: 0 }, "installing", 8]);
       eq("... and the card's sentence is the one it has always said",
-        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000))),
         "Approved, and installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
       // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
       view = await progress("step=3 of=24 pass=1 passes=1\n");
@@ -10766,7 +10744,7 @@ cases.updatesPosition = async () => {
     try {
       // THE CARD'S ONE LINE, in the page's own words and order.
       eq("the card's sentence is the page's sentence",
-        app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt))),
         "Approved, and installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
         /^Approved, and installing 0\.3\.192: part 2 of 2, step 15 of 33, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
@@ -12572,19 +12550,19 @@ cases.updatesStoppedTask = async () => {
       // read the task's name, its role and the exit status. One decider per fact, and the
       // console's fact is "a pass ran and stopped".
       eq("the card's detail is the failure's own instant, and names no task, role or exit status",
-        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It failed " + when(stopped) + "."));
       check("... and the name of the task is nowhere on the card",
         !String(app.loaded.updateFailureDetail(view)).includes(CANARY_NAME)
           && !String(app.loaded.updateFailureDetail(view)).includes("slice_browser"),
         app.loaded.updateFailureDetail(view));
       check("... and never the moment the update started, dressed as the failure",
         !/It started/.test(app.loaded.updateFailureDetail(view))
-          && !String(app.loaded.updateFailureDetail(view)).includes(when(press)),
+          && !plainly(String(app.loaded.updateFailureDetail(view))).includes(plainly(when(press))),
         app.loaded.updateFailureDetail(view));
       check("... with the line above it the one sentence, and its partial clause this slice earned",
         String(app.loaded.updateAnswer(view)?.headline) === app.loaded.UPDATE_COPY.failStory("0.3.172002", true)
           && !/Nothing changed|stopped partway/.test(String(app.loaded.updateAnswer(view)?.headline))
-          && !String(app.loaded.updateAnswer(view)?.headline).includes(when(press)),
+          && !plainly(String(app.loaded.updateAnswer(view)?.headline)).includes(plainly(when(press))),
         String(app.loaded.updateAnswer(view)?.headline));
       // (c) AN OLDER RELEASE: a converge that wrote no converge.stopped still wrote the
       // failure and the class, so the step keeps today's sentence and the instant is the
@@ -12592,7 +12570,7 @@ cases.updatesStoppedTask = async () => {
       rmSync(stoppedPath, { force: true });
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record still draws no step and no exit status",
-        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It failed " + when(stopped) + "."));
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -12600,7 +12578,7 @@ cases.updatesStoppedTask = async () => {
       utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names no step and says when it started",
-        app.loaded.updateFailureDetail(view), "It started " + when(press) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It started " + when(press) + "."));
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
@@ -12611,8 +12589,8 @@ cases.updatesStoppedTask = async () => {
       eq("a stopped record this build cannot read names no step, and the instant it was written still stands",
         [view.converge?.task, view.converge?.at], ["", stamp(stopped)]);
       eq("... so the card adds the failure's own instant and no sentence the headline already said",
-        app.loaded.updateFailureDetail(view),
-        "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)),
+        plainly("It failed " + when(stopped) + "."));
       // (f) "unknown" IS THE ABSENCE OF A TASK and is never drawn as one: the beacon writes
       // it where the play log carried no task header at all, so a record that READS and names
       // nothing names no step -- it does not borrow the class standing beside it, which is
@@ -14778,7 +14756,7 @@ cases.updatesCheckStamp = async () => {
     wall("2026-12-21T08:18:01Z");
     const onScreen1 = card(first);
     eq("the card says when it checked, in the walk's own words",
-      onScreen1.check, "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T08:17:48Z") + ".");
+      onScreen1.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:17:48Z") + ".");
     eq("... and its one control is the retry (the platform recorded the attempt on 0.3.188)",
       [onScreen1.pressLabel, onScreen1.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
 
@@ -14790,8 +14768,8 @@ cases.updatesCheckStamp = async () => {
     // while it refreshes, server.ts's updateIntentRead), and the read it started did not happen.
     const refreshing = await load();
     const poisoned = [];
-    for (const [at, aged] of [["2026-12-21T08:21:28Z", "3 minutes ago"],
-      ["2026-12-21T08:22:52Z", "5 minutes ago"], ["2026-12-21T08:23:07Z", "5 minutes ago"]]) {
+    for (const [at, aged] of [["2026-12-21T08:21:28Z", "3 min ago"],
+      ["2026-12-21T08:22:52Z", "5 min ago"], ["2026-12-21T08:23:07Z", "5 min ago"]]) {
       wall(at);
       const view = await load();
       const onScreen = card(view);
@@ -14824,7 +14802,7 @@ cases.updatesCheckStamp = async () => {
     eq("a fresh answer dates a fresh check", answered.checked_at, "2026-12-21T08:23:17Z");
     const onScreen3 = card(answered);
     eq("... which the card draws as the check it is",
-      onScreen3.check, "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T08:23:17Z") + ".");
+      onScreen3.check, "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T08:23:17Z") + ".");
     eq("... with the same one name on the same one press",
       [onScreen3.pressLabel, onScreen3.press], [loaded.UPDATE_COPY.retryApprove, loaded.UPDATE_COPY.retryApprove]);
     // THE WHOLE SEQUENCE, ONCE: the instant only moves forward, and the press never renames itself.
@@ -15118,10 +15096,12 @@ cases.updatesPlatformMove = async () => {
     // consent instant (approved_at/since) drawn as the step's start.
     const when = loaded.updateWhen(movingView().platform.step_started_at);
     check("... with the step clock this card can place", when !== "", when);
-    check("... said as the step's own number and clock", movedText.includes("step 3 since " + when), movedText);
+    check("... said as the step's own number and clock", movedText.includes("step 3, started " + when), movedText);
+    check("... which a tap says in UTC: the press holds that very moment",
+      elements(moved).some((node: any) => node.props?.at === Math.floor(Date.parse(movingView().platform.step_started_at))), movedText);
     check("... never the consent instant as the step start",
       !movedText.includes("The update started")
-      && !movedText.includes("step 3 since " + loaded.updateWhen(movingView().platform.approved_at)), movedText);
+      && !movedText.includes("step 3, started " + loaded.updateWhen(movingView().platform.approved_at)), movedText);
     // THE ONE ACT IS THE PAGE THAT SHOWS EACH STEP, and it is the piercloud's own approval page.
     const link = elements(moved).find((node: any) => node.type === "a"
       && text(node) === loaded.UPDATE_COPY.seeUpdate);
@@ -15134,7 +15114,7 @@ cases.updatesPlatformMove = async () => {
       offer: "", reason: "", attempt: null, signed_by: "", said: "", since: "not-an-instant",
       approved_at: "not-an-instant", step: "guest.release.started", step_started_at: "not-an-instant" } }));
     check("an instant this card cannot read draws no time line",
-      !text(undated).includes("The update started") && !text(undated).includes("since "), text(undated));
+      !text(undated).includes("The update started") && !text(undated).includes(", started "), text(undated));
     check("... and the move is still said", text(undated).includes(loaded.UPDATE_COPY.updatingTo("0.3.188")), text(undated));
     // THE INSTALL THIS PIERCLOUD IS DRAWING ITSELF IS NOT SAID TWICE: with a document that says
     // applying, the bar is the page's line and the move's slab stands aside. (The bar is its own
@@ -15228,7 +15208,7 @@ cases.stepStartedAtClock = async () => {
     });
     const when = loaded.updateWhen(stepStarted);
     check("the step clock has a readable instant", when !== "", when);
-    const said = "step 3 since " + when;
+    const said = "step 3, started " + when;
     const view = moving();
     const answer = loaded.updateAnswer(view);
     check("the card's own line names the step and its own clock",
@@ -15237,14 +15217,14 @@ cases.stepStartedAtClock = async () => {
     const movedText = text(moved);
     check("the updates page says the step's own clock", movedText.includes(said), movedText);
     check("... and never dates the step by the consent instant",
-      !movedText.includes("step 3 since " + loaded.updateWhen(approved)), movedText);
+      !movedText.includes("step 3, started " + loaded.updateWhen(approved)), movedText);
     check("... and the consent time is not drawn as the update/step start",
       !movedText.includes("The update started"), movedText);
     // NO STEP CLOCK IS NO STEP TIME, NEVER THE CONSENT INSTANT.
     const undated = page(moving({ step_started_at: "" }));
     const undatedText = text(undated);
     check("a move with no step_started_at draws no step clock",
-      !undatedText.includes("step 3 since") && !undatedText.includes("The update started"), undatedText);
+      !undatedText.includes("step 3, started") && !undatedText.includes("The update started"), undatedText);
     // A STEP NAME THIS BUILD DOES NOT KNOW IS NOT NUMBERED.
     check("an unknown step name draws no invented number",
       !text(page(moving({ step: "some.future.step" }))).includes("step 0"), text(page(moving({ step: "some.future.step" }))));
@@ -15999,10 +15979,10 @@ cases.updatesOneRecord = async () => {
     const now = Date.parse("2026-12-21T00:23:31Z");
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
-      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:22:31Z", now) + " (1 minute ago).");
+      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z", now) + ".");
     eq("... a card with no answer of its own keeps the document's own check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateCheckWhen("2026-12-21T00:00:04Z", now) + " (23 minutes ago).");
+      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z", now) + ".");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
@@ -16029,48 +16009,31 @@ cases.updatesOneRecord = async () => {
 // staged-intent writes and the door's update_run.go reads -- and this case pins this card's half
 // of the same two facts: the door's own sentence, what this piercloud still runs, when the run
 // ended, and no approval where the run's own word says a press cannot change the outcome.
-// ONE CLOCK, IN ONE STYLE (user-walk run 111, NEW-111-C, test AND tutto, 2026-12-21T13:17Z).
-// The card drew three instants in two formats in one screen: "Updated to 0.3.193 today at 13:51"
-// (24-hour), "Checked for a new piercloud version 12/21/2026, 2:18:32 PM" and "This page last read
-// your piercloud's updates at 12/21/2026, 2:18:44 PM" (both the browser's 12-hour locale string).
-// Two of the three dated the same act -- a check -- so a reader saw one fact told twice, in two
-// alphabets, disagreeing by seconds. This case pins the ONE style the card speaks: every instant
-// this page draws is the 24-hour "today at HH:MM" a person says out loud, which is the style the
-// update news already used (updateNewsWhen), and no sentence on the card can then read as a second,
-// differently-formatted account of the same minute.
+// ONE CLOCK, IN ONE STYLE: a moment that has passed is how long ago it was and a tap says it in UTC, a
+// moment to come is the reader's own 24-hour clock (src/said-when.ts, updateNewsWhen).
 cases.updatesDayForm = async () => {
   const app = await loadAppInTemp("pc-updates-day-form-");
-  // THE DAY ITSELF IS NAMED, NOT NUMBERED (user-walk, the carried item on pier's card,
-  // 2026-12-22; NEW-155-B). An instant older than yesterday was printed with the browser's
-  // own numeric date, so pier's card read "The last service restart for updates ran on
-  // 12/20/2026 at 04:00" -- a day and a month no reader can tell apart (12 December or 20
-  // December? the same sentence names different days in two houses) -- on the one card whose
-  // every other instant is said out loud ("today at 21:02", "yesterday at 21:02"). The month
-  // is named now and the clock keeps the card's ONE 24-hour style (updatesOneClock), so the
-  // claim is the FORM of that arm and the sentences that ride it: the restart line, the
-  // check the card dates, and the news. The wall is pinned because every assertion here is
-  // about a day two days back.
-  const olderDay = Date.parse("2026-12-20T03:00:52Z");
+  // THE DAY ITSELF IS NEVER A NUMERIC DATE IN SOME HOUSE'S ORDER (user-walk, the carried item on pier's
+  // card, 2026-12-22; NEW-155-B: "12/20/2026"). Past thirty days it is the ISO day; one to come is named
+  // by its month.
+  const olderDay = Date.parse("2026-11-20T03:00:52Z");
   const olderNow = Date.parse("2026-12-22T21:00:00Z");
   const realNow = Date.now;
   Date.now = () => olderNow;
   try {
     const words = app.loaded.updateNewsWhen(olderDay, olderNow);
     const date = new Date(olderDay);
-    const clock = String(date.getHours()).padStart(2, "0") + ":"
-      + String(date.getMinutes()).padStart(2, "0");
-    eq("a day older than yesterday is named by its month",
-      words, "on " + date.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
-        + " at " + clock);
-    check("... and never as a numeric date a person has to guess at",
-      !/[0-9]\s*\/\s*[0-9]/.test(words), words);
+    eq("a day older than a month is its ISO day", plainly(words), "on 2026-11-20");
+    const ahead = new Date(2026, 11, 24, 4, 5, 0);
+    eq("a day to come is named by its month", app.loaded.updateNewsWhen(ahead.getTime(), olderNow),
+      "on " + ahead.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at 04:05");
     eq("... on the card's own restart sentence, which is where pier reads it",
       app.loaded.UPDATE_COPY.patchRestart("services", app.loaded.updateWhen(date.toISOString(), olderNow)),
       "The last restart in your update window was " + words + ".");
     eq("... and on the check the card dates",
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
         generated_at: date.toISOString() }, olderNow),
-      "Checked for a new piercloud version " + words + " (2 days ago).");
+      "Checked for a new piercloud version " + words + ".");
   } finally {
     Date.now = realNow;
   }
@@ -16092,6 +16055,7 @@ cases.recordRowsOneClock = async () => {
   // to Date.now().
   const now = Date.parse("2026-12-20T09:05:00Z");
   const stamp = "2026-12-20T06:51:21Z";
+  const soon = "2026-12-20T09:05:40Z";
   const realNow = Date.now;
   Date.now = () => now;
   try {
@@ -16112,8 +16076,12 @@ cases.recordRowsOneClock = async () => {
       app.loaded.ACCESS_COPY.inBody(2, app.loaded.when(stamp)),
       "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
     eq("... and on the wait a source named",
-      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
-      "crtsh: rate-limited. Your piercloud asks it again " + app.loaded.when(stamp) + " or later.");
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: soon }),
+      "crtsh: rate-limited. Your piercloud asks it again " + app.loaded.updateWhen(soon, now, true) + " or later.");
+    check("... which is a clock time, also in the minute before it", /^today at \d\d:\d\d$/.test(app.loaded.updateWhen(soon, now, true)),
+      app.loaded.updateWhen(soon, now, true));
+    eq("... and says nothing once it has passed",
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }), "crtsh: rate-limited.");
     eq("... and on the two clauses whose instant sits beside a label",
       [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
       ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
@@ -16129,34 +16097,27 @@ cases.recordRowsOneClock = async () => {
 
 cases.updatesOneClock = async () => {
   const app = await loadAppInTemp("pc-updates-one-clock-");
-  // The instants this case asserts are read off THE CASE'S OWN CLOCK, fixed at
-  // 2026-12-21T14:18:44Z: updateWhen and pageReadLine default to Date.now(), so
-  // without pinning the wall a run past local midnight (2026-12-22) reads the
-  // same 2026-12-21 stamp as "yesterday" and the case goes red for a product
-  // that is right. Restored in finally so no later case sees the fixed wall.
+  // Read off the case's own clock: updateWhen and pageReadLine default to Date.now().
   const now = Date.parse("2026-12-21T14:18:44Z");
   const stamp = "2026-12-21T14:18:32Z";
   const realNow = Date.now;
   Date.now = () => now;
   try {
     const expected = app.loaded.updateNewsWhen(Date.parse(stamp), now);
-    check("the card's instant style is the 24-hour one a person says",
-      /^today at \d\d:\d\d$/.test(expected), expected);
+    eq("the card says how long ago it was", plainly(expected), "just now");
     eq("every instant the card draws is that one style", app.loaded.updateWhen(stamp, now), expected);
     eq("... the check the card dates", app.loaded.releaseCheckLine(
       { state: "up_to_date", running: "0.3.193", offers: [], generated_at: "", checked_at: stamp }, now),
-      "Checked for a new piercloud version " + app.loaded.updateCheckWhen(stamp, now) + ".");
+      "Checked for a new piercloud version " + expected + ".");
     check("... and the page's own read, in one sentence with no doubled preposition",
-      /^Last refreshed (today|yesterday) at \d\d:\d\d\.$/
-        .test(app.loaded.pageReadLine({ read_at: Date.parse(stamp) })),
+      plainly(app.loaded.pageReadLine({ read_at: Date.parse(stamp) })) === "Last refreshed just now.",
       app.loaded.pageReadLine({ read_at: Date.parse(stamp) }));
-    check("... and no instant on it carries the browser's am/pm",
-      !/\d\d?:\d\d:\d\d\s*[ap]\.?m\.?$/i.test(app.loaded.updateWhen(stamp, now)), app.loaded.updateWhen(stamp, now));
-    // The product's own midnight rule, checked rather than assumed: one day on,
-    // the same stamp is "yesterday at HH:MM" (never "today"), which is what a
-    // run past midnight saw before this clock was pinned.
-    eq("... and one day on the same stamp says yesterday",
-      app.loaded.updateWhen(stamp, now + 86400_000), "yesterday at " + expected.slice("today at ".length));
+    eq("... and one day on the same stamp says so", plainly(app.loaded.updateWhen(stamp, now + 86400_000)), "1d ago");
+    eq("... while a moment to come keeps the reader's clock",
+      app.loaded.updateNewsWhen(new Date(2026, 11, 25, 9, 30).getTime(), new Date(2026, 11, 25, 8, 0).getTime()), "today at 09:30");
+    // THE TAP: the sentence is drawn with its time as a press, and what it carries is the moment itself.
+    const said = await import(pathToFileURL(join(app.dir, "said-when.ts")).href);
+    eq("a sentence without its marks is what a person reads", said.unmarked(app.loaded.UPDATE_COPY.pageRead(expected)), "Last refreshed just now.");
   } finally {
     Date.now = realNow;
     rmSync(app.dir, { recursive: true, force: true });
@@ -16187,39 +16148,32 @@ cases.updatesReaderZone = async () => {
     eq("a UTC hour in a story is the reader's hour",
       app.loaded.readerTimes("Your piercloud tries again by itself at 18:40 UTC (try 2 of 6).", noon),
       "Your piercloud tries again by itself at 19:40 (try 2 of 6).");
-    eq("a dated one is the reader's day and hour",
-      app.loaded.readerTimes("Last good backup: 23 Dec 2026, 23:30 UTC.", noon), "Last good backup: today at 00:30.");
+    eq("one that has passed is how long ago it was",
+      plainly(app.loaded.readerTimes("Last good backup: 23 Dec 2026, 23:30 UTC.", noon)), "Last good backup: 11h ago.");
+    eq("... and so is the try that ended",
+      plainly(app.loaded.readerTimes("After one try, which ended at 04:45 UTC, your piercloud will not try again by itself.", noon)),
+      "After one try, which ended 6h ago, your piercloud will not try again by itself.");
+    eq("... and a past day the story puts another way",
+      plainly(app.loaded.readerTimes("It ran at 24 Dec 2026, 05:00 UTC.", noon)), "It ran 6h ago.");
+    eq("... one to come is the reader's day and hour",
+      app.loaded.readerTimes("It installs on 24 Dec 2026, 23:30 UTC.", noon), "It installs on " + new Date(2026, 11, 25).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at 00:30.");
     eq("the reader's own zone is not named beside a time",
       app.loaded.readerTimes("It restarts by itself at 04:00 (Europe/Rome).", noon), "It restarts by itself at 04:00.");
     eq("another zone keeps its name",
       app.loaded.readerTimes("It restarts by itself at 04:00 (Asia/Tokyo).", noon), "It restarts by itself at 04:00 (Asia/Tokyo).");
     eq("the package pass is on the same clock",
       app.loaded.installPassText({ at: "07:30", jitter_minutes: 30 }, noon), "every day at 08:30, up to 30 minutes later");
-    eq("the zone is said once, in the console card's words", app.loaded.zoneLine(), "Times are in your time zone, Europe/Rome.");
-    eq("a reader in Rome reads the slice's UTC instant in Rome's clock",
-      app.loaded.updateWhen(stamp, now), "today at 08:45");
+    eq("the zone is said once, for the times still to come", app.loaded.zoneLine(), "Times to come are in your time zone, Europe/Rome.");
+    eq("a reader in Rome reads how long ago it was", plainly(app.loaded.updateWhen(stamp, now)), "5h ago");
     process.env.TZ = "UTC";
-    eq("a reader in UTC reads the same instant in UTC's clock",
-      app.loaded.updateWhen(stamp, now), "today at 07:45");
-    // THE DAY WORD IS THAT SAME ZONE'S, not the slice's and not UTC's: read at 00:10Z on
-    // 24 December, the instant 23:50Z is "yesterday at 23:50" to a UTC reader and "today at
-    // 00:50" to a Rome reader ten minutes after that zone's own midnight -- one instant, two
-    // days, each true where it is read.
-    const late = "2026-12-23T23:50:00Z";
-    const justAfterMidnight = Date.parse("2026-12-24T00:10:00Z");
-    process.env.TZ = "Europe/Rome";
-    eq("ten minutes after Rome's midnight, that instant is today's",
-      app.loaded.updateWhen(late, justAfterMidnight), "today at 00:50");
-    process.env.TZ = "UTC";
-    eq("... and to a UTC reader the same instant is still yesterday's",
-      app.loaded.updateWhen(late, justAfterMidnight), "yesterday at 23:50");
+    eq("a reader in UTC reads the same", plainly(app.loaded.updateWhen(stamp, now)), "5h ago");
     // A STAMP THAT LOST ITS ZONE IS STILL UTC (updateInstant): read as the reader's local
     // time it is an hour out in Rome and a different number of hours out everywhere else.
     process.env.TZ = "Europe/Rome";
     eq("a zoneless stamp is read as UTC, never as the reader's local hour",
-      app.loaded.updateWhen("2026-12-23T07:45:07", now), "today at 08:45");
+      app.loaded.updateWhen("2026-12-23T07:45:07", now), app.loaded.updateWhen(stamp, now));
     eq("... the space spelling too",
-      app.loaded.updateWhen("2026-12-23 07:45:07", now), "today at 08:45");
+      app.loaded.updateWhen("2026-12-23 07:45:07", now), app.loaded.updateWhen(stamp, now));
     eq("... naming the instant the zoned form names",
       app.loaded.updateInstant("2026-12-23T07:45:07"), Date.parse(stamp));
     // THE RESTART BLOCK, ONE BLOCK UNDER THIS CARD, SPEAKS THE SAME CLOCK: 24-hour in the
@@ -17839,7 +17793,7 @@ cases.updatesReleaseRoute = async () => {
     eq("the ending is the card's own word for each outcome it draws",
       endings, { applied: "installed", failed: "did not finish", interrupted: "was interrupted" });
     check("... each the word the card's own sentence prints for it",
-      app.UPDATE_COPY.lastApplied("0.3.195", "today at 14:47").includes(endings.applied)
+      app.UPDATE_COPY.lastApplied("0.3.195", "2h ago").includes(endings.applied)
       && app.UPDATE_COPY.failed("0.3.194", "0.3.194").includes(endings.failed)
       && app.UPDATE_COPY.interrupted("0.3.195", "", "0.3.194").includes(endings.interrupted),
       JSON.stringify(endings));
@@ -18829,7 +18783,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
         const t = text(rendered);
         check("step " + String(step) + " " + surface + " draws the story's count", t.includes("step " + String(step) + " of 34"), t);
         eq("step " + String(step) + " " + surface + " draws ONE step count, never two", counts(t), ["step " + String(step) + " of 34"]);
-        check("step " + String(step) + " " + surface + " dates no step it is not showing", !/since/.test(t), t);
+        check("step " + String(step) + " " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
         check("step " + String(step) + " " + surface + " draws no executor step", !t.includes("step 4"), t);
       }
     }
@@ -18850,7 +18804,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
       const t = text(rendered);
       check("part 2 " + surface + " says the half it is in", t.includes("part 2 of 2, step 6 of 34"), t);
       eq("part 2 " + surface + " draws ONE step count, never two", counts(t), ["step 6 of 34"]);
-      check("part 2 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+      check("part 2 " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
     }
     // 3. THE GUARD, AND WHAT IT NO LONGER BUYS (main, 2026-12-23, user walk run 259 on
     // test): the Updates card draws the decider's story and NOTHING ELSE in its place, so a
@@ -18868,9 +18822,9 @@ cases.updatesOneStepNumberSurfaces = async () => {
     const barePane = text(renderPane(bare));
     eq("a story with no count leaves the Updates card one step count", counts(barePane), []);
     check("a story with no count leaves the Updates card NO executor clock",
-      !/step 4 since /.test(barePane), barePane);
+      !/step 4, started /.test(barePane), barePane);
     check("a story with no count still leaves the home rail the executor's one step line",
-      (bareHome.match(/step 4 since /g) || []).length === 1, bareHome);
+      (bareHome.match(/step 4, started /g) || []).length === 1, bareHome);
     // 4. THE SAME TWO NUMBERS CAME BACK ON A SLICE WITH A CURRENT CONVERGE (user walk run
     // 176, NEW-176-B, test, 2026-12-22 18:43-18:47Z, lane page-followups-4). The home rail,
     // the card page and /updates drew "Version 0.3.209 is installing (part 1 of 2, step 10
@@ -18901,7 +18855,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
       const t = text(rendered);
       eq("run 176 " + surface + " draws ONE step count, never two", counts(t), ["step 10 of 35"]);
       check("run 176 " + surface + " draws no executor step beside it", !t.includes("step 4"), t);
-      check("run 176 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+      check("run 176 " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
     }
     // ... AND THE STORY'S COUNT IS THE CARD'S NUMBER EVEN WHEN THE SLICE'S OWN LINE IS ONE
     // THIS BUILD STILL CANNOT READ. The card draws what it shows: it never prints a second
@@ -18911,7 +18865,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
     for (const [surface, rendered] of [["home rail", renderHome(run176Blind)], ["Updates card", renderPane(run176Blind)]] as any[]) {
       const t = text(rendered);
       eq("a story's count stays the " + surface + " one number with no readable line", counts(t), ["step 10 of 35"]);
-      check("a story's count leaves " + surface + " no second clock", !/since/.test(t), t);
+      check("a story's count leaves " + surface + " no second clock", !/since|step \d+, started /.test(t), t);
     }
     // 5. AND THE COUNT THE VIEW ITSELF CARRIES IS THE CARD'S ONE NUMBER TOO: with no story on
     //    the slice at all (an updater older than the decider, or a story this build cannot read)
@@ -18927,12 +18881,12 @@ cases.updatesOneStepNumberSurfaces = async () => {
     // number the person reads there -- and no executor clock stands beside it.
     const homeNoStory = text(renderHome(noStory));
     eq("a view's own count is the home rail's one number", counts(homeNoStory), ["step 10 of 35"]);
-    check("a view's own count leaves the home rail no second clock", !/since/.test(homeNoStory), homeNoStory);
+    check("a view's own count leaves the home rail no second clock", !/since|step \d+, started /.test(homeNoStory), homeNoStory);
     // The pane's bar is built from the phase and does not print a position (its count is the
     // story's, and there is no story here), so what this pins is the other half of the same
     // rule: with a count read from the slice, the executor's clock is never printed on it either.
     const paneNoStory = text(renderPane(noStory));
-    check("a view's own count leaves the Updates card no second clock", !/since/.test(paneNoStory), paneNoStory);
+    check("a view's own count leaves the Updates card no second clock", !/since|step \d+, started /.test(paneNoStory), paneNoStory);
     check("a view's own count leaves the Updates card no second count", counts(paneNoStory).length <= 1, paneNoStory);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow;
