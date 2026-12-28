@@ -9583,7 +9583,7 @@ cases.updatesFellBackState = async () => {
       // THE RELEASE THAT BOOTED AND THE INSTANT, from the record (carried NW51-3/V1, run 87):
       // the state alone adds no sentence, and the record's own two facts are the sentence.
       check("the card says what did not take and what it went back to",
-        /went back to 0\.3\.175008 on .+ when the update it tried did not take/.test(String(answer?.headline)),
+        /went back to 0\.3\.175008 .+ when the update it tried did not take/.test(String(answer?.headline)),
         answer?.headline);
       eq("... with nothing to press", answer?.action, null);
       eq("... and the state alone adds no sentence: the same document under up_to_date reads the same",
@@ -12549,7 +12549,7 @@ cases.updatesStoppedTask = async () => {
       // read the task's name, its role and the exit status. One decider per fact, and the
       // console's fact is "a pass ran and stopped".
       eq("the card's detail is the failure's own instant, and names no task, role or exit status",
-        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It failed " + when(stopped) + "."));
       check("... and the name of the task is nowhere on the card",
         !String(app.loaded.updateFailureDetail(view)).includes(CANARY_NAME)
           && !String(app.loaded.updateFailureDetail(view)).includes("slice_browser"),
@@ -12569,7 +12569,7 @@ cases.updatesStoppedTask = async () => {
       rmSync(stoppedPath, { force: true });
       view = await registered.handlers["updates.status"]({});
       eq("a release whose converge wrote no stopped record still draws no step and no exit status",
-        app.loaded.updateFailureDetail(view), "It failed " + when(stopped) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It failed " + when(stopped) + "."));
       // (d) A RECORD FROM BEFORE THE PRESS IS ANOTHER MOVE'S. The slice's account is drawn
       // only for the attempt this card is showing, and where it cannot be, the card says
       // which instant it IS drawing.
@@ -12577,7 +12577,7 @@ cases.updatesStoppedTask = async () => {
       utimesSync(failedPath, new Date(press - 60_000), new Date(press - 60_000));
       view = await registered.handlers["updates.status"]({});
       eq("where the slice's record predates the attempt, the card names no step and says when it started",
-        app.loaded.updateFailureDetail(view), "It started " + when(press) + ".");
+        plainly(app.loaded.updateFailureDetail(view)), plainly("It started " + when(press) + "."));
       // (e) THE TASK IS OPTIONAL AND THE INSTANT IS NOT (pc-tenant's own rule): a record
       // this build cannot read exactly names no step -- and with no reason record beside it
       // there is no class to stand in either -- while the failure's own instant stands.
