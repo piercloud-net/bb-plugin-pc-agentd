@@ -3736,10 +3736,10 @@ function utcHourHere(hour: string, now: any = Date.now()) {
     Number(hour.slice(0, 2)), Number(hour.slice(3, 5)))));
 }
 
-// zoneLine names the reader's zone once per card, where the card shows a time. The console's
-// Updates card says the same sentence (pc-control static/removal-time.js).
+// zoneLine names the reader's zone once per card, where the card shows a time. Only a moment still to
+// come is on the reader's own clock; one that has passed says how long ago, and a tap says it in UTC.
 export function zoneLine() {
-  return "Times are in your time zone, " + browserZone().replaceAll("_", " ") + ".";
+  return "Times to come are in your time zone, " + browserZone().replaceAll("_", " ") + ".";
 }
 
 function dayStart(ms: any) {

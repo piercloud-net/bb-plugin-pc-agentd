@@ -16155,7 +16155,7 @@ cases.updatesReaderZone = async () => {
       app.loaded.readerTimes("It restarts by itself at 04:00 (Asia/Tokyo).", noon), "It restarts by itself at 04:00 (Asia/Tokyo).");
     eq("the package pass is on the same clock",
       app.loaded.installPassText({ at: "07:30", jitter_minutes: 30 }, noon), "every day at 08:30, up to 30 minutes later");
-    eq("the zone is said once, in the console card's words", app.loaded.zoneLine(), "Times are in your time zone, Europe/Rome.");
+    eq("the zone is said once, for the times still to come", app.loaded.zoneLine(), "Times to come are in your time zone, Europe/Rome.");
     eq("a reader in Rome reads how long ago it was", plainly(app.loaded.updateWhen(stamp, now)), "5h ago");
     process.env.TZ = "UTC";
     eq("a reader in UTC reads the same", plainly(app.loaded.updateWhen(stamp, now)), "5h ago");
