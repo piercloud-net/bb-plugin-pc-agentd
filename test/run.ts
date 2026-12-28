@@ -18865,7 +18865,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
     for (const [surface, rendered] of [["home rail", renderHome(run176Blind)], ["Updates card", renderPane(run176Blind)]] as any[]) {
       const t = text(rendered);
       eq("a story's count stays the " + surface + " one number with no readable line", counts(t), ["step 10 of 35"]);
-      check("a story's count leaves " + surface + " no second clock", !/since/.test(t), t);
+      check("a story's count leaves " + surface + " no second clock", !/since|step \d+, started /.test(t), t);
     }
     // 5. AND THE COUNT THE VIEW ITSELF CARRIES IS THE CARD'S ONE NUMBER TOO: with no story on
     //    the slice at all (an updater older than the decider, or a story this build cannot read)
@@ -18881,12 +18881,12 @@ cases.updatesOneStepNumberSurfaces = async () => {
     // number the person reads there -- and no executor clock stands beside it.
     const homeNoStory = text(renderHome(noStory));
     eq("a view's own count is the home rail's one number", counts(homeNoStory), ["step 10 of 35"]);
-    check("a view's own count leaves the home rail no second clock", !/since/.test(homeNoStory), homeNoStory);
+    check("a view's own count leaves the home rail no second clock", !/since|step \d+, started /.test(homeNoStory), homeNoStory);
     // The pane's bar is built from the phase and does not print a position (its count is the
     // story's, and there is no story here), so what this pins is the other half of the same
     // rule: with a count read from the slice, the executor's clock is never printed on it either.
     const paneNoStory = text(renderPane(noStory));
-    check("a view's own count leaves the Updates card no second clock", !/since/.test(paneNoStory), paneNoStory);
+    check("a view's own count leaves the Updates card no second clock", !/since|step \d+, started /.test(paneNoStory), paneNoStory);
     check("a view's own count leaves the Updates card no second count", counts(paneNoStory).length <= 1, paneNoStory);
   } finally {
     if (hadWindow) (globalThis as any).window = priorWindow;
