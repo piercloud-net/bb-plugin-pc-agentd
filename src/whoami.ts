@@ -60,10 +60,11 @@ export const ALIAS_HEADERS = ["x-forwarded-preferred-username", "x-forwarded-ema
  * all assert it): a plain DNS label. */
 export const SLICE_LABEL_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
-/** home.<slice>.<domain> — the only shape whose IdP this page can name. A slice
+/** home.<slice>.<domain>, or home-bb.<slice>.<domain> where home opens Pi Roam and bb
+ * has moved (pc-home-app roam) — the only two shapes whose IdP this page can name. A slice
  * reached any other way (a LAN name, a BYOH box's own address) gets no IdP origin and
  * the chip's actions say what they can do instead of guessing an address. */
-const HOME_HOST_PATTERN = /^home\.([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?::[0-9]{1,5})?$/i;
+const HOME_HOST_PATTERN = /^home(?:-bb)?\.([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?::[0-9]{1,5})?$/i;
 
 /** A name part the record carries: the console's own bound is 60 runes for the whole
  * display name, so one part is at most that. Longer than that is not a name this
@@ -134,7 +135,8 @@ export function displayName(given: any = undefined, family: any = undefined) {
   return parts.join(" ");
 }
 
-/** sliceHost is the address the browser actually used: the Host bb was asked on, and,
+/** sliceHost is the address the browser actually used: the Host bb was asked on when it is
+ * one of bb's two (home. or home-bb., HOME_HOST_PATTERN), and,
  * behind anything that terminates the name itself, the first X-Forwarded-Host it
  * forwards (Caddy's reverse_proxy and the gate both write that header). bb refuses a
  * Host it was not configured for, so a proxied deployment is exactly the case where the
@@ -147,10 +149,11 @@ export function sliceHost(host: any = undefined, forwarded: any = undefined) {
 }
 
 /** idpOrigin is the pocket-ID origin this slice answers on, read from the address the
- * browser actually used: home.<slice>.<domain> -> https://id.<slice>.<domain>. The one
+ * browser actually used: home.<slice>.<domain> or home-bb.<slice>.<domain> ->
+ * https://id.<slice>.<domain>. The one
  * naming rule the platform publishes (docs/image.md's home./id./unlock./teleport.<alias>
  * families), applied to the Host header the gate forwarded, and nothing else. A host
- * that is not the home's is "" — no address is guessed for a slice reached another way. */
+ * that is neither (home-piroam.<slice>, a LAN name) is "" — no address is guessed for a slice reached another way. */
 export function idpOrigin(host: any = undefined) {
   if (typeof host !== "string") return "";
   const match = HOME_HOST_PATTERN.exec(host.trim());
