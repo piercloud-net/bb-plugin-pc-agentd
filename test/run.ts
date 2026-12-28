@@ -4799,7 +4799,7 @@ cases.app = async () => {
     // card, one clock: the instant goes through the same helper the siblings' do,
     // and an instant no clock can read prints no line rather than the raw string.
     eq("the timestamp is the owner's clock, in the same form as every sibling page",
-      loaded.cardModel(base).asOf, "Checked up to " + loaded.when("2026-11-20T03:00:00Z") + ", refreshed about every 10 minutes");
+      loaded.cardModel(base).asOf, "Checked up to " + loaded.when("2026-11-20T03:00:00Z").replace(/^on /u, "") + ", refreshed about every 10 minutes");
     check("... and never the raw stamp the snapshot was written with",
       !/T\d{2}:\d{2}:\d{2}Z/.test(loaded.cardModel(base).asOf), loaded.cardModel(base).asOf);
     eq("an instant no clock can read prints no freshness line at all",
@@ -4979,14 +4979,15 @@ cases.app = async () => {
     loaded.caaAllPinned([{ kind: "wildcard", verdict: "drift" }, { kind: "edge", verdict: "unpinned" }]), false);
   eq("nothing pinned is no claim", loaded.caaAllPinned([{ kind: "edge", verdict: "unpinned" }]), false);
   // The certificate logs, in the tenant's words.
+  const retry = new Date(Date.now() + 25 * 60_000).toISOString();
   eq("no log read says a new certificate would not show yet, then why each one failed",
     loaded.sourcesLines([
-      { id: "certspotter", state: "delayed", retry_after: "2026-12-17T18:20:00Z",
+      { id: "certspotter", state: "delayed", retry_after: retry,
         detail: "rate-limited: the log answered 429: a whole-subtree read costs its hourly budget, and this piercloud has spent it" },
       { id: "crtsh", state: "blind", detail: "no-coverage: the source listed no certificate at all for names this piercloud holds certificates for" },
     ]), [
       "No certificate log could be read this check, so a new certificate for these names would not show here yet.",
-      "Cert Spotter: it allows only so many reads an hour, and they are used up. Your piercloud asks it again " + loaded.when("2026-12-17T18:20:00Z") + " or later.",
+      "Cert Spotter: it allows only so many reads an hour, and they are used up. Your piercloud asks it again " + loaded.updateWhen(retry, undefined, true) + " or later.",
       "crt.sh: it has no certificates on record for these names, though there are some.",
     ]);
   eq("one log read names it and still says why the other did not",
@@ -9206,7 +9207,7 @@ cases.updatesFellBack = async () => {
       // than a second number. The chain tail this sentence once carried ("the screens that
       // start and unlock your piercloud are still from version X") stays deleted.
       eq("... what it went back to and when", String(answer?.headline),
-        "Your piercloud went back to 0.3.175008 on " + app.loaded.updateWhen(fell.at)
+        "Your piercloud went back to 0.3.175008 " + app.loaded.updateWhen(fell.at)
         + " when the update it tried did not take. Nothing was lost, and there is nothing here"
         + " to press: the next release is offered when it arrives.");
       check("... naming the release that runs, never as a claim about the chain",
@@ -10619,7 +10620,7 @@ cases.updatesProgress = async () => {
       // who watched it do that read it as a failure: the sentence says which pass,
       // and only when there is more than one (a single-pass run is one number).
       eq("the card says which pass, because the step count goes backwards at the boundary",
-        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000))),
         "Approved, and installing 0.3.168002: step 11 of 32, pass 2 of 2, started 2 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
         /^Approved, and installing 0\.3\.168002: step 11 of 32, pass 2 of 2, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
@@ -10630,7 +10631,7 @@ cases.updatesProgress = async () => {
       eq("a line with no pass pair is read as it always was",
         [view.progress, view.phase, view.percent], [{ step: 3, of: 24, pass: 0, passes: 0, part: 0, parts: 0 }, "installing", 8]);
       eq("... and the card's sentence is the one it has always said",
-        app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.168002", view.progress, stamp(Date.now() - 150_000))),
         "Approved, and installing 0.3.168002: step 3 of 24, started 2 min ago. Your piercloud keeps working while it runs.");
       // ONE PASS IS ONE NUMBER: a pair that names a single pass adds no word.
       view = await progress("step=3 of=24 pass=1 passes=1\n");
@@ -10743,7 +10744,7 @@ cases.updatesPosition = async () => {
     try {
       // THE CARD'S ONE LINE, in the page's own words and order.
       eq("the card's sentence is the page's sentence",
-        app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt)),
+        plainly(app.loaded.UPDATE_COPY.installing("0.3.192", view.progress, stamp(startedAt))),
         "Approved, and installing 0.3.192: part 2 of 2, step 15 of 33, started 12 min ago. Your piercloud keeps working while it runs.");
       check("... and the headline the card draws is that sentence",
         /^Approved, and installing 0\.3\.192: part 2 of 2, step 15 of 33, /.test(app.loaded.updateAnswer(view)?.headline ?? ""),
@@ -16054,6 +16055,7 @@ cases.recordRowsOneClock = async () => {
   // to Date.now().
   const now = Date.parse("2026-12-20T09:05:00Z");
   const stamp = "2026-12-20T06:51:21Z";
+  const soon = "2026-12-20T09:05:40Z";
   const realNow = Date.now;
   Date.now = () => now;
   try {
@@ -16074,8 +16076,12 @@ cases.recordRowsOneClock = async () => {
       app.loaded.ACCESS_COPY.inBody(2, app.loaded.when(stamp)),
       "2 passkeys sign in to your admin access; last used " + app.loaded.when(stamp) + ".");
     eq("... and on the wait a source named",
-      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }),
-      "crtsh: rate-limited. Your piercloud asks it again " + app.loaded.when(stamp) + " or later.");
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: soon }),
+      "crtsh: rate-limited. Your piercloud asks it again " + app.loaded.updateWhen(soon, now, true) + " or later.");
+    check("... which is a clock time, also in the minute before it", /^today at \d\d:\d\d$/.test(app.loaded.updateWhen(soon, now, true)),
+      app.loaded.updateWhen(soon, now, true));
+    eq("... and says nothing once it has passed",
+      app.loaded.sourceReason({ state: "blind", detail: "crtsh: rate-limited", retry_after: stamp }), "crtsh: rate-limited.");
     eq("... and on the two clauses whose instant sits beside a label",
       [app.loaded.firstSeenSentence(stamp), app.loaded.ledgerRecordedClause(stamp)],
       ["First seen " + app.loaded.when(stamp), ", last recorded " + app.loaded.when(stamp)]);
@@ -16147,6 +16153,8 @@ cases.updatesReaderZone = async () => {
     eq("... and so is the try that ended",
       plainly(app.loaded.readerTimes("After one try, which ended at 04:45 UTC, your piercloud will not try again by itself.", noon)),
       "After one try, which ended 6h ago, your piercloud will not try again by itself.");
+    eq("... and a past day the story puts another way",
+      plainly(app.loaded.readerTimes("It ran at 24 Dec 2026, 05:00 UTC.", noon)), "It ran 6h ago.");
     eq("... one to come is the reader's day and hour",
       app.loaded.readerTimes("It installs on 24 Dec 2026, 23:30 UTC.", noon), "It installs on " + new Date(2026, 11, 25).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at 00:30.");
     eq("the reader's own zone is not named beside a time",
@@ -18775,7 +18783,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
         const t = text(rendered);
         check("step " + String(step) + " " + surface + " draws the story's count", t.includes("step " + String(step) + " of 34"), t);
         eq("step " + String(step) + " " + surface + " draws ONE step count, never two", counts(t), ["step " + String(step) + " of 34"]);
-        check("step " + String(step) + " " + surface + " dates no step it is not showing", !/since/.test(t), t);
+        check("step " + String(step) + " " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
         check("step " + String(step) + " " + surface + " draws no executor step", !t.includes("step 4"), t);
       }
     }
@@ -18796,7 +18804,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
       const t = text(rendered);
       check("part 2 " + surface + " says the half it is in", t.includes("part 2 of 2, step 6 of 34"), t);
       eq("part 2 " + surface + " draws ONE step count, never two", counts(t), ["step 6 of 34"]);
-      check("part 2 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+      check("part 2 " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
     }
     // 3. THE GUARD, AND WHAT IT NO LONGER BUYS (main, 2026-12-23, user walk run 259 on
     // test): the Updates card draws the decider's story and NOTHING ELSE in its place, so a
@@ -18847,7 +18855,7 @@ cases.updatesOneStepNumberSurfaces = async () => {
       const t = text(rendered);
       eq("run 176 " + surface + " draws ONE step count, never two", counts(t), ["step 10 of 35"]);
       check("run 176 " + surface + " draws no executor step beside it", !t.includes("step 4"), t);
-      check("run 176 " + surface + " dates no step it is not showing", !/since/.test(t), t);
+      check("run 176 " + surface + " dates no step it is not showing", !/since|step \d+, started /.test(t), t);
     }
     // ... AND THE STORY'S COUNT IS THE CARD'S NUMBER EVEN WHEN THE SLICE'S OWN LINE IS ONE
     // THIS BUILD STILL CANNOT READ. The card draws what it shows: it never prints a second

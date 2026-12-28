@@ -1997,7 +1997,7 @@ export const CARD_COPY: Record<string, any> = {
   // old, and the old words ("Updated every few minutes; as of") read as a frozen
   // page. The ledger's line is "Checked up to %s, refreshed about every 10
   // minutes"; the words here are that line, verbatim.
-  asOf: (asOf: any) => "Checked up to " + asOf + ", refreshed about every 10 minutes",
+  asOf: (asOf: any) => "Checked up to " + String(asOf).replace(/^on /u, "") + ", refreshed about every 10 minutes",
   row: (day: any, site: any, count: any) => day + " · " + site + " · " + String(count) + " requests limited",
   disclosure: "Requests to /waitlist and /e on every piercloud.site address, your sites included, share one rate limit at Cloudflare. When it blocks a request, we see when it happened, which address it was for, and the visitor's connection details, such as their IP address. You see the same records for your own sites in your piercloud.",
 };
@@ -2301,7 +2301,9 @@ function plainReason(part: string) {
 export function sourceReason(source: any = undefined) {
   const detail = source !== null && typeof source === "object" ? source.detail : "";
   const state = source !== null && typeof source === "object" ? source.state : "";
-  const retry = source !== null && typeof source === "object" ? when(source.retry_after) : "";
+  // One that has passed is no promise any more, and says nothing.
+  const retry = source !== null && typeof source === "object" && updateInstant(source.retry_after) > Date.now()
+    ? updateWhen(source.retry_after, undefined, true) : "";
   if (typeof detail === "string" && detail !== "") {
     const reasons = [...new Set(detail.split("; ").map((part) => part.trim()).filter((part) => part !== "").map(plainReason))];
     return reasons.join(", and ") + "." + (retry === "" ? "" : " Your piercloud asks it again " + retry + " or later.");
@@ -3001,8 +3003,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // only when there is more than one: a single pass is one number, and a line with
   // no pair at all is said exactly as it was before.
   installing: (version: any, progress: any, since: any) => {
-    const started = Date.parse(typeof since === "string" ? since : "");
-    const minutes = Number.isFinite(started) ? Math.max(0, Math.floor((Date.now() - started) / 60000)) : -1;
+    const started = agoSaid(Date.parse(typeof since === "string" ? since : ""));
     const pass = progress !== null && typeof progress === "object"
       && Number.isInteger(progress.pass) && Number.isInteger(progress.passes)
       && progress.pass >= 1 && progress.passes >= 2 && progress.pass <= progress.passes
@@ -3018,7 +3019,7 @@ export const UPDATE_COPY: Record<string, any> = {
     return "Approved, and installing " + (version === "" ? "the update" : version)
       + (progress !== null && typeof progress === "object" ? ": " + UPDATE_COPY.position(progress) : "")
       + pass
-      + (minutes < 0 ? "" : minutes === 0 ? ", started less than a minute ago" : ", started " + String(minutes) + " min ago")
+      + (started === "" ? "" : ", started " + started)
       + ". Your piercloud keeps working while it runs.";
   },
   // THE POSITION, IN THE PIERCLOUD'S OWN WORDS (user walk run 102, NEW-102-D,
@@ -3656,13 +3657,13 @@ export function updateInstant(value: any = undefined) {
 
 // ... AND ONE STYLE FOR EVERY INSTANT THIS PAGE DRAWS (updateNewsWhen), behind one set of walls:
 // an instant this page may not print is refused here, before any naming.
-export function updateWhen(value: any = undefined, now: any = undefined) {
+export function updateWhen(value: any = undefined, now: any = undefined, toCome = false) {
   const parsed = updateInstant(value);
   if (!Number.isFinite(parsed)) return "";
   if (parsed < WHEN_FIRST_MS || parsed >= WHEN_LAST_MS) return "";
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
   if (parsed - clockNow > WHEN_AHEAD_MAX_MS) return "";
-  return updateNewsWhen(parsed, clockNow);
+  return updateNewsWhen(parsed, clockNow, toCome);
 }
 
 // --- the update that happened (owner report 2026-12-18 20:17Z, pier-laptop) ---
@@ -3719,12 +3720,13 @@ function pastTimes(text: string, now: number) {
 }
 
 export function readerTimes(text: string, now: any = Date.now()) {
-  const said = pastTimes(text, now).replace(/(?:\b(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), )?\b(\d{2}):(\d{2}) UTC\b/gu,
-    (whole: string, day: any, month: any, year: any, hour: any, minute: any) => {
-      if (day === undefined) return utcHourHere(hour + ":" + minute, now);
+  const said = pastTimes(text, now).replace(/\b((?:at|on) )?(?:(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}), )?\b(\d{2}):(\d{2}) UTC\b/gu,
+    (whole: string, before: any = "", day: any, month: any, year: any, hour: any, minute: any) => {
+      if (day === undefined) return before + utcHourHere(hour + ":" + minute, now);
       if (!STORY_MONTHS.includes(month)) return whole;
       const at = Date.UTC(Number(year), STORY_MONTHS.indexOf(month), Number(day), Number(hour), Number(minute));
-      return updateNewsWhen(at, now).replace(/^on /u, "");
+      if (at > now) return before + updateNewsWhen(at, now, true).replace(/^on /u, "");
+      return before === "" ? agoSaid(at, now).replace(/^on /u, "") : agoSaid(at, now);
     });
   return said.replaceAll(" (" + browserZone() + ")", "");
 }
@@ -3751,11 +3753,11 @@ function dayStart(ms: any) {
 // tap says it in UTC (said-when.ts; Pier, 2026-12-28: "What happened to the time showing only relative
 // and a tap shows the absolute Z one? We need to stay consistent"). A moment still to come keeps the
 // reader's own clock: "today at 21:02", "on 24 Dec 2026 at 21:02". A slice's clock may be a little
-// ahead of the reader's, so the next minute is still "just now".
-export function updateNewsWhen(at: any, now: any = Date.now()) {
+// ahead of the reader's, so the next minute is still "just now", unless the caller knows it's to come.
+export function updateNewsWhen(at: any, now: any = Date.now(), toCome = false) {
   const when = new Date(at);
   if (!Number.isFinite(when.getTime())) return "";
-  if (when.getTime() - now < 60_000) return agoSaid(when.getTime(), now);
+  if (!toCome && when.getTime() - now < 60_000) return agoSaid(when.getTime(), now);
   return (dayStart(now) === dayStart(at) ? "today"
     : "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }))
     + " at " + updateClock(when);

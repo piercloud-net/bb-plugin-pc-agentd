@@ -21,6 +21,7 @@ const NO_PRESS = new Set(["a", "button", "summary", "label", "option", "title"])
 /** "5 min ago" with its moment (milliseconds) in the mark. A day past the month keeps its "on", outside the press: a bare
  * "version 2026-11-21" would read as a version. */
 export function agoSaid(at: number, now: number = Date.now()): string {
+  if (agoOf(at, now) === "") return "";
   const digits = [...Math.floor(at).toString(4)].map((digit) => DIGITS[Number(digit)]).join("");
   return (agoStep(at, now) === "day" ? "on " : "") + agoOf(at, now) + digits + END;
 }
