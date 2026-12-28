@@ -2,11 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.124] - 2026-12-28
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Every past time on the piercloud's cards says how long ago it was: "5 min ago", "2h ago", "3d ago", then the day. A tap
+shows the same moment in UTC, and another tap goes back. Before, a card showed the reader's own clock, so two people
+looking at one card read two times. A moment still to come stays on the reader's clock.
+
+The Updates card names the update a restart is for.
 <!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The Updates card names the update a restart is for (closes #730)
+- The cards say how long ago, and a tap says it in UTC (closes #732)
 
 
 ## [0.2.123] - 2026-12-28
