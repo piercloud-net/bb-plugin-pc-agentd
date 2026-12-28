@@ -18033,6 +18033,16 @@ cases.nameChip = async () => {
       "https://id.test.piercloud.net");
     eq("a BYOH box's own home name still names its own IdP",
       who.idpOrigin("home.pier.piercloud.site"), "https://id.pier.piercloud.site");
+    // WHERE home OPENS PI ROAM, bb IS AT home-bb (pc-home-app roam). With no IdP named there,
+    // "Sign out" ended bb's session only and the person was signed in again at once.
+    eq("bb's own address names the slice's IdP too",
+      (await ask(live, { ...gate, host: "home-bb.test.piercloud.net" })).body.idp, "https://id.test.piercloud.net");
+    eq("... and as the direct Host it wins over a forwarded one",
+      who.sliceHost("home-bb.test.piercloud.net", "home.evil.piercloud.net"), "home-bb.test.piercloud.net");
+    eq("... and no other name of the slice does, nor one that only looks like it",
+      ["home-piroam.test.piercloud.net", "home-.test.piercloud.net", "home-bbx.test.piercloud.net", "homebb.test.piercloud.net",
+        "home-bb-x.test.piercloud.net", "x.home-bb.test.piercloud.net", "home-bb.test"].map((host: any) => who.idpOrigin(host)),
+      ["", "", "", "", "", "", ""]);
     // AN UNREADABLE RECORD IS AN ANSWER, NOT A THROW: the alias still draws, and no
     // name is claimed.
     rmSync(record, { force: true });
