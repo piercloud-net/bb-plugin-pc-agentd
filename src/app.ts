@@ -3994,14 +3994,15 @@ export function updateVersionLines(view: any = undefined, now: any = Date.now())
 }
 
 // releaseCheckLine is the piercloud's OWN version check, dated (main, 2026-12-20).
-// generated_at is the instant the updater's last run wrote its document, so it is the
-// one fact that dates the check itself: without it the card could say what this
-// piercloud runs and what it will run, and nothing about whether anything was still
-// looking -- which is how two pierclouds whose DAILY apt runs fell 2 h 11 m apart read
-// as one stuck release check. It is drawn the way every other instant on this page is
-// (updateWhen), so a stamp no clock can vouch for (the wrapped apt clock, a document
-// from an older tool) draws NO check rather than a date, and a document that carries no
-// stamp invents none.
+// The one fact that dates it is WHEN THE LOOK REALLY HAPPENED: the console's answer to this
+// page's question (server.ts's showOffer draws it into checked_at), or, where the console
+// answered nothing, the instant the slice's own updater recorded for its last real look. Two
+// pierclouds whose DAILY apt runs fell 2 h 11 m apart once read as one stuck release check, and a
+// page of the person's own once printed the instant of its OWN reading as the check's -- so the
+// stamp is the look's and no write of the file's. It is drawn the way every other instant on this
+// page is (updateWhen), so a stamp no clock can vouch for (the wrapped apt clock, a document from
+// an older tool) draws NO check rather than a date, and a document that carries no instant
+// invents none.
 export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   // THE CHECK, AND NOT THE DOCUMENT'S LAST WRITE (user-walk run 69, NEW-68-A, 2026-12-21).
   // This line drew the updater's generated_at, so on tutto and test it read "Checked for a
@@ -4012,14 +4013,17 @@ export function releaseCheckLine(view: any = undefined, now: any = Date.now()) {
   // own answer to "is there a new piercloud version", read on this page's own behalf, and
   // its age said out loud beside it.
   //
-  // generated_at is the fallback and never the subject: a piercloud whose releases are its
-  // own (own_machine) and a platform that did not answer leave the slice's own hourly run as
-  // the only check there was, and that is still a true date.
-  const own = view !== null && view !== undefined && typeof view === "object" && typeof view.checked_at === "string"
+  // ... AND THE DATE IS THE LOOK'S OWN INSTANT OR NOTHING (main 2026-12-29, user walk run 451).
+  // This line's second source was the document's generated_at -- the instant the file was last
+  // WRITTEN, which every run moves, a page's own ask included. On a machine of the person's own,
+  // whose block was "not-asked" with no instant, a sidebar read "Checked for a new piercloud
+  // version 10:35 (17 minutes ago)" while the card opened beside it, in the same minute, read
+  // "10:52", both under "Your piercloud checks once an hour." generated_at is never the date of a
+  // check: server.ts now reads the instant of the last real look (console_offer.checked_at, which
+  // a block that is not an answer carries too), and a document that has none draws NO check at all
+  // rather than the write that asked for one.
+  const stamp = view !== null && view !== undefined && typeof view === "object" && typeof view.checked_at === "string"
     ? view.checked_at : "";
-  const stamp = own !== "" ? own
-    : view !== null && view !== undefined && typeof view === "object" && typeof view.generated_at === "string"
-      ? view.generated_at : "";
   const checked = stamp === "" ? "" : updateWhen(stamp, now);
   return checked === "" ? "" : UPDATE_COPY.releaseCheck(checked);
 }

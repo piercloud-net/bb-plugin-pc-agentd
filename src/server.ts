@@ -3310,6 +3310,34 @@ function updateDocumentOffer(doc: any = undefined) {
   return value("unavailable", { reason: "the piercloud's own check could not be prepared" });
 }
 
+/**
+ * updateDocumentLooked is WHEN THE SLICE LAST REALLY LOOKED, as its own document records it, or "":
+ * the instant in console_offer.checked_at, whatever answer word stands beside it.
+ *
+ * WHY THIS IS NOT updateDocumentOffer's JOB (main 2026-12-29, user walk run 451). "not-asked" is not
+ * an answer and that reader refuses the block, which is right for the OFFER and wrong for the
+ * INSTANT. A machine of the person's own is never asked about an offer, so its block is
+ * {"answer":"not-asked","checked_at":<the machine's last real look>} -- pc-tenant's updater writes
+ * the instant of the look it really made, and main's rule is that the document's generated_at is
+ * never the date of a check (pc-tenant #9092). Dropping the instant with the answer left the card
+ * dating the check from the last WRITE of the file, which every run moves, a page's own ask
+ * included: two pages of one piercloud printed two times in one minute (10:35 beside 10:52).
+ *
+ * The block is read under the same closed key set and word list as the answer above it, so a block
+ * this build cannot vouch for dates nothing.
+ */
+export function updateDocumentLooked(doc: any = undefined) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return "";
+  const raw = doc.console_offer;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "";
+  for (const key of Object.keys(raw)) {
+    if (!UPDATE_DOCUMENT_OFFER_KEYS.includes(key)) return "";
+  }
+  if (!UPDATE_DOCUMENT_OFFER_WORDS.includes(typeof raw.answer === "string" ? raw.answer : "")) return "";
+  const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
+  return updateIntentStamp(at);
+}
+
 function windowProblem(window: any = undefined) {
   if (window === null || typeof window !== "object" || Array.isArray(window)) return "the window is not an object";
   for (const key of Object.keys(window)) {
@@ -7045,9 +7073,14 @@ function handlers(bb: any = undefined) {
       // ... AND THE SLICE'S OWN ANSWER DATES THE LINE TOO: when the platform drawn above came from
       // the document's console_offer, the instant that check was made is the one the card's check
       // line owes (the same rule, one source over). A read that did not answer dates nothing.
+      // ... AND A BLOCK THAT IS NOT AN ANSWER STILL DATES THE LOOK IT RECORDED (main 2026-12-29,
+      // user walk run 451): see updateDocumentLooked. A machine of the person's own is never asked
+      // about an offer, so its block is "not-asked" WITH the instant of its last real look; refusing
+      // the offer must not throw the instant away, because the card's only other date was the
+      // document's last write. Where there is no such block the line dates nothing (app.ts).
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
-        ? updateIntentStamp(platformAt) : "";
+        ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
       // withdrawal that was the answer to that very check, and never printed the dated line; on
