@@ -3354,7 +3354,16 @@ export const UPDATE_COPY: Record<string, any> = {
   // jitter; a slice before it keeps the distro's 06:00 with an hour), so the words are the
   // document's own schedule and never a constant in this file. installPassText is the one
   // place the clock becomes words, and the sentence below is the one place it is drawn.
-  patchPass: (text: any) => "System packages install by themselves " + text + ".",
+  //
+  // ... AND THE PASS CATCHES UP AFTER THE PIERCLOUD WAS AWAY (user walk 441-A, 2026-12-29):
+  // tutto's card read "every day at 08:30, up to 30 minutes later" over "The last system patch
+  // run finished yesterday at 17:13", and pier's over "yesterday at 14:52". Both were true: the
+  // timer is Persistent= (pc-tenant's drop-in), so a machine that was off or asleep at 08:30
+  // runs the missed pass when it comes back (tutto booted at 15:46Z and ran it at 15:59Z; pier
+  // resumed at 13:52:50Z and ran it at 13:52:58Z). Say so beside the clock so a late last run
+  // is not read as the schedule being wrong.
+  patchPass: (text: any) => "System packages install by themselves " + text
+    + ". If your piercloud is off or asleep at that time, they install soon after it is back on.",
   // ONE FACT, ONE SENTENCE (user walk run 113, NEW-113-A, pier's own laptop slice, 2026-12-21
   // 14:58:38Z). This line said "System patches install by themselves. It has run, but the time
   // of the last run is not known." and, four lines under it, patchLastRunUnknown said "The last
