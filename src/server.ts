@@ -5844,7 +5844,7 @@ async function askLogin(bb: any, id: string, code: string | undefined = undefine
   if (code !== undefined && !loginDoors.has(id)) {
     const view = await askLogin(bb, id, undefined, door);
     if (view.status !== "pending") return view;
-    loginDoors.set(id, door);
+    startedAt(door, { id });
   }
   const [method, body, wait]: [string, any, number | undefined] = code === undefined ? ["GET", undefined, undefined] : ["POST", { code }, gate.EXCHANGE_MS];
   if (door !== "") return finishedOnGate(bb, door, id, gate.door(method, "/v1/login/" + id, body, wait, door));
