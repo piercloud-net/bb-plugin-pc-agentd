@@ -13718,8 +13718,9 @@ cases.updatesUnanswered = async () => {
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   // A MACHINE OF SOMEBODY'S OWN, AS THE UPDATER WRITES IT (main 2026-12-29; pc-tenant #9092): its
   // console_offer is NOT an answer ("not-asked") and it carries the instant of the last REAL look,
-  // which is not the instant the file was written twenty minutes later.
-  const lookedAt = stamp(Date.now() - 20 * 60_000);
+  // which is not the instant the file was written -- finding 453-A: the card printed the minute it
+  // was opened as the check's, while the look it dated was 15 minutes old.
+  const lookedAt = stamp(Date.now() - 15 * 60_000);
   writeFileSync(statusPath, JSON.stringify({
     v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
     console_offer: { answer: "not-asked", checked_at: lookedAt },
@@ -13746,6 +13747,16 @@ cases.updatesUnanswered = async () => {
     check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
     const why = app.loaded.checkWhyLine(unasked);
     eq("... and the check line says when the next check comes", why, app.loaded.UPDATE_COPY.checkHourly);
+    // 453-A, SIXTH SIGHTING, AS THE LINE IT WAS MEASURED ON: the card printed "Checked for a new
+    // piercloud version 11:32" -- the minute it was opened -- while the look it dates was 15 minutes
+    // old. The page's own ask moves the document's generated_at, which is now above this line at
+    // "now"; the instant drawn is the look's.
+    eq("... and the line says the LOOK's age, not the minute the card was opened",
+      app.loaded.releaseCheckLine(unasked),
+      "Checked for a new piercloud version " + app.loaded.updateWhen(lookedAt) + ".");
+    check("... which is not the instant the document was written",
+      !app.loaded.releaseCheckLine(unasked).includes(app.loaded.updateWhen(stamp(Date.now()))),
+      app.loaded.releaseCheckLine(unasked));
     // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
     fail = false;
     const started = Date.now();
@@ -21066,7 +21077,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a machine of the person's own, which the console offers nothing",
-        doc: { own_machine: true },
+        // ITS OWN RECORD IS THE ONLY ONE THERE IS (main 2026-12-29): the platform is never asked about
+        // an offer here, so the block is "not-asked" with the instant of the look the machine made.
+        doc: { own_machine: true,
+          console_offer: { answer: "not-asked", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 200, body: { state: "unavailable", error: "own machine" } },
         said: "dated",
       },
