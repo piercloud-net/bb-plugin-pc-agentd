@@ -5,12 +5,17 @@
 // The gate asks the provider and the secrets broker keeps the tokens (pc-tenant gate/internal/signin/door.go). No answer
 // to this side carries one. A finished sign-in is OFF until the person says yes with their passkey, on the broker's page.
 //
-// ONLY WHEN THE PIERCLOUD SAYS SO: PC_SIGNINS_SOCKET names the door. Unset, sign-ins stay the relay's.
+// PC_SIGNINS_SOCKET names the door. Unset, sign-ins are the relay's while there is one, and the gate's own door's without
+// it (relayoff.ts): nobody else can make one there.
 // Pi Roam's Accounts screen does the same (pc-tenant slice_piroam/files/plugins/pc-accounts/gate.ts).
 import { request } from "node:http";
 import { connect } from "node:net";
+import { relayOff } from "./relayoff.ts";
 
-const doorSocket = () => process.env.PC_SIGNINS_SOCKET || "";
+/** Where every gate has its door (pc-tenant slice_egress_gate, pc-egress-net). */
+const GATE_DOOR = "/run/pc-egress-gate/signins.sock";
+/** The gate's door now, "" where sign-ins are the relay's. */
+export const doorSocket = () => process.env.PC_SIGNINS_SOCKET || (relayOff() ? GATE_DOOR : "");
 const brokerSocket = () => process.env.PC_SECRETS_ADMIN_SOCKET || "/run/pc-secrets/admin.sock";
 const MAX_ANSWER = 64 * 1024;
 const READ_MS = 5000;
@@ -35,13 +40,16 @@ function sentence(value: unknown): string {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, 400) : "";
 }
 
-/** One request to the gate's door. A refusal is the gate's own sentence, and `unknown` is a sign-in it doesn't hold. */
-export function door(method: string, path: string, body: unknown = undefined, timeout = READ_MS): Promise<any> {
+/** One request to the gate's door. A refusal is the gate's own sentence, and `unknown` is a sign-in it doesn't hold.
+ * `socketPath`: the door a sign-in was started at, so its code goes there also when the switch file has gone since. */
+export function door(method: string, path: string, body: unknown = undefined, timeout = READ_MS, socketPath = doorSocket()): Promise<any> {
+  // Node takes an empty path as localhost's port 80, and a sign-in code must never go there.
+  if (socketPath === "") return Promise.reject(new Error(SILENT));
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
     const silent = () => reject(new Error(SILENT));
     const req = request({
-      socketPath: doorSocket(), path, method, timeout,
+      socketPath, path, method, timeout,
       headers: payload === null ? {} : { "Content-Type": "application/json", "Content-Length": String(payload.length) },
     }, (res) => {
       const chunks: Buffer[] = [];
@@ -67,8 +75,8 @@ export function door(method: string, path: string, body: unknown = undefined, ti
 }
 
 /** Every stored sign-in. A row this build can't read is no answer: half a list would hide an account. */
-export async function kept(): Promise<Kept[]> {
-  const answer = await door("GET", "/v1/signins");
+export async function kept(socketPath = doorSocket()): Promise<Kept[]> {
+  const answer = await door("GET", "/v1/signins", undefined, READ_MS, socketPath);
   if (!Array.isArray(answer.signins)) throw new Error(SILENT);
   return answer.signins.map((one: any) => {
     const strings = [one?.provider, one?.id, one?.secret].every((value) => typeof value === "string" && value !== "");

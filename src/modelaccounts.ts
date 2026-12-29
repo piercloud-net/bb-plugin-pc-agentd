@@ -15,6 +15,7 @@
 // both pierclouds, and the page learns no second vocabulary. No value and no
 // stand-in is in any answer this module reads: a secret's NAME, its kind, its
 // number, its nickname and a yes/no.
+import { readFileSync } from "node:fs";
 import { connect } from "node:net";
 
 const brokerSocket = () => process.env.PC_SECRETS_ADMIN_SOCKET || "/run/pc-secrets/admin.sock";
@@ -37,7 +38,7 @@ export type GateAccount = {
   on: boolean;
   ended: boolean;
 };
-export type GateRow = { id: string; name: string; signin: boolean; accounts: GateAccount[] };
+export type GateRow = { id: string; name: string; signin: boolean; keep_warm: boolean; accounts: GateAccount[] };
 /** A provider the person added themselves that doesn't count: their name for it ("" when it can't be read that far) and
  * the broker's sentence why. */
 export type OwnOff = { name: string; why: string };
@@ -76,7 +77,7 @@ function broker(ask: Record<string, unknown>): Promise<any> {
         // page prints it (gatesignins' broker does the same): the peer's text is not this
         // side's copy, and an unbounded one would fill the card.
         const said = sentence(answer?.message, 400);
-        finish(null, new Error(said !== "" ? said : SILENT));
+        finish(null, Object.assign(new Error(said !== "" ? said : SILENT), { code: answer?.code }));
       }
     });
   });
@@ -114,7 +115,10 @@ function account(one: any, row: string): GateAccount {
 /** Every account the gate keeps, in the person's order. A row this build cannot
  * read is NO answer: half a list would hide an account. */
 export async function accounts(): Promise<GateAccounts> {
-  const answer = await broker({ op: "model-accounts" });
+  return listOf(await broker({ op: "model-accounts" }));
+}
+
+function listOf(answer: any): GateAccounts {
   if (!Array.isArray(answer.providers)) throw new Error(SILENT);
   const providers: GateRow[] = answer.providers.map((row: any) => {
     const id = sentence(row?.id, 64);
@@ -123,6 +127,8 @@ export async function accounts(): Promise<GateAccounts> {
       id,
       name: sentence(row?.name, 80) || id,
       signin: row?.signin === true,
+      // On unless the person switched it off.
+      keep_warm: row?.keep_warm !== false,
       accounts: row.accounts.map((one: any) => account(one, id)),
     };
   });
@@ -135,6 +141,34 @@ export async function accounts(): Promise<GateAccounts> {
       .map((one: any) => ({ name: sentence(one?.name, 200), why: sentence(one?.why, 600) }))
       .filter((one: OwnOff) => one.why !== ""),
   };
+}
+
+/** The providers with a model that keeps a prompt prefix, from the release's own table of models. No table, no switch. */
+function cachingProviders(): Set<string> {
+  try {
+    const table = JSON.parse(readFileSync(process.env.PC_MODELS_CATALOG_FILE || "/etc/pc-agentd/models-catalog.json", "utf8")).providers;
+    return new Set(Object.keys(table).filter((id) => Array.isArray(table[id]) && table[id].some((model: any) => model?.prompt_cache !== undefined)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The rows "Keep cache warm" is drawn for, as the relay's provider list has them. */
+export function warmRows(list: GateAccounts): any[] {
+  const caching = cachingProviders();
+  return list.providers.filter((row) => caching.has(row.id))
+    .map((row) => ({ id: row.id, label: row.name, prompt_caching: true, keep_warm: row.keep_warm }));
+}
+
+/** Switch one provider's "Keep cache warm". The broker refuses when somebody changed the list since it was read. A yes or
+ * no for one provider undoes nobody's change, so it is read and asked once more. */
+export async function keepWarm(provider: string, on: boolean): Promise<void> {
+  const ask = async () => listOf(await broker({ op: "model-choose", provider, keep_warm: on, rev: (await accounts()).rev }));
+  const list = await ask().catch((error) => {
+    if (error?.code !== "changed") throw error;
+    return ask();
+  });
+  if (list.providers.find((row) => row.id === provider)?.keep_warm !== on) throw new Error(SILENT);
 }
 
 /** The broker's own delete: the account's secret leaves this piercloud, which is what
