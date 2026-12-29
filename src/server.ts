@@ -5813,14 +5813,42 @@ async function finishedLogin(bb: any, id: string, view: any) {
 
 // --- sign-ins on the secret gate (gatesignins.ts) -----------------------------
 
-/** The sign-ins started here, by id: the gate's answer doesn't name the account. `door` is where it was started, which
- * stays true when the switch file goes away meanwhile. `end` is the last step, once. */
-type GateLogin = { door: string; provider: string; account: string; isNew: boolean; end?: Promise<any> };
+/** The sign-ins started here, by id: the gate's answer doesn't name the account. `end` is the last step, once. */
+type GateLogin = { provider: string; account: string; isNew: boolean; end?: Promise<any> };
 const gateLogins = new Map<string, GateLogin>();
 
-/** The gate's door for a sign-in that is open, "" when it is the relay's. */
-function doorOf(id: string): string {
-  return gateLogins.get(id)?.door ?? gate.doorSocket();
+/** Where each sign-in was started, by id: the gate's door, or "" for the relay. The switch file can come or go while one
+ * is open, and its code belongs only there. */
+const loginDoors = new Map<string, string>();
+
+function startedAt(door: string, view: any) {
+  if (view.id === "") return view;
+  if (loginDoors.size >= 64) loginDoors.delete([...loginDoors.keys()][0]);
+  loginDoors.set(view.id, door);
+  return view;
+}
+
+/** The door of an open sign-in, or null for one the relay had when it was switched off. One this process doesn't know
+ * (the plugin started again) is looked for at the door of now. */
+function doorOf(id: string): string | null {
+  const door = loginDoors.get(id) ?? gate.doorSocket();
+  return door === "" && relayOff() ? null : door;
+}
+
+const LOGIN_OVER = { status: "failed", message: "This sign-in is over. Sign in again." };
+
+/** Ask an open sign-in's door: how it stands, or with `code` finish it. */
+async function askLogin(bb: any, id: string, code: string | undefined = undefined, door = doorOf(id)): Promise<any> {
+  if (door === null) return loginView(LOGIN_OVER);
+  // A code is sent only to a door that has this sign-in: one this process doesn't know is asked for first.
+  if (code !== undefined && !loginDoors.has(id)) {
+    const view = await askLogin(bb, id, undefined, door);
+    if (view.status !== "pending") return view;
+    loginDoors.set(id, door);
+  }
+  const [method, body, wait]: [string, any, number | undefined] = code === undefined ? ["GET", undefined, undefined] : ["POST", { code }, gate.EXCHANGE_MS];
+  if (door !== "") return finishedOnGate(bb, door, id, gate.door(method, "/v1/login/" + id, body, wait, door));
+  return finishedLogin(bb, id, loginView(await adminRequest(method, "/v1/login/" + id, body === undefined ? undefined : JSON.stringify(body))));
 }
 
 /** Every account and whether it is a sign-in. Two stores hold accounts now and the relay numbers from its own alone, so a
@@ -5865,13 +5893,13 @@ async function startOnGate(door: string, input: any) {
     const view = loginView(answer);
     if (view.id !== "") {
       if (gateLogins.size >= 16) gateLogins.delete([...gateLogins.keys()][0]);
-      gateLogins.set(view.id, { door, provider: input.provider, account, isNew });
+      gateLogins.set(view.id, { provider: input.provider, account, isNew });
     }
     return view;
   }
 }
 
-async function finishedOnGate(bb: any, id: string, request: Promise<any>) {
+async function finishedOnGate(bb: any, door: string, id: string, request: Promise<any>) {
   const answer = await request.catch((error) => {
     if (error.unknown !== true) throw error;
     return { status: "failed", message: error.message };
@@ -5880,15 +5908,15 @@ async function finishedOnGate(bb: any, id: string, request: Promise<any>) {
   const started = gateLogins.get(id);
   if (view.status !== "done" || started === undefined) return view;
   // A last step that failed can be tried again.
-  started.end ??= endOnGate(bb, started, view, answer).catch((error) => { started.end = undefined; throw error; });
+  started.end ??= endOnGate(bb, door, started, view, answer).catch((error) => { started.end = undefined; throw error; });
   return started.end;
 }
 
 /** The gate stored it. Two accounts of one person at one provider share one plan, so a new one is taken back (the gate only
  * knows who signed in once it is stored). After "Sign in again" nothing is taken back: it is only said. One that is still
  * on the relay isn't compared, or a person could not move it. Then the passkey, unless the person said yes before. */
-async function endOnGate(bb: any, started: GateLogin, view: any, answer: any) {
-  const signIns = view.account === "" ? [] : await gate.kept(started.door).catch(() => []);
+async function endOnGate(bb: any, door: string, started: GateLogin, view: any, answer: any) {
+  const signIns = view.account === "" ? [] : await gate.kept(door).catch(() => []);
   const twin = signIns.find((one) => one.provider === started.provider && one.id !== started.account
     && one.person.toLowerCase() === view.account.toLowerCase());
   if (twin !== undefined && started.isNew) {
@@ -6636,22 +6664,15 @@ function handlers(bb: any = undefined) {
     },
     "login.start": async (input: any) => {
       const door = gate.doorSocket();
-      if (door !== "") return startOnGate(door, input);
-      return startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) }))));
+      if (door !== "") return startedAt(door, await startOnGate(door, input));
+      return startedAt("", startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) })))));
     },
     // The pasted code is used once, here, and dropped with this stack frame.
-    "login.finish": async (input: any) => {
-      const door = doorOf(input.id);
-      if (door !== "") return finishedOnGate(bb, input.id, gate.door("POST", "/v1/login/" + input.id, { code: input.code.trim() }, gate.EXCHANGE_MS, door));
-      return finishedLogin(bb, input.id, loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() }))));
-    },
-    "login.poll": async (input: any) => {
-      const door = doorOf(input.id);
-      if (door !== "") return finishedOnGate(bb, input.id, gate.door("GET", "/v1/login/" + input.id, undefined, undefined, door));
-      return finishedLogin(bb, input.id, loginView(await adminRequest("GET", "/v1/login/" + input.id)));
-    },
+    "login.finish": async (input: any) => askLogin(bb, input.id, input.code.trim()),
+    "login.poll": async (input: any) => askLogin(bb, input.id),
     "login.cancel": async (input: any) => {
       const door = doorOf(input.id);
+      if (door === null) return { ok: true };
       if (door !== "") await gate.door("DELETE", "/v1/login/" + input.id, undefined, undefined, door);
       else await adminRequest("DELETE", "/v1/login/" + input.id);
       return { ok: true };

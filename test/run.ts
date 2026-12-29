@@ -19575,6 +19575,7 @@ cases.withoutRelay = async () => {
   const door = createHttpServer((req, res) => {
     asked.push(req.method + " " + req.url);
     req.resume();
+    if (req.url?.endsWith("/" + "f".repeat(32))) { res.writeHead(404, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "This sign-in is over. Start again." })); return; }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(req.url === "/v1/signins" ? { signins: [] }
       : { id, provider: "anthropic", flow: "paste", url: "https://claude.ai/oauth/authorize?x=1", status: "pending", on: false, expires_at: 1 }));
@@ -19639,6 +19640,19 @@ cases.withoutRelay = async () => {
     eq("a sign-in stays at its door when the switch file goes away", asked, ["GET /v1/login/" + id, "POST /v1/login/" + id, "DELETE /v1/login/" + id]);
     eq("... and an empty door reaches nothing", await gate.door("GET", "/").then(() => "answered", () => "silent"), "silent");
     eq("the relay was asked nothing", relay.state.requests.length, 0);
+
+    const old = await handlers["login.start"]({ provider: "anthropic" });
+    const before = [relay.state.requests.length, asked.length];
+    writeFileSync(off, "");
+    process.env.PC_SIGNINS_SOCKET = join(dir, "door");
+    const over = await handlers["login.finish"]({ id: old.id, code: "c0de" });
+    eq("a sign-in of the relay's is over once the relay is off", [before[0] > 0, over.status, over.message], [true, "failed", "This sign-in is over. Sign in again."]);
+    eq("... and cancelling it is no error", await handlers["login.cancel"]({ id: old.id }), { ok: true });
+    eq("... and neither door got its code", [relay.state.requests.length, asked.length], before);
+    const stranger = "f".repeat(32);
+    asked.length = 0;
+    eq("a sign-in this process doesn't know", (await handlers["login.finish"]({ id: stranger, code: "c0de" })).status, "failed");
+    eq("... is asked for before its code is sent", asked, ["GET /v1/login/" + stranger]);
   } finally {
     delete process.env.PC_SIGNINS_SOCKET;
     delete process.env.PC_MODEL_RELAY_OFF_FILE;
