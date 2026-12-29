@@ -3557,7 +3557,7 @@ export const UPDATE_COPY: Record<string, any> = {
   lastFailedSuperseded: (version: any, when: any) => "An earlier attempt to update to version " + version
     + " did not install" + (when === "" ? "" : " (" + when + ")") + ".",
 
-  // THE RESTART SENTENCE NAMES ITS WINDOW (lane stale-dates, 2026-12-22; main's ruling). It read
+  // THE RESTART SENTENCE NAMES WHAT IT WAS FOR (lane stale-dates, 2026-12-22; main's ruling). It read
   // "The last service restart for updates ran 12/20/2026, 4:00:52 AM." over a piercloud that
   // restarted at 15:01:39Z the same day to finish 0.3.207001 (user walk run 160, Pier's own laptop
   // slice). The fact is the document's patch_restart and its one writer is scripts/pc-release-update's
@@ -3565,13 +3565,14 @@ export const UPDATE_COPY: Record<string, any> = {
   // a userspace soft-reboot, or needrestart's services -- while the restart that finishes a RELEASE
   // update is do_restart() and leaves last_result {action: "restart"} instead. So the instant was
   // right and the name was wrong: "for updates" reads as the last restart that finished an update.
-  // The console prints the same fact as "Last restart in your update window", and both surfaces now
-  // say the one phrase, so a person reading either knows WHICH restart they are being told about.
+  // AND IT NAMES THE PACKAGES, NOT THE WINDOW: a release's own restart can happen in the window too,
+  // so "the last restart in your update window" was false as soon as one had. The console prints the
+  // same fact as "Last restart for packages", and both surfaces say the one phrase.
   // The kind is still read (and still the same closed vocabulary) but it no longer changes the
   // sentence: a services restart and a userspace reboot are one fact about one window, and the
   // console's own row is where the kind's tail is drawn.
-  patchRestart: (_kind: any, when: any) => "The last restart in your update window was " + when + ".",
-  patchRestartFailed: (when: any) => "The last restart in your update window (" + when + ") did not finish. We'll try again in your next window.",
+  patchRestart: (_kind: any, when: any) => "The last restart for packages was " + when + ".",
+  patchRestartFailed: (when: any) => "The last restart for packages (" + when + ") did not finish. We'll try again in your next window.",
 };
 const UPDATE_DAY_LABEL: Record<string, any> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 
