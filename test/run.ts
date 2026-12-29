@@ -17687,6 +17687,95 @@ cases.updatesOpenAsksAgain = async () => {
   }
 };
 
+cases.updatesVerdictNeedsItsCheck = async () => {
+  // A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT (main, 2026-12-29; user walk RUN 472-C,
+  // tenant tutto 17:00Z). The card read "Your piercloud is up to date / …and nothing newer is
+  // offered / Checked for a new piercloud version just now" while this piercloud's own record had
+  // answered NOTHING at its last look (console_offer {answer unknown, checked_at 16:28:57Z}), 26
+  // minutes after 0.3.261 was withdrawn under it. The decider had said the honest thing all along:
+  // state "unchecked", headline "Your piercloud runs version 0.3.260".
+  const dir = mkdtempSync(join(tmpdir(), "pc-verdict-check-"));
+  const statusPath = join(dir, "update-status.json");
+  const storyPath = join(dir, "story.json");
+  const spool = join(dir, "spool");
+  mkdirSync(spool);
+  // THE CONSOLE ANSWERS NOTHING: a 500 is the read this record was written after.
+  const intent = createHttpServer((req, res) => { res.writeHead(500); res.end("no"); });
+  await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
+  const port = (intent.address() as any).port;
+  const before: any = {
+    status: process.env.PC_UPDATE_STATUS_FILE, story: process.env.PC_UPDATE_STORY_FILE,
+    spool: process.env.PC_UPDATE_SPOOL, url: process.env.PC_UPDATE_INTENT_URL,
+    alias: process.env.PC_TENANT_USER, failed: process.env.PC_CONVERGE_FAILED_FILE,
+    reason: process.env.PC_CONVERGE_REASON_FILE, stopped: process.env.PC_CONVERGE_STOPPED_FILE,
+  };
+  process.env.PC_UPDATE_STATUS_FILE = statusPath;
+  process.env.PC_UPDATE_STORY_FILE = storyPath;
+  process.env.PC_UPDATE_SPOOL = spool;
+  process.env.PC_UPDATE_INTENT_URL = "http://127.0.0.1:" + port + "/pc-update/intent";
+  process.env.PC_TENANT_USER = "tutto";
+  process.env.PC_CONVERGE_FAILED_FILE = join(dir, "converge.failed");
+  process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
+  process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
+  // tutto's document at 17:00:5xZ, field for field from GET /pc-update/progress: up to date by its
+  // own older word, an install that finished at 12:36:46Z, and a last look that answered nothing.
+  const document = (offer: any) => ({
+    v: 1, state: "up_to_date", generated_at: "2026-12-29T16:28:57Z",
+    running: { version: "0.3.260" },
+    last_result: { action: "apply", version: "0.3.260", at: "2026-12-29T12:35:57Z", outcome: "applied" },
+    updated: { version: "0.3.260", at: "2026-12-29T12:36:46Z", chain: "confirmed", from_version: "0.3.259" },
+    console_offer: offer,
+  });
+  writeFileSync(statusPath, JSON.stringify(document({ answer: "unknown", checked_at: "2026-12-29T16:28:57Z" })) + "\n");
+  // THE ACCOUNT THE CARD DREW: the up-to-date story, in the decider's own words.
+  writeFileSync(storyPath, JSON.stringify({
+    state: "up_to_date", version: "0.3.260", headline: "Your piercloud is up to date",
+    sentences: ["Your piercloud runs version 0.3.260 and nothing newer is offered.",
+      "Last good backup: 29 Dec 2026, 12:20 UTC."],
+  }) + "\n");
+  const realNow = Date.now;
+  Date.now = () => Date.parse("2026-12-29T17:00:52Z");
+  const server = await loadServer(undefined);
+  let registered: any;
+  server.default({
+    providers: { register: () => ({ dispose: () => {} }) },
+    onDispose: () => {},
+    rpc: { register: (contract: any, handlers: any) => { registered = { contract, handlers }; } },
+  });
+  const open = () => registered.handlers["updates.status"]({ open: true });
+  try {
+    const view = await open();
+    eq("no check backed the claim, so the card draws the plain fact",
+      [view.story?.state, view.story?.headline], ["unchecked", "Your piercloud runs version 0.3.260"]);
+    eq("... and the last good backup is kept, once", view.story?.sentences, ["Last good backup: 29 Dec 2026, 12:20 UTC."]);
+    eq("... and no verdict sentence survives in it", /up to date|nothing newer/iu.test(JSON.stringify(view.story)), false);
+    eq("... and the card dates the look that really happened", view.checked_at, "2026-12-29T16:28:57Z");
+    const facts = server.updateReleaseFacts(view);
+    eq("... and the facts publish no verdict either", [facts.state, facts.headline],
+      ["", "Your piercloud runs version 0.3.260"]);
+    // THE CONTROL: the same words over a record whose check ANSWERED, 22 minutes after the install
+    // -- a finished check says it, and it stands, with that check's own time.
+    writeFileSync(statusPath, JSON.stringify(document({ answer: "none", checked_at: "2026-12-29T16:58:00Z" })) + "\n");
+    const backed = await open();
+    eq("a check that answered keeps the claim", [backed.story?.state, backed.story?.headline],
+      ["up_to_date", "Your piercloud is up to date"]);
+    eq("... and the facts carry it again", server.updateReleaseFacts(backed).state, "up_to_date");
+  } finally {
+    Date.now = realNow;
+    intent.close();
+    const restore = (name: string, value: any) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+    restore("PC_UPDATE_STATUS_FILE", before.status);
+    restore("PC_UPDATE_STORY_FILE", before.story);
+    restore("PC_UPDATE_SPOOL", before.spool);
+    restore("PC_UPDATE_INTENT_URL", before.url);
+    restore("PC_TENANT_USER", before.alias);
+    restore("PC_CONVERGE_FAILED_FILE", before.failed);
+    restore("PC_CONVERGE_REASON_FILE", before.reason);
+    restore("PC_CONVERGE_STOPPED_FILE", before.stopped);
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 cases.updatesReleaseRoute = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-release-route-"));
   const statusPath = join(dir, "update-status.json");

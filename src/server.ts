@@ -6964,14 +6964,27 @@ function handlers(bb: any = undefined) {
           own.sentences = kept([own.headline, ...own.sentences], updateVersion(own.version)).slice(1);
         }
       }
+      // THE PIERCLOUD'S OWN STORY, HELD BEFORE THE CONSOLE MAY SPEAK OVER IT (main, 2026-12-29): it
+      // is the account the plain fact below is composed from where no check backs a claim.
+      const sliceStory = (view as any).story;
       const composed = updateStoryFromConsole((view as any).platform);
-      if (composed !== null) {
+      // ... AND AN ACCOUNT THAT DOES NOT KNOW DOES NOT OUTRANK IT (main, 2026-12-29; RUN 472-C): the
+      // console's story is its own account, composed where it answered something. A platform answer
+      // this reader does not vouch for (state "unknown", the failed read) carries no sentence a card
+      // may draw over the slice's, so the slice's story stands.
+      if (composed !== null && UPDATE_INTENT_ANSWERS.includes((view as any).platform?.state)) {
         (view as any).story = composed;
       } else if (updateStorySupersededByWithdrawal((view as any).story, (view as any).platform)) {
         // A console that composed nothing: the old rule, unchanged -- a story about the release
         // the console said was taken back cannot go on drawing "did not finish" over it.
         (view as any).story = null;
       }
+      // A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT (main, 2026-12-29; RUN 472-C): see
+      // updateStoryVerdictBacked. One gate, after both composers, so the card, the settings line and
+      // every other surface read one answer.
+      const unbackedVerdict = updateStoryClaimsVerdict((view as any).story)
+        && !updateStoryVerdictBacked(view, read.doc);
+      if (unbackedVerdict) (view as any).story = updateStoryPlainFact(view, sliceStory);
       // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
       // release was taken back. The document is the record the withdrawal is written into
       // (updateWithdrawn), so the offer and the press fall away HERE, once, rather than in
@@ -7009,6 +7022,12 @@ function handlers(bb: any = undefined) {
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
         ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);
+      // ... AND WHERE NO CHECK BACKED THE CLAIM, THE LINE DATES THIS PIERCLOUD'S OWN LAST LOOK
+      // (main, 2026-12-29): a card that says what runs and nothing about being current says when
+      // THIS piercloud last looked, and its own record is the only clock for that. Another reader's
+      // answer (the console's, just now) is not this machine's look, and dating the line with it
+      // is what made a check 32 minutes old read as this minute's (RUN 472-C).
+      if (unbackedVerdict) (view as any).checked_at = updateDocumentLooked(read.doc);
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
       // withdrawal that was the answer to that very check, and never printed the dated line; on
@@ -7169,6 +7188,106 @@ function updateCheckAnswered(view: any, doc: any = undefined) {
     && updateDocumentLooked(doc) !== "";
 }
 
+// ------------------------------------------------------ a verdict and the check behind it ----
+//
+// A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT, AT ITS OWN TIME (main, 2026-12-29; user
+// walk RUN 472-C, tenant tutto). The card read "Your piercloud is up to date / Your piercloud runs
+// version 0.3.260 and nothing newer is offered / Checked for a new piercloud version just now" over
+// a record whose own check had answered NOTHING 32 minutes earlier (console_offer: answer "unknown",
+// checked_at 16:28:57Z), one hour after 0.3.261 was withdrawn under it (RUN 471-B). The slice's own
+// decider had said so honestly -- its story that minute was state "unchecked", headline "Your
+// piercloud runs version 0.3.260" -- and the account on screen was one that claimed more than the
+// record did.
+//
+// SO THE CLAIM IS GATED HERE, ONCE, WHERE THE STORY EVERY SURFACE DRAWS IS DECIDED: the words that
+// say a piercloud is current survive only where this piercloud's own record holds a check that
+// ANSWERED, whose instant is not older than the last thing that happened here (an install, a
+// withdrawal, an ending). Everywhere else the story becomes THE PLAIN FACT -- what runs, and the
+// last good backup -- which is the decider's own word for a check it could not make (pc-install's
+// updateStoryConsoleUnread), so no surface invents a sentence either.
+//
+// A MACHINE OF THE PERSON'S OWN IS NEVER ASKED about an offer (pc-tenant #3418): its own record is
+// the whole truth, so the claim stands on the document's own word -- the exemption app.ts's
+// up-to-date arm already keeps.
+const UPDATE_VERDICT_STATES = ["up_to_date"];
+// The sentences this product composes for that claim, in both composers' own words ("Your piercloud
+// is up to date", "...and nothing newer is offered", app.ts's "the current release"). A closed list,
+// because a claim has words and a word this list does not know is not one this build may vouch for.
+const UPDATE_VERDICT_WORDS = [/\bup to date\b/iu, /\bnothing newer is\b/iu, /\bthe current release\b/iu];
+
+/** updateStoryClaimsVerdict is whether a story claims this piercloud is current. */
+export function updateStoryClaimsVerdict(story: any) {
+  if (story === null || typeof story !== "object" || Array.isArray(story)) return false;
+  if (UPDATE_VERDICT_STATES.includes(story.state)) return true;
+  const said = [typeof story.headline === "string" ? story.headline : "",
+    ...(Array.isArray(story.sentences) ? story.sentences.filter((line: any) => typeof line === "string") : [])].join(" ");
+  return UPDATE_VERDICT_WORDS.some((word) => word.test(said));
+}
+
+/** updateReleaseLastEventMs is WHEN SOMETHING LAST HAPPENED ON THIS PIERCLOUD, from the record's own
+ * instants (the last attempt's ending, the withdrawal, the release that went in, the attempt that
+ * began), or 0. A check older than this cannot be the check that speaks for the piercloud today. */
+function updateReleaseLastEventMs(view: any) {
+  const seen = [view?.last_result?.at, view?.withdrawn?.at, view?.updated?.at, view?.fell_back?.at,
+    view?.attempt_started]
+    .map((one: any) => (typeof one === "string" && one !== "" ? Date.parse(one) : NaN))
+    .filter((ms: number) => Number.isFinite(ms));
+  return seen.length === 0 ? 0 : Math.max(...seen);
+}
+
+/**
+ * updateStoryVerdictBacked is whether the claim may be said (see the block above): this piercloud's
+ * own record holds a check that ANSWERED, and nothing that happened here is newer than it.
+ *
+ * THREE SHAPES, AND ONE ANSWER EACH. A block the reader vouches for (updateDocumentOffer) is an
+ * answer with its instant: the claim survives only while no event is newer. A block that answered
+ * NOTHING -- "unknown", or "not-asked" on a hosted slice -- is a check that did not finish: it backs
+ * no claim, whatever the document's state word still says, and that is the shape RUN 472-C found.
+ * No block at all is an updater older than console_offer: the slice's own state word is then the
+ * only record of its check, and the card goes on saying what it said before this gate existed.
+ */
+export function updateStoryVerdictBacked(view: any, doc: any) {
+  if (view !== null && typeof view === "object" && view.own_machine === true) return true;
+  const raw = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc.console_offer : null;
+  const block = raw !== null && typeof raw === "object" && !Array.isArray(raw);
+  const answered = updateDocumentOffer(doc);
+  if (answered !== null) {
+    const at = Number.isFinite(answered.at) ? answered.at : 0;
+    return at > 0 && at >= updateReleaseLastEventMs(view);
+  }
+  if (block) return false;
+  return true;
+}
+
+/**
+ * updateStoryPlainFact is the one story a card may draw where no check stands behind a claim (main,
+ * 2026-12-29): the release this piercloud runs, the last good backup, and nothing else. It is the
+ * decider's own word for a check that could not ask, composed here because the account on screen is
+ * one that claims more than the record does -- and it is composed from the RECORD's facts, never
+ * from the claim's sentences, so no half of the old account survives in it.
+ *
+ * "Last good backup" is pc-install's own sentence (updateStoryBackup), carried verbatim from the
+ * slice's account where it has one, because it is a fact about this machine and not a claim about
+ * its version. When a check was last made is not here: the card dates that line itself (app.ts
+ * releaseCheckLine, off the record's own instant).
+ */
+export function updateStoryPlainFact(view: any, own: any = undefined) {
+  const running = updateVersion(view?.running);
+  const headline = running === "" ? "Update your piercloud" : "Your piercloud runs version " + running;
+  // ONE BACKUP SENTENCE, THE SLICE'S OWN FIRST: the account on screen may be the console's and
+  // the slice's story is the one written by the machine that made the backup. Two of them (one
+  // from each) would date one backup twice, which is the stutter this projection already refuses
+  // for the running release (updateStoryRestatesRuns).
+  let backup = "";
+  for (const said of [own, view?.story]) {
+    if (backup !== "") break;
+    const lines = said !== null && typeof said === "object" && Array.isArray(said.sentences) ? said.sentences : [];
+    const found = lines.find((line: any) => typeof line === "string" && /^Last good backup:/u.test(line));
+    if (typeof found === "string") backup = found;
+  }
+  return { state: "unchecked", headline, sentences: backup === "" ? [] : [backup], action: null };
+}
+
 export function updateReleaseFacts(view: any = undefined) {
   const source = view !== null && typeof view === "object" ? view : {};
   const progress = source.progress !== null && typeof source.progress === "object" ? source.progress : null;
@@ -7272,7 +7391,12 @@ export function updateReleaseFacts(view: any = undefined) {
   // ... AND THE ONE COMPOSER'S OWN WORDS WHERE ITS STATE IS A WORD THIS BUILD DOES NOT KNOW: the
   // card then says what the slice said ("Your piercloud runs version 0.3.260") instead of inventing
   // a verdict. Absent wherever the state is known, so every page that draws none is unchanged.
-  if (storyState !== "" && knownStoryState === "" && storyHeadline !== "") facts.headline = storyHeadline;
+  // ... AND NEVER THE VERDICT ITSELF (main, 2026-12-29): a headline that claims this piercloud is
+  // current is the one sentence a page may not inherit from an account it cannot check.
+  if (storyState !== "" && knownStoryState === "" && storyHeadline !== ""
+    && !updateStoryClaimsVerdict({ state: storyState, headline: storyHeadline, sentences: [] })) {
+    facts.headline = storyHeadline;
+  }
   // THE POSITION THE SLICE DECIDED (NEW-238-A), and only where it decided one: a count over
   // the whole update where its total can be stood behind, the part in plain words where it
   // cannot ("part 2 of 2"), and the finished moment once it ended (NEW-240-A: {done, age}).
