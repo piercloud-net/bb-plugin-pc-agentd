@@ -193,7 +193,10 @@ function declaration() {
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
       expiredHint: "Your piercloud refused the key. Set a new one in this plugin's settings.",
-      installUrl: "https://pcad.it",
+      // bb requires this string; its picker shows it only on "CLI not found",
+      // which this provider never answers (the agent runs on the piercloud).
+      // It names the product page, the same page for every piercloud.
+      installUrl: "https://www.piercloud.net/",
       iconTint: { light: "#2F7D6E", dark: "#2F7D6E" },
     },
     maintenance: { health: true, usage: false, installation: false },
