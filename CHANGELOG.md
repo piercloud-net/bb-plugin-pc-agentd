@@ -13,14 +13,6 @@ system-package line says that a pass missed while the piercloud was off or aslee
 "today" or "tomorrow" from the timer's own next run. The provider's install link names the product page.
 <!-- USER-EDITABLE SECTION END -->
 
-### 💼 Other
-
-- The system-package line says a pass missed while off or asleep runs on return (closes #743)
-- The package pass line takes its day from the timer next run, so an open window says today (closes #745)
-- The provider's install link names the product page (closes #741)
-- The check line dates the look the piercloud recorded, never the write of its document (closes #747)
-- The Updates page's window and restart buttons open the update page (closes #749)
-
 
 ## [0.2.125] - 2026-12-29
 
