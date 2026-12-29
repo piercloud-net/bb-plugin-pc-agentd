@@ -5514,6 +5514,48 @@ cases.app = async () => {
     "every day at " + hourHere("06:00") + ", up to an hour later");
   eq("... and a timer this build could not read is given no time",
     loaded.installPassText(null), "");
+  // 444-B (user walk 444, 2026-12-29): at 08:32 Rome, inside the still-open 08:30-09:00
+  // window, the card read "tomorrow between 08:30 and 09:00" because the clock had passed
+  // 08:30. The day is the timer's own next run; only once the whole window is over is the
+  // next day's run the next.
+  const passClock = { at: "07:30", jitter_minutes: 30 };
+  eq("the pass's next run is today while the timer's own next run is in today's open window",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T07:32:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  eq("... still today at the end of the window before it is over",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T07:59:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  eq("... and tomorrow once its whole window has passed",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T08:01:00Z"), "Europe/Rome"),
+    "tomorrow between 08:30 and 09:00");
+  eq("... and tomorrow when the timer's own next run is tomorrow, even before today's hour",
+    loaded.installNextText({ ...passClock, next: "2026-12-30T07:55:00Z" }, Date.parse("2026-12-29T07:00:00Z"), "Europe/Rome"),
+    "tomorrow between 08:30 and 09:00");
+  eq("... and no hour is claimed for a catch-up still ahead outside the window",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T15:10:00Z" }, Date.parse("2026-12-29T15:00:00Z"), "Europe/Rome"),
+    "");
+  eq("... and a document without the timer's next run keeps the clock's answer",
+    loaded.installNextText(passClock, Date.parse("2026-12-29T06:00:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  {
+    const server = await loadServer();
+    eq("the timer's own next run is read from list-timers json",
+      server.timerNextFromList('[{"next":1798531036652055,"unit":"apt-daily-upgrade.timer"}]'),
+      "2026-12-29T07:57:16.652Z");
+    eq("... and installPassNext passes systemd's answer through",
+      await server.installPassNext(() => '[{"next":1798531036652055,"unit":"apt-daily-upgrade.timer"}]'),
+      "2026-12-29T07:57:16.652Z");
+    eq("... and names nothing when systemd cannot say",
+      await server.installPassNext(() => { throw new Error("no systemd here"); }), "");
+    eq("... and a unit with no next value names nothing",
+      server.timerNextFromList('[{"next":1798531036652055,"unit":"another.timer"}]'), "");
+    const withNext = server.updatePatch({}, null,
+      { at: "07:30", jitter_minutes: 30, next: "2026-12-29T07:57:16Z" }, "Europe/Rome");
+    eq("... and the next run rides in the card's install_pass",
+      withNext.install_pass, { at: "07:30", jitter_minutes: 30, next: "2026-12-29T07:57:16Z", zone: "Europe/Rome" });
+    eq("... and a next that is not an instant is dropped",
+      server.updatePatch({}, null, { at: "07:30", jitter_minutes: 30, next: "not a date" }, "").install_pass.next, "");
+  }
   const passPatch = { pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
     unattended: true, last_success: "2026-12-24T07:03:20Z", last_success_untrusted: false,
     install_pass: { at: "07:30", jitter_minutes: 30 } };
