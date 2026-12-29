@@ -22,6 +22,7 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
@@ -1330,14 +1331,58 @@ function installTimerWanted() {
   return false;
 }
 
-// installPassSchedule is that timer's one daily instant and its jitter, in minutes; null when
-// no unit could be read or the calendar is not the one daily form this card can date. "off" is
-// the other half of the answer: the units were read and systemd is not wanted to start this
-// timer (see installTimerWanted), so there is no hour AND no install coming until it is turned
-// back on -- two different things a card may not say with one blank. systemd's own next elapse
-// is not on disk (it lives on D-Bus and moves with every activation), so the next occurrence is
-// drawn from the link, the mask and the calendar.
-export function installPassSchedule() {
+// timerNextFromList is the next run apt-daily-upgrade.timer names, from systemctl list-timers
+// --output=json (microseconds since the epoch, systemd 255 on the slices), as an ISO instant or
+// "". A value outside 2020-2100 is another unit or another clock, never a date this card prints.
+export function timerNextFromList(text: any = "", unit: any = "apt-daily-upgrade.timer") {
+  if (typeof text !== "string" || text.length > 64 * 1024) return "";
+  let rows: any;
+  try { rows = JSON.parse(text); } catch { return ""; }
+  if (!Array.isArray(rows)) return "";
+  const row = rows.find((entry: any) => entry !== null && typeof entry === "object" && entry.unit === unit);
+  const micros = row ? Number(row.next) : NaN;
+  if (!Number.isFinite(micros)) return "";
+  const ms = Math.floor(micros / 1000);
+  if (ms < Date.UTC(2020, 0, 1) || ms > Date.UTC(2100, 0, 1)) return "";
+  return new Date(ms).toISOString();
+}
+
+// installPassNext asks systemd for that timer's own next elapse, or "" where it cannot say.
+// The calendar files give the hour and jitter, but only systemd knows WHICH elapse is next:
+// at 08:32 in Rome, inside an open 08:30-09:00 window whose run had not happened yet, the
+// calendar alone moved the run to tomorrow (user walk 444-B, 2026-12-29).
+// The call is async and runs beside the other status reads: systemd can be slow under load
+// and a synchronous child would stall every RPC of this server for its whole timeout.
+export function installPassNext(run: any = undefined) {
+  const call = typeof run === "function"
+    ? run
+    : (args: any) => new Promise((resolve, reject) => {
+      execFile("systemctl", args, { encoding: "utf8", timeout: 2000, maxBuffer: 64 * 1024 }, (error: any, stdout: any) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    });
+  return Promise.resolve()
+    .then(() => call(["list-timers", "--all", "--no-pager", "--output=json", "apt-daily-upgrade.timer"]))
+    .then((text: any) => timerNextFromList(text))
+    .catch(() => "");
+}
+
+// installPassRead is installPassSchedule with the timer's own next elapse, asked of systemd
+// beside the other snapshot reads while the timer is wanted; null and off stay as they are.
+async function installPassRead() {
+  const schedule = installPassSchedule("");
+  if (schedule === null || schedule.off) return schedule;
+  return { ...schedule, next: await installPassNext() };
+}
+
+// installPassSchedule is that timer's one daily instant and its jitter, in minutes; next is
+// the elapse systemd names, supplied by installPassRead (never read here synchronously); null
+// when no unit could be read or the calendar is not the one daily form this card can date.
+// "off" is the other half of the answer: the units were read and systemd is not wanted to start
+// this timer (see installTimerWanted), so there is no hour AND no install coming until it is
+// turned back on -- two different things a card may not say with one blank.
+export function installPassSchedule(next: any = "") {
   const files = [APT_INSTALL_TIMER];
   try {
     for (const name of readdirSync(APT_INSTALL_TIMER_DROPIN).sort()) {
@@ -1372,14 +1417,16 @@ export function installPassSchedule() {
   if (!read) return null;
   const at = /^\*-\*-\*\s+([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/.exec(calendar);
   if (at === null || Number(at[1]) > 23) return null;
+  const off = !installTimerWanted();
   return {
     at: String(Number(at[1])).padStart(2, "0") + ":" + at[2],
     jitter_minutes: Math.round(jitter / 60),
-    off: !installTimerWanted(),
+    off,
+    next: off || typeof next !== "string" ? "" : next,
   };
 }
 
-function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
+export function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
   if (apt === null || typeof apt !== "object" || Array.isArray(apt)) return null;
   const plain = (value: any) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
   const pending = plain(apt.pending);
@@ -1404,6 +1451,9 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
   // THE PASS THIS CARD MAY DATE: the schedule read from the machine's timer, normalized here
   // like every other fact (a clock this build cannot vouch for is null, never a guessed hour),
   // and drawn by patchLines in one sentence of its own (installPassText).
+  const passNext = installPass !== null && typeof installPass === "object"
+    && typeof installPass.next === "string" && installPass.next !== ""
+    && Number.isFinite(Date.parse(installPass.next)) ? installPass.next : "";
   const pass = installPass !== null && typeof installPass === "object"
     && typeof installPass.at === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(installPass.at)
     ? {
@@ -1411,6 +1461,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
       jitter_minutes: Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 && installPass.jitter_minutes < 1440
         ? installPass.jitter_minutes : 0,
       off: installPass.off === true,
+      next: passNext,
     }
     : null;
   // Read once: both answers below are about the same run, and the history log is a bounded
@@ -1450,7 +1501,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     // The daily package pass, when this build could read the machine's timer: its instant and
     // the jitter the timer itself carries. null is "no clock this card can state", and the
     // card then says what the packages do and gives no time.
-    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
+    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, next: pass.next, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
     // ... AND WHETHER THE PASS IS COMING AT ALL: true only when this build READ the units and
     // systemd is not wanted to start them. A unit it could not read says false (not "off"),
     // because "cannot tell" must never become "nothing will install them".
@@ -2414,7 +2465,7 @@ async function runEndSnapshot() {
   }
 }
 
-function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
+function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "", passSchedule: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null, held: null,
     // This boot's own id, read where the snapshot was built: the card draws the
@@ -2546,7 +2597,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),
-    patch: updatePatch(doc.apt, doc.patch_restart, installPassSchedule(), (updateWindow(doc.window) || { timezone: "" }).timezone),
+    patch: updatePatch(doc.apt, doc.patch_restart, passSchedule === undefined ? installPassSchedule("") : passSchedule, (updateWindow(doc.window) || { timezone: "" }).timezone),
     // The root tool's own word that an approved update is owed but waits for
     // the piercloud's start-up work to end (pc-tenant one-approval-update):
     // the card says it waits instead of claiming an install that is not
@@ -6806,8 +6857,8 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, story, move] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot()]);
-      const view = updatesView(read.doc, read.problem, read.boot_id);
+      const [read, story, move, passSchedule] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot(), installPassRead()]);
+      const view = updatesView(read.doc, read.problem, read.boot_id, passSchedule);
       // THE SLICE'S ONE POSITION, BESIDE ITS ONE STORY (NEW-238-A / NEW-240-A): validated
       // here and drawn by the facts route and the card, never recomputed.
       (view as any).move = updateMoveView(move);
