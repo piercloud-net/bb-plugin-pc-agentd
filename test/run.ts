@@ -4223,8 +4223,10 @@ cases.app = async () => {
     if (realTenantUser === undefined) delete process.env.PC_TENANT_USER;
     else process.env.PC_TENANT_USER = realTenantUser;
     for (const platform of [timedOut, fivexx, garbage]) {
+      // THE LOOK DATES THE LINE AND THE DOCUMENT'S WRITE DOES NOT (main 2026-12-29): the instant
+      // is the last real look, the write is five minutes later, and the line never says the write.
       const view = { state: "up_to_date", running: "0.3.211", offers: [], platform,
-        generated_at: "2026-12-23T09:00:00Z" };
+        checked_at: "2026-12-23T09:00:00Z", generated_at: "2026-12-23T09:05:00Z" };
       eq("the platform did not answer this page", loaded.platformAnswered(view), false);
       const lines = loaded.updateVersionLines(view).map((line: any) => String(line.text));
       eq("no up-to-date claim is made over it",
@@ -5545,6 +5547,21 @@ cases.app = async () => {
       withNext.install_pass, { at: "07:30", jitter_minutes: 30, next: "2026-12-29T07:57:16Z", zone: "Europe/Rome" });
     eq("... and a next that is not an instant is dropped",
       server.updatePatch({}, null, { at: "07:30", jitter_minutes: 30, next: "not a date" }, "").install_pass.next, "");
+    // THE INSTANT OF THE LAST REAL LOOK, FROM A BLOCK THAT IS NOT AN ANSWER (main 2026-12-29, user
+    // walk run 451; pc-tenant #9092): a machine of the person's own is never asked about an offer,
+    // so its console_offer is "not-asked" WITH the instant of the look it made. The offer is still
+    // not drawn (updateDocumentOffer refuses the word); the date is not thrown away with it.
+    eq("a block that is not an answer still dates the look it recorded",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2026-12-29T10:00:04Z" } }),
+      "2026-12-29T10:00:04Z");
+    eq("... and a word this build does not know dates nothing",
+      server.updateDocumentLooked({ console_offer: { answer: "someday", checked_at: "2026-12-29T10:00:04Z" } }), "");
+    eq("... nor does a key the writer does not write",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2026-12-29T10:00:04Z", note: "x" } }), "");
+    eq("... nor a clock no reader can vouch for",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2217-04-03T07:05:30Z" } }), "");
+    eq("... nor a document with no block at all",
+      [server.updateDocumentLooked({}), server.updateDocumentLooked(null)], ["", ""]);
   }
   const passPatch = { pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
     unattended: true, last_success: "2026-12-24T07:03:20Z", last_success_untrusted: false,
@@ -5605,29 +5622,35 @@ cases.app = async () => {
     loaded.patchLines({ pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
       unattended: true, last_success: "", last_success_untrusted: true }, false, null)
       .filter((line: string) => /not known/.test(line)).length, 1);
-  // THE PIERCLOUD'S OWN CHECK, DATED: generated_at is the last run of the updater
-  // (pc-release-update.service), hourly on a hosted slice, and it is the number a
-  // person needs to see that the check itself is alive.
+  // THE PIERCLOUD'S OWN CHECK, DATED BY THE LOOK ITSELF (main 2026-12-29): checked_at is the
+  // instant of the last REAL look at the release source -- the console's answer, or the slice's
+  // own record of the look its updater made. It is the number a person needs to see that the
+  // check is alive.
   const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  eq("the card dates the piercloud's own version check, from the document",
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
+  // ... AND THE DOCUMENT'S OWN WRITE IS NOT THAT INSTANT: generated_at moves on every run,
+  // including the run a page's own ask starts, so a view carrying only that carries no check.
+  const wroteAt = new Date(Date.now() - 3 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  eq("the card dates the piercloud's own version check, from the look it recorded",
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt, generated_at: wroteAt }),
     "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + ".");
+  eq("... and the last WRITE of the document is never that date",
+    loaded.releaseCheckLine({ ...upToDate, checked_at: "", generated_at: wroteAt }), "");
   // ... AND HOW LONG AGO THAT WAS (NEW-67-A), as every screen of the piercloud says it.
   const exactNow = Date.parse("2026-12-20T23:41:00Z");
   for (const [stamp, said] of [["2026-12-20T23:40:30Z", "just now"], ["2026-12-20T23:00:01Z", "40 min ago"],
     ["2026-12-20T21:41:00Z", "2h ago"], ["2026-12-17T23:41:00Z", "3d ago"]] as const) {
     eq("the check says how old it is (" + said + ")",
-      plainly(loaded.releaseCheckLine({ ...upToDate, generated_at: stamp }, exactNow)),
+      plainly(loaded.releaseCheckLine({ ...upToDate, checked_at: stamp }, exactNow)),
       "Checked for a new piercloud version " + said + ".");
   }
   eq("... and the release line it sits beside is unchanged by it",
-    loaded.updateVersionLines({ ...upToDate, generated_at: checkedAt }, justAfter).map((line: any) => line.text),
+    loaded.updateVersionLines({ ...upToDate, checked_at: checkedAt }, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
-  eq("a document with no stamp invents no check", loaded.releaseCheckLine({ ...upToDate, generated_at: "" }), "");
+  eq("a document with no instant invents no check", loaded.releaseCheckLine({ ...upToDate, checked_at: "" }), "");
   eq("... nor does a view this build never read",
     [loaded.releaseCheckLine(null), loaded.releaseCheckLine(undefined)], ["", ""]);
   eq("an instant no clock can vouch for is not printed as a check",
-    loaded.releaseCheckLine({ ...upToDate, generated_at: "2217-04-03T07:05:30Z" }), "");
+    loaded.releaseCheckLine({ ...upToDate, checked_at: "2217-04-03T07:05:30Z" }), "");
   // A PAGE OPEN ASKS FOR THE CHECK, AND SAYS SO WHILE IT WAITS (main's rule 4, 2026-12-23;
   // server.ts's updateCheckAsk). The card draws the asking sentence while the ask is pending,
   // re-reads once a second, and falls back to the dated line the moment the ask stops being
@@ -5638,13 +5661,13 @@ cases.app = async () => {
   // withdrawn…", five settled reads over twelve minutes, never the dated line). A page with a dated
   // check draws it; the word is for a page with nothing else to say.
   eq("a page that has a dated check draws it, whatever the ask is doing",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: true }),
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: checkedAt, checking: true }),
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt }));
   eq("... and the dated line comes back the moment it is not pending",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: false }),
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: checkedAt, checking: false }),
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt }));
   eq("... while a view that carries no date at all still says a check is being made",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: "", checking: true }),
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: "", generated_at: wroteAt, checking: true }),
     "Checking for a new piercloud version…");
   eq("a pending check is read once a second",
     loaded.updateMoving({ view: { checking: true }, known: null, reading: false }), 1000);
@@ -13647,8 +13670,14 @@ cases.updatesUnanswered = async () => {
   process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
   process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // A MACHINE OF SOMEBODY'S OWN, AS THE UPDATER WRITES IT (main 2026-12-29; pc-tenant #9092): its
+  // console_offer is NOT an answer ("not-asked") and it carries the instant of the last REAL look,
+  // which is not the instant the file was written -- finding 453-A: the card printed the minute it
+  // was opened as the check's, while the look it dated was 15 minutes old.
+  const lookedAt = stamp(Date.now() - 15 * 60_000);
   writeFileSync(statusPath, JSON.stringify({
     v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
+    console_offer: { answer: "not-asked", checked_at: lookedAt },
   }));
   // ONE MODULE FOR EVERY READ: the point of the second half is the cache, and loadServer's own
   // random query would give each call a fresh one.
@@ -13663,7 +13692,8 @@ cases.updatesUnanswered = async () => {
   try {
     const unasked = await read();
     eq("a console that did not answer is no answer, not an empty one", unasked.platform.state, "unknown");
-    eq("... and the card dates no check it did not make", unasked.checked_at, "");
+    eq("... and the card dates the look the machine recorded, not the write of its own file",
+      unasked.checked_at, lookedAt);
     const app = await loadAppInTemp("pc-unanswered-");
     const lines = app.loaded.updateVersionLines(unasked).map((line: any) => line.text).join(" ");
     check("no surface calls a piercloud current over a read that did not happen",
@@ -13671,6 +13701,16 @@ cases.updatesUnanswered = async () => {
     check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
     const why = app.loaded.checkWhyLine(unasked);
     eq("... and the check line says when the next check comes", why, app.loaded.UPDATE_COPY.checkHourly);
+    // 453-A, SIXTH SIGHTING, AS THE LINE IT WAS MEASURED ON: the card printed "Checked for a new
+    // piercloud version 11:32" -- the minute it was opened -- while the look it dates was 15 minutes
+    // old. The page's own ask moves the document's generated_at, which is now above this line at
+    // "now"; the instant drawn is the look's.
+    eq("... and the line says the LOOK's age, not the minute the card was opened",
+      app.loaded.releaseCheckLine(unasked),
+      "Checked for a new piercloud version " + app.loaded.updateWhen(lookedAt) + ".");
+    check("... which is not the instant the document was written",
+      !app.loaded.releaseCheckLine(unasked).includes(app.loaded.updateWhen(stamp(Date.now()))),
+      app.loaded.releaseCheckLine(unasked));
     // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
     fail = false;
     const started = Date.now();
@@ -13934,8 +13974,9 @@ cases.updatesPlatform = async () => {
       check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
         otherStaged?.headline);
       // THE CHECK LINE'S INSTANT IS THE ANSWER'S (NEW-68-A): a state the card reads as an answer
-      // but the check line does not leaves checked_at "" and dates the DOCUMENT's last write as
-      // "the check" -- the defect that line exists to prevent (review of #299).
+      // but the check line does not leaves checked_at "" and the card dates no check at all --
+      // the defect that line exists to prevent (review of #299; since main 2026-12-29 the line has
+      // no other source to fall back to).
       check("the withdrawn answer is an answer the check line can date", takenBack.checked_at !== "",
         String(takenBack.checked_at));
       // WHERE THE CONSOLE NAMED NO SENTENCE THE CARD FALLS BACK TO ITS OWN WORDS, AND STILL ABOUT
@@ -15981,9 +16022,12 @@ cases.updatesOneRecord = async () => {
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
       "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z", now) + ".");
-    eq("... a card with no answer of its own keeps the document's own check",
-      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z", now) + ".");
+    // ... AND A CARD WITH NO INSTANT OF A LOOK DATES NOTHING (main 2026-12-29, user walk run 451):
+    // the document's generated_at is the last WRITE of the file, which every run moves -- a page's own
+    // ask included -- so it dated two pages of one piercloud differently. The slice records its look,
+    // and where it recorded none there is no date to print.
+    eq("... and the write of the document is never the check's date",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now), "");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
@@ -16033,7 +16077,7 @@ cases.updatesDayForm = async () => {
       "The last restart in your update window was " + words + ".");
     eq("... and on the check the card dates",
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
-        generated_at: date.toISOString() }, olderNow),
+        checked_at: date.toISOString() }, olderNow),
       "Checked for a new piercloud version " + words + ".");
   } finally {
     Date.now = realNow;
@@ -17037,10 +17081,12 @@ cases.connectReadBound = async () => {
 cases.checkWhy = async () => {
   const { dir, loaded } = await loadAppInTemp("pc-check-why-");
   try {
+    // THE LOOK'S OWN INSTANT, AND A LATER WRITE BESIDE IT (main 2026-12-29): the sentence explains
+    // the dated line above it, and that line is this instant and never the document's generated_at.
     const pierCard = {
       own_machine: true,
-      checked_at: "",
-      generated_at: "2026-12-21T14:02:20Z",
+      checked_at: "2026-12-21T14:02:20Z",
+      generated_at: "2026-12-21T14:40:00Z",
       platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
     };
     eq("a check the piercloud makes by itself says so",
@@ -17055,7 +17101,8 @@ cases.checkWhy = async () => {
     for (const [state, reason] of [["unknown", "http"], ["unknown", "timeout"], ["unknown", "unreachable"],
       ["unknown", "throttled"], ["unknown", "runs-offered"], ["unknown", "wat"], ["unavailable", ""]]) {
       eq("a hosted piercloud says the same when the read was " + state + " " + reason,
-        loaded.checkWhyLine({ own_machine: false, checked_at: "", generated_at: "2026-12-21T14:02:20Z",
+        loaded.checkWhyLine({ own_machine: false, checked_at: "2026-12-21T14:02:20Z",
+          generated_at: "2026-12-21T14:40:00Z",
           platform: { state, reason, from: "", to: "", offer: "" } }),
         "Your piercloud checks once an hour.");
     }
@@ -17076,8 +17123,8 @@ cases.checkWhy = async () => {
     // ... AND "A DATED CHECK" IS THE LINE'S OWN ANSWER, not a stamp this function can parse: a stamp
     // releaseCheckLine refuses (a clock no reader can vouch for) draws no line, and a sentence under
     // it would explain a check the card never dated.
-    const refusedStamp = { own_machine: true, checked_at: "", generated_at: "2025-06-01T10:00:00Z",
-      platform: { state: "unknown", reason: "http" } };
+    const refusedStamp = { own_machine: true, checked_at: "2217-04-03T07:05:30Z",
+      generated_at: "2025-06-01T10:00:00Z", platform: { state: "unknown", reason: "http" } };
     eq("a stamp the card will not draw is not one this sentence explains",
       [loaded.releaseCheckLine(refusedStamp), loaded.checkWhyLine(refusedStamp)], ["", ""]);
     eq("... and neither does a view that is not one", [loaded.checkWhyLine(null), loaded.checkWhyLine("x")], ["", ""]);
@@ -20944,7 +20991,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a failed attempt, and a console that did not answer either",
+        // THE SLICE'S OWN RECORD DATES THE LINE (main 2026-12-29): with no console answer the
+        // instant is the look the updater wrote down, never the document's generated_at.
         doc: { state: "failed", staged: { version: "0.3.223", arrived_at: stamp(Date.now() - 3 * 3600_000) },
+          console_offer: { answer: "unavailable", checked_at: stamp(Date.now() - 20 * 60_000) },
           last_result: { action: "apply", version: "0.3.223", at: stamp(Date.now() - 2 * 3600_000),
             outcome: "failed", detail: "0.3.223 was not installed" } },
         console: { status: 500, body: "<html>the console is down</html>" },
@@ -20963,8 +21013,8 @@ cases.checkEndsOnAnswer = async () => {
         said: "dated",
       },
       {
-        name: "a read that did not answer (http), and a document that still dates its own check",
-        doc: {},
+        name: "a read that did not answer (http), over the look the slice wrote down",
+        doc: { console_offer: { answer: "unknown", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 500, body: "<html>the console is down</html>" },
         said: "dated",
       },
@@ -20978,7 +21028,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a machine of the person's own, which the console offers nothing",
-        doc: { own_machine: true },
+        // ITS OWN RECORD IS THE ONLY ONE THERE IS (main 2026-12-29): the platform is never asked about
+        // an offer here, so the block is "not-asked" with the instant of the look the machine made.
+        doc: { own_machine: true,
+          console_offer: { answer: "not-asked", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 200, body: { state: "unavailable", error: "own machine" } },
         said: "dated",
       },
