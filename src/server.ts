@@ -6979,12 +6979,7 @@ function handlers(bb: any = undefined) {
         // the console said was taken back cannot go on drawing "did not finish" over it.
         (view as any).story = null;
       }
-      // A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT (main, 2026-12-29; RUN 472-C): see
-      // updateStoryVerdictBacked. One gate, after both composers, so the card, the settings line and
-      // every other surface read one answer.
-      const unbackedVerdict = updateStoryClaimsVerdict((view as any).story)
-        && !updateStoryVerdictBacked(view, read.doc);
-      if (unbackedVerdict) (view as any).story = updateStoryPlainFact(view, sliceStory);
+
       // ... AND ONE FACT BEATS BOTH READS (NEW-68-A): this piercloud's own record saying the
       // release was taken back. The document is the record the withdrawal is written into
       // (updateWithdrawn), so the offer and the press fall away HERE, once, rather than in
@@ -7022,12 +7017,25 @@ function handlers(bb: any = undefined) {
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
         ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);
-      // ... AND WHERE NO CHECK BACKED THE CLAIM, THE LINE DATES THIS PIERCLOUD'S OWN LAST LOOK
-      // (main, 2026-12-29): a card that says what runs and nothing about being current says when
-      // THIS piercloud last looked, and its own record is the only clock for that. Another reader's
-      // answer (the console's, just now) is not this machine's look, and dating the line with it
-      // is what made a check 32 minutes old read as this minute's (RUN 472-C).
-      if (unbackedVerdict) (view as any).checked_at = updateDocumentLooked(read.doc);
+      // A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT (main, 2026-12-29; RUN 472-C): see
+      // updateStoryVerdictBacked. One gate, after both composers and after the check line's own
+      // instant, so the card, the settings page and every other surface read one answer.
+      //
+      // THE CLAIM IS MADE IN TWO PLACES, AND BOTH ARE GATED: the story's words, and -- where a
+      // piercloud writes no story this build can read (an older pc-install, an unreadable file) --
+      // the document's own state word, which is what app.ts's up-to-date arm would draw instead.
+      // A piercloud in that shape gets the plain fact too, because a card with no story has nothing
+      // else to say.
+      const claimsVerdict = updateStoryClaimsVerdict((view as any).story)
+        || ((view as any).story === null && UPDATE_VERDICT_STATES.includes(view.state));
+      if (claimsVerdict && !updateStoryVerdictBacked(view, read.doc)) {
+        (view as any).story = updateStoryPlainFact(view, sliceStory);
+        // ... AND THE LINE DATES THIS PIERCLOUD'S OWN LAST LOOK: a card that says what runs and
+        // nothing about being current says when THIS piercloud last looked, and its own record is
+        // the only clock for that. Another reader's answer is not this machine's look, and dating
+        // the line with it is what made a check 41 minutes old read as this minute's (RUN 472-C).
+        (view as any).checked_at = updateDocumentLooked(read.doc);
+      }
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
       // withdrawal that was the answer to that very check, and never printed the dated line; on
@@ -7214,6 +7222,10 @@ const UPDATE_VERDICT_STATES = ["up_to_date"];
 // is up to date", "...and nothing newer is offered", app.ts's "the current release"). A closed list,
 // because a claim has words and a word this list does not know is not one this build may vouch for.
 const UPDATE_VERDICT_WORDS = [/\bup to date\b/iu, /\bnothing newer is\b/iu, /\bthe current release\b/iu];
+// ... AND THE ANSWERS THAT MAY BACK IT: the console's two words for "there is nothing newer to
+// offer" (updateDocumentOffer's "none", the intent reader's "current"). Every other answer either
+// says something is waiting or says the check did not finish.
+const UPDATE_VERDICT_ANSWERS = ["none", "current"];
 
 /** updateStoryClaimsVerdict is whether a story claims this piercloud is current. */
 export function updateStoryClaimsVerdict(story: any) {
@@ -7225,10 +7237,12 @@ export function updateStoryClaimsVerdict(story: any) {
 }
 
 /** updateReleaseLastEventMs is WHEN SOMETHING LAST HAPPENED ON THIS PIERCLOUD, from the record's own
- * instants (the last attempt's ending, the withdrawal, the release that went in, the attempt that
- * began), or 0. A check older than this cannot be the check that speaks for the piercloud today. */
+ * instants -- the run's ENDING (updateRunEnd, never last_result.at, which is when a run BEGAN:
+ * src/server.ts's own reader and app.ts's updateFailure both say so), the withdrawal, the release
+ * that went in, the attempt that began -- or 0. A check older than this cannot be the check that
+ * speaks for the piercloud today. */
 function updateReleaseLastEventMs(view: any) {
-  const seen = [view?.last_result?.at, view?.withdrawn?.at, view?.updated?.at, view?.fell_back?.at,
+  const seen = [view?.run?.ended_at, view?.withdrawn?.at, view?.updated?.at, view?.fell_back?.at,
     view?.attempt_started]
     .map((one: any) => (typeof one === "string" && one !== "" ? Date.parse(one) : NaN))
     .filter((ms: number) => Number.isFinite(ms));
@@ -7248,12 +7262,25 @@ function updateReleaseLastEventMs(view: any) {
  */
 export function updateStoryVerdictBacked(view: any, doc: any) {
   if (view !== null && typeof view === "object" && view.own_machine === true) return true;
+  const fresh = (at: number) => Number.isFinite(at) && at > 0 && at >= updateReleaseLastEventMs(view);
+  // THE CHECK THIS CARD WOULD DATE (app.ts releaseCheckLine): the console's own answer where this
+  // page got one -- its instant is checked_at -- and the record's block otherwise. ONLY AN ANSWER
+  // THAT SAYS NOTHING NEWER BACKS A VERDICT: "available" and "updating" say the opposite, and
+  // "unavailable" is the console saying its own check could not be prepared (updateDocumentOffer's
+  // words), so none of the three is a check that found nothing.
+  const live = view !== null && typeof view === "object" && view.platform !== null
+    && typeof view.platform === "object" ? view.platform.state : "";
+  if (typeof live === "string" && UPDATE_INTENT_ANSWERS.includes(live)) {
+    if (!UPDATE_VERDICT_ANSWERS.includes(live)) return false;
+    const at = typeof view.checked_at === "string" ? Date.parse(view.checked_at) : NaN;
+    return fresh(at);
+  }
   const raw = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc.console_offer : null;
   const block = raw !== null && typeof raw === "object" && !Array.isArray(raw);
   const answered = updateDocumentOffer(doc);
   if (answered !== null) {
-    const at = Number.isFinite(answered.at) ? answered.at : 0;
-    return at > 0 && at >= updateReleaseLastEventMs(view);
+    if (!UPDATE_VERDICT_ANSWERS.includes(answered.value.state)) return false;
+    return fresh(Number.isFinite(answered.at) ? answered.at : 0);
   }
   if (block) return false;
   return true;
@@ -7282,7 +7309,7 @@ export function updateStoryPlainFact(view: any, own: any = undefined) {
   for (const said of [own, view?.story]) {
     if (backup !== "") break;
     const lines = said !== null && typeof said === "object" && Array.isArray(said.sentences) ? said.sentences : [];
-    const found = lines.find((line: any) => typeof line === "string" && /^Last good backup:/u.test(line));
+    const found = lines.find((line: any) => typeof line === "string" && /^Last good backup(:| is from)/u.test(line));
     if (typeof found === "string") backup = found;
   }
   return { state: "unchecked", headline, sentences: backup === "" ? [] : [backup], action: null };

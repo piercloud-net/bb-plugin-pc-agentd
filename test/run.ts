@@ -17691,16 +17691,24 @@ cases.updatesVerdictNeedsItsCheck = async () => {
   // A VERDICT IS SAID ONLY WHEN A FINISHED CHECK SAYS IT (main, 2026-12-29; user walk RUN 472-C,
   // tenant tutto 17:00Z). The card read "Your piercloud is up to date / …and nothing newer is
   // offered / Checked for a new piercloud version just now" while this piercloud's own record had
-  // answered NOTHING at its last look (console_offer {answer unknown, checked_at 16:28:57Z}), 26
-  // minutes after 0.3.261 was withdrawn under it. The decider had said the honest thing all along:
-  // state "unchecked", headline "Your piercloud runs version 0.3.260".
+  // answered NOTHING at its last look (console_offer {answer unknown, checked_at 16:28:57Z}), five
+  // minutes before 0.3.261 was withdrawn under it (withdrawn.at 16:33:59Z, test's own record). The
+  // decider had said the honest thing all along: state "unchecked", headline "Your piercloud runs
+  // version 0.3.260".
   const dir = mkdtempSync(join(tmpdir(), "pc-verdict-check-"));
   const statusPath = join(dir, "update-status.json");
   const storyPath = join(dir, "story.json");
   const spool = join(dir, "spool");
   mkdirSync(spool);
-  // THE CONSOLE ANSWERS NOTHING: a 500 is the read this record was written after.
-  const intent = createHttpServer((req, res) => { res.writeHead(500); res.end("no"); });
+  // THE CONSOLE ANSWERS NOTHING AT FIRST -- a 500 is the read this record was written after -- and
+  // then answers, in the two words the gate must tell apart: "none" (nothing newer is offered) and
+  // "available" (a release IS waiting).
+  let consoleAnswer: any = null;
+  const intent = createHttpServer((req, res) => {
+    if (consoleAnswer === null) { res.writeHead(500); res.end("no"); return; }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(consoleAnswer));
+  });
   await new Promise<void>((done) => intent.listen(0, "127.0.0.1", done));
   const port = (intent.address() as any).port;
   const before: any = {
@@ -17734,7 +17742,10 @@ cases.updatesVerdictNeedsItsCheck = async () => {
       "Last good backup: 29 Dec 2026, 12:20 UTC."],
   }) + "\n");
   const realNow = Date.now;
-  Date.now = () => Date.parse("2026-12-29T17:00:52Z");
+  // The wall clock the walk read, and it MOVES between the stages: one open read a console in five
+  // seconds is the reader's own floor (updateIntentRead), and each stage below is its own minute.
+  let wall = "2026-12-29T17:00:52Z";
+  Date.now = () => Date.parse(wall);
   const server = await loadServer(undefined);
   let registered: any;
   server.default({
@@ -17760,6 +17771,24 @@ cases.updatesVerdictNeedsItsCheck = async () => {
     eq("a check that answered keeps the claim", [backed.story?.state, backed.story?.headline],
       ["up_to_date", "Your piercloud is up to date"]);
     eq("... and the facts carry it again", server.updateReleaseFacts(backed).state, "up_to_date");
+    // AND THE ANSWER THIS PAGE ASKED FOR ITSELF IS A FINISHED CHECK TOO (the reviewer's finding 1):
+    // a record whose block answered nothing, over a console that answers "nothing newer" this
+    // minute, is a piercloud a check HAS spoken for -- the claim stands, and the line dates the
+    // answer, not the old look.
+    writeFileSync(statusPath, JSON.stringify(document({ answer: "unknown", checked_at: "2026-12-29T16:28:57Z" })) + "\n");
+    consoleAnswer = { state: "none", from: "0.3.259", to: "", running: "0.3.260" };
+    wall = "2026-12-29T17:02:00Z";
+    const answered = await open();
+    eq("the console's own answer is the check, where this page got one",
+      [answered.platform?.state, answered.story?.state, answered.story?.headline],
+      ["none", "up_to_date", "Your piercloud is up to date"]);
+    // ... AND AN ANSWER THAT SAYS SOMETHING IS WAITING BACKS NOTHING: "available" is the opposite
+    // of "nothing newer is offered", and a claim over it is the same defect the other way round.
+    consoleAnswer = { state: "available", from: "0.3.260", to: "0.3.261", signed_by: "piercloud" };
+    wall = "2026-12-29T17:03:00Z";
+    const offered = await open();
+    eq("an answer that names a waiting release backs no claim",
+      [offered.story?.state, offered.story?.headline], ["unchecked", "Your piercloud runs version 0.3.260"]);
   } finally {
     Date.now = realNow;
     intent.close();
