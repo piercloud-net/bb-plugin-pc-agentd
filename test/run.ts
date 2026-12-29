@@ -3380,7 +3380,7 @@ cases.server = async () => {
       // questions.answer is NOT here any more (2026-12-24): an op is handed its input alone, so it could not tell the
       // piercloud's owner from a member, and the answer spends the owner's authority. The press is the plugin's own
       // HTTP route now (question-answer.ts, POST /questions/answer), where the gate's identity is on the request.
-      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.set", "question.answer", "questions.list", "seen.status", "sidechat.open",
+      "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.list", "provider.warm.set", "question.answer", "questions.list", "seen.status", "sidechat.open",
       "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
       "updates.setWindow",
       "updates.status"]);
@@ -5692,9 +5692,9 @@ cases.app = async () => {
   // Seven again since #17: the Rewind tab and its rewind.arm are gone.
   // Eleven since #1778: the four sign-in verbs.
   // Nineteen since the accounts block (pc-tenant #4485).
-  eq("the app calls only the twenty-three pinned rpc methods",
+  eq("the app calls only the twenty-four pinned rpc methods",
     [...new Set(source.match(/rpc\.call\("[^"]+"/g) ?? [])].sort(),
-    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.confirm"', 'rpc.call("login.confirmed"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.set"', 'rpc.call("question.answer"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
+    ['rpc.call("accounts.list"', 'rpc.call("accounts.models"', 'rpc.call("accounts.remove"', 'rpc.call("accounts.set"', 'rpc.call("accounts.zone"', 'rpc.call("certificates.status"', 'rpc.call("login.cancel"', 'rpc.call("login.confirm"', 'rpc.call("login.confirmed"', 'rpc.call("login.finish"', 'rpc.call("login.poll"', 'rpc.call("login.start"', 'rpc.call("model.delete"', 'rpc.call("model.set"', 'rpc.call("model.status"', 'rpc.call("provider.delete"', 'rpc.call("provider.dryrun"', 'rpc.call("provider.list"', 'rpc.call("provider.put"', 'rpc.call("provider.warm.list"', 'rpc.call("provider.warm.set"', 'rpc.call("question.answer"', 'rpc.call("seen.status"', 'rpc.call("updates.status"']);
   // AN AGENT CANNOT TURN THE WALK ON (owner ruling, 2026-12-23). The write is this
   // plugin's own settings page and nothing else: host.ts is the artifact the
   // agent's harness loads, and it names neither the verb nor the relay's. There is
@@ -17008,10 +17008,11 @@ cases.connectReadBound = async () => {
     const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
     // The page's two reads, the accounts block's two of the same status, and the
     // model walk's two (the list it shows and the rows it offers). Two more with sign-ins on
-    // the gate: the free number of a new account, and what is there before a removal.
+    // the gate: the free number of a new account, and what is there before a removal. And the
+    // cache switch's own.
     eq("the settings reads carry a read's bound, not a write's",
       [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
-      [8, []]);
+      [9, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
@@ -19560,6 +19561,107 @@ cases.gateSignIns = async () => {
     broker.close();
     await relay.close();
     await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+// "Keep cache warm" and the sign-ins on a piercloud without the model relay: the broker keeps the switch
+// (pc-tenant slice_secrets/files/pc-secrets, model_choose), and a sign-in stays at the door it was started at.
+cases.withoutRelay = async () => {
+  const dir = tempSocketDir("pc-without-relay-");
+  const off = join(dir, "off");
+  const id = "0123456789abcdef0123456789abcdef";
+  const asked: string[] = [];
+  const state = { rev: 1, warm: true, meddle: 0, chosen: [] as any[] };
+  const door = createHttpServer((req, res) => {
+    asked.push(req.method + " " + req.url);
+    req.resume();
+    if (req.url?.endsWith("/" + "f".repeat(32))) { res.writeHead(404, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "This sign-in is over. Start again." })); return; }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(req.url === "/v1/signins" ? { signins: [] }
+      : { id, provider: "anthropic", flow: "paste", url: "https://claude.ai/oauth/authorize?x=1", status: "pending", on: false, expires_at: 1 }));
+  });
+  const broker = createNetServer((socket) => {
+    socket.once("data", (data) => {
+      const ask = JSON.parse(String(data));
+      if (ask.op === "model-choose") {
+        state.chosen.push(ask);
+        if (state.meddle > 0) { state.meddle -= 1; state.rev += 1; }
+        if (ask.rev !== "r" + state.rev) { socket.end(JSON.stringify({ ok: false, code: "changed", message: "The account list has changed, so nothing was saved. Look again." }) + "\n"); return; }
+        state.warm = ask.keep_warm;
+        state.rev += 1;
+      }
+      const key = (name: string) => ({ id: name, number: 1, nickname: "", secret: name.toUpperCase() + "_API_KEY", kind: "key", person: "", on: true, ended: false });
+      socket.end(JSON.stringify({ ok: true, rev: "r" + state.rev, default: "", off: [], providers: [
+        { id: "anthropic", name: "Anthropic", signin: true, auto: true, keep_warm: state.warm, accounts: [key("anthropic")] },
+        { id: "mistral", name: "Mistral", signin: false, auto: true, keep_warm: true, accounts: [key("mistral")] },
+        { id: "radius", name: "Radius", signin: false, auto: true, keep_warm: true, accounts: [] },
+      ] }) + "\n");
+    });
+  });
+  const relay = fakeAdminRelay({});
+  await relay.listen();
+  await new Promise<void>((resolve) => { door.listen(join(dir, "door"), () => resolve()); });
+  await new Promise<void>((resolve) => { broker.listen(join(dir, "broker"), () => resolve()); });
+  writeFileSync(off, "");
+  writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: [{ id: "a", prompt_cache: { short: 300, long: 3600 } }], mistral: [{ id: "m" }], radius: [{ id: "r", prompt_cache: { short: 1, long: 2 } }] } }));
+  process.env.PC_MODEL_RELAY_OFF_FILE = off;
+  process.env.PC_MODELS_CATALOG_FILE = join(dir, "models.json");
+  process.env.PC_SECRETS_ADMIN_SOCKET = join(dir, "broker");
+  try {
+    let handlers: any;
+    (await loadServer(relay.socketPath)).default({
+      providers: { register: () => ({ dispose: () => {} }) }, onDispose: () => {},
+      rpc: { register: (_contract: any, registered: any) => { handlers = registered; } },
+    });
+    const gate = await import(pathToFileURL(join(pluginDir, "src", "gatesignins.ts")).href);
+    eq("without a setting the sign-ins are the gate's own door's", gate.doorSocket(), "/run/pc-egress-gate/signins.sock");
+    const row = { id: "anthropic", label: "Anthropic", prompt_caching: true, keep_warm: true };
+    eq("the switch is drawn for an account whose provider keeps a cache, and for no other", await handlers["provider.warm.list"]({}), { providers: [row] });
+    eq("switching it off is confirmed", await handlers["provider.warm.set"]({ provider: "anthropic", warm: false }), { ok: true, provider: "anthropic", warm: false });
+    eq("... at the broker, with the list that was read", state.chosen, [{ op: "model-choose", provider: "anthropic", keep_warm: false, rev: "r1" }]);
+    eq("... and reads back off", (await handlers["provider.warm.list"]({})).providers, [{ ...row, keep_warm: false }]);
+    state.meddle = 1;
+    await handlers["provider.warm.set"]({ provider: "anthropic", warm: true });
+    eq("a list that changed in between is read again, once", [state.chosen.length, state.warm], [3, true]);
+    state.meddle = 2;
+    eq("... and then it is the broker's sentence", await handlers["provider.warm.set"]({ provider: "anthropic", warm: false }).then(() => "", (error: any) => error.message),
+      "The account list has changed, so nothing was saved. Look again.");
+    process.env.PC_MODELS_CATALOG_FILE = join(dir, "none.json");
+    eq("no table of models, no switch", await handlers["provider.warm.list"]({}), { providers: [] });
+
+    process.env.PC_SIGNINS_SOCKET = join(dir, "door");
+    await handlers["login.start"]({ provider: "anthropic", account: "new" });
+    delete process.env.PC_SIGNINS_SOCKET;
+    rmSync(off);
+    asked.length = 0;
+    await handlers["login.poll"]({ id });
+    await handlers["login.finish"]({ id, code: "c0de" });
+    await handlers["login.cancel"]({ id });
+    eq("a sign-in stays at its door when the switch file goes away", asked, ["GET /v1/login/" + id, "POST /v1/login/" + id, "DELETE /v1/login/" + id]);
+    eq("... and an empty door reaches nothing", await gate.door("GET", "/").then(() => "answered", () => "silent"), "silent");
+    eq("the relay was asked nothing", relay.state.requests.length, 0);
+
+    const old = await handlers["login.start"]({ provider: "anthropic" });
+    const before = [relay.state.requests.length, asked.length];
+    writeFileSync(off, "");
+    process.env.PC_SIGNINS_SOCKET = join(dir, "door");
+    const over = await handlers["login.finish"]({ id: old.id, code: "c0de" });
+    eq("a sign-in of the relay's is over once the relay is off", [before[0] > 0, over.status, over.message], [true, "failed", "This sign-in is over. Sign in again."]);
+    eq("... and cancelling it is no error", await handlers["login.cancel"]({ id: old.id }), { ok: true });
+    eq("... and neither door got its code", [relay.state.requests.length, asked.length], before);
+    const stranger = "f".repeat(32);
+    asked.length = 0;
+    eq("a sign-in this process doesn't know", (await handlers["login.finish"]({ id: stranger, code: "c0de" })).status, "failed");
+    eq("... is asked for before its code is sent", asked, ["GET /v1/login/" + stranger]);
+  } finally {
+    delete process.env.PC_SIGNINS_SOCKET;
+    delete process.env.PC_MODEL_RELAY_OFF_FILE;
+    delete process.env.PC_MODELS_CATALOG_FILE;
+    delete process.env.PC_SECRETS_ADMIN_SOCKET;
+    door.close();
+    broker.close();
+    await relay.close();
     rmSync(dir, { recursive: true, force: true });
   }
 };

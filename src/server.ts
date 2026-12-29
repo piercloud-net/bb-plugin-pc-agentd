@@ -34,24 +34,10 @@ import { providerSummaryLines } from "./provider-summary.ts";
 import { storyActionTransport } from "./story-action.ts";
 import * as gate from "./gatesignins.ts";
 import * as modelgate from "./modelaccounts.ts";
+import { relayOff } from "./relayoff.ts";
 import { KEYS_IN_SECRETS, MAX_MODEL_ORDER, MODEL_ENTRY, accountName, accountRows, exhaustedLine, knownZone, modelWalk, restingLine, switchedLine } from "./accounts.ts";
 
 const ADMIN_SOCKET = process.env.PC_MODEL_ADMIN_SOCKET || "/run/pc-model-relay/admin.sock";
-// THE SWITCH (pc-tenant's slice_agent_model_relay_off): while this file is there the
-// piercloud runs WITHOUT the model relay, the secret gate keeps the keys and the
-// accounts, and nothing in this plugin may call the relay's socket. Every relay call
-// goes through adminRequest, so that one guard is what makes "no call" structural;
-// the two reads a page draws (model.status, provider.list) answer the gate's facts
-// instead, and the card says where a key is set now.
-const MODEL_RELAY_OFF = process.env.PC_MODEL_RELAY_OFF_FILE || "/etc/pc/model-relay-off";
-function relayOff(): boolean {
-  try {
-    statSync(MODEL_RELAY_OFF);
-    return true;
-  } catch {
-    return false;
-  }
-}
 // The relay's own provider-id rule: a
 // set request's provider is validated here before it is ever written to the
 // socket, and the relay validates it again against the offered table.
@@ -5831,6 +5817,40 @@ async function finishedLogin(bb: any, id: string, view: any) {
 type GateLogin = { provider: string; account: string; isNew: boolean; end?: Promise<any> };
 const gateLogins = new Map<string, GateLogin>();
 
+/** Where each sign-in was started, by id: the gate's door, or "" for the relay. The switch file can come or go while one
+ * is open, and its code belongs only there. */
+const loginDoors = new Map<string, string>();
+
+function startedAt(door: string, view: any) {
+  if (view.id === "") return view;
+  if (loginDoors.size >= 64) loginDoors.delete([...loginDoors.keys()][0]);
+  loginDoors.set(view.id, door);
+  return view;
+}
+
+/** The door of an open sign-in, or null for one the relay had when it was switched off. One this process doesn't know
+ * (the plugin started again) is looked for at the door of now. */
+function doorOf(id: string): string | null {
+  const door = loginDoors.get(id) ?? gate.doorSocket();
+  return door === "" && relayOff() ? null : door;
+}
+
+const LOGIN_OVER = { status: "failed", message: "This sign-in is over. Sign in again." };
+
+/** Ask an open sign-in's door: how it stands, or with `code` finish it. */
+async function askLogin(bb: any, id: string, code: string | undefined = undefined, door = doorOf(id)): Promise<any> {
+  if (door === null) return loginView(LOGIN_OVER);
+  // A code is sent only to a door that has this sign-in: one this process doesn't know is asked for first.
+  if (code !== undefined && !loginDoors.has(id)) {
+    const view = await askLogin(bb, id, undefined, door);
+    if (view.status !== "pending") return view;
+    startedAt(door, { id });
+  }
+  const [method, body, wait]: [string, any, number | undefined] = code === undefined ? ["GET", undefined, undefined] : ["POST", { code }, gate.EXCHANGE_MS];
+  if (door !== "") return finishedOnGate(bb, door, id, gate.door(method, "/v1/login/" + id, body, wait, door));
+  return finishedLogin(bb, id, loginView(await adminRequest(method, "/v1/login/" + id, body === undefined ? undefined : JSON.stringify(body))));
+}
+
 /** Every account and whether it is a sign-in. Two stores hold accounts now and the relay numbers from its own alone, so a
  * new sign-in and a new key both get their number here. The agent also knows a key that only the gate has. */
 async function knownAccounts(): Promise<Map<string, "subscription" | "key">> {
@@ -5854,7 +5874,7 @@ async function nameOf(bb: any, twin: any): Promise<string> {
   return accountName(all.find((account) => account.id === twin.id), all);
 }
 
-async function startOnGate(input: any) {
+async function startOnGate(door: string, input: any) {
   for (let round = 1; ; round += 1) {
     const known = await knownAccounts();
     // No account named is the first one. A key that has its name keeps it: the two under one name would switch the key off.
@@ -5864,10 +5884,10 @@ async function startOnGate(input: any) {
     if (account.length > gate.MAX_ACCOUNT) throw new Error("This name is too long. Use a shorter one.");
     let answer: any;
     try {
-      answer = await gate.door("POST", "/v1/login", { provider: input.provider, account, ...(isNew ? { new: true } : {}) }, gate.EXCHANGE_MS);
+      answer = await gate.door("POST", "/v1/login", { provider: input.provider, account, ...(isNew ? { new: true } : {}) }, gate.EXCHANGE_MS, door);
     } catch (error) {
       // Another sign-in took this number while the provider was asked: take the next one.
-      if (isNew && round < 3 && (await gate.kept()).some((one) => one.id === account)) continue;
+      if (isNew && round < 3 && (await gate.kept(door)).some((one) => one.id === account)) continue;
       throw error;
     }
     const view = loginView(answer);
@@ -5879,7 +5899,7 @@ async function startOnGate(input: any) {
   }
 }
 
-async function finishedOnGate(bb: any, id: string, request: Promise<any>) {
+async function finishedOnGate(bb: any, door: string, id: string, request: Promise<any>) {
   const answer = await request.catch((error) => {
     if (error.unknown !== true) throw error;
     return { status: "failed", message: error.message };
@@ -5888,15 +5908,15 @@ async function finishedOnGate(bb: any, id: string, request: Promise<any>) {
   const started = gateLogins.get(id);
   if (view.status !== "done" || started === undefined) return view;
   // A last step that failed can be tried again.
-  started.end ??= endOnGate(bb, started, view, answer).catch((error) => { started.end = undefined; throw error; });
+  started.end ??= endOnGate(bb, door, started, view, answer).catch((error) => { started.end = undefined; throw error; });
   return started.end;
 }
 
 /** The gate stored it. Two accounts of one person at one provider share one plan, so a new one is taken back (the gate only
  * knows who signed in once it is stored). After "Sign in again" nothing is taken back: it is only said. One that is still
  * on the relay isn't compared, or a person could not move it. Then the passkey, unless the person said yes before. */
-async function endOnGate(bb: any, started: GateLogin, view: any, answer: any) {
-  const signIns = view.account === "" ? [] : await gate.kept().catch(() => []);
+async function endOnGate(bb: any, door: string, started: GateLogin, view: any, answer: any) {
+  const signIns = view.account === "" ? [] : await gate.kept(door).catch(() => []);
   const twin = signIns.find((one) => one.provider === started.provider && one.id !== started.account
     && one.person.toLowerCase() === view.account.toLowerCase());
   if (twin !== undefined && started.isNew) {
@@ -5966,6 +5986,7 @@ const contract = {
   "provider.dryrun": { input: providerRowInput, output: providerDryrunOutput },
   "provider.put": { input: providerPutInput, output: providerWriteOutput },
   "provider.delete": { input: providerDeleteInput, output: providerWriteOutput },
+  "provider.warm.list": { input: emptyInput, output: listOutput },
   "provider.warm.set": { input: providerWarmInput, output: providerWarmOutput },
   // The side chat (dev-zone-home ADR): called by this plugin's host artifact
   // only, never by the model; the answer is the new thread's id.
@@ -6544,10 +6565,18 @@ function handlers(bb: any = undefined) {
     "provider.put": async (input: any) => providerPut(input.row, input.rows_version),
     "provider.delete": async (input: any) => providerDelete(input.id),
     // The per-provider keep-warm switch in the Models form (owner ruling
-    // 2026-12-21): on by default and stored in the relay's own document, read
-    // live by pc-agentd at each turn end and wake, so a change needs no restart.
-    // The relay drops the provider's captured request bodies when it turns off.
+    // 2026-12-21): on by default, read live by pc-agentd at each turn end and wake,
+    // so a change needs no restart. The relay keeps it in its own document and drops the
+    // provider's captured request bodies when it turns off; without the relay the
+    // secrets broker keeps it. A read of its own, so a slow broker holds up only this switch.
+    "provider.warm.list": async () => relayOff()
+      ? { providers: modelgate.warmRows(await modelgate.accounts()) }
+      : providersView(await adminRequest("GET", "/v1/providers", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })),
     "provider.warm.set": async (input: any) => {
+      if (relayOff()) {
+        await modelgate.keepWarm(input.provider, input.warm);
+        return { ok: true, provider: input.provider, warm: input.warm };
+      }
       const answer: any = await adminRequest("PUT", "/v1/providers/keep-warm", JSON.stringify({ provider: input.provider, keep_warm: input.warm }));
       if (answer?.provider !== input.provider || answer?.keep_warm !== input.warm) {
         throw new Error("the relay did not confirm the keep-warm setting");
@@ -6633,15 +6662,18 @@ function handlers(bb: any = undefined) {
       if (known === null) return { requestId: input.requestId, state: "unknown-request", expiresAt: 0 };
       return modelRouteCardAnswer(input.requestId, known);
     },
-    "login.start": async (input: any) => gate.onGate() ? startOnGate(input) :
-      startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) })))),
+    "login.start": async (input: any) => {
+      const door = gate.doorSocket();
+      if (door !== "") return startedAt(door, await startOnGate(door, input));
+      return startedAt("", startedLogin(input, loginView(await adminRequest("POST", "/v1/login", JSON.stringify({ provider: input.provider, ...newAccountFields(input) })))));
+    },
     // The pasted code is used once, here, and dropped with this stack frame.
-    "login.finish": async (input: any) => gate.onGate()
-      ? finishedOnGate(bb, input.id, gate.door("POST", "/v1/login/" + input.id, { code: input.code.trim() }, gate.EXCHANGE_MS))
-      : finishedLogin(bb, input.id, loginView(await adminRequest("POST", "/v1/login/" + input.id, JSON.stringify({ code: input.code.trim() })))),
-    "login.poll": async (input: any) => gate.onGate() ? finishedOnGate(bb, input.id, gate.door("GET", "/v1/login/" + input.id)) : finishedLogin(bb, input.id, loginView(await adminRequest("GET", "/v1/login/" + input.id))),
+    "login.finish": async (input: any) => askLogin(bb, input.id, input.code.trim()),
+    "login.poll": async (input: any) => askLogin(bb, input.id),
     "login.cancel": async (input: any) => {
-      if (gate.onGate()) await gate.door("DELETE", "/v1/login/" + input.id);
+      const door = doorOf(input.id);
+      if (door === null) return { ok: true };
+      if (door !== "") await gate.door("DELETE", "/v1/login/" + input.id, undefined, undefined, door);
       else await adminRequest("DELETE", "/v1/login/" + input.id);
       return { ok: true };
     },

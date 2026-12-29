@@ -1119,7 +1119,7 @@ export function KeepWarmSettings() {
 
   const refresh = useCallback(async () => {
     try {
-      const listed: any = await rpc.call("provider.list");
+      const listed: any = await rpc.call("provider.warm.list");
       setRows(listed.providers ?? []);
     } catch (next: any) {
       setError(next instanceof Error ? next.message : String(next));
@@ -1137,7 +1137,7 @@ export function KeepWarmSettings() {
     try {
       const answer: any = await rpc.call("provider.warm.set", { provider, warm });
       if (answer?.ok !== true || answer.provider !== provider || answer.warm !== warm) {
-        throw new Error("the relay did not confirm the keep-warm setting");
+        throw new Error("Your piercloud did not confirm this setting. Look again.");
       }
       setRows((current: any[]) => (Array.isArray(current) ? current : []).map((row: any) =>
         row !== null && typeof row === "object" && row.id === provider ? { ...row, keep_warm: warm } : row));

@@ -10,7 +10,7 @@ This repository is the public home of an adapter that used to ship as source ins
 
 Three artifacts in one package, declared by the `bb` block in `package.json`:
 
-- `src/gatesignins.ts` — Claude, ChatGPT and Copilot sign-ins kept by the secret gate, off unless `PC_SIGNINS_SOCKET` is set.
+- `src/gatesignins.ts` — Claude, ChatGPT and Copilot sign-ins kept by the secret gate, where the piercloud runs without the model relay or `PC_SIGNINS_SOCKET` is set.
 - `src/server.ts` — the provider registration and the privileged calls (model key set/delete/status through the relay's admin socket, the site rate-limit read, the certificate witness read).
 - `src/host.ts` — the host artifact: one bb thread maps to one durable `pc-agent/1` conversation, one bb turn to one `submit`, and one `watch` stream carries the turn's events back. It also fixes what the agent may never touch (the host's managed plugins).
 - `src/app.ts` — the browser source: the key-entry settings section and the read-only cards.
@@ -73,8 +73,10 @@ The host passes these through the unit's environment; every one has a default so
 | `PC_AGENT_SOCKET` | `/run/pc-agent/agent.sock` |
 | `PC_MODEL_ADMIN_SOCKET` | `/run/pc-model-relay/admin.sock` |
 | `PC_MODEL_PROVIDER` | `opencode-go` |
-| `PC_SIGNINS_SOCKET` | unset: sign-ins are the model relay's. The secret gate's sign-in door where the piercloud has moved them |
-| `PC_SECRETS_ADMIN_SOCKET` | `/run/pc-secrets/admin.sock` (used with the row above alone) |
+| `PC_SIGNINS_SOCKET` | unset: sign-ins are the model relay's, and without the relay the secret gate's at `/run/pc-egress-gate/signins.sock` |
+| `PC_SECRETS_ADMIN_SOCKET` | `/run/pc-secrets/admin.sock` (used with the row above, and without the model relay) |
+| `PC_MODEL_RELAY_OFF_FILE` | `/etc/pc/model-relay-off`: while it is there, nothing here calls the relay |
+| `PC_MODELS_CATALOG_FILE` | `/etc/pc-agentd/models-catalog.json`: which providers keep a prompt cache |
 | `PC_BB_SERVER_URL` | `http://127.0.0.1:38886` |
 
 ## Tests
