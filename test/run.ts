@@ -16083,7 +16083,7 @@ cases.updatesDayForm = async () => {
       "on " + ahead.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at 04:05");
     eq("... on the card's own restart sentence, which is where pier reads it",
       app.loaded.UPDATE_COPY.patchRestart("services", app.loaded.updateWhen(date.toISOString(), olderNow)),
-      "The last restart in your update window was " + words + ".");
+      "The last restart for packages was " + words + ".");
     eq("... and on the check the card dates",
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
         checked_at: date.toISOString() }, olderNow),
@@ -19827,7 +19827,7 @@ cases.accountsPage = async () => {
 // updates" read as "the last restart that finished an update", which it is not, and the person had
 // one line naming Dec 20 and a card one click away naming today.
 //
-// The console prints the same fact as "Last restart in your update window", and both surfaces now use
+// The console prints the same fact as "Last restart for packages", and both surfaces now use
 // those words: the label says WHICH restart it means (the window's, not the release's), and the card
 // and the console agree about one fact. No document key, no wire shape and no kind changes: the
 // instant is the same stamp and the kind is still read from the same closed vocabulary.
@@ -19863,8 +19863,8 @@ cases.restartSentence = async () => {
         return app.loaded.patchLines(view.patch, false, view.window);
       };
       const services = await one({ at, on: "services", digest: "d1", outcome: "services-restarted" });
-      eq("a window restart names its window, so the line is not read as the restart that finished an update",
-        services.includes("The last restart in your update window was " + app.loaded.updateWhen(at) + "."), true);
+      eq("a window restart names the packages it was for, so the line is not read as the restart that finished an update",
+        services.includes("The last restart for packages was " + app.loaded.updateWhen(at) + "."), true);
       // ONE 'on', and it is the stamp's own: updateWhen answers "on 12/20/2026 at 4:00:52 AM" for a past
       // day, so the sentence cannot carry a second preposition (measured by the render, 16:1xZ).
       check("... and the instant is the stamp's own words, with no second 'on'",
@@ -19874,15 +19874,15 @@ cases.restartSentence = async () => {
       // The userspace soft-reboot is the same fact and the same sentence: one fact, one name.
       const reboot = await one({ at, on: "reboot", digest: "d2", outcome: "soft-reboot" });
       eq("a userspace restart of the window is the same sentence",
-        reboot.includes("The last restart in your update window was " + app.loaded.updateWhen(at) + "."), true);
+        reboot.includes("The last restart for packages was " + app.loaded.updateWhen(at) + "."), true);
       // The failed arm keeps its parallel, and its promise is the window's.
       const failed = await one({ at, on: "services", digest: "d3", outcome: "failed" });
       eq("a restart that did not finish says so in the same words",
-        failed.includes("The last restart in your update window (" + app.loaded.updateWhen(at) + ") did not finish. We'll try again in your next window."), true);
+        failed.includes("The last restart for packages (" + app.loaded.updateWhen(at) + ") did not finish. We'll try again in your next window."), true);
       // A document with no restart draws no sentence at all: the claim is the record's.
       const none = await one(null);
       eq("a document with no restart claims none",
-        none.some((line: string) => /update window/.test(line)), false);
+        none.some((line: string) => /last restart for packages/i.test(line)), false);
 
       // THE UPDATE THAT HAPPENED, WHERE THE NEWS CANNOT PROVE IT (main's ruling, 2026-12-22):
       // pier's own shape — 0.3.207001 installed at 14:44:14Z and restarted into at 15:01:39Z, and
