@@ -22,6 +22,7 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { QUESTION_CONTRACT, QUESTION_NAME, questionStateSchema } from "./question.ts";
 import { REWIND_NAME, rewindItemSchema, rewindStateSchema } from "./rewind.ts";
@@ -192,7 +193,10 @@ function declaration() {
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
       expiredHint: "Your piercloud refused the key. Set a new one in this plugin's settings.",
-      installUrl: "https://pcad.it",
+      // bb requires this string; its picker shows it only on "CLI not found",
+      // which this provider never answers (the agent runs on the piercloud).
+      // It names the product page, the same page for every piercloud.
+      installUrl: "https://www.piercloud.net/",
       iconTint: { light: "#2F7D6E", dark: "#2F7D6E" },
     },
     maintenance: { health: true, usage: false, installation: false },
@@ -815,10 +819,10 @@ function subscribeView(doc: any = undefined) {
 //      vouch for is never "up to date": it is unreadable, and the card says so.
 //   2. the tap: ONE request file with O_CREAT|O_EXCL|O_NOFOLLOW into
 //      /run/pc-slice/update-requests, the spool T-B owns (1730 root:pc-bb),
-//      carrying {"v":1,"action":"apply|restart|set-window","version":"X.Y.Z"}
-//      and, for the window, the validated window object. Nothing else: no
+//      carrying {"v":1,"action":"apply","version":"X.Y.Z"}. Nothing else: no
 //      command, no path, no secret, and no version the status document did not
-//      offer at tap time (re-read here, not trusted from the browser).
+//      offer at tap time (re-read here, not trusted from the browser). The window
+//      and the restart are the piercloud's update page's.
 //
 // The status document is the T-B contract (docs/image.md, "The status
 // document"): {v, state, running:{version}, staged:{version, severity,
@@ -902,21 +906,13 @@ const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 // ruling 2026-12-18), so the signer and not the number decides who takes the tap.
 const UPDATE_SIGNERS = ["platform", "own"];
 const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-// restart-now and restart-later steer the countdown the slice's updater owns
-// after an approved update (apple-update, ADR 2026-12-17 amendment): the
-// approval already covers the restart, so these move its instant and nothing
-// else, and the root tool refuses one for a release that is not counting down.
-// clear-window is set-window's inverse (Pier's own BYOH slice, 2026-12-20): a saved
-// maintenance window is a standing authorisation to install a staged release with nobody's
-// press, and the card had no way to take it back — the only route left was a hand edit on
-// the slice. It carries NO version: a window is a schedule, and the state it clears exists
-// whether or not a release is staged, so `version` is left out of the request entirely
-// (the root tool's clear-window shape is exactly {"v":1,"action":"clear-window"}).
-const UPDATE_ACTIONS = ["apply", "restart", "set-window", "clear-window", "restart-now", "restart-later"];
-const RESTART_LATER = ["hour", "window"];
-// WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
-// root tool would refuse is refused here first, so a tap that cannot land is a
-// sentence on the card instead of a refusal in the document.
+// The one act this card asks the updater for. The window and the restart are chosen on the
+// piercloud's own update page.
+const UPDATE_ACTIONS = ["apply"];
+// The acts the document's last_result may name: the updater still carries all of them out, whoever
+// asked, and the card tells what came of the last one.
+const UPDATE_RESULT_ACTIONS = ["apply", "restart", "set-window", "clear-window", "restart-now", "restart-later"];
+// The bounds a window in the document is read by (updateWindow).
 const WINDOW_MIN_MINUTES = 60;
 const WINDOW_MAX_MINUTES = 720;
 const WINDOW_MAX_SLOTS = 7;
@@ -1327,14 +1323,58 @@ function installTimerWanted() {
   return false;
 }
 
-// installPassSchedule is that timer's one daily instant and its jitter, in minutes; null when
-// no unit could be read or the calendar is not the one daily form this card can date. "off" is
-// the other half of the answer: the units were read and systemd is not wanted to start this
-// timer (see installTimerWanted), so there is no hour AND no install coming until it is turned
-// back on -- two different things a card may not say with one blank. systemd's own next elapse
-// is not on disk (it lives on D-Bus and moves with every activation), so the next occurrence is
-// drawn from the link, the mask and the calendar.
-export function installPassSchedule() {
+// timerNextFromList is the next run apt-daily-upgrade.timer names, from systemctl list-timers
+// --output=json (microseconds since the epoch, systemd 255 on the slices), as an ISO instant or
+// "". A value outside 2020-2100 is another unit or another clock, never a date this card prints.
+export function timerNextFromList(text: any = "", unit: any = "apt-daily-upgrade.timer") {
+  if (typeof text !== "string" || text.length > 64 * 1024) return "";
+  let rows: any;
+  try { rows = JSON.parse(text); } catch { return ""; }
+  if (!Array.isArray(rows)) return "";
+  const row = rows.find((entry: any) => entry !== null && typeof entry === "object" && entry.unit === unit);
+  const micros = row ? Number(row.next) : NaN;
+  if (!Number.isFinite(micros)) return "";
+  const ms = Math.floor(micros / 1000);
+  if (ms < Date.UTC(2020, 0, 1) || ms > Date.UTC(2100, 0, 1)) return "";
+  return new Date(ms).toISOString();
+}
+
+// installPassNext asks systemd for that timer's own next elapse, or "" where it cannot say.
+// The calendar files give the hour and jitter, but only systemd knows WHICH elapse is next:
+// at 08:32 in Rome, inside an open 08:30-09:00 window whose run had not happened yet, the
+// calendar alone moved the run to tomorrow (user walk 444-B, 2026-12-29).
+// The call is async and runs beside the other status reads: systemd can be slow under load
+// and a synchronous child would stall every RPC of this server for its whole timeout.
+export function installPassNext(run: any = undefined) {
+  const call = typeof run === "function"
+    ? run
+    : (args: any) => new Promise((resolve, reject) => {
+      execFile("systemctl", args, { encoding: "utf8", timeout: 2000, maxBuffer: 64 * 1024 }, (error: any, stdout: any) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    });
+  return Promise.resolve()
+    .then(() => call(["list-timers", "--all", "--no-pager", "--output=json", "apt-daily-upgrade.timer"]))
+    .then((text: any) => timerNextFromList(text))
+    .catch(() => "");
+}
+
+// installPassRead is installPassSchedule with the timer's own next elapse, asked of systemd
+// beside the other snapshot reads while the timer is wanted; null and off stay as they are.
+async function installPassRead() {
+  const schedule = installPassSchedule("");
+  if (schedule === null || schedule.off) return schedule;
+  return { ...schedule, next: await installPassNext() };
+}
+
+// installPassSchedule is that timer's one daily instant and its jitter, in minutes; next is
+// the elapse systemd names, supplied by installPassRead (never read here synchronously); null
+// when no unit could be read or the calendar is not the one daily form this card can date.
+// "off" is the other half of the answer: the units were read and systemd is not wanted to start
+// this timer (see installTimerWanted), so there is no hour AND no install coming until it is
+// turned back on -- two different things a card may not say with one blank.
+export function installPassSchedule(next: any = "") {
   const files = [APT_INSTALL_TIMER];
   try {
     for (const name of readdirSync(APT_INSTALL_TIMER_DROPIN).sort()) {
@@ -1369,14 +1409,16 @@ export function installPassSchedule() {
   if (!read) return null;
   const at = /^\*-\*-\*\s+([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/.exec(calendar);
   if (at === null || Number(at[1]) > 23) return null;
+  const off = !installTimerWanted();
   return {
     at: String(Number(at[1])).padStart(2, "0") + ":" + at[2],
     jitter_minutes: Math.round(jitter / 60),
-    off: !installTimerWanted(),
+    off,
+    next: off || typeof next !== "string" ? "" : next,
   };
 }
 
-function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
+export function updatePatch(apt: any = undefined, restart: any = undefined, installPass: any = null, zone: any = "") {
   if (apt === null || typeof apt !== "object" || Array.isArray(apt)) return null;
   const plain = (value: any) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
   const pending = plain(apt.pending);
@@ -1401,6 +1443,9 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
   // THE PASS THIS CARD MAY DATE: the schedule read from the machine's timer, normalized here
   // like every other fact (a clock this build cannot vouch for is null, never a guessed hour),
   // and drawn by patchLines in one sentence of its own (installPassText).
+  const passNext = installPass !== null && typeof installPass === "object"
+    && typeof installPass.next === "string" && installPass.next !== ""
+    && Number.isFinite(Date.parse(installPass.next)) ? installPass.next : "";
   const pass = installPass !== null && typeof installPass === "object"
     && typeof installPass.at === "string" && /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(installPass.at)
     ? {
@@ -1408,6 +1453,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
       jitter_minutes: Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 && installPass.jitter_minutes < 1440
         ? installPass.jitter_minutes : 0,
       off: installPass.off === true,
+      next: passNext,
     }
     : null;
   // Read once: both answers below are about the same run, and the history log is a bounded
@@ -1447,7 +1493,7 @@ function updatePatch(apt: any = undefined, restart: any = undefined, installPass
     // The daily package pass, when this build could read the machine's timer: its instant and
     // the jitter the timer itself carries. null is "no clock this card can state", and the
     // card then says what the packages do and gives no time.
-    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
+    install_pass: pass === null || pass.off ? null : { at: pass.at, jitter_minutes: pass.jitter_minutes, next: pass.next, zone: typeof zone === "string" && ZONE_RE.test(zone) ? zone.slice(0, 64) : "" },
     // ... AND WHETHER THE PASS IS COMING AT ALL: true only when this build READ the units and
     // systemd is not wanted to start them. A unit it could not read says false (not "off"),
     // because "cannot tell" must never become "nothing will install them".
@@ -2411,7 +2457,7 @@ async function runEndSnapshot() {
   }
 }
 
-function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "") {
+function updatesView(doc: any = undefined, problem: any = undefined, boot_id: any = "", passSchedule: any = undefined) {
   const unreadable = {
     state: "unreadable", running: "", offers: [], window: null, window_set: null, held: null,
     // This boot's own id, read where the snapshot was built: the card draws the
@@ -2525,7 +2571,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     switched_off: Array.isArray(doc.switched_off)
       ? doc.switched_off.filter((unit: any) => typeof unit === "string" && unit !== "").slice(0, 4).map(updateText) : [],
     last_result: lastRaw === null ? null : {
-      action: UPDATE_ACTIONS.includes(lastRaw.action) ? lastRaw.action : "",
+      action: UPDATE_RESULT_ACTIONS.includes(lastRaw.action) ? lastRaw.action : "",
       version: updateVersion(lastRaw.version),
       at: updateStamp(lastRaw.at),
       // "interrupted" is the root tool's own distinction for an attempt whose
@@ -2543,7 +2589,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
       detail: updateText(lastRaw.detail),
     },
     generated_at: updateStamp(doc.generated_at),
-    patch: updatePatch(doc.apt, doc.patch_restart, installPassSchedule(), (updateWindow(doc.window) || { timezone: "" }).timezone),
+    patch: updatePatch(doc.apt, doc.patch_restart, passSchedule === undefined ? installPassSchedule("") : passSchedule, (updateWindow(doc.window) || { timezone: "" }).timezone),
     // The root tool's own word that an approved update is owed but waits for
     // the piercloud's start-up work to end (pc-tenant one-approval-update):
     // the card says it waits instead of claiming an install that is not
@@ -2845,7 +2891,7 @@ function updateIntentIsAnswer(value: any) {
 
 /** updateIntentStamp is the instant a read happened, in the stamp shape the view carries, or "".
  * It is only ever asked of a pair whose value is an ANSWER: a read that did not answer dates
- * nothing (the card then falls back to the slice's own document, app.ts's releaseCheckLine). */
+ * nothing (the card then dates the look the slice recorded, app.ts's releaseCheckLine). */
 function updateIntentStamp(at: any) {
   return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
 }
@@ -3259,26 +3305,38 @@ function updateDocumentOffer(doc: any = undefined) {
   return value("unavailable", { reason: "the piercloud's own check could not be prepared" });
 }
 
-function windowProblem(window: any = undefined) {
-  if (window === null || typeof window !== "object" || Array.isArray(window)) return "the window is not an object";
-  for (const key of Object.keys(window)) {
-    if (key !== "timezone" && key !== "day" && key !== "start" && key !== "minutes") {
-      return "unknown window field " + JSON.stringify(key);
-    }
+/**
+ * updateDocumentLooked is WHEN THE SLICE LAST REALLY LOOKED, as its own document records it, or "":
+ * the instant in console_offer.checked_at, whatever answer word stands beside it.
+ *
+ * WHY THIS IS NOT updateDocumentOffer's JOB (main 2026-12-29, user walk run 451). "not-asked" is not
+ * an answer and that reader refuses the block, which is right for the OFFER and wrong for the
+ * INSTANT. A machine of the person's own is never asked about an offer, so its block is
+ * {"answer":"not-asked","checked_at":<the machine's last real look>} -- pc-tenant's updater writes
+ * the instant of the look it really made, and main's rule is that the document's generated_at is
+ * never the date of a check (pc-tenant #9092). Dropping the instant with the answer left the card
+ * dating the check from the last WRITE of the file, which every run moves, a page's own ask
+ * included: two pages of one piercloud printed two times in one minute (10:35 beside 10:52).
+ *
+ * The block is read under the same closed key set and word list as the answer above it, so a block
+ * this build cannot vouch for dates nothing.
+ */
+export function updateDocumentLooked(doc: any = undefined) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return "";
+  const raw = doc.console_offer;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "";
+  for (const key of Object.keys(raw)) {
+    if (!UPDATE_DOCUMENT_OFFER_KEYS.includes(key)) return "";
   }
-  if (typeof window.timezone !== "string" || window.timezone.length > 64 || !ZONE_RE.test(window.timezone)) {
-    return "the window needs a time zone";
-  }
-  // "every" is the seven-day window the form offers for the slot the root tool
-  // writes when a tenant picks all seven; the request below expands it.
-  if (window.day !== "every" && !UPDATE_DAYS.includes(window.day)) return "the window needs a day";
-  if (typeof window.start !== "string" || !CLOCK_RE.test(window.start)) return "the window needs a start in HH:MM";
-  if (!Number.isInteger(window.minutes) || window.minutes < WINDOW_MIN_MINUTES || window.minutes > WINDOW_MAX_MINUTES) {
-    return "the window needs " + WINDOW_MIN_MINUTES + " to " + WINDOW_MAX_MINUTES + " minutes";
-  }
-  const start = Number(window.start.slice(0, 2)) * 60 + Number(window.start.slice(3, 5));
-  if (start + window.minutes > 24 * 60) return "the window runs past midnight; split it into two slots";
-  return "";
+  if (!UPDATE_DOCUMENT_OFFER_WORDS.includes(typeof raw.answer === "string" ? raw.answer : "")) return "";
+  // THE TREE'S ONE WINDOW, because the instant came from the SLICE's clock (updateRunStamp's rule, and
+  // the same wall app.ts's updateWhen holds): a stamp before 2026 or at 2100 and later is not a
+  // reading any clock here can vouch for, and one more than a day ahead is a wrong clock, not a slow
+  // one. A look this build cannot vouch for dates nothing.
+  const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
+  if (!Number.isFinite(at) || at < RUN_STAMP_FIRST_MS || at >= RUN_STAMP_LAST_MS) return "";
+  if (at - Date.now() > LAST_RUN_AHEAD_MS) return "";
+  return updateIntentStamp(at);
 }
 
 // writeRequest writes ONE spool file and nothing else. O_EXCL is the whole
@@ -3313,46 +3371,20 @@ function writeRequest(request: any = undefined) {
 }
 
 // tapRequest re-reads the document and refuses anything the browser could have
-// invented: an action outside the closed set, a version the document does not
-// offer, a window the root tool would refuse. The version a tap names must be
-// the version this slice verified, at the moment of the tap.
-async function tapRequest(action: any = undefined, version: any = undefined, window: any = undefined, releaseRestart: any = undefined) {
+// invented: an action outside the closed set, or a version the document does not
+// offer. The version a tap names must be the version this slice verified, at the
+// moment of the tap.
+async function tapRequest(action: any = undefined, version: any = undefined) {
   if (!UPDATE_ACTIONS.includes(action)) throw new Error("the tap named an action this piercloud does not have");
   const read = await updatesSnapshot();
   const view = updatesView(read.doc, read.problem, read.boot_id);
-  if (action === "apply") {
-    if (version === "") throw new Error("the tap named no update");
-    // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
-    // this door only answers a release offer (kind "release").
-    if (!view.offers.some((offer) => offer.version === version && offer.kind === "release")) {
-      throw new Error("your piercloud has no pending update to " + version);
-    }
+  if (version === "") throw new Error("the tap named no update");
+  // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
+  // this door only answers a release offer (kind "release").
+  if (!view.offers.some((offer) => offer.version === version && offer.kind === "release")) {
+    throw new Error("your piercloud has no pending update to " + version);
   }
-  if (action === "restart" && view.restart_owed !== true) throw new Error("your piercloud does not owe a restart");
-  const request: any = { v: 1, action, version };
-  if (action === "restart-now" || action === "restart-later") {
-    const restart: any = (view as any).restart;
-    if (restart === null || restart === undefined || restart.version !== version) {
-      throw new Error("your piercloud is not counting down to a restart for " + (version || "this update"));
-    }
-    if (action === "restart-later") {
-      if (!RESTART_LATER.includes(releaseRestart)) throw new Error("later must be in an hour or in your window");
-      if (releaseRestart === "window" && restart.window_next === "") throw new Error("no maintenance window is set");
-      request.later = releaseRestart;
-    }
-  }
-  if (action === "set-window") {
-    if (view.running === "") throw new Error("your piercloud has not reported a version yet");
-    const problem = windowProblem(window);
-    if (problem !== "") throw new Error(problem);
-    request.version = view.running;
-    request.window = {
-      v: 1,
-      timezone: window.timezone,
-      slots: [{ days: window.day === "every" ? [...UPDATE_DAYS] : [window.day], start: window.start, minutes: window.minutes }],
-    };
-  }
-  writeRequest(request);
+  writeRequest({ v: 1, action, version });
   return { ok: true };
 }
 
@@ -3707,26 +3739,6 @@ function choiceAnswer(answer: any = undefined) {
   return { mode: "none", reason: mode === "none" ? "chosen" : "unreadable" };
 }
 
-const windowInput = objectSchema((value: any) => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  const problem = windowProblem(value);
-  return problem === "" ? null : problem;
-});
-
-// "Not now": the version the page showed and when (in an hour, or in the
-// window). Nothing else.
-const restartLaterInput = objectSchema((value: any) => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  for (const key of Object.keys(value)) {
-    if (key !== "version" && key !== "later") return "unknown field " + JSON.stringify(key);
-  }
-  if (typeof value.version !== "string" || !UPDATE_SEMVER.test(value.version)) return "version must be X.Y.Z";
-  if (!RESTART_LATER.includes(value.later)) return "later must be hour or window";
-  return null;
-});
-
-// The restart toggle's input: one boolean. No version from the browser (the
-// handler re-reads it), no window, nothing else.
 // The side chat (dev-zone-home ADR, 2026-12-10): the host artifact has
 // already judged the folder on its side (inside the home, outside the private
 // settings, a real directory) and calls this method as pc-bb over bb's loopback
@@ -6013,14 +6025,9 @@ const contract = {
   // writes, normalized. No input, no side effect.
   "seen.status": { input: emptyInput, output: statusOutput },
   // The updates card (T-C, an earlier fix): the read of the root tool's
-  // document and the three taps that write the spool it already answers.
+  // document and the one tap that writes the spool it already answers.
   "updates.status": { input: updatesStatusInput, output: updatesOutput },
   "updates.apply": { input: tapInput, output: tapOutput },
-  "updates.restart": { input: tapInput, output: tapOutput },
-  "updates.setWindow": { input: windowInput, output: tapOutput },
-  "updates.clearWindow": { input: emptyInput, output: tapOutput },
-  "updates.restartNow": { input: tapInput, output: tapOutput },
-  "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
   // host artifact only, after bb's fork icon or its Edit message forked.
   "fork.choice": { input: choiceInput, output: choiceOutput },
@@ -6803,8 +6810,8 @@ function handlers(bb: any = undefined) {
       // THE OFFER IS READ BESIDE THE RECORD, NEVER AFTER IT: the platform's answer is a
       // second source for the same card, and a card that waited for one before starting
       // the other would pay both (see the platform's-offer block above).
-      const [read, story, move] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot()]);
-      const view = updatesView(read.doc, read.problem, read.boot_id);
+      const [read, story, move, passSchedule] = await Promise.all([updatesSnapshot(), storySnapshot(), moveSnapshot(), installPassRead()]);
+      const view = updatesView(read.doc, read.problem, read.boot_id, passSchedule);
       // THE SLICE'S ONE POSITION, BESIDE ITS ONE STORY (NEW-238-A / NEW-240-A): validated
       // here and drawn by the facts route and the card, never recomputed.
       (view as any).move = updateMoveView(move);
@@ -6994,9 +7001,14 @@ function handlers(bb: any = undefined) {
       // ... AND THE SLICE'S OWN ANSWER DATES THE LINE TOO: when the platform drawn above came from
       // the document's console_offer, the instant that check was made is the one the card's check
       // line owes (the same rule, one source over). A read that did not answer dates nothing.
+      // ... AND A BLOCK THAT IS NOT AN ANSWER STILL DATES THE LOOK IT RECORDED (main 2026-12-29,
+      // user walk run 451): see updateDocumentLooked. A machine of the person's own is never asked
+      // about an offer, so its block is "not-asked" WITH the instant of its last real look; refusing
+      // the offer must not throw the instant away, because the card's only other date was the
+      // document's last write. Where there is no such block the line dates nothing (app.ts).
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
-        ? updateIntentStamp(platformAt) : "";
+        ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
       // withdrawal that was the answer to that very check, and never printed the dated line; on
@@ -7007,15 +7019,7 @@ function handlers(bb: any = undefined) {
       (view as any).checking = asked && !updateCheckAnswered(view, read.doc);
       return view;
     },
-    "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
-    "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
-    "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
-    // No version, by construction: tapRequest drops an undefined version from the
-    // request, which is what makes the file the root tool reads exactly the shape its
-    // close-window action declares.
-    "updates.clearWindow": async () => tapRequest("clear-window"),
-    "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
-    "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
+    "updates.apply": async (input: any) => tapRequest("apply", input.version ?? ""),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No
     // summary, so the fork the person already has stands.
     "fork.choice": async (input: any) => {
@@ -7146,17 +7150,23 @@ function updateStoryRestatesRuns(said: any, running: any) {
 }
 
 /**
- * updateCheckAnswered is whether this page already has something to say about the check, in the two
- * fields the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
- * or the answer the slice itself wrote down, and generated_at, which is the slice's own last run and
- * the line's fallback. A card that has either draws a dated check, and a dated check is never
- * replaced by "Checking for a new piercloud version…" (user walk 229, NEW-229-A).
+ * updateCheckAnswered is whether this page already has something to say about the check, in the ONE
+ * field the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
+ * or the instant of the look the slice itself recorded. A card that has one draws a dated check, and
+ * a dated check is never replaced by "Checking for a new piercloud version…" (user walk 229,
+ * NEW-229-A).
+ *
+ * THE DOCUMENT'S generated_at IS NOT ONE OF THOSE ANY MORE (main 2026-12-29, user walk run 451): it is
+ * the last WRITE of the file, which every run moves and which dated two pages of one piercloud
+ * differently. Where this asked generated_at, a card whose console was down drew no dated line AND
+ * was held out of the asking word -- nothing to say about the check at all. It asks the look now,
+ * through updateDocumentLooked, which is what releaseCheckLine prints.
  */
 function updateCheckAnswered(view: any, doc: any = undefined) {
   if (view !== null && view !== undefined && typeof view === "object"
     && typeof view.checked_at === "string" && view.checked_at !== "") return true;
   return doc !== null && doc !== undefined && typeof doc === "object"
-    && typeof doc.generated_at === "string" && doc.generated_at !== "";
+    && updateDocumentLooked(doc) !== "";
 }
 
 export function updateReleaseFacts(view: any = undefined) {
@@ -7276,9 +7286,8 @@ export function updateReleaseFacts(view: any = undefined) {
  * WHAT MAKES AN ACTION A PRESS ON A PAGE OF bb's (main's condition, 2026-12-25): only the kinds
  * whose one control on this plugin's own card is a LINK to id.<alias>/pc-update/
  * (story-action.ts's "page" transport -- a boot chain's consent, a slice install, a hosted slice's
- * restart). The restart an own machine owes is the card's own TAP in bb ("tap"), which a page of
- * bb's cannot take for it and must never pretend to: no field is published for it, and that page
- * draws no press where the card draws a button. A kind neither list names is no press at all.
+ * restart). The restart an own machine owes ("restart") is a link on the card too, and no
+ * field is published for it. A kind neither list names is no press at all.
  *
  * THE SHAPE IS RE-READ, NOT TRUSTED (the discipline of every reader in this file): updateStoryView
  * is the one reader of the decider's story, so the action published here is the one that reader

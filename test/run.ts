@@ -3381,8 +3381,8 @@ cases.server = async () => {
       // piercloud's owner from a member, and the answer spends the owner's authority. The press is the plugin's own
       // HTTP route now (question-answer.ts, POST /questions/answer), where the gate's identity is on the request.
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.list", "provider.warm.set", "question.answer", "questions.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
-      "updates.setWindow",
+      // The window and the restart are chosen on the piercloud's own update page, so they have no verb here.
+      "updates.apply",
       "updates.status"]);
   // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
   // updates by itself" on the page). An rpc with no door is a surface nobody
@@ -4000,7 +4000,8 @@ cases.app = async () => {
       appSource.includes('restartDesc: "A restart can leave your piercloud locked until you unlock it."'));
     check("the restart sentence is drawn only with a window, and the lock line always",
       appSource.includes("window === null ? null : h(\"p\", { className: \"text-muted-foreground\" }, UPDATE_COPY.restartOn)"));
-    check("the window setting itself is untouched", appSource.includes('tap("updates.setWindow"'));
+    check("the window is a link to the update page, never a form here",
+      appSource.includes('approvalPageURL() + "#update-window"') && !appSource.includes('type: "time"'));
     check("no rpc writes a restart setting any more",
       !readFileSync(join(pluginDir, "src", "server.ts"), "utf8").includes("setReleaseRestart"));
     // THE CARD SAYS WHY IT COULD NOT READ THE RECORD (2026-12-18: the console's own
@@ -4222,8 +4223,10 @@ cases.app = async () => {
     if (realTenantUser === undefined) delete process.env.PC_TENANT_USER;
     else process.env.PC_TENANT_USER = realTenantUser;
     for (const platform of [timedOut, fivexx, garbage]) {
+      // THE LOOK DATES THE LINE AND THE DOCUMENT'S WRITE DOES NOT (main 2026-12-29): the instant
+      // is the last real look, the write is five minutes later, and the line never says the write.
       const view = { state: "up_to_date", running: "0.3.211", offers: [], platform,
-        generated_at: "2026-12-23T09:00:00Z" };
+        checked_at: "2026-12-23T09:00:00Z", generated_at: "2026-12-23T09:05:00Z" };
       eq("the platform did not answer this page", loaded.platformAnswered(view), false);
       const lines = loaded.updateVersionLines(view).map((line: any) => String(line.text));
       eq("no up-to-date claim is made over it",
@@ -4359,9 +4362,9 @@ cases.app = async () => {
     // restarted itself. PCREL-UPDATE-END rc=0 came 224 s after the press, the card
     // then drew "The update is installed. Restart your piercloud to finish it." with
     // a Restart now button, and the restart was that press (21:07:15Z, the machine
-    // rebooted 37 s later). The sentence the offer may carry is this card's own
+    // rebooted 37 s later). The sentence the offer may carry is the person's own
     // Restart now, and never a self-restart.
-    check("and it promises the restart this card performs, never a self-restart",
+    check("and it promises the person's own restart, never a self-restart",
       /Restart now/.test(String(loaded.UPDATE_COPY.installBody))
       && !/restarts itself/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
@@ -4700,20 +4703,9 @@ cases.app = async () => {
         { generated_at: "2026-12-17T23:32:04Z", state: "applying", offers: [] }), "");
     eq("... and is gone when the document cannot answer at all",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
-    const restartSaid = { method: "updates.restart", stamp: "2026-12-18T17:02:50Z", input: { version: "0.3.144001" } };
-    eq("a restart the document does not show says the press did not land",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:03:20Z", restart_owed: true, last_result: { action: "apply", version: "0.3.144001" } }),
-      loaded.UPDATE_COPY.restartNotStarted);
-    eq("a restart the tool recorded is drawn from the document, not from the tap",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:10:20Z", restart_owed: true, last_result: { action: "restart", version: "0.3.144001" } }), "");
-    eq("a restart the piercloud no longer owes is silent too",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:10:20Z", restart_owed: false }), "");
-    eq("a saved window is a fact about the tap itself and stays",
-      loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
-        { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
+    eq("a tap that claims nothing about the piercloud's state is a fact about itself and stays",
+      loaded.tapMessageStands("Saved.", { method: "updates.other", stamp: "2026-12-17T23:31:00Z" },
+        { generated_at: "2026-12-17T23:32:04Z" }), "Saved.");
     // THE PAGE THAT CARRIES THE BUTTON DRAWS ITS TAP LINE BY THE SAME RULE
     // (owner report 2026-12-19, the standing BYOH canary slice-45925eed85f5 on
     // 0.3.164002): the home card dropped a spent promise, and the piercloud's own
@@ -5514,6 +5506,63 @@ cases.app = async () => {
     "every day at " + hourHere("06:00") + ", up to an hour later");
   eq("... and a timer this build could not read is given no time",
     loaded.installPassText(null), "");
+  // 444-B (user walk 444, 2026-12-29): at 08:32 Rome, inside the still-open 08:30-09:00
+  // window, the card read "tomorrow between 08:30 and 09:00" because the clock had passed
+  // 08:30. The day is the timer's own next run; only once the whole window is over is the
+  // next day's run the next.
+  const passClock = { at: "07:30", jitter_minutes: 30 };
+  eq("the pass's next run is today while the timer's own next run is in today's open window",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T07:32:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  eq("... still today at the end of the window before it is over",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T07:59:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  eq("... and tomorrow once its whole window has passed",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T07:57:16Z" }, Date.parse("2026-12-29T08:01:00Z"), "Europe/Rome"),
+    "tomorrow between 08:30 and 09:00");
+  eq("... and tomorrow when the timer's own next run is tomorrow, even before today's hour",
+    loaded.installNextText({ ...passClock, next: "2026-12-30T07:55:00Z" }, Date.parse("2026-12-29T07:00:00Z"), "Europe/Rome"),
+    "tomorrow between 08:30 and 09:00");
+  eq("... and no hour is claimed for a catch-up still ahead outside the window",
+    loaded.installNextText({ ...passClock, next: "2026-12-29T15:10:00Z" }, Date.parse("2026-12-29T15:00:00Z"), "Europe/Rome"),
+    "");
+  eq("... and a document without the timer's next run keeps the clock's answer",
+    loaded.installNextText(passClock, Date.parse("2026-12-29T06:00:00Z"), "Europe/Rome"),
+    "today between 08:30 and 09:00");
+  {
+    const server = await loadServer();
+    eq("the timer's own next run is read from list-timers json",
+      server.timerNextFromList('[{"next":1798531036652055,"unit":"apt-daily-upgrade.timer"}]'),
+      "2026-12-29T07:57:16.652Z");
+    eq("... and installPassNext passes systemd's answer through",
+      await server.installPassNext(() => '[{"next":1798531036652055,"unit":"apt-daily-upgrade.timer"}]'),
+      "2026-12-29T07:57:16.652Z");
+    eq("... and names nothing when systemd cannot say",
+      await server.installPassNext(() => { throw new Error("no systemd here"); }), "");
+    eq("... and a unit with no next value names nothing",
+      server.timerNextFromList('[{"next":1798531036652055,"unit":"another.timer"}]'), "");
+    const withNext = server.updatePatch({}, null,
+      { at: "07:30", jitter_minutes: 30, next: "2026-12-29T07:57:16Z" }, "Europe/Rome");
+    eq("... and the next run rides in the card's install_pass",
+      withNext.install_pass, { at: "07:30", jitter_minutes: 30, next: "2026-12-29T07:57:16Z", zone: "Europe/Rome" });
+    eq("... and a next that is not an instant is dropped",
+      server.updatePatch({}, null, { at: "07:30", jitter_minutes: 30, next: "not a date" }, "").install_pass.next, "");
+    // THE INSTANT OF THE LAST REAL LOOK, FROM A BLOCK THAT IS NOT AN ANSWER (main 2026-12-29, user
+    // walk run 451; pc-tenant #9092): a machine of the person's own is never asked about an offer,
+    // so its console_offer is "not-asked" WITH the instant of the look it made. The offer is still
+    // not drawn (updateDocumentOffer refuses the word); the date is not thrown away with it.
+    eq("a block that is not an answer still dates the look it recorded",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2026-12-29T10:00:04Z" } }),
+      "2026-12-29T10:00:04Z");
+    eq("... and a word this build does not know dates nothing",
+      server.updateDocumentLooked({ console_offer: { answer: "someday", checked_at: "2026-12-29T10:00:04Z" } }), "");
+    eq("... nor does a key the writer does not write",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2026-12-29T10:00:04Z", note: "x" } }), "");
+    eq("... nor a clock no reader can vouch for",
+      server.updateDocumentLooked({ console_offer: { answer: "not-asked", checked_at: "2217-04-03T07:05:30Z" } }), "");
+    eq("... nor a document with no block at all",
+      [server.updateDocumentLooked({}), server.updateDocumentLooked(null)], ["", ""]);
+  }
   const passPatch = { pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
     unattended: true, last_success: "2026-12-24T07:03:20Z", last_success_untrusted: false,
     install_pass: { at: "07:30", jitter_minutes: 30 } };
@@ -5573,29 +5622,35 @@ cases.app = async () => {
     loaded.patchLines({ pending: 0, pending_security: 0, severity_counts: {}, severity_feed: "fresh",
       unattended: true, last_success: "", last_success_untrusted: true }, false, null)
       .filter((line: string) => /not known/.test(line)).length, 1);
-  // THE PIERCLOUD'S OWN CHECK, DATED: generated_at is the last run of the updater
-  // (pc-release-update.service), hourly on a hosted slice, and it is the number a
-  // person needs to see that the check itself is alive.
+  // THE PIERCLOUD'S OWN CHECK, DATED BY THE LOOK ITSELF (main 2026-12-29): checked_at is the
+  // instant of the last REAL look at the release source -- the console's answer, or the slice's
+  // own record of the look its updater made. It is the number a person needs to see that the
+  // check is alive.
   const checkedAt = new Date(Date.now() - 61 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  eq("the card dates the piercloud's own version check, from the document",
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }),
+  // ... AND THE DOCUMENT'S OWN WRITE IS NOT THAT INSTANT: generated_at moves on every run,
+  // including the run a page's own ask starts, so a view carrying only that carries no check.
+  const wroteAt = new Date(Date.now() - 3 * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  eq("the card dates the piercloud's own version check, from the look it recorded",
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt, generated_at: wroteAt }),
     "Checked for a new piercloud version " + loaded.updateWhen(checkedAt) + ".");
+  eq("... and the last WRITE of the document is never that date",
+    loaded.releaseCheckLine({ ...upToDate, checked_at: "", generated_at: wroteAt }), "");
   // ... AND HOW LONG AGO THAT WAS (NEW-67-A), as every screen of the piercloud says it.
   const exactNow = Date.parse("2026-12-20T23:41:00Z");
   for (const [stamp, said] of [["2026-12-20T23:40:30Z", "just now"], ["2026-12-20T23:00:01Z", "40 min ago"],
     ["2026-12-20T21:41:00Z", "2h ago"], ["2026-12-17T23:41:00Z", "3d ago"]] as const) {
     eq("the check says how old it is (" + said + ")",
-      plainly(loaded.releaseCheckLine({ ...upToDate, generated_at: stamp }, exactNow)),
+      plainly(loaded.releaseCheckLine({ ...upToDate, checked_at: stamp }, exactNow)),
       "Checked for a new piercloud version " + said + ".");
   }
   eq("... and the release line it sits beside is unchanged by it",
-    loaded.updateVersionLines({ ...upToDate, generated_at: checkedAt }, justAfter).map((line: any) => line.text),
+    loaded.updateVersionLines({ ...upToDate, checked_at: checkedAt }, justAfter).map((line: any) => line.text),
     ["Your piercloud runs version 0.3.147001, the current release. Operating system packages are a separate thing."]);
-  eq("a document with no stamp invents no check", loaded.releaseCheckLine({ ...upToDate, generated_at: "" }), "");
+  eq("a document with no instant invents no check", loaded.releaseCheckLine({ ...upToDate, checked_at: "" }), "");
   eq("... nor does a view this build never read",
     [loaded.releaseCheckLine(null), loaded.releaseCheckLine(undefined)], ["", ""]);
   eq("an instant no clock can vouch for is not printed as a check",
-    loaded.releaseCheckLine({ ...upToDate, generated_at: "2217-04-03T07:05:30Z" }), "");
+    loaded.releaseCheckLine({ ...upToDate, checked_at: "2217-04-03T07:05:30Z" }), "");
   // A PAGE OPEN ASKS FOR THE CHECK, AND SAYS SO WHILE IT WAITS (main's rule 4, 2026-12-23;
   // server.ts's updateCheckAsk). The card draws the asking sentence while the ask is pending,
   // re-reads once a second, and falls back to the dated line the moment the ask stops being
@@ -5606,13 +5661,13 @@ cases.app = async () => {
   // withdrawn…", five settled reads over twelve minutes, never the dated line). A page with a dated
   // check draws it; the word is for a page with nothing else to say.
   eq("a page that has a dated check draws it, whatever the ask is doing",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: true }),
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: checkedAt, checking: true }),
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt }));
   eq("... and the dated line comes back the moment it is not pending",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: checkedAt, checking: false }),
-    loaded.releaseCheckLine({ ...upToDate, generated_at: checkedAt }));
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: checkedAt, checking: false }),
+    loaded.releaseCheckLine({ ...upToDate, checked_at: checkedAt }));
   eq("... while a view that carries no date at all still says a check is being made",
-    loaded.releaseCheckDrawn({ ...upToDate, generated_at: "", checking: true }),
+    loaded.releaseCheckDrawn({ ...upToDate, checked_at: "", generated_at: wroteAt, checking: true }),
     "Checking for a new piercloud version…");
   eq("a pending check is read once a second",
     loaded.updateMoving({ view: { checking: true }, known: null, reading: false }), 1000);
@@ -8722,33 +8777,13 @@ cases.updatesRestart = async () => {
     eq("the unlock word is the root tool's", view.restart?.unlock, "passkey");
     eq("the release-notes line rides the countdown", view.restart?.summary, "Updates finish in one approval.");
     check("the next window is offered", view.restart?.window_next !== "");
-    await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" });
-    await registered.handlers["updates.restartNow"]({ version: "0.3.107" });
-    const written = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
-      .sort((a: any, b: any) => a.action.localeCompare(b.action));
-    eq("the two choices are the root tool's spool shape", written, [
-      { v: 1, action: "restart-later", version: "0.3.107", later: "window" },
-      { v: 1, action: "restart-now", version: "0.3.107" },
-    ]);
-    // THE WAY OUT OF A WINDOW (Pier's own BYOH slice, 2026-12-20). A saved window is a
-    // standing authorisation and the card had nothing that took it back; the clear tap
-    // names NO version, because a window is a schedule and the root tool's clear-window
-    // shape is exactly {"v":1,"action":"clear-window"} (scripts/pc-release-update,
-    // REQUEST_KEYS).
-    await registered.handlers["updates.clearWindow"]({});
-    const cleared = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
-      .filter((request: any) => request.action === "clear-window");
-    eq("the clear is the root tool's spool shape, with no version in it", cleared,
-      [{ v: 1, action: "clear-window" }]);
+    // THE RESTART AND THE WINDOW ARE THE UPDATE PAGE'S: no verb here writes either into the spool.
+    eq("this card has one verb that asks the updater for anything",
+      Object.keys(registered.handlers).filter((name) => name.startsWith("updates.")).sort(), ["updates.apply", "updates.status"]);
     let refused = "";
-    try { await registered.handlers["updates.restartNow"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
-    check("a choice for a release that is not counting down is refused", /not counting down/.test(refused), refused);
-    eq("Not now takes only an hour or the window",
-      (registered.contract["updates.restartLater"].input["~standard"].validate({ version: "0.3.107", later: "tomorrow" }).issues ?? []).length, 1);
-    doc({ ...counting, window_next: null });
-    refused = "";
-    try { await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" }); } catch (error: any) { refused = String(error?.message); }
-    check("the window choice needs a window", /no maintenance window/.test(refused), refused);
+    try { await registered.handlers["updates.apply"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
+    check("a release the document does not offer is refused", /no pending update/.test(refused), refused);
+    eq("... and nothing was written", readdirSync(spool), []);
     doc({ ...counting, due_at: stamp(Date.now() - 5_000) });
     view = await registered.handlers["updates.status"]({});
     eq("a due countdown is the restarting phase, at zero", [view.phase, view.restart?.remaining_seconds], ["restarting", 0]);
@@ -11511,9 +11546,8 @@ cases.windowUnreadable = async () => {
   eq("... a document it read offers one", loaded.windowFormReadable(doc()), true);
   eq("... and a read that has not landed offers none either", loaded.windowFormReadable(null), false);
   const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
-  check("the form's controls are off on that one fact",
-    /const windowReadable = windowFormReadable\(haveDoc \? view : null\)/.test(source)
-    && /const windowFormOff = busy \|\| !windowReadable/.test(source));
+  check("the block asks that one fact",
+    /const windowReadable = windowFormReadable\(haveDoc \? view : null\)/.test(source));
   // ONE LINE, IN THE PANE'S OWN WORDS, AND IT NAMES WHAT IT CANNOT READ.
   check("the block says why in a sentence about the update state it could not read",
     /cannot read your piercloud's update state/i.test(String(loaded.UPDATE_COPY.windowUnreadable)),
@@ -11522,19 +11556,17 @@ cases.windowUnreadable = async () => {
     /windowReadable \? \(\(\) =>/.test(source));
 };
 
-// BOTH WINDOW CONTROLS ARE ONE ROW, ON THE FORM'S OWN LINE (lane update-surfaces-2,
-// 2026-12-23; user walk run 269, pier's card at 1280): the pair used to live in a plain div,
-// so at sm they stacked -- "Save window" above the inputs' line and "Remove window" below
-// it. The container is the rendered tree's, not a class string in the source: a form whose
-// controls are two rows tall is the thing a person sees.
-cases.updatesWindowButtonsOneRow = async () => {
-  const app = await loadAppInTemp("pc-updates-window-row-", { captureTree: true });
+// THE WINDOW IS SET ON THE PIERCLOUD'S OWN UPDATE PAGE: this card draws one link there, whose
+// label says whether a window is set, and no form of its own.
+cases.updatesWindowLink = async () => {
+  const app = await loadAppInTemp("pc-updates-window-link-", { captureTree: true });
   try {
     const copy = app.loaded.UPDATE_COPY;
     const elements = (node: any): any[] => {
       if (node === null || node === undefined || typeof node === "boolean") return [];
       if (Array.isArray(node)) return node.flatMap(elements);
       if (typeof node !== "object") return [];
+      if (typeof node.type === "function" && node.type.name === "UpdatePageLink") return elements(node.type(node.props));
       return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
     };
     const text = (node: any): string => {
@@ -11555,32 +11587,29 @@ cases.updatesWindowButtonsOneRow = async () => {
       story: { state: "updated", version: "0.3.231", headline: "Updated to 0.3.231", sentences: ["The update finished 77 minutes ago."] },
       offers: [], last_result: null, release_restart: false, switched_off: [],
     };
-    app.capture.hookIndex = 0;
-    app.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
-    app.capture.hasFirstState = true;
-    const drawn = elements(pane.type(pane.props));
-    const save = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowSave);
-    const clear = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowClear);
-    check("a window that is set draws both controls", save !== undefined && clear !== undefined,
-      JSON.stringify(drawn.filter((node: any) => node.type === "button").map(text)));
-    const row = drawn.find((node: any) => Array.isArray(node.children)
-      && node.children.includes(save) && node.children.includes(clear));
-    check("... in ONE container, so neither sits on a row of its own", row !== undefined);
-    const rowClass = String(row?.props?.className ?? "");
-    // IT KEEPS ITS OWN WIDTH AND NEVER WRAPS (lane home-stale, user walk 20261223T2257Z, pier's card at
-    // 1280): "wraps at 390" was the claim, and what the wrap did was fire at 1280 -- the pair is the
-    // row's LAST child, so it was given what the four labelled fields left (about one button's width)
-    // and the two buttons stacked one above the other, the pair's top above the fields' labels. Measured
-    // in the sandbox after this claim changed: at 1280 both bottoms sit on the inputs' line (zone field
-    // 378-426, buttons 390-427); at 390 the form is a column and the pair is already under the fields.
-    check("... and that container is one row that keeps its own width and never wraps",
-      /(^|\s)flex-row(\s|$)/.test(rowClass) && !/(^|\s)flex-wrap(\s|$)/.test(rowClass)
-      && /(^|\s)shrink-0(\s|$)/.test(rowClass) && /(^|\s)items-end(\s|$)/.test(rowClass)
-      && !/(^|\s)flex-col(\s|$)/.test(rowClass), rowClass);
-    const formRow = drawn.find((node: any) => Array.isArray(node.children) && node.children.includes(row));
-    const formClass = String(formRow?.props?.className ?? "");
-    check("... sitting in the form's own row, bottom-aligned with the inputs",
-      /(^|\s)sm:flex-row(\s|$)/.test(formClass) && /(^|\s)sm:items-end(\s|$)/.test(formClass), formClass);
+    const render = (shown: any) => {
+      app.capture.hookIndex = 0;
+      app.capture.firstState = { view: shown, known: shown, reading: false, failure: "", fails: 0 };
+      app.capture.hasFirstState = true;
+      return elements(pane.type(pane.props));
+    };
+    for (const [name, shown, label] of [["set", view, copy.windowChangeLink], ["not set", { ...view, window: null }, copy.windowSetLink]] as any[]) {
+      const drawn = render(shown);
+      const links = drawn.filter((node: any) => node.type === "a" && text(node) === label);
+      eq("a window that is " + name + " draws one link", links.length, 1);
+      check("... to the update page's own window section",
+        /\/pc-update\/#update-window$/.test(String(links[0]?.props?.href)), String(links[0]?.props?.href));
+      eq("... and no form", drawn.filter((node: any) => node.type === "select" || node.type === "input").length, 0);
+    }
+    // THE RESTART IS THE SAME PAGE'S: a link, and no button of the card's own.
+    const owed = render({ ...view, window: null, story: null, updated: null, restart: null, restart_owed: true, boot_chain: null });
+    const restarts = owed.filter((node: any) => node.type === "a" && text(node) === copy.restartNow);
+    eq("a restart that is owed draws one link", restarts.length, 1);
+    check("... to the update page", /\/pc-update\/$/.test(String(restarts[0]?.props?.href)), String(restarts[0]?.props?.href));
+    eq("... and no button for it", owed.filter((node: any) => node.type === "button" && /restart/i.test(text(node))).length, 0);
+    check("a countdown links to the same page",
+      /h\(UpdatePageLink, \{ href: approvalPageURL\(\), label: moved \? UPDATE_COPY\.restartNow : UPDATE_COPY\.restartChoose \}\)/
+        .test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
   } finally { rmSync(app.dir, { recursive: true, force: true }); }
 };
 
@@ -11643,9 +11672,8 @@ cases.updatesWindowAlone = async () => {
     check("... and it makes no promise about the update installing now",
       !/waits for your approval/i.test(copy.windowNoneInstalling), copy.windowNoneInstalling);
     const drawn = elements(tree);
-    check("... while the form is withheld, as an install's own paint requires",
-      !drawn.some((node: any) => node.type === "button" && text(node) === copy.windowSave)
-      && !drawn.some((node: any) => node.type === "select"));
+    check("... while the link is withheld, as an install's own paint requires",
+      !drawn.some((node: any) => String(node.props?.href ?? "").endsWith("#update-window")));
     check("... and the sentence it replaces is not drawn beside it",
       !paragraphs.some((node: any) => text(node) === copy.windowNone));
 
@@ -13651,8 +13679,14 @@ cases.updatesUnanswered = async () => {
   process.env.PC_CONVERGE_REASON_FILE = join(dir, "converge.reason");
   process.env.PC_CONVERGE_STOPPED_FILE = join(dir, "converge.stopped");
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // A MACHINE OF SOMEBODY'S OWN, AS THE UPDATER WRITES IT (main 2026-12-29; pc-tenant #9092): its
+  // console_offer is NOT an answer ("not-asked") and it carries the instant of the last REAL look,
+  // which is not the instant the file was written -- finding 453-A: the card printed the minute it
+  // was opened as the check's, while the look it dated was 15 minutes old.
+  const lookedAt = stamp(Date.now() - 15 * 60_000);
   writeFileSync(statusPath, JSON.stringify({
     v: 1, state: "up_to_date", generated_at: stamp(Date.now()), running: { version: "0.3.170" },
+    console_offer: { answer: "not-asked", checked_at: lookedAt },
   }));
   // ONE MODULE FOR EVERY READ: the point of the second half is the cache, and loadServer's own
   // random query would give each call a fresh one.
@@ -13667,7 +13701,8 @@ cases.updatesUnanswered = async () => {
   try {
     const unasked = await read();
     eq("a console that did not answer is no answer, not an empty one", unasked.platform.state, "unknown");
-    eq("... and the card dates no check it did not make", unasked.checked_at, "");
+    eq("... and the card dates the look the machine recorded, not the write of its own file",
+      unasked.checked_at, lookedAt);
     const app = await loadAppInTemp("pc-unanswered-");
     const lines = app.loaded.updateVersionLines(unasked).map((line: any) => line.text).join(" ");
     check("no surface calls a piercloud current over a read that did not happen",
@@ -13675,6 +13710,16 @@ cases.updatesUnanswered = async () => {
     check("... it says which release it runs instead", /runs version 0\.3\.170/.test(lines), lines);
     const why = app.loaded.checkWhyLine(unasked);
     eq("... and the check line says when the next check comes", why, app.loaded.UPDATE_COPY.checkHourly);
+    // 453-A, SIXTH SIGHTING, AS THE LINE IT WAS MEASURED ON: the card printed "Checked for a new
+    // piercloud version 11:32" -- the minute it was opened -- while the look it dates was 15 minutes
+    // old. The page's own ask moves the document's generated_at, which is now above this line at
+    // "now"; the instant drawn is the look's.
+    eq("... and the line says the LOOK's age, not the minute the card was opened",
+      app.loaded.releaseCheckLine(unasked),
+      "Checked for a new piercloud version " + app.loaded.updateWhen(lookedAt) + ".");
+    check("... which is not the instant the document was written",
+      !app.loaded.releaseCheckLine(unasked).includes(app.loaded.updateWhen(stamp(Date.now()))),
+      app.loaded.releaseCheckLine(unasked));
     // THE CLOCK: the failed read must not sit in the cache for an answer's thirty seconds.
     fail = false;
     const started = Date.now();
@@ -13938,8 +13983,9 @@ cases.updatesPlatform = async () => {
       check("... which the staged release is not named in", !/0\.3\.184/.test(String(otherStaged?.headline)),
         otherStaged?.headline);
       // THE CHECK LINE'S INSTANT IS THE ANSWER'S (NEW-68-A): a state the card reads as an answer
-      // but the check line does not leaves checked_at "" and dates the DOCUMENT's last write as
-      // "the check" -- the defect that line exists to prevent (review of #299).
+      // but the check line does not leaves checked_at "" and the card dates no check at all --
+      // the defect that line exists to prevent (review of #299; since main 2026-12-29 the line has
+      // no other source to fall back to).
       check("the withdrawn answer is an answer the check line can date", takenBack.checked_at !== "",
         String(takenBack.checked_at));
       // WHERE THE CONSOLE NAMED NO SENTENCE THE CARD FALLS BACK TO ITS OWN WORDS, AND STILL ABOUT
@@ -15554,7 +15600,7 @@ cases.updatesStoryDecider = async () => {
     }
     check("an install story is an offer the sidebar door stands for", loaded.updateDoorOffered(installView), true);
     eq("... and the card's next step is the offer", loaded.updateNextStep(installView), "offer");
-    // THE OTHER ACTION KIND: restart renders one button labelled verbatim, no link.
+    // THE OTHER ACTION KIND: restart renders one link labelled verbatim, to the same page.
     const restartStory = {
       ...story,
       state: "restart_owed",
@@ -15564,17 +15610,18 @@ cases.updatesStoryDecider = async () => {
     };
     writeFileSync(storyPath, JSON.stringify(restartStory) + "\n");
     const restartView = await read();
-    eq("the restart action maps to the card's one restart tap",
+    eq("the restart action keeps its own kind and label",
       loaded.updateAnswer(restartView)?.action,
       { kind: "restart", label: "Restart now", version: "0.3.195002" });
     for (const [surface, rendered] of [["home card", renderHome(restartView)], ["Updates pane", renderPane(restartView)]] as any[]) {
       const t = text(rendered);
       check(surface + " draws the restart story headline", t.includes(restartStory.headline), t);
       check(surface + " draws the restart sentence", t.includes(restartStory.sentences[0]), t);
-      const controls = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
-      eq(surface + " draws exactly one restart button", controls.length, 1);
-      check(surface + " draws no approval link over a restart story",
-        !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+      const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Restart now");
+      eq(surface + " draws exactly one restart link", links.length, 1);
+      eq(surface + " restart link opens the piercloud's update page", links[0]?.props?.href, "https://id.pier.example/pc-update/");
+      check(surface + " draws no restart button of its own",
+        !elements(rendered).some((node: any) => node.type === "button" && text(node) === "Restart now"), t);
     }
     // NEW-135-A (user-walk run 135, test 21:17Z): the decider's story for an installed
     // release whose restart is owed on a hosted slice carries action kind "approve" --
@@ -15984,9 +16031,12 @@ cases.updatesOneRecord = async () => {
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
       "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z", now) + ".");
-    eq("... a card with no answer of its own keeps the document's own check",
-      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z", now) + ".");
+    // ... AND A CARD WITH NO INSTANT OF A LOOK DATES NOTHING (main 2026-12-29, user walk run 451):
+    // the document's generated_at is the last WRITE of the file, which every run moves -- a page's own
+    // ask included -- so it dated two pages of one piercloud differently. The slice records its look,
+    // and where it recorded none there is no date to print.
+    eq("... and the write of the document is never the check's date",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now), "");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
@@ -16036,7 +16086,7 @@ cases.updatesDayForm = async () => {
       "The last restart in your update window was " + words + ".");
     eq("... and on the check the card dates",
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
-        generated_at: date.toISOString() }, olderNow),
+        checked_at: date.toISOString() }, olderNow),
       "Checked for a new piercloud version " + words + ".");
   } finally {
     Date.now = realNow;
@@ -16240,10 +16290,6 @@ cases.updatesInstallingCopy = async () => {
     // what keeps the sentence true over a converge updateInFlight cannot see.
     eq("the window's line names the version it is about", copy.windowNone,
       "No window is set, so the next piercloud version waits for your approval.");
-    eq("... and the line that answers Remove window names the same thing", copy.windowCleared,
-      "The window is removed: the next piercloud version waits for your approval again.");
-    eq("... and so does the toast that follows Save window", copy.windowSaved,
-      "Your window is saved. A new piercloud version installs inside it.");
     // (3) THE INSTALL SAYS IT IS APPROVED, and it still names the release, the position and
     // when the attempt began -- the three facts the sentence had before this change.
     const said = copy.installing("0.3.194", { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },
@@ -17044,10 +17090,12 @@ cases.connectReadBound = async () => {
 cases.checkWhy = async () => {
   const { dir, loaded } = await loadAppInTemp("pc-check-why-");
   try {
+    // THE LOOK'S OWN INSTANT, AND A LATER WRITE BESIDE IT (main 2026-12-29): the sentence explains
+    // the dated line above it, and that line is this instant and never the document's generated_at.
     const pierCard = {
       own_machine: true,
-      checked_at: "",
-      generated_at: "2026-12-21T14:02:20Z",
+      checked_at: "2026-12-21T14:02:20Z",
+      generated_at: "2026-12-21T14:40:00Z",
       platform: { state: "unknown", reason: "http", from: "", to: "", offer: "" },
     };
     eq("a check the piercloud makes by itself says so",
@@ -17062,7 +17110,8 @@ cases.checkWhy = async () => {
     for (const [state, reason] of [["unknown", "http"], ["unknown", "timeout"], ["unknown", "unreachable"],
       ["unknown", "throttled"], ["unknown", "runs-offered"], ["unknown", "wat"], ["unavailable", ""]]) {
       eq("a hosted piercloud says the same when the read was " + state + " " + reason,
-        loaded.checkWhyLine({ own_machine: false, checked_at: "", generated_at: "2026-12-21T14:02:20Z",
+        loaded.checkWhyLine({ own_machine: false, checked_at: "2026-12-21T14:02:20Z",
+          generated_at: "2026-12-21T14:40:00Z",
           platform: { state, reason, from: "", to: "", offer: "" } }),
         "Your piercloud checks once an hour.");
     }
@@ -17083,8 +17132,8 @@ cases.checkWhy = async () => {
     // ... AND "A DATED CHECK" IS THE LINE'S OWN ANSWER, not a stamp this function can parse: a stamp
     // releaseCheckLine refuses (a clock no reader can vouch for) draws no line, and a sentence under
     // it would explain a check the card never dated.
-    const refusedStamp = { own_machine: true, checked_at: "", generated_at: "2025-06-01T10:00:00Z",
-      platform: { state: "unknown", reason: "http" } };
+    const refusedStamp = { own_machine: true, checked_at: "2217-04-03T07:05:30Z",
+      generated_at: "2025-06-01T10:00:00Z", platform: { state: "unknown", reason: "http" } };
     eq("a stamp the card will not draw is not one this sentence explains",
       [loaded.releaseCheckLine(refusedStamp), loaded.checkWhyLine(refusedStamp)], ["", ""]);
     eq("... and neither does a view that is not one", [loaded.checkWhyLine(null), loaded.checkWhyLine("x")], ["", ""]);
@@ -17497,7 +17546,7 @@ cases.updatesReleasePress = async () => {
     eq("... and the same press for a " + kind + ", which the piercloud's own page takes",
       server.updateReleaseFacts(view({ ...press, kind })).action, press);
   }
-  eq("... and the restart this card taps in bb is never published as the page's press",
+  eq("... and an own machine's restart is never published as an approval",
     server.updateReleaseFacts(view({ kind: "restart", label: "Restart now", version: "0.3.221" })).action,
     undefined);
   eq("... and a story with no action publishes none",
@@ -18516,7 +18565,7 @@ cases.memberFrame = async () => {
 // exact record after the restart (state up_to_date, updated 0.3.201 confirmed,
 // running 0.3.201, no restart_owed) is drawn verbatim on both surfaces with no
 // control. The restart-owed neighbour keeps #4367's mapping: hosted -> the passkey
-// approval link on the piercloud's update page, BYOH -> the slice's own Restart now.
+// approval link on the piercloud's update page, BYOH -> a Restart now link to the same page.
 cases.updatesRestartedStorySurfaces = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-surfaces-"));
   const statusPath = join(dir, "update-status.json");
@@ -18628,7 +18677,7 @@ cases.updatesRestartedStorySurfaces = async () => {
     }
     // The restart-owed neighbour from test's own record (23:57:37Z, countdown
     // overdue): #4367's mapping on both surfaces, hosted -> approval link,
-    // BYOH -> the slice's local Restart now.
+    // BYOH -> a Restart now link to that same page.
     const owedBase = {
       state: "updated",
       version: "0.3.201",
@@ -18647,10 +18696,10 @@ cases.updatesRestartedStorySurfaces = async () => {
         const t = text(rendered);
         check(slice + " " + surface + " draws the restart-owed sentence", t.includes(owedBase.sentences[0]), t);
         if (own) {
-          const buttons = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
-          eq(slice + " " + surface + " draws exactly one local Restart now", buttons.length, 1);
-          check(slice + " " + surface + " draws no approval link",
-            !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+          const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Restart now");
+          eq(slice + " " + surface + " draws exactly one Restart now link", links.length, 1);
+          eq(slice + " " + surface + " restart link points at the piercloud's update page",
+            links[0]?.props?.href, "https://id.pier.example/pc-update/");
         } else {
           const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Approve with your passkey");
           eq(slice + " " + surface + " draws exactly one approval link", links.length, 1);
@@ -20951,7 +21000,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a failed attempt, and a console that did not answer either",
+        // THE SLICE'S OWN RECORD DATES THE LINE (main 2026-12-29): with no console answer the
+        // instant is the look the updater wrote down, never the document's generated_at.
         doc: { state: "failed", staged: { version: "0.3.223", arrived_at: stamp(Date.now() - 3 * 3600_000) },
+          console_offer: { answer: "unavailable", checked_at: stamp(Date.now() - 20 * 60_000) },
           last_result: { action: "apply", version: "0.3.223", at: stamp(Date.now() - 2 * 3600_000),
             outcome: "failed", detail: "0.3.223 was not installed" } },
         console: { status: 500, body: "<html>the console is down</html>" },
@@ -20970,8 +21022,8 @@ cases.checkEndsOnAnswer = async () => {
         said: "dated",
       },
       {
-        name: "a read that did not answer (http), and a document that still dates its own check",
-        doc: {},
+        name: "a read that did not answer (http), over the look the slice wrote down",
+        doc: { console_offer: { answer: "unknown", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 500, body: "<html>the console is down</html>" },
         said: "dated",
       },
@@ -20985,7 +21037,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a machine of the person's own, which the console offers nothing",
-        doc: { own_machine: true },
+        // ITS OWN RECORD IS THE ONLY ONE THERE IS (main 2026-12-29): the platform is never asked about
+        // an offer here, so the block is "not-asked" with the instant of the look the machine made.
+        doc: { own_machine: true,
+          console_offer: { answer: "not-asked", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 200, body: { state: "unavailable", error: "own machine" } },
         said: "dated",
       },
