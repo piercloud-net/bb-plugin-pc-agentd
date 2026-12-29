@@ -832,8 +832,8 @@ const allMutants = [
     claim: WINDOW_IS_THE_RESTART_CLAIM,
     name: "the restart-setting verb is back in the contract",
     file: "src/server.ts",
-    from: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },",
-    to: "  \"updates.setWindow\": { input: windowInput, output: tapOutput },\n  \"updates.setReleaseRestart\": { input: windowInput, output: tapOutput },",
+    from: "  \"updates.apply\": { input: tapInput, output: tapOutput },",
+    to: "  \"updates.apply\": { input: tapInput, output: tapOutput },\n  \"updates.setReleaseRestart\": { input: tapInput, output: tapOutput },",
     case: "server",
   },
   {
@@ -1322,14 +1322,6 @@ const allMutants = [
     file: "src/app.ts",
     from: "  return tapFollowUp(promise, view);",
     to: '  return "";',
-    case: "app",
-  },
-  {
-    claim: FAILED_UPDATE_CLAIM,
-    name: "a restart the document never recorded reads as carried out",
-    file: "src/app.ts",
-    from: '    if (last !== null && last.action === "restart") return "";',
-    to: '    if (last !== null) return "";',
     case: "app",
   },
   {
@@ -2651,11 +2643,11 @@ const allMutants = [
   },
   {
     // THE SENTENCE THE OFFER CARRIES (F3): nothing restarts itself on this path, and
-    // the restart that finishes the update is the press of the card's own Restart now.
+    // the restart that finishes the update is the person's own Restart now.
     claim: INSTALL_RESTART_CLAIM,
     name: "the offer promises a restart the piercloud performs itself",
     file: "src/app.ts",
-    from: '  installBody: "This update keeps your data. Approve it with your passkey on your piercloud\'s own page; it installs while your piercloud keeps working, and when it is done you press Restart now here to finish it.",',
+    from: '  installBody: "This update keeps your data. Approve it with your passkey on your piercloud\'s own page; it installs while your piercloud keeps working, and when it is done you press Restart now to finish it.",',
     to: '  installBody: "This update keeps your data. Your piercloud installs it here, then restarts itself to finish.",',
     case: "app",
   },
@@ -3072,14 +3064,6 @@ const allMutants = [
     file: "src/app.ts",
     from: '  return view.state !== "unreadable";',
     to: '  return true;',
-    case: "windowUnreadable",
-  },
-  {
-    claim: WINDOW_UNREADABLE_CLAIM,
-    name: "the form's controls stay live over a document nobody could read",
-    file: "src/app.ts",
-    from: '  const windowFormOff = busy || !windowReadable;',
-    to: '  const windowFormOff = busy || !haveDoc;',
     case: "windowUnreadable",
   },
   {
@@ -5070,7 +5054,7 @@ const START_WAIT_MUTANTS = ([
 const RELEASE_PRESS_CLAIM = "a stopped update's one press is published beside the sentences it belongs to, word for word, and only where the piercloud's own page takes it";
 const RELEASE_PRESS_MUTANTS = ([
   [RELEASE_PRESS_CLAIM, "the press is published over a console's account too, so two composers name what is owed", "src/server.ts", "  if (story.length > 0 && consoleStory.length === 0) {", "  if (story.length > 0) {", "updatesReleasePress"],
-  [RELEASE_PRESS_CLAIM, "the restart this card taps in bb is published as the page's press", "src/server.ts", "  if (storyActionTransport(action.kind) !== \"page\") return null;", "  if (false) return null;", "updatesReleasePress"],
+  [RELEASE_PRESS_CLAIM, "an own machine's restart is published as an approval", "src/server.ts", "  if (storyActionTransport(action.kind) !== \"page\") return null;", "  if (false) return null;", "updatesReleasePress"],
   [RELEASE_PRESS_CLAIM, "the label is rewritten on its way to the page, so one press has two names", "src/server.ts", "  return { kind: \"approve\", label: action.label, version: action.version };", "  return { kind: \"approve\", label: action.label + \".\", version: action.version };", "updatesReleasePress"],
 ] as string[][]).map(([claim, name, file, from, to, only]) => ({ claim, name, file, from, to, case: only }));
 

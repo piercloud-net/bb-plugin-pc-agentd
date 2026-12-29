@@ -2924,7 +2924,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // rebooted 37 s later (shots 03-updates-card.png before the press,
   // 06-card-after-install.png after the install). The offer promises the press the
   // card then asks for, and no act of the piercloud's own.
-  installBody: "This update keeps your data. Approve it with your passkey on your piercloud's own page; it installs while your piercloud keeps working, and when it is done you press Restart now here to finish it.",
+  installBody: "This update keeps your data. Approve it with your passkey on your piercloud's own page; it installs while your piercloud keeps working, and when it is done you press Restart now to finish it.",
   // One approval takes an update from offer to running (pc-tenant
   // one-approval-update, ADR 2026-12-17): the tenant's passkey tap on the
   // piercloud's own update page stages, installs, restarts and checks it. This
@@ -3039,17 +3039,13 @@ export const UPDATE_COPY: Record<string, any> = {
     return half === "" ? step : step === "" ? half : half + ", " + step;
   },
   restart: "Restart to finish the update",
-  restarting: "Restarting…",
-  restarted: "Your piercloud is restarting. This page comes back when it does.",
-  restartFailed: "We could not restart your piercloud. Try again.",
   // THE TAP THAT DID NOT LAND (pier, 2026-12-18 17:02:59Z): the press wrote its
   // request and the piercloud did not restart, because the run that answers the
   // spool was already active and systemd does not queue a second start for it.
   // The card used to drop its promise in silence at the next document and draw
   // the same button again, so the owner could not tell a lost tap from a dead
-  // one. These two lines are that silence said out loud, with the one thing a
+  // one. This line is that silence said out loud, with the one thing a
   // person can do about it.
-  restartNotStarted: "Your piercloud has not restarted yet. Press Restart now again if nothing happens within a minute.",
   applyNotStarted: "Your piercloud has not started the update yet. Press Update now again if nothing happens within a minute.",
   // The progress bar and the restart countdown (apple-update, ADR 2026-12-17
   // amendment): one approval, then the install while the piercloud keeps
@@ -3067,11 +3063,7 @@ export const UPDATE_COPY: Record<string, any> = {
     unknown: "Your piercloud restarts. It may ask for your passkey.",
   },
   restartNow: "Restart now",
-  notNow: "Not now",
-  remindHour: "Remind me in 1 hour",
-  restartNowSaid: "Restarting now.",
-  restartHourSaid: "Your piercloud restarts in an hour.",
-  restartWindowSaid: "Your piercloud restarts in your window.",
+  restartChoose: "Restart now or later",
   updatedTo: (version: any) => "Updated to " + version + ".",
   // THE UPDATE THAT HAPPENED, IN WORDS (owner report 2026-12-18 20:17Z): pier-laptop
   // went 0.3.145001 -> 0.3.147001 and its Updates page never said so. "today" /
@@ -3137,37 +3129,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // (NEW-256-A): the state sentence first, then the schedule it could read, so the section
   // says what it cannot do and what it knows in the same breath.
   windowUnreadableLast: "This page cannot read your piercloud's update state right now, so this is the window it read last, and it cannot save a new one.",
-  windowDay: "Day",
   windowEveryDay: "Every day",
-  windowStart: "Start",
-  windowMinutes: "Length",
-  windowZone: "Time zone",
-  windowSave: "Save window",
-  windowSaving: "Saving…",
-  // THE TOAST IS THE SAME PROMISE, SO IT NAMES THE SAME THING (301-A): one press away from
-  // the paragraph above, and "an update" there is the word this change exists to stop using
-  // over the packages.
-  windowSaved: "Your window is saved. A new piercloud version installs inside it.",
-  windowFailed: "We could not save your window. Try again.",
-  // THE WAY BACK OUT (Pier's own BYOH slice, 2026-12-20). A saved window is a
-  // STANDING authorisation: while a slot is open, a release this piercloud stages
-  // installs itself with nobody's press. The card offered [Save window] and nothing
-  // that took it back, so a person who tried a window could never return to "an update
-  // waits for your approval" — the only route left was a hand edit on the slice.
-  windowClear: "Remove window",
-  windowClearing: "Removing…",
-  // ... AND THE SAME SUBJECT IN THE ARM THAT ANSWERS THE REMOVE PRESS (301-A): the sentence
-  // that comes back after a window is taken away is the standing one above, so it names the
-  // same thing, or the two arms of one line would say two things.
-  windowCleared: "The window is removed: the next piercloud version waits for your approval again.",
-  windowClearFailed: "We could not remove your window. Try again.",
-  // AND THE CARD DOES NOT DENY A TAP IT HAS JUST TAKEN (roll-0170, 03:00Z). The
-  // window line is drawn from the slice's document, which only its NEXT updater run
-  // rewrites, so the page said "No window is set" right after saving one and the ring
-  // said window=open. Until the document catches up the card draws what was just
-  // saved, and says which of the two it is looking at.
-  windowPendingSave: " (saved: your piercloud reads it on its next update check)",
-  windowPendingClear: " (removed: your piercloud reads it on its next update check)",
+  // THE WINDOW IS SET ON THE UPDATE PAGE: this card says what is set and links there.
+  windowSetLink: "Set an update window",
+  windowChangeLink: "Change or remove the window",
   minutesOption: (minutes: any) => (minutes % 60 === 0 ? String(minutes / 60) + " h" : String(minutes) + " min"),
   // NO SEPARATE RESTART SWITCH (owner, 2026-12-18, twice: "I don't think that
   // Apple has this checkbox to restart for updates by itself ... the user gets a
@@ -3608,15 +3573,6 @@ export const UPDATE_COPY: Record<string, any> = {
   patchRestartFailed: (when: any) => "The last restart in your update window (" + when + ") did not finish. We'll try again in your next window.",
 };
 const UPDATE_DAY_LABEL: Record<string, any> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
-const UPDATE_MINUTES = [60, 120, 180, 240, 360, 480, 720];
-
-// minuteChoices is the preset list, plus the document's own length when it is not
-// one of them (a window the root tool wrote at 90 minutes must show 90, not the
-// select's first option).
-function minuteChoices(minutes: any = undefined) {
-  const list = UPDATE_MINUTES.includes(minutes) ? UPDATE_MINUTES : [...UPDATE_MINUTES, minutes].sort((a, b) => a - b);
-  return list;
-}
 
 // A day, in milliseconds: the most a clock that is merely SLOW (un-synced at
 // boot, one NTP step behind) can be out and still be describing the same run.
@@ -4450,38 +4406,6 @@ function UpdatesSection() {
   // update…" sat under it for the life of the page. The home card, wired to the
   // same rule, had already gone quiet.
   const [promise, setPromise] = useState(null);
-  // The form starts at the piercloud's REAL window (owner report 2026-12-13: the
-  // line said "Monday … Sunday at 03:00 for 1 h" while the form said Sunday and
-  // 2 h, i.e. this file's old defaults). "every" is the seven-day slot the root
-  // tool writes and is what the select offers for it.
-  const [day, setDay] = useState("every");
-  const [start, setStart] = useState("03:00");
-  const [minutes, setMinutes] = useState(60);
-  const [windowPicked, setWindowPicked] = useState(false);
-  // The zone field starts at the piercloud's OWN zone, not the browser's
-  // (owner report 2026-12-13: the window line said Europe/Rome while the field
-  // said Europe/Dublin, i.e. the document and the form disagreed). The browser's
-  // zone is only the first guess, used while no window is set and until the
-  // tenant edits the field.
-  const [zone, setZone] = useState(() => {
-    try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    } catch {
-      return "UTC";
-    }
-  });
-  const [zonePicked, setZonePicked] = useState(false);
-  // windowNudged is what this card has just SAVED or CLEARED, before the slice's next
-  // updater run has rewritten its document: undefined is "nothing pending", null is "a
-  // clear is pending", an object is "this window is pending". It exists because the
-  // window line is read from the document and the document lags a tap — the page said
-  // "No window is set" over a window the ring already carried (roll-0170, 2026-12-20
-  // 03:00Z), and a card that contradicts the slice it is reading is worse than one that
-  // says which of the two it is drawing.
-  // No type argument: the ambient shim types useState as `any`, and a call to an
-  // untyped function cannot take one (TS2347) -- `undefined as any` is the same
-  // state type without the generic, and it is what the rest of this file does.
-  const [windowNudged, setWindowNudged] = useState(undefined as any);
 
   // apply is the one place a read's answer reaches the card, so the two paths
   // that read (the tick and a tap's own settle) cannot disagree about it.
@@ -4521,26 +4445,6 @@ function UpdatesSection() {
     const id = setInterval(() => { void refresh(); }, moving);
     return () => clearInterval(id);
   }, [moving, refresh]);
-
-  // The document's own zone wins over the browser's guess (the window line and
-  // the field must not disagree), and a tenant's edit wins over both.
-  useEffect(() => {
-    if (windowPicked) return;
-    const window = view !== null && view !== undefined && view.window !== null && typeof view.window === "object"
-      ? view.window : null;
-    if (window === null) return;
-    if (!zonePicked && typeof window.timezone === "string" && window.timezone !== "") setZone(window.timezone);
-    const slot = Array.isArray(window.slots) && window.slots.length > 0 ? window.slots[0] : null;
-    if (slot === null || slot === undefined) return;
-    const days = Array.isArray(slot.days) ? slot.days : [];
-    // A seven-day slot is "every"; a single day is itself. A window of two to
-    // six days has no option in this form yet, so it keeps its first day and
-    // saving it narrows the window (owed: a multi-day select).
-    if (days.length === 7) setDay("every");
-    else if (days.length > 0) setDay(days[0]);
-    if (typeof slot.start === "string" && slot.start !== "") setStart(slot.start);
-    if (Number.isInteger(slot.minutes) && slot.minutes > 0) setMinutes(slot.minutes);
-  }, [view, windowPicked, zonePicked]);
 
   const tap = useCallback(async (method: any, input: any, done: any) => {
     if (busy) return;
@@ -4604,13 +4508,8 @@ function UpdatesSection() {
   // new boot files installs nothing until the passkey approves that chain, so the window's own
   // promise is not one this card may make over it. Read once, like the hold above.
   const chainHeldHere = haveDoc ? chainHeldRelease(view) : "";
-  // A FORM OVER A WINDOW NOBODY HAS READ IS NOT A FORM: with no document its sentence and its
-  // controls would be this browser's guesses, and Save would write them over the window the
-  // piercloud really set.
-  // ONE FACT, ASKED ONCE (see windowFormReadable): the form is off while the document is
-  // missing AND while it is one this build could not vouch for.
+  // ONE FACT, ASKED ONCE (see windowFormReadable): whether this page could read the window.
   const windowReadable = windowFormReadable(haveDoc ? view : null);
-  const windowFormOff = busy || !windowReadable;
   // AN UPDATE THAT IS INSTALLING IS NOT AN OPEN INVITATION TO SET A SCHEDULE (walk row 243-A,
   // main 2026-12-23). While an install runs, this card drew the window's form under its own
   // "installing now" story, and with no window set it also read the unset-window line (then
@@ -4625,23 +4524,16 @@ function UpdatesSection() {
   const windowBlock = h("div", { className: "flex flex-col gap-2" },
     h("p", { className: "font-medium" }, UPDATE_COPY.windowTitle),
     haveDoc ? (windowReadable ? (() => {
-      // WHAT THE SLICE SAYS, UNLESS THIS CARD HAS JUST CHANGED IT (windowNudged). A
-      // pending value stands only until the document agrees with it, so the sentence
-      // never outlives the run that made it true.
-      const saved = windowNudged !== undefined && windowText(windowNudged) !== windowText(window);
-      const shown = saved ? windowNudged : window;
-      if (shown === null || typeof shown !== "object") {
+      if (window === null || typeof window !== "object") {
         // ... and not while one installs (windowInstalling): the unset-window line is true and
         // is not this minute's answer. What may not happen is the one
         // thing that arm used to do -- draw NOTHING (NEW-256-A): a heading with no body is a
         // section a person cannot read, so the fact is said in a sentence that promises
         // nothing about the next update.
         if (windowInstalling) return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNoneInstalling);
-        return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone +
-          (saved ? UPDATE_COPY.windowPendingClear : ""));
+        return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowNone);
       }
-      return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(shown)) +
-        (saved ? UPDATE_COPY.windowPendingSave : ""));
+      return h("p", { className: "text-muted-foreground" }, UPDATE_COPY.windowSet(windowText(window)));
     })() : windowUnreadableLines(read).map((line: any, at: number) =>
       h("p", { key: at, className: "text-muted-foreground" }, line)))
       : h("p", { className: "text-muted-foreground" }, pending.window),
@@ -4661,82 +4553,11 @@ function UpdatesSection() {
     // waits for the owner's approval, and nothing restarts by itself.
     window === null ? null : h("p", { className: "text-muted-foreground" }, UPDATE_COPY.restartOn),
     h("p", { className: "text-xs text-muted-foreground" }, UPDATE_COPY.restartDesc),
-    // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn, NEW-88-A): a disabled form still
-    // shows this component's defaults, and a first option is a guess, not a setting.
-    windowFormDrawn(view, haveDoc) && !windowInstalling ? h("div", { className: "flex flex-col gap-2 sm:flex-row sm:items-end" },
-      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowDay,
-        h("select", {
-          value: day,
-          disabled: windowFormOff,
-          onChange: (event: any) => { setWindowPicked(true); setDay(event.target.value); },
-          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-        }, ["every", "mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((id) => h("option", { key: id, value: id },
-          id === "every" ? UPDATE_COPY.windowEveryDay : UPDATE_DAY_LABEL[id])))),
-      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowStart,
-        h("input", {
-          type: "time",
-          value: start,
-          disabled: windowFormOff,
-          onChange: (event: any) => { setWindowPicked(true); setStart(event.target.value); },
-          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-        })),
-      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowMinutes,
-        h("select", {
-          value: String(minutes),
-          disabled: windowFormOff,
-          onChange: (event: any) => { setWindowPicked(true); setMinutes(Number(event.target.value)); },
-          className: "rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground",
-        }, minuteChoices(minutes).map((value) => h("option", { key: value, value: String(value) }, UPDATE_COPY.minutesOption(value))))),
-      h("label", { className: "flex flex-col gap-1 text-xs text-muted-foreground" }, UPDATE_COPY.windowZone,
-        h("input", {
-          type: "text",
-          value: zone,
-          disabled: windowFormOff,
-          spellCheck: false,
-          onChange: (event: any) => { setZonePicked(true); setZone(event.target.value); },
-          className: "w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-sm text-foreground sm:w-48",
-        })),
-      // BOTH CONTROLS ON ONE ROW, ON THE INPUTS' LINE (lane update-surfaces-2, 2026-12-23;
-      // user walk run 269, pier's card at 1280): the pair used to live in a plain div, so at
-      // sm they stacked vertically beside the form -- "Save window" above the inputs' line and
-      // "Remove window" below it, neither where a person reads a form's controls.
-      //
-      // ... AND THEY STILL STACKED (lane home-stale, user walk 20261223T2257Z, pier's card at 1280,
-      // /data/tmp/user-walk/shots/20261223T2257Z/pier-31-card-updates.png): a wrap was left on the
-      // pair, and the pair is the row's LAST child, so it was given what the four labelled fields
-      // left over -- about one button's width -- and wrapped onto two lines with its top above the
-      // fields' labels. A wrap that only ever fires crooked is not a wrap: the pair keeps its own
-      // width (shrink-0) and never wraps, and where the form is a COLUMN (below sm) it is already on
-      // its own line under the fields, which is where a 390-wide card wants it.
-      h("div", { className: "flex shrink-0 flex-row items-end gap-2" },
-        h("button", {
-          type: "button",
-          disabled: windowFormOff,
-          className: "rounded-md border border-border px-3 py-2 text-sm",
-          onClick: () => {
-            setWindowNudged({ v: 1, timezone: zone, slots: [{
-              days: day === "every" ? ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] : [day],
-              start, minutes,
-            }] });
-            void tap("updates.setWindow", { timezone: zone, day, start, minutes }, UPDATE_COPY.windowSaved);
-          },
-        }, busy ? UPDATE_COPY.windowSaving : UPDATE_COPY.windowSave),
-        // THE WAY OUT IS DRAWN ONLY WHERE THERE IS SOMETHING TO TAKE BACK: a control
-        // over a window that is not set is one a person presses and learns nothing
-        // from. It sends no version — a window is a schedule, and its absence is a
-        // state, not a release.
-        window !== null && typeof window === "object"
-          ? h("button", {
-            type: "button",
-            disabled: windowFormOff,
-            className: "rounded-md border border-border px-3 py-2 text-sm",
-            onClick: () => {
-              setWindowNudged(null);
-              void tap("updates.clearWindow", {}, UPDATE_COPY.windowCleared);
-            },
-          }, busy ? UPDATE_COPY.windowClearing : UPDATE_COPY.windowClear)
-          : null),
-    ) : null,
+    // DRAWN ONLY WHERE THE WINDOW WAS READ (windowFormDrawn): the label says whether one is set.
+    windowFormDrawn(view, haveDoc) && !windowInstalling
+      ? h(UpdatePageLink, { href: approvalPageURL() + "#update-window",
+        label: window !== null && typeof window === "object" ? UPDATE_COPY.windowChangeLink : UPDATE_COPY.windowSetLink })
+      : null,
   );
 
   // THE BLOCK THAT WAITS, AND THE ONE LINE IT WAITS ON: the update facts, the security
@@ -4914,9 +4735,9 @@ function UpdatesSection() {
     h(UpdateProgress, { view }),
     // ... AND THE COUNTDOWN IS DRAWN ONLY WHEN IT IS THE RESTART THAT FINISHES SOMETHING
     // (NEW-113-B): the rest of this page reads the same record through this one variable, so a
-    // card whose chain did not take has no countdown, no Restart now and no "Not now" -- and
+    // card whose chain did not take has no countdown and no link to choose the restart -- and
     // the blocks below are not folded away by a countdown that is not there.
-    shownRestart === null ? null : h(RestartCountdown, { restart: shownRestart, busy, onTap: tap }),
+    shownRestart === null ? null : h(RestartCountdown, { restart: shownRestart }),
     updateRestartPurpose(view) === "" ? null
       : h("p", { className: "text-muted-foreground" }, updateRestartPurpose(view)),
     (view as any).state !== "applying" && updateWaitingNow(view) && shownRestart === null
@@ -5020,10 +4841,7 @@ function UpdatesSection() {
     // THE RESTART, AND THE ONE THING THAT TAKES IT NOW (owner report 2026-12-17
     // 14:16Z: an update was installed, a restart was owed, and the card's only
     // controls were the update's own — there was nothing to press).
-    // `updates.restart` is the slice's own do_restart, the same path the window's
-    // restart takes, and it is the only restart the slice will carry out from a
-    // tap ("the gate is restart_owed, and it is the whole bound"). It says
-    // "Restart now" because that is what it does, and the sentence under it names
+    // The press is on the piercloud's update page, and the sentence under the link names
     // the window, so a reader who ignores it knows what waits for them.
     // ... AND NOT WHILE AN INSTALL RUNS: a restart in the middle of a converge is
     // the one tap this card must not offer, so the sentence says it comes after.
@@ -5032,13 +4850,7 @@ function UpdatesSection() {
     nextStep === "restart"
       ? h("div", { className: "flex flex-col gap-2" },
         h("p", { className: "text-muted-foreground" }, "The update is installed. Restart your piercloud to finish it."),
-        h("div", { className: "flex flex-wrap gap-2" },
-          h("button", {
-            type: "button",
-            disabled: busy,
-            className: "rounded-md border border-border px-3 py-2 text-sm",
-            onClick: () => { void tap("updates.restart", { version: running || offers[0]?.version || "0.0.1" }, UPDATE_COPY.restarted); },
-          }, busy ? UPDATE_COPY.restarting : UPDATE_COPY.restartNow)),
+        h(UpdatePageLink, { href: approvalPageURL(), label: UPDATE_COPY.restartNow }),
         h("p", { className: "text-xs text-muted-foreground" },
           restarts ? UPDATE_COPY.restartOwedWindow : UPDATE_COPY.restartOwedNoWindow))
       : null,
@@ -6989,7 +6801,7 @@ export function storyRunningLine(story: any = null, running: any = "") {
 // consent, a slice install and a hosted restart's passkey approval (kind "approve",
 // NEW-135-A) are the piercloud's own approval page (the card cannot mint the passkey
 // assertion and never installs or restarts on its own), and an own-machine restart is
-// the slice's restart tap. The label stays verbatim.
+// pressed on that page too. The label stays verbatim.
 function storyCardAction(story: any = undefined) {
   if (story === null || story === undefined || story.action === null) return null;
   // WHICH PRESS IT IS COMES FROM story-action.ts, NOT FROM HERE (2026-12-25): the route a page of
@@ -6999,7 +6811,7 @@ function storyCardAction(story: any = undefined) {
   if (transport === "page") {
     return { kind: "approve", href: approvalPageURL(), label: story.action.label, version: story.action.version };
   }
-  if (transport === "tap") return { kind: "restart", label: story.action.label, version: story.action.version };
+  if (transport === "restart") return { kind: "restart", label: story.action.label, version: story.action.version };
   return null;
 }
 
@@ -7465,10 +7277,6 @@ export function restartWhen(iso: any = undefined, now: any = undefined) {
   return "on " + when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " at " + clock;
 }
 
-function capital(text: string) {
-  return text === "" ? text : text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 // countdownLeft is how many seconds are left, counted from THE SLICE'S OWN INSTANT
 // (restart.due_at) and the reader's clock — never from a number this card read once.
 //
@@ -7623,8 +7431,7 @@ export function UpdateProgress({ view, homeCard = false }: any = undefined) {
 // RestartCountdown counts down from the seconds the server read, and asks the
 // server again through its parent's poll: the instant is the piercloud's, so
 // a closed tab stops nothing and every surface shows the same seconds.
-function RestartCountdown({ restart, busy, onTap }: any = undefined) {
-  const [later, setLater] = useState(false);
+function RestartCountdown({ restart }: any = undefined) {
   const [, setTick] = useState(0);
   // NO MOUNT ANCHOR ANY MORE (countdownLeft's own note, user walk run 87): the number is the
   // slice's instant minus the reader's clock, so a re-mount, a poll and a second surface cannot
@@ -7634,27 +7441,11 @@ function RestartCountdown({ restart, busy, onTap }: any = undefined) {
     return () => clearInterval(id);
   }, []);
   const left = countdownLeft(restart);
-  const moved = (restart.set_by === "hour" || restart.set_by === "window") && left > 120;
   return h("div", { className: "flex flex-col gap-2" },
     h("p", { className: "font-medium", "aria-live": "polite" }, restartLine(restart, left)),
     h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unlock[restart.unlock] || UPDATE_COPY.unlock.unknown),
-    left === 0 || restart.overdue === true ? null : h("div", { className: "flex flex-wrap gap-2" },
-      h("button", {
-        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
-        onClick: () => { void onTap("updates.restartNow", { version: restart.version }, UPDATE_COPY.restartNowSaid); },
-      }, UPDATE_COPY.restartNow),
-      moved || later ? null : h("button", {
-        type: "button", disabled: busy, className: "rounded-md px-3 py-2 text-sm text-muted-foreground",
-        onClick: () => setLater(true),
-      }, UPDATE_COPY.notNow),
-      later && restart.window_next ? h("button", {
-        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
-        onClick: () => { setLater(false); void onTap("updates.restartLater", { version: restart.version, later: "window" }, UPDATE_COPY.restartWindowSaid); },
-      }, capital(restartWhen(restart.window_next))) : null,
-      later ? h("button", {
-        type: "button", disabled: busy, className: "rounded-md border border-border px-3 py-2 text-sm",
-        onClick: () => { setLater(false); void onTap("updates.restartLater", { version: restart.version, later: "hour" }, UPDATE_COPY.restartHourSaid); },
-      }, UPDATE_COPY.remindHour) : null));
+    left === 0 || restart.overdue === true ? null
+      : h(UpdatePageLink, { href: approvalPageURL(), label: UPDATE_COPY.restartChoose }));
 }
 
 // updateBarOnHome: the home card draws the bar for an install that runs, and
@@ -8328,23 +8119,18 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
   // "approve" and "link" are the same rendering and two meanings: the first opens the page
   // whose passkey signs a release, the second opens the page that SHOWS a move already
   // approved. Both are another origin and neither is a button on this card.
-  if (action.kind === "approve" || action.kind === "link") {
-    return h("p", null,
-      h("a", {
-        href: action.href,
-        rel: "noreferrer",
-        className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
-      }, action.label));
-  }
-  // The only button left is the restart an installed update owes; an update
-  // itself is never a button here (ADR 2026-12-17).
+  // An owed restart is pressed on that page too.
+  return h(UpdatePageLink, { href: action.kind === "restart" ? approvalPageURL() : action.href, label: action.label });
+}
+
+// UpdatePageLink is a door to the piercloud's own update page, drawn as this card's buttons are.
+function UpdatePageLink({ href, label }: any = undefined) {
   return h("p", null,
-    h("button", {
-      type: "button",
-      disabled: busy,
-      className: "rounded-md border border-border px-3 py-2 text-sm",
-      onClick: () => { void onTap("updates.restart", { version: action.version }, UPDATE_COPY.restarted); },
-    }, busy ? UPDATE_COPY.restarting : action.label));
+    h("a", {
+      href,
+      rel: "noreferrer",
+      className: "inline-block rounded-md border border-border px-3 py-2 text-sm no-underline",
+    }, label));
 }
 
 // tapMessageStands: what a tap says about the piercloud is a promise about the
@@ -8352,10 +8138,10 @@ function UpdateAction({ action, busy, onTap }: any = undefined) {
 // is the authority on what the piercloud is doing, and a sentence it no longer
 // agrees with is a card that lies by holding on: pier's converge failed at
 // 23:31Z on 2026-12-18 and its card still read "Your piercloud is installing
-// the update" minutes later, over a run that had stopped (pier-0125). The two
-// taps that speak about the piercloud's state are the ones this governs; the
-// others (a saved window, a setting) are a fact about the tap itself and stay.
-const STATE_CLAIMING_TAPS = ["updates.apply", "updates.restart"];
+// the update" minutes later, over a run that had stopped (pier-0125). The one
+// tap that speaks about the piercloud's state is the one this governs; another
+// is a fact about the tap itself and stays.
+const STATE_CLAIMING_TAPS = ["updates.apply"];
 export function tapMessageStands(message: any = "", promise: any = null, view: any = undefined) {
   if (typeof message !== "string" || message === "") return "";
   if (promise === null || typeof promise !== "object") return message;
@@ -8377,19 +8163,12 @@ export function tapMessageStands(message: any = "", promise: any = null, view: a
 // and the document does not show the piercloud doing what the tap asked for. An
 // unanswered tap is pier's 2026-12-18 17:02:59Z: the request was written into the
 // spool while the run that answers it was already active, so nothing restarted,
-// and the card repeated the same "Restart now" a second later with no word about
+// and the card repeated the same button a second later with no word about
 // the press. It is the tap's own door in the copy: press again.
 export function tapFollowUp(promise: any = null, view: any = undefined) {
   if (promise === null || typeof promise !== "object") return "";
   const doc = view !== null && typeof view === "object" ? view : null;
   const last = doc !== null && doc.last_result !== null && typeof doc.last_result === "object" ? doc.last_result : null;
-  if (promise.method === "updates.restart") {
-    // Answered: the tool recorded the restart (do_restart writes last_result
-    // before systemctl reboot), or the piercloud no longer owes one at all.
-    if (last !== null && last.action === "restart") return "";
-    if (doc !== null && doc.restart_owed !== true) return "";
-    return UPDATE_COPY.restartNotStarted;
-  }
   if (promise.method === "updates.apply") {
     const version = promise.input !== null && typeof promise.input === "object" && typeof promise.input.version === "string"
       ? promise.input.version : "";
@@ -8579,7 +8358,7 @@ function PiercloudHome() {
     detail === "" ? null : h("p", { className: "text-muted-foreground" }, detail),
     story === null && updateBarOnHome(view) ? h(UpdateProgress, { view, homeCard: true }) : null,
     story !== null ? null : countdown && keptAction !== null
-      ? h(RestartCountdown, { restart: (keptAction as any).restart, busy, onTap: tap })
+      ? h(RestartCountdown, { restart: (keptAction as any).restart })
       : keptAction === null ? null : h(UpdateAction, { action: keptAction, busy, onTap: tap }),
     timed ? h("p", { className: "text-xs text-muted-foreground" }, zoneLine()) : null,
     homeLines.length === 0 ? null : homeLines,

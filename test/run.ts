@@ -3381,8 +3381,8 @@ cases.server = async () => {
       // piercloud's owner from a member, and the answer spends the owner's authority. The press is the plugin's own
       // HTTP route now (question-answer.ts, POST /questions/answer), where the gate's identity is on the request.
       "provider.delete", "provider.dryrun", "provider.list", "provider.put", "provider.warm.list", "provider.warm.set", "question.answer", "questions.list", "seen.status", "sidechat.open",
-      "updates.apply", "updates.clearWindow", "updates.restart", "updates.restartLater", "updates.restartNow",
-      "updates.setWindow",
+      // The window and the restart are chosen on the piercloud's own update page, so they have no verb here.
+      "updates.apply",
       "updates.status"]);
   // The restart setting's verb is GONE (owner, 2026-12-18: no "Restart for
   // updates by itself" on the page). An rpc with no door is a surface nobody
@@ -4000,7 +4000,8 @@ cases.app = async () => {
       appSource.includes('restartDesc: "A restart can leave your piercloud locked until you unlock it."'));
     check("the restart sentence is drawn only with a window, and the lock line always",
       appSource.includes("window === null ? null : h(\"p\", { className: \"text-muted-foreground\" }, UPDATE_COPY.restartOn)"));
-    check("the window setting itself is untouched", appSource.includes('tap("updates.setWindow"'));
+    check("the window is a link to the update page, never a form here",
+      appSource.includes('approvalPageURL() + "#update-window"') && !appSource.includes('type: "time"'));
     check("no rpc writes a restart setting any more",
       !readFileSync(join(pluginDir, "src", "server.ts"), "utf8").includes("setReleaseRestart"));
     // THE CARD SAYS WHY IT COULD NOT READ THE RECORD (2026-12-18: the console's own
@@ -4359,9 +4360,9 @@ cases.app = async () => {
     // restarted itself. PCREL-UPDATE-END rc=0 came 224 s after the press, the card
     // then drew "The update is installed. Restart your piercloud to finish it." with
     // a Restart now button, and the restart was that press (21:07:15Z, the machine
-    // rebooted 37 s later). The sentence the offer may carry is this card's own
+    // rebooted 37 s later). The sentence the offer may carry is the person's own
     // Restart now, and never a self-restart.
-    check("and it promises the restart this card performs, never a self-restart",
+    check("and it promises the person's own restart, never a self-restart",
       /Restart now/.test(String(loaded.UPDATE_COPY.installBody))
       && !/restarts itself/.test(String(loaded.UPDATE_COPY.installBody)), String(loaded.UPDATE_COPY.installBody));
     check("no copy prints an install-by date", !("installBy" in loaded.UPDATE_COPY) && !("overdue" in loaded.UPDATE_COPY));
@@ -4700,20 +4701,9 @@ cases.app = async () => {
         { generated_at: "2026-12-17T23:32:04Z", state: "applying", offers: [] }), "");
     eq("... and is gone when the document cannot answer at all",
       loaded.tapMessageStands("Your piercloud is installing the update.", tapSaid, null), "");
-    const restartSaid = { method: "updates.restart", stamp: "2026-12-18T17:02:50Z", input: { version: "0.3.144001" } };
-    eq("a restart the document does not show says the press did not land",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:03:20Z", restart_owed: true, last_result: { action: "apply", version: "0.3.144001" } }),
-      loaded.UPDATE_COPY.restartNotStarted);
-    eq("a restart the tool recorded is drawn from the document, not from the tap",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:10:20Z", restart_owed: true, last_result: { action: "restart", version: "0.3.144001" } }), "");
-    eq("a restart the piercloud no longer owes is silent too",
-      loaded.tapMessageStands(loaded.UPDATE_COPY.restarted, restartSaid,
-        { generated_at: "2026-12-18T17:10:20Z", restart_owed: false }), "");
-    eq("a saved window is a fact about the tap itself and stays",
-      loaded.tapMessageStands("Your window is saved.", { method: "updates.setWindow", stamp: "2026-12-17T23:31:00Z" },
-        { generated_at: "2026-12-17T23:32:04Z" }), "Your window is saved.");
+    eq("a tap that claims nothing about the piercloud's state is a fact about itself and stays",
+      loaded.tapMessageStands("Saved.", { method: "updates.other", stamp: "2026-12-17T23:31:00Z" },
+        { generated_at: "2026-12-17T23:32:04Z" }), "Saved.");
     // THE PAGE THAT CARRIES THE BUTTON DRAWS ITS TAP LINE BY THE SAME RULE
     // (owner report 2026-12-19, the standing BYOH canary slice-45925eed85f5 on
     // 0.3.164002): the home card dropped a spent promise, and the piercloud's own
@@ -8764,33 +8754,13 @@ cases.updatesRestart = async () => {
     eq("the unlock word is the root tool's", view.restart?.unlock, "passkey");
     eq("the release-notes line rides the countdown", view.restart?.summary, "Updates finish in one approval.");
     check("the next window is offered", view.restart?.window_next !== "");
-    await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" });
-    await registered.handlers["updates.restartNow"]({ version: "0.3.107" });
-    const written = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
-      .sort((a: any, b: any) => a.action.localeCompare(b.action));
-    eq("the two choices are the root tool's spool shape", written, [
-      { v: 1, action: "restart-later", version: "0.3.107", later: "window" },
-      { v: 1, action: "restart-now", version: "0.3.107" },
-    ]);
-    // THE WAY OUT OF A WINDOW (Pier's own BYOH slice, 2026-12-20). A saved window is a
-    // standing authorisation and the card had nothing that took it back; the clear tap
-    // names NO version, because a window is a schedule and the root tool's clear-window
-    // shape is exactly {"v":1,"action":"clear-window"} (scripts/pc-release-update,
-    // REQUEST_KEYS).
-    await registered.handlers["updates.clearWindow"]({});
-    const cleared = readdirSync(spool).map((name) => JSON.parse(readFileSync(join(spool, name), "utf8")))
-      .filter((request: any) => request.action === "clear-window");
-    eq("the clear is the root tool's spool shape, with no version in it", cleared,
-      [{ v: 1, action: "clear-window" }]);
+    // THE RESTART AND THE WINDOW ARE THE UPDATE PAGE'S: no verb here writes either into the spool.
+    eq("this card has one verb that asks the updater for anything",
+      Object.keys(registered.handlers).filter((name) => name.startsWith("updates.")).sort(), ["updates.apply", "updates.status"]);
     let refused = "";
-    try { await registered.handlers["updates.restartNow"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
-    check("a choice for a release that is not counting down is refused", /not counting down/.test(refused), refused);
-    eq("Not now takes only an hour or the window",
-      (registered.contract["updates.restartLater"].input["~standard"].validate({ version: "0.3.107", later: "tomorrow" }).issues ?? []).length, 1);
-    doc({ ...counting, window_next: null });
-    refused = "";
-    try { await registered.handlers["updates.restartLater"]({ version: "0.3.107", later: "window" }); } catch (error: any) { refused = String(error?.message); }
-    check("the window choice needs a window", /no maintenance window/.test(refused), refused);
+    try { await registered.handlers["updates.apply"]({ version: "0.3.106" }); } catch (error: any) { refused = String(error?.message); }
+    check("a release the document does not offer is refused", /no pending update/.test(refused), refused);
+    eq("... and nothing was written", readdirSync(spool), []);
     doc({ ...counting, due_at: stamp(Date.now() - 5_000) });
     view = await registered.handlers["updates.status"]({});
     eq("a due countdown is the restarting phase, at zero", [view.phase, view.restart?.remaining_seconds], ["restarting", 0]);
@@ -11553,9 +11523,8 @@ cases.windowUnreadable = async () => {
   eq("... a document it read offers one", loaded.windowFormReadable(doc()), true);
   eq("... and a read that has not landed offers none either", loaded.windowFormReadable(null), false);
   const source = readFileSync(join(pluginDir, "src", "app.ts"), "utf8");
-  check("the form's controls are off on that one fact",
-    /const windowReadable = windowFormReadable\(haveDoc \? view : null\)/.test(source)
-    && /const windowFormOff = busy \|\| !windowReadable/.test(source));
+  check("the block asks that one fact",
+    /const windowReadable = windowFormReadable\(haveDoc \? view : null\)/.test(source));
   // ONE LINE, IN THE PANE'S OWN WORDS, AND IT NAMES WHAT IT CANNOT READ.
   check("the block says why in a sentence about the update state it could not read",
     /cannot read your piercloud's update state/i.test(String(loaded.UPDATE_COPY.windowUnreadable)),
@@ -11564,19 +11533,17 @@ cases.windowUnreadable = async () => {
     /windowReadable \? \(\(\) =>/.test(source));
 };
 
-// BOTH WINDOW CONTROLS ARE ONE ROW, ON THE FORM'S OWN LINE (lane update-surfaces-2,
-// 2026-12-23; user walk run 269, pier's card at 1280): the pair used to live in a plain div,
-// so at sm they stacked -- "Save window" above the inputs' line and "Remove window" below
-// it. The container is the rendered tree's, not a class string in the source: a form whose
-// controls are two rows tall is the thing a person sees.
-cases.updatesWindowButtonsOneRow = async () => {
-  const app = await loadAppInTemp("pc-updates-window-row-", { captureTree: true });
+// THE WINDOW IS SET ON THE PIERCLOUD'S OWN UPDATE PAGE: this card draws one link there, whose
+// label says whether a window is set, and no form of its own.
+cases.updatesWindowLink = async () => {
+  const app = await loadAppInTemp("pc-updates-window-link-", { captureTree: true });
   try {
     const copy = app.loaded.UPDATE_COPY;
     const elements = (node: any): any[] => {
       if (node === null || node === undefined || typeof node === "boolean") return [];
       if (Array.isArray(node)) return node.flatMap(elements);
       if (typeof node !== "object") return [];
+      if (typeof node.type === "function" && node.type.name === "UpdatePageLink") return elements(node.type(node.props));
       return [node, ...(Array.isArray(node.children) ? node.children.flatMap(elements) : [])];
     };
     const text = (node: any): string => {
@@ -11597,32 +11564,20 @@ cases.updatesWindowButtonsOneRow = async () => {
       story: { state: "updated", version: "0.3.231", headline: "Updated to 0.3.231", sentences: ["The update finished 77 minutes ago."] },
       offers: [], last_result: null, release_restart: false, switched_off: [],
     };
-    app.capture.hookIndex = 0;
-    app.capture.firstState = { view, known: view, reading: false, failure: "", fails: 0 };
-    app.capture.hasFirstState = true;
-    const drawn = elements(pane.type(pane.props));
-    const save = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowSave);
-    const clear = drawn.find((node: any) => node.type === "button" && text(node) === copy.windowClear);
-    check("a window that is set draws both controls", save !== undefined && clear !== undefined,
-      JSON.stringify(drawn.filter((node: any) => node.type === "button").map(text)));
-    const row = drawn.find((node: any) => Array.isArray(node.children)
-      && node.children.includes(save) && node.children.includes(clear));
-    check("... in ONE container, so neither sits on a row of its own", row !== undefined);
-    const rowClass = String(row?.props?.className ?? "");
-    // IT KEEPS ITS OWN WIDTH AND NEVER WRAPS (lane home-stale, user walk 20261223T2257Z, pier's card at
-    // 1280): "wraps at 390" was the claim, and what the wrap did was fire at 1280 -- the pair is the
-    // row's LAST child, so it was given what the four labelled fields left (about one button's width)
-    // and the two buttons stacked one above the other, the pair's top above the fields' labels. Measured
-    // in the sandbox after this claim changed: at 1280 both bottoms sit on the inputs' line (zone field
-    // 378-426, buttons 390-427); at 390 the form is a column and the pair is already under the fields.
-    check("... and that container is one row that keeps its own width and never wraps",
-      /(^|\s)flex-row(\s|$)/.test(rowClass) && !/(^|\s)flex-wrap(\s|$)/.test(rowClass)
-      && /(^|\s)shrink-0(\s|$)/.test(rowClass) && /(^|\s)items-end(\s|$)/.test(rowClass)
-      && !/(^|\s)flex-col(\s|$)/.test(rowClass), rowClass);
-    const formRow = drawn.find((node: any) => Array.isArray(node.children) && node.children.includes(row));
-    const formClass = String(formRow?.props?.className ?? "");
-    check("... sitting in the form's own row, bottom-aligned with the inputs",
-      /(^|\s)sm:flex-row(\s|$)/.test(formClass) && /(^|\s)sm:items-end(\s|$)/.test(formClass), formClass);
+    const render = (shown: any) => {
+      app.capture.hookIndex = 0;
+      app.capture.firstState = { view: shown, known: shown, reading: false, failure: "", fails: 0 };
+      app.capture.hasFirstState = true;
+      return elements(pane.type(pane.props));
+    };
+    for (const [name, shown, label] of [["set", view, copy.windowChangeLink], ["not set", { ...view, window: null }, copy.windowSetLink]] as any[]) {
+      const drawn = render(shown);
+      const links = drawn.filter((node: any) => node.type === "a" && text(node) === label);
+      eq("a window that is " + name + " draws one link", links.length, 1);
+      check("... to the update page's own window section",
+        /\/pc-update\/#update-window$/.test(String(links[0]?.props?.href)), String(links[0]?.props?.href));
+      eq("... and no form", drawn.filter((node: any) => node.type === "select" || node.type === "input").length, 0);
+    }
   } finally { rmSync(app.dir, { recursive: true, force: true }); }
 };
 
@@ -11685,9 +11640,8 @@ cases.updatesWindowAlone = async () => {
     check("... and it makes no promise about the update installing now",
       !/waits for your approval/i.test(copy.windowNoneInstalling), copy.windowNoneInstalling);
     const drawn = elements(tree);
-    check("... while the form is withheld, as an install's own paint requires",
-      !drawn.some((node: any) => node.type === "button" && text(node) === copy.windowSave)
-      && !drawn.some((node: any) => node.type === "select"));
+    check("... while the link is withheld, as an install's own paint requires",
+      !drawn.some((node: any) => String(node.props?.href ?? "").endsWith("#update-window")));
     check("... and the sentence it replaces is not drawn beside it",
       !paragraphs.some((node: any) => text(node) === copy.windowNone));
 
@@ -15596,7 +15550,7 @@ cases.updatesStoryDecider = async () => {
     }
     check("an install story is an offer the sidebar door stands for", loaded.updateDoorOffered(installView), true);
     eq("... and the card's next step is the offer", loaded.updateNextStep(installView), "offer");
-    // THE OTHER ACTION KIND: restart renders one button labelled verbatim, no link.
+    // THE OTHER ACTION KIND: restart renders one link labelled verbatim, to the same page.
     const restartStory = {
       ...story,
       state: "restart_owed",
@@ -15606,17 +15560,18 @@ cases.updatesStoryDecider = async () => {
     };
     writeFileSync(storyPath, JSON.stringify(restartStory) + "\n");
     const restartView = await read();
-    eq("the restart action maps to the card's one restart tap",
+    eq("the restart action keeps its own kind and label",
       loaded.updateAnswer(restartView)?.action,
       { kind: "restart", label: "Restart now", version: "0.3.195002" });
     for (const [surface, rendered] of [["home card", renderHome(restartView)], ["Updates pane", renderPane(restartView)]] as any[]) {
       const t = text(rendered);
       check(surface + " draws the restart story headline", t.includes(restartStory.headline), t);
       check(surface + " draws the restart sentence", t.includes(restartStory.sentences[0]), t);
-      const controls = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
-      eq(surface + " draws exactly one restart button", controls.length, 1);
-      check(surface + " draws no approval link over a restart story",
-        !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+      const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Restart now");
+      eq(surface + " draws exactly one restart link", links.length, 1);
+      eq(surface + " restart link opens the piercloud's update page", links[0]?.props?.href, "https://id.pier.example/pc-update/");
+      check(surface + " draws no restart button of its own",
+        !elements(rendered).some((node: any) => node.type === "button" && text(node) === "Restart now"), t);
     }
     // NEW-135-A (user-walk run 135, test 21:17Z): the decider's story for an installed
     // release whose restart is owed on a hosted slice carries action kind "approve" --
@@ -16282,10 +16237,6 @@ cases.updatesInstallingCopy = async () => {
     // what keeps the sentence true over a converge updateInFlight cannot see.
     eq("the window's line names the version it is about", copy.windowNone,
       "No window is set, so the next piercloud version waits for your approval.");
-    eq("... and the line that answers Remove window names the same thing", copy.windowCleared,
-      "The window is removed: the next piercloud version waits for your approval again.");
-    eq("... and so does the toast that follows Save window", copy.windowSaved,
-      "Your window is saved. A new piercloud version installs inside it.");
     // (3) THE INSTALL SAYS IT IS APPROVED, and it still names the release, the position and
     // when the attempt began -- the three facts the sentence had before this change.
     const said = copy.installing("0.3.194", { step: 2, of: 6, pass: 0, passes: 0, part: 2, parts: 2 },
@@ -17539,7 +17490,7 @@ cases.updatesReleasePress = async () => {
     eq("... and the same press for a " + kind + ", which the piercloud's own page takes",
       server.updateReleaseFacts(view({ ...press, kind })).action, press);
   }
-  eq("... and the restart this card taps in bb is never published as the page's press",
+  eq("... and an own machine's restart is never published as an approval",
     server.updateReleaseFacts(view({ kind: "restart", label: "Restart now", version: "0.3.221" })).action,
     undefined);
   eq("... and a story with no action publishes none",
@@ -18558,7 +18509,7 @@ cases.memberFrame = async () => {
 // exact record after the restart (state up_to_date, updated 0.3.201 confirmed,
 // running 0.3.201, no restart_owed) is drawn verbatim on both surfaces with no
 // control. The restart-owed neighbour keeps #4367's mapping: hosted -> the passkey
-// approval link on the piercloud's update page, BYOH -> the slice's own Restart now.
+// approval link on the piercloud's update page, BYOH -> a Restart now link to the same page.
 cases.updatesRestartedStorySurfaces = async () => {
   const dir = mkdtempSync(join(tmpdir(), "pc-updates-surfaces-"));
   const statusPath = join(dir, "update-status.json");
@@ -18670,7 +18621,7 @@ cases.updatesRestartedStorySurfaces = async () => {
     }
     // The restart-owed neighbour from test's own record (23:57:37Z, countdown
     // overdue): #4367's mapping on both surfaces, hosted -> approval link,
-    // BYOH -> the slice's local Restart now.
+    // BYOH -> a Restart now link to that same page.
     const owedBase = {
       state: "updated",
       version: "0.3.201",
@@ -18689,10 +18640,10 @@ cases.updatesRestartedStorySurfaces = async () => {
         const t = text(rendered);
         check(slice + " " + surface + " draws the restart-owed sentence", t.includes(owedBase.sentences[0]), t);
         if (own) {
-          const buttons = elements(rendered).filter((node: any) => node.type === "button" && text(node) === "Restart now");
-          eq(slice + " " + surface + " draws exactly one local Restart now", buttons.length, 1);
-          check(slice + " " + surface + " draws no approval link",
-            !elements(rendered).some((node: any) => node.type === "a" && /\/pc-update\/$/.test(String(node.props?.href))), t);
+          const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Restart now");
+          eq(slice + " " + surface + " draws exactly one Restart now link", links.length, 1);
+          eq(slice + " " + surface + " restart link points at the piercloud's update page",
+            links[0]?.props?.href, "https://id.pier.example/pc-update/");
         } else {
           const links = elements(rendered).filter((node: any) => node.type === "a" && text(node) === "Approve with your passkey");
           eq(slice + " " + surface + " draws exactly one approval link", links.length, 1);

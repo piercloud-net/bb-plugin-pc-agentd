@@ -819,10 +819,10 @@ function subscribeView(doc: any = undefined) {
 //      vouch for is never "up to date": it is unreadable, and the card says so.
 //   2. the tap: ONE request file with O_CREAT|O_EXCL|O_NOFOLLOW into
 //      /run/pc-slice/update-requests, the spool T-B owns (1730 root:pc-bb),
-//      carrying {"v":1,"action":"apply|restart|set-window","version":"X.Y.Z"}
-//      and, for the window, the validated window object. Nothing else: no
+//      carrying {"v":1,"action":"apply","version":"X.Y.Z"}. Nothing else: no
 //      command, no path, no secret, and no version the status document did not
-//      offer at tap time (re-read here, not trusted from the browser).
+//      offer at tap time (re-read here, not trusted from the browser). The window
+//      and the restart are the piercloud's update page's.
 //
 // The status document is the T-B contract (docs/image.md, "The status
 // document"): {v, state, running:{version}, staged:{version, severity,
@@ -906,21 +906,10 @@ const UPDATE_SEVERITIES = ["critical", "high", "medium", "low"];
 // ruling 2026-12-18), so the signer and not the number decides who takes the tap.
 const UPDATE_SIGNERS = ["platform", "own"];
 const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-// restart-now and restart-later steer the countdown the slice's updater owns
-// after an approved update (apple-update, ADR 2026-12-17 amendment): the
-// approval already covers the restart, so these move its instant and nothing
-// else, and the root tool refuses one for a release that is not counting down.
-// clear-window is set-window's inverse (Pier's own BYOH slice, 2026-12-20): a saved
-// maintenance window is a standing authorisation to install a staged release with nobody's
-// press, and the card had no way to take it back — the only route left was a hand edit on
-// the slice. It carries NO version: a window is a schedule, and the state it clears exists
-// whether or not a release is staged, so `version` is left out of the request entirely
-// (the root tool's clear-window shape is exactly {"v":1,"action":"clear-window"}).
-const UPDATE_ACTIONS = ["apply", "restart", "set-window", "clear-window", "restart-now", "restart-later"];
-const RESTART_LATER = ["hour", "window"];
-// WINDOW_KEYS/SLOT_KEYS of image/first-boot/pc-release-update: a window the
-// root tool would refuse is refused here first, so a tap that cannot land is a
-// sentence on the card instead of a refusal in the document.
+// The one act this card asks the updater for. The window and the restart are chosen on the
+// piercloud's own update page.
+const UPDATE_ACTIONS = ["apply"];
+// The bounds a window in the document is read by (updateWindow).
 const WINDOW_MIN_MINUTES = 60;
 const WINDOW_MAX_MINUTES = 720;
 const WINDOW_MAX_SLOTS = 7;
@@ -3313,28 +3302,6 @@ function updateDocumentOffer(doc: any = undefined) {
   return value("unavailable", { reason: "the piercloud's own check could not be prepared" });
 }
 
-function windowProblem(window: any = undefined) {
-  if (window === null || typeof window !== "object" || Array.isArray(window)) return "the window is not an object";
-  for (const key of Object.keys(window)) {
-    if (key !== "timezone" && key !== "day" && key !== "start" && key !== "minutes") {
-      return "unknown window field " + JSON.stringify(key);
-    }
-  }
-  if (typeof window.timezone !== "string" || window.timezone.length > 64 || !ZONE_RE.test(window.timezone)) {
-    return "the window needs a time zone";
-  }
-  // "every" is the seven-day window the form offers for the slot the root tool
-  // writes when a tenant picks all seven; the request below expands it.
-  if (window.day !== "every" && !UPDATE_DAYS.includes(window.day)) return "the window needs a day";
-  if (typeof window.start !== "string" || !CLOCK_RE.test(window.start)) return "the window needs a start in HH:MM";
-  if (!Number.isInteger(window.minutes) || window.minutes < WINDOW_MIN_MINUTES || window.minutes > WINDOW_MAX_MINUTES) {
-    return "the window needs " + WINDOW_MIN_MINUTES + " to " + WINDOW_MAX_MINUTES + " minutes";
-  }
-  const start = Number(window.start.slice(0, 2)) * 60 + Number(window.start.slice(3, 5));
-  if (start + window.minutes > 24 * 60) return "the window runs past midnight; split it into two slots";
-  return "";
-}
-
 // writeRequest writes ONE spool file and nothing else. O_EXCL is the whole
 // concurrency story (two taps are two files, and the root tool answers at most
 // one apply per run), and a spool that is absent, read-only or foreign-owned is
@@ -3367,46 +3334,20 @@ function writeRequest(request: any = undefined) {
 }
 
 // tapRequest re-reads the document and refuses anything the browser could have
-// invented: an action outside the closed set, a version the document does not
-// offer, a window the root tool would refuse. The version a tap names must be
-// the version this slice verified, at the moment of the tap.
-async function tapRequest(action: any = undefined, version: any = undefined, window: any = undefined, releaseRestart: any = undefined) {
+// invented: an action outside the closed set, or a version the document does not
+// offer. The version a tap names must be the version this slice verified, at the
+// moment of the tap.
+async function tapRequest(action: any = undefined, version: any = undefined) {
   if (!UPDATE_ACTIONS.includes(action)) throw new Error("the tap named an action this piercloud does not have");
   const read = await updatesSnapshot();
   const view = updatesView(read.doc, read.problem, read.boot_id);
-  if (action === "apply") {
-    if (version === "") throw new Error("the tap named no update");
-    // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
-    // this door only answers a release offer (kind "release").
-    if (!view.offers.some((offer) => offer.version === version && offer.kind === "release")) {
-      throw new Error("your piercloud has no pending update to " + version);
-    }
+  if (version === "") throw new Error("the tap named no update");
+  // A boot-image offer is the executor's to move, never the guest's tap: the move stops this guest before it could be granted, so
+  // this door only answers a release offer (kind "release").
+  if (!view.offers.some((offer) => offer.version === version && offer.kind === "release")) {
+    throw new Error("your piercloud has no pending update to " + version);
   }
-  if (action === "restart" && view.restart_owed !== true) throw new Error("your piercloud does not owe a restart");
-  const request: any = { v: 1, action, version };
-  if (action === "restart-now" || action === "restart-later") {
-    const restart: any = (view as any).restart;
-    if (restart === null || restart === undefined || restart.version !== version) {
-      throw new Error("your piercloud is not counting down to a restart for " + (version || "this update"));
-    }
-    if (action === "restart-later") {
-      if (!RESTART_LATER.includes(releaseRestart)) throw new Error("later must be in an hour or in your window");
-      if (releaseRestart === "window" && restart.window_next === "") throw new Error("no maintenance window is set");
-      request.later = releaseRestart;
-    }
-  }
-  if (action === "set-window") {
-    if (view.running === "") throw new Error("your piercloud has not reported a version yet");
-    const problem = windowProblem(window);
-    if (problem !== "") throw new Error(problem);
-    request.version = view.running;
-    request.window = {
-      v: 1,
-      timezone: window.timezone,
-      slots: [{ days: window.day === "every" ? [...UPDATE_DAYS] : [window.day], start: window.start, minutes: window.minutes }],
-    };
-  }
-  writeRequest(request);
+  writeRequest({ v: 1, action, version });
   return { ok: true };
 }
 
@@ -3761,26 +3702,6 @@ function choiceAnswer(answer: any = undefined) {
   return { mode: "none", reason: mode === "none" ? "chosen" : "unreadable" };
 }
 
-const windowInput = objectSchema((value: any) => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  const problem = windowProblem(value);
-  return problem === "" ? null : problem;
-});
-
-// "Not now": the version the page showed and when (in an hour, or in the
-// window). Nothing else.
-const restartLaterInput = objectSchema((value: any) => {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "expected an object";
-  for (const key of Object.keys(value)) {
-    if (key !== "version" && key !== "later") return "unknown field " + JSON.stringify(key);
-  }
-  if (typeof value.version !== "string" || !UPDATE_SEMVER.test(value.version)) return "version must be X.Y.Z";
-  if (!RESTART_LATER.includes(value.later)) return "later must be hour or window";
-  return null;
-});
-
-// The restart toggle's input: one boolean. No version from the browser (the
-// handler re-reads it), no window, nothing else.
 // The side chat (dev-zone-home ADR, 2026-12-10): the host artifact has
 // already judged the folder on its side (inside the home, outside the private
 // settings, a real directory) and calls this method as pc-bb over bb's loopback
@@ -6067,14 +5988,9 @@ const contract = {
   // writes, normalized. No input, no side effect.
   "seen.status": { input: emptyInput, output: statusOutput },
   // The updates card (T-C, an earlier fix): the read of the root tool's
-  // document and the three taps that write the spool it already answers.
+  // document and the one tap that writes the spool it already answers.
   "updates.status": { input: updatesStatusInput, output: updatesOutput },
   "updates.apply": { input: tapInput, output: tapOutput },
-  "updates.restart": { input: tapInput, output: tapOutput },
-  "updates.setWindow": { input: windowInput, output: tapOutput },
-  "updates.clearWindow": { input: emptyInput, output: tapOutput },
-  "updates.restartNow": { input: tapInput, output: tapOutput },
-  "updates.restartLater": { input: restartLaterInput, output: tapOutput },
   // pi's three choices for the branch a fork leaves: called by this plugin's
   // host artifact only, after bb's fork icon or its Edit message forked.
   "fork.choice": { input: choiceInput, output: choiceOutput },
@@ -7061,15 +6977,7 @@ function handlers(bb: any = undefined) {
       (view as any).checking = asked && !updateCheckAnswered(view, read.doc);
       return view;
     },
-    "updates.apply": async (input: any) => tapRequest("apply", input.version ?? "", null),
-    "updates.restart": async (input: any) => tapRequest("restart", input.version ?? "", null),
-    "updates.setWindow": async (input: any) => tapRequest("set-window", "", input),
-    // No version, by construction: tapRequest drops an undefined version from the
-    // request, which is what makes the file the root tool reads exactly the shape its
-    // close-window action declares.
-    "updates.clearWindow": async () => tapRequest("clear-window"),
-    "updates.restartNow": async (input: any) => tapRequest("restart-now", input.version ?? "", null),
-    "updates.restartLater": async (input: any) => tapRequest("restart-later", input.version ?? "", null, input.later),
+    "updates.apply": async (input: any) => tapRequest("apply", input.version ?? ""),
     // The card. Resolved from bb's UI only; a dismissed or expired card is No
     // summary, so the fork the person already has stands.
     "fork.choice": async (input: any) => {
