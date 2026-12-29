@@ -17008,10 +17008,11 @@ cases.connectReadBound = async () => {
     const settingsReads = serverSource.match(/adminRequest\("GET", "\/v1\/(?:status|providers)"[^\n]*/g) ?? [];
     // The page's two reads, the accounts block's two of the same status, and the
     // model walk's two (the list it shows and the rows it offers). Two more with sign-ins on
-    // the gate: the free number of a new account, and what is there before a removal.
+    // the gate: the free number of a new account, and what is there before a removal. And the
+    // cache switch's own.
     eq("the settings reads carry a read's bound, not a write's",
       [settingsReads.length, settingsReads.filter((read) => !read.includes(", undefined, { timeoutMs: ADMIN_READ_TIMEOUT_MS })"))],
-      [8, []]);
+      [9, []]);
     const bound = /const ADMIN_READ_TIMEOUT_MS = (\d+);/.exec(serverSource);
     check("... and that bound is seconds, not the write's thirty",
       bound !== null && Number(bound[1]) > 0 && Number(bound[1]) <= 10000,
