@@ -2,11 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.125] - 2026-12-29
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+bb needs the model relay for nothing any more. On a piercloud where it is switched off, "Keep cache warm" is read and
+saved at the secrets broker, and Claude, ChatGPT and Copilot sign-ins go to the secret gate by themselves, with no
+setting to lay first. A sign-in stays at the door it was started at, also when the relay is switched off meanwhile.
+Where the relay is still on, nothing changes.
 <!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- bb keeps the cache switch and signs people in without the model relay (closes #736)
 
 
 ## [0.2.124] - 2026-12-28
