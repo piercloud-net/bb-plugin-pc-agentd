@@ -2899,7 +2899,7 @@ function updateIntentIsAnswer(value: any) {
 
 /** updateIntentStamp is the instant a read happened, in the stamp shape the view carries, or "".
  * It is only ever asked of a pair whose value is an ANSWER: a read that did not answer dates
- * nothing (the card then falls back to the slice's own document, app.ts's releaseCheckLine). */
+ * nothing (the card then dates the look the slice recorded, app.ts's releaseCheckLine). */
 function updateIntentStamp(at: any) {
   return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
 }
@@ -3311,6 +3311,40 @@ function updateDocumentOffer(doc: any = undefined) {
   if (answer === "none") return value("none", {});
   if (answer === "updating") return value("updating", {});
   return value("unavailable", { reason: "the piercloud's own check could not be prepared" });
+}
+
+/**
+ * updateDocumentLooked is WHEN THE SLICE LAST REALLY LOOKED, as its own document records it, or "":
+ * the instant in console_offer.checked_at, whatever answer word stands beside it.
+ *
+ * WHY THIS IS NOT updateDocumentOffer's JOB (main 2026-12-29, user walk run 451). "not-asked" is not
+ * an answer and that reader refuses the block, which is right for the OFFER and wrong for the
+ * INSTANT. A machine of the person's own is never asked about an offer, so its block is
+ * {"answer":"not-asked","checked_at":<the machine's last real look>} -- pc-tenant's updater writes
+ * the instant of the look it really made, and main's rule is that the document's generated_at is
+ * never the date of a check (pc-tenant #9092). Dropping the instant with the answer left the card
+ * dating the check from the last WRITE of the file, which every run moves, a page's own ask
+ * included: two pages of one piercloud printed two times in one minute (10:35 beside 10:52).
+ *
+ * The block is read under the same closed key set and word list as the answer above it, so a block
+ * this build cannot vouch for dates nothing.
+ */
+export function updateDocumentLooked(doc: any = undefined) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return "";
+  const raw = doc.console_offer;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "";
+  for (const key of Object.keys(raw)) {
+    if (!UPDATE_DOCUMENT_OFFER_KEYS.includes(key)) return "";
+  }
+  if (!UPDATE_DOCUMENT_OFFER_WORDS.includes(typeof raw.answer === "string" ? raw.answer : "")) return "";
+  // THE TREE'S ONE WINDOW, because the instant came from the SLICE's clock (updateRunStamp's rule, and
+  // the same wall app.ts's updateWhen holds): a stamp before 2026 or at 2100 and later is not a
+  // reading any clock here can vouch for, and one more than a day ahead is a wrong clock, not a slow
+  // one. A look this build cannot vouch for dates nothing.
+  const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
+  if (!Number.isFinite(at) || at < RUN_STAMP_FIRST_MS || at >= RUN_STAMP_LAST_MS) return "";
+  if (at - Date.now() > LAST_RUN_AHEAD_MS) return "";
+  return updateIntentStamp(at);
 }
 
 function windowProblem(window: any = undefined) {
@@ -7048,9 +7082,14 @@ function handlers(bb: any = undefined) {
       // ... AND THE SLICE'S OWN ANSWER DATES THE LINE TOO: when the platform drawn above came from
       // the document's console_offer, the instant that check was made is the one the card's check
       // line owes (the same rule, one source over). A read that did not answer dates nothing.
+      // ... AND A BLOCK THAT IS NOT AN ANSWER STILL DATES THE LOOK IT RECORDED (main 2026-12-29,
+      // user walk run 451): see updateDocumentLooked. A machine of the person's own is never asked
+      // about an offer, so its block is "not-asked" WITH the instant of its last real look; refusing
+      // the offer must not throw the instant away, because the card's only other date was the
+      // document's last write. Where there is no such block the line dates nothing (app.ts).
       (view as any).checked_at = storedOffer !== null
         || UPDATE_INTENT_ANSWERS.includes((view as any).platform.state)
-        ? updateIntentStamp(platformAt) : "";
+        ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
       // withdrawal that was the answer to that very check, and never printed the dated line; on
@@ -7200,17 +7239,23 @@ function updateStoryRestatesRuns(said: any, running: any) {
 }
 
 /**
- * updateCheckAnswered is whether this page already has something to say about the check, in the two
- * fields the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
- * or the answer the slice itself wrote down, and generated_at, which is the slice's own last run and
- * the line's fallback. A card that has either draws a dated check, and a dated check is never
- * replaced by "Checking for a new piercloud version…" (user walk 229, NEW-229-A).
+ * updateCheckAnswered is whether this page already has something to say about the check, in the ONE
+ * field the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
+ * or the instant of the look the slice itself recorded. A card that has one draws a dated check, and
+ * a dated check is never replaced by "Checking for a new piercloud version…" (user walk 229,
+ * NEW-229-A).
+ *
+ * THE DOCUMENT'S generated_at IS NOT ONE OF THOSE ANY MORE (main 2026-12-29, user walk run 451): it is
+ * the last WRITE of the file, which every run moves and which dated two pages of one piercloud
+ * differently. Where this asked generated_at, a card whose console was down drew no dated line AND
+ * was held out of the asking word -- nothing to say about the check at all. It asks the look now,
+ * through updateDocumentLooked, which is what releaseCheckLine prints.
  */
 function updateCheckAnswered(view: any, doc: any = undefined) {
   if (view !== null && view !== undefined && typeof view === "object"
     && typeof view.checked_at === "string" && view.checked_at !== "") return true;
   return doc !== null && doc !== undefined && typeof doc === "object"
-    && typeof doc.generated_at === "string" && doc.generated_at !== "";
+    && updateDocumentLooked(doc) !== "";
 }
 
 export function updateReleaseFacts(view: any = undefined) {
