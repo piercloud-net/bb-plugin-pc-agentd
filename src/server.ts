@@ -192,7 +192,10 @@ function declaration() {
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
       expiredHint: "Your piercloud refused the key. Set a new one in this plugin's settings.",
-      installUrl: "https://pcad.it",
+      // WHERE A PERSON GOES when bb says this provider needs installing. It used to
+      // name the author's own site, which is true of no piercloud's person: the product
+      // page answers for every piercloud (for-everybody, 2026-12-29).
+      installUrl: "https://www.piercloud.net/",
       iconTint: { light: "#2F7D6E", dark: "#2F7D6E" },
     },
     maintenance: { health: true, usage: false, installation: false },
