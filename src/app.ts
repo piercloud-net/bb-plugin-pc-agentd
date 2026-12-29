@@ -3337,7 +3337,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // apt-daily and apt-daily-upgrade timers. So this sentence states the fact that is
   // about the system patches and nothing else, the run is DATED once (patchLastRun,
   // which names it), and the piercloud's own check has its own sentence
-  // (releaseCheck, dated from the document's generated_at).
+  // (releaseCheck, dated from the instant of the look the piercloud recorded).
   patchSecondary: "System patches install by themselves.",
   // AND WHEN THERE IS NOTHING TO SAY, THE HEADING DOES NOT STAND ALONE (user walk 331,
   // 330-A, test 2026-12-24 17:45Z): with a run stamp this page CAN vouch for and a pass
@@ -3474,9 +3474,10 @@ export const UPDATE_COPY: Record<string, any> = {
   // reading as "your updates never ran").
   patchLastRunUnknown: "The last system patch run happened, but the time of that run is not known.",
   // ... AND THE CHECK THE PERSON WAS ACTUALLY ASKING ABOUT (main, 2026-12-20): the
-  // piercloud's own look for a new release. Its instant is the document's generated_at
-  // -- every run of pc-release-update.service, hourly on a hosted slice, and the
-  // timer's own tick is what a stuck check would stop -- so the two numbers a reader
+  // piercloud's own look for a new release. Its instant is the last REAL look the slice
+  // recorded (console_offer.checked_at; main 2026-12-29: the document's generated_at is
+  // the write and never the check) -- hourly on a hosted piercloud, and the timer's own
+  // tick is what a stuck check would stop -- so the two numbers a reader
   // can compare are named for what they are: system patches (daily) here, the
   // piercloud's version check there.
   releaseCheck: (when: any) => "Checked for a new piercloud version " + when + ".",

@@ -2899,7 +2899,7 @@ function updateIntentIsAnswer(value: any) {
 
 /** updateIntentStamp is the instant a read happened, in the stamp shape the view carries, or "".
  * It is only ever asked of a pair whose value is an ANSWER: a read that did not answer dates
- * nothing (the card then falls back to the slice's own document, app.ts's releaseCheckLine). */
+ * nothing (the card then dates the look the slice recorded, app.ts's releaseCheckLine). */
 function updateIntentStamp(at: any) {
   return Number.isFinite(at) && at > 0 ? new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z") : "";
 }
@@ -3337,7 +3337,13 @@ export function updateDocumentLooked(doc: any = undefined) {
     if (!UPDATE_DOCUMENT_OFFER_KEYS.includes(key)) return "";
   }
   if (!UPDATE_DOCUMENT_OFFER_WORDS.includes(typeof raw.answer === "string" ? raw.answer : "")) return "";
+  // THE TREE'S ONE WINDOW, because the instant came from the SLICE's clock (updateRunStamp's rule, and
+  // the same wall app.ts's updateWhen holds): a stamp before 2026 or at 2100 and later is not a
+  // reading any clock here can vouch for, and one more than a day ahead is a wrong clock, not a slow
+  // one. A look this build cannot vouch for dates nothing.
   const at = typeof raw.checked_at === "string" ? Date.parse(raw.checked_at) : NaN;
+  if (!Number.isFinite(at) || at < RUN_STAMP_FIRST_MS || at >= RUN_STAMP_LAST_MS) return "";
+  if (at - Date.now() > LAST_RUN_AHEAD_MS) return "";
   return updateIntentStamp(at);
 }
 
@@ -7233,17 +7239,23 @@ function updateStoryRestatesRuns(said: any, running: any) {
 }
 
 /**
- * updateCheckAnswered is whether this page already has something to say about the check, in the two
- * fields the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
- * or the answer the slice itself wrote down, and generated_at, which is the slice's own last run and
- * the line's fallback. A card that has either draws a dated check, and a dated check is never
- * replaced by "Checking for a new piercloud version…" (user walk 229, NEW-229-A).
+ * updateCheckAnswered is whether this page already has something to say about the check, in the ONE
+ * field the card dates it from (app.ts releaseCheckLine): checked_at, which is the console's answer
+ * or the instant of the look the slice itself recorded. A card that has one draws a dated check, and
+ * a dated check is never replaced by "Checking for a new piercloud version…" (user walk 229,
+ * NEW-229-A).
+ *
+ * THE DOCUMENT'S generated_at IS NOT ONE OF THOSE ANY MORE (main 2026-12-29, user walk run 451): it is
+ * the last WRITE of the file, which every run moves and which dated two pages of one piercloud
+ * differently. Where this asked generated_at, a card whose console was down drew no dated line AND
+ * was held out of the asking word -- nothing to say about the check at all. It asks the look now,
+ * through updateDocumentLooked, which is what releaseCheckLine prints.
  */
 function updateCheckAnswered(view: any, doc: any = undefined) {
   if (view !== null && view !== undefined && typeof view === "object"
     && typeof view.checked_at === "string" && view.checked_at !== "") return true;
   return doc !== null && doc !== undefined && typeof doc === "object"
-    && typeof doc.generated_at === "string" && doc.generated_at !== "";
+    && updateDocumentLooked(doc) !== "";
 }
 
 export function updateReleaseFacts(view: any = undefined) {

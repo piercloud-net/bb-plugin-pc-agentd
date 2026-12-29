@@ -4603,9 +4603,10 @@ const PROVENANCE_MUTANTS = [
     claim: CHECK_ANSWER_CLAIM,
     name: "the check is dated by the last read rather than by the answer it draws",
     file: "src/server.ts",
-    // (the line moved when the slice's own stored answer became a source of the stamp: 227-A)
-    from: '        ? updateIntentStamp(platformAt) : "";',
-    to: '        ? updateIntentStamp(Date.now()) : "";',
+    // (the line moved when the slice's own stored answer became a source of the stamp: 227-A, and
+    // again when the answer's instant stopped being the only source: main 2026-12-29)
+    from: '        ? updateIntentStamp(platformAt) : updateDocumentLooked(read.doc);',
+    to: '        ? updateIntentStamp(Date.now()) : updateDocumentLooked(read.doc);',
     case: "updatesCheckStamp",
   },
   // ===== the piercloud's own release, on a page of bb's (NEW-111-A, NEW-112-B) =====

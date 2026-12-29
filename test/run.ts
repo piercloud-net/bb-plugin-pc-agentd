@@ -16056,9 +16056,12 @@ cases.updatesOneRecord = async () => {
     eq("the check line dates the answer the card is drawing, not the document's write",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "2026-12-21T00:22:31Z" }, now),
       "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:22:31Z", now) + ".");
-    eq("... a card with no answer of its own keeps the document's own check",
-      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now),
-      "Checked for a new piercloud version " + loaded.updateWhen("2026-12-21T00:00:04Z", now) + ".");
+    // ... AND A CARD WITH NO INSTANT OF A LOOK DATES NOTHING (main 2026-12-29, user walk run 451):
+    // the document's generated_at is the last WRITE of the file, which every run moves -- a page's own
+    // ask included -- so it dated two pages of one piercloud differently. The slice records its look,
+    // and where it recorded none there is no date to print.
+    eq("... and the write of the document is never the check's date",
+      loaded.releaseCheckLine({ ...upToDate, generated_at: "2026-12-21T00:00:04Z", checked_at: "" }, now), "");
     eq("... and a card with neither still invents no check",
       loaded.releaseCheckLine({ ...upToDate, generated_at: "", checked_at: "" }, now), "");
     eq("... nor does an instant no clock can vouch for become a check",
@@ -16108,7 +16111,7 @@ cases.updatesDayForm = async () => {
       "The last restart in your update window was " + words + ".");
     eq("... and on the check the card dates",
       app.loaded.releaseCheckLine({ state: "up_to_date", running: "0.3.207001", offers: [],
-        generated_at: date.toISOString() }, olderNow),
+        checked_at: date.toISOString() }, olderNow),
       "Checked for a new piercloud version " + words + ".");
   } finally {
     Date.now = realNow;
@@ -21026,7 +21029,10 @@ cases.checkEndsOnAnswer = async () => {
       },
       {
         name: "a failed attempt, and a console that did not answer either",
+        // THE SLICE'S OWN RECORD DATES THE LINE (main 2026-12-29): with no console answer the
+        // instant is the look the updater wrote down, never the document's generated_at.
         doc: { state: "failed", staged: { version: "0.3.223", arrived_at: stamp(Date.now() - 3 * 3600_000) },
+          console_offer: { answer: "unavailable", checked_at: stamp(Date.now() - 20 * 60_000) },
           last_result: { action: "apply", version: "0.3.223", at: stamp(Date.now() - 2 * 3600_000),
             outcome: "failed", detail: "0.3.223 was not installed" } },
         console: { status: 500, body: "<html>the console is down</html>" },
@@ -21045,8 +21051,8 @@ cases.checkEndsOnAnswer = async () => {
         said: "dated",
       },
       {
-        name: "a read that did not answer (http), and a document that still dates its own check",
-        doc: {},
+        name: "a read that did not answer (http), over the look the slice wrote down",
+        doc: { console_offer: { answer: "unknown", checked_at: stamp(Date.now() - 20 * 60_000) } },
         console: { status: 500, body: "<html>the console is down</html>" },
         said: "dated",
       },
