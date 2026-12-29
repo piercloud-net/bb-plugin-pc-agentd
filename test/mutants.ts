@@ -538,7 +538,7 @@ const RUN_NAMED_CLAIM = "the card names the run it dates (system patches), and d
 // Lane stale-dates (2026-12-22): the restart sentence names the WINDOW it belongs to, so it is not
 // read as the last restart that finished an update (the fact is patch_restart, the window restart;
 // the release restart never writes it), and the console's row and this card say one phrase.
-const RESTART_WINDOW_CLAIM = "the restart sentence names the window it belongs to, not 'the last restart for updates'";
+const RESTART_WINDOW_CLAIM = "the restart sentence names the packages it was for, not 'the last restart for updates'";
 // Lane stale-dates (2026-12-22, main's ruling): the card says the UPDATE THAT HAPPENED when the boot
 // settled a restart over the release it runs — the one line it can draw from the document's own
 // last_result — and at most one such line: the news where the card can prove the install took,
@@ -2944,7 +2944,7 @@ const allMutants = [
     claim: RESTART_WINDOW_CLAIM,
     name: "the restart sentence reads as the last restart that finished an update again",
     file: "src/app.ts",
-    from: '  patchRestart: (_kind: any, when: any) => "The last restart in your update window was " + when + ".",',
+    from: '  patchRestart: (_kind: any, when: any) => "The last restart for packages was " + when + ".",',
     to: '  patchRestart: (_kind: any, when: any) => "The last service restart for updates ran " + when + ".",',
     case: "restartSentence",
   },
@@ -2952,8 +2952,8 @@ const allMutants = [
     claim: RESTART_WINDOW_CLAIM,
     name: "a restart that did not finish borrows the finished sentence, so a failure reads as a restart that happened",
     file: "src/app.ts",
-    from: '  patchRestartFailed: (when: any) => "The last restart in your update window (" + when + ") did not finish. We\'ll try again in your next window.",',
-    to: '  patchRestartFailed: (when: any) => "The last restart in your update window was " + when + ".",',
+    from: '  patchRestartFailed: (when: any) => "The last restart for packages (" + when + ") did not finish. We\'ll try again in your next window.",',
+    to: '  patchRestartFailed: (when: any) => "The last restart for packages was " + when + ".",',
     case: "restartSentence",
   },
   {
