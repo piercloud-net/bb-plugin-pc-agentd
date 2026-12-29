@@ -10,8 +10,17 @@ page and the home card open that page, and the card still says which window is s
 
 The Updates card dates the piercloud's own check by the look it really made, not by the minute the page was opened. The
 system-package line says that a pass missed while the piercloud was off or asleep runs once it is back on, and it takes
-"today" or "tomorrow" from the timer's own next run. The provider's install link names the product page.
+"today" or "tomorrow" from the timer's own next run. The provider's install link names the product page. The line about the last restart says that it is the one for packages.
 <!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The system-package line says a pass missed while off or asleep runs on return (closes #743)
+- The package pass line takes its day from the timer next run, so an open window says today (closes #745)
+- The provider's install link names the product page (closes #741)
+- The check line dates the look the piercloud recorded, never the write of its document (closes #747)
+- The Updates page's window and restart buttons open the update page (closes #749)
+- The card's restart line says which restart it means: the last one for packages (closes #754)
 
 
 ## [0.2.125] - 2026-12-29
