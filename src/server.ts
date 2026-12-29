@@ -7392,14 +7392,12 @@ export function updateReleaseFacts(view: any = undefined) {
   const storyState = typeof source.story?.state === "string" ? source.story.state : "";
   const storyHeadline = typeof source.story?.headline === "string" ? source.story.headline.trim() : "";
   const knownStoryState = UPDATE_STATES.includes(storyState) ? storyState : "";
-  // ... AND A VERDICT IS NEVER PUBLISHED FROM THE DOCUMENT'S WORD ALONE (the reader's finding on this
-  // PR): this projection fed a page the claim its own card refuses, on a piercloud whose story file is
-  // missing or unreadable. Every other word is the document's -- a run under way, a stage, a failure --
-  // and only the claim needs a check behind it.
-  const documentState = UPDATE_STATES.includes(source.state) ? source.state : "";
-  const state = storyState === ""
-    ? (UPDATE_VERDICT_STATES.includes(documentState) ? "" : documentState)
-    : knownStoryState;
+  // ... AND THE DOCUMENT'S OWN WORD STILL STANDS WHERE THERE IS NO STORY, because this field is the
+  // DOOR'S VOCABULARY and not a sentence: pc-tenant's progress-state contract (this file's route
+  // comment) is what the page reads, and the page composes no claim out of it but "applying"
+  // (pc-onboarding's pcReleaseSentence). The claim a PERSON reads is gated in the story above, and
+  // the card's own up-to-date arm asks the console whether it answered before it says anything.
+  const state = storyState === "" ? (UPDATE_STATES.includes(source.state) ? source.state : "") : knownStoryState;
   const facts: any = {
     running: updateVersion(source.running),
     state,

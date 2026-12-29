@@ -4623,8 +4623,8 @@ const PROVENANCE_MUTANTS = [
     file: "src/server.ts",
     // The document's word is validated ONCE, where it is read (the projection asks the story first and
     // this word second, so the line the claim is about moved here with it -- 2026-12-29).
-    from: '  const documentState = UPDATE_STATES.includes(source.state) ? source.state : "";',
-    to: '  const documentState = typeof source.state === "string" ? source.state : "";',
+    from: '  const state = storyState === "" ? (UPDATE_STATES.includes(source.state) ? source.state : "") : knownStoryState;',
+    to: '  const state = storyState === "" ? (typeof source.state === "string" ? source.state : "") : knownStoryState;',
     case: "updatesReleaseRoute",
   },
   // --- NEW-119-A/C AND NEW-120: THE ONE STORY ---
