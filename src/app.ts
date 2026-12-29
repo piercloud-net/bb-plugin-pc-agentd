@@ -3089,7 +3089,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // Every day 03:00, 1 h, Europe/Rome, an enabled Save -- with no version line and no check
   // line. A page that cannot name the release it would schedule restarts of may not offer to
   // schedule them; it says what it could not read and shows the form off.
-  windowUnreadable: "This page cannot read your piercloud's update state, so it does not show the window your piercloud set or save a new one.",
+  windowUnreadable: "This page cannot read your piercloud's update state, so it does not show the window your piercloud set.",
   // ... AND IT IS ABOUT THE UPDATE THAT COMES NEXT (user-walk run 112, NEW-112-C, the same
   // card, the same minute). "No window is set, so an update waits for your approval." was drawn
   // four lines under "Installing 0.3.194: started 2 min ago": read together, one screen said an
@@ -3128,7 +3128,7 @@ export const UPDATE_COPY: Record<string, any> = {
   // ... AND THE SAME SENTENCE, WITH THE WINDOW THE PAGE READ BEFORE THE READ STOPPED ANSWERING
   // (NEW-256-A): the state sentence first, then the schedule it could read, so the section
   // says what it cannot do and what it knows in the same breath.
-  windowUnreadableLast: "This page cannot read your piercloud's update state right now, so this is the window it read last, and it cannot save a new one.",
+  windowUnreadableLast: "This page cannot read your piercloud's update state right now, so this is the window it read last.",
   windowEveryDay: "Every day",
   // THE WINDOW IS SET ON THE UPDATE PAGE: this card says what is set and links there.
   windowSetLink: "Set an update window",
@@ -7446,11 +7446,13 @@ function RestartCountdown({ restart }: any = undefined) {
     return () => clearInterval(id);
   }, []);
   const left = countdownLeft(restart);
+  // A restart that was already moved further out has no "later" left to choose on that page.
+  const moved = (restart.set_by === "hour" || restart.set_by === "window") && left > 120;
   return h("div", { className: "flex flex-col gap-2" },
     h("p", { className: "font-medium", "aria-live": "polite" }, restartLine(restart, left)),
     h("p", { className: "text-muted-foreground" }, UPDATE_COPY.unlock[restart.unlock] || UPDATE_COPY.unlock.unknown),
     left === 0 || restart.overdue === true ? null
-      : h(UpdatePageLink, { href: approvalPageURL(), label: UPDATE_COPY.restartChoose }));
+      : h(UpdatePageLink, { href: approvalPageURL(), label: moved ? UPDATE_COPY.restartNow : UPDATE_COPY.restartChoose }));
 }
 
 // updateBarOnHome: the home card draws the bar for an install that runs, and

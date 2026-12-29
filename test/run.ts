@@ -11601,6 +11601,15 @@ cases.updatesWindowLink = async () => {
         /\/pc-update\/#update-window$/.test(String(links[0]?.props?.href)), String(links[0]?.props?.href));
       eq("... and no form", drawn.filter((node: any) => node.type === "select" || node.type === "input").length, 0);
     }
+    // THE RESTART IS THE SAME PAGE'S: a link, and no button of the card's own.
+    const owed = render({ ...view, window: null, story: null, updated: null, restart: null, restart_owed: true, boot_chain: null });
+    const restarts = owed.filter((node: any) => node.type === "a" && text(node) === copy.restartNow);
+    eq("a restart that is owed draws one link", restarts.length, 1);
+    check("... to the update page", /\/pc-update\/$/.test(String(restarts[0]?.props?.href)), String(restarts[0]?.props?.href));
+    eq("... and no button for it", owed.filter((node: any) => node.type === "button" && /restart/i.test(text(node))).length, 0);
+    check("a countdown links to the same page",
+      /h\(UpdatePageLink, \{ href: approvalPageURL\(\), label: moved \? UPDATE_COPY\.restartNow : UPDATE_COPY\.restartChoose \}\)/
+        .test(readFileSync(join(pluginDir, "src", "app.ts"), "utf8")));
   } finally { rmSync(app.dir, { recursive: true, force: true }); }
 };
 

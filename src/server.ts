@@ -909,6 +909,9 @@ const UPDATE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // The one act this card asks the updater for. The window and the restart are chosen on the
 // piercloud's own update page.
 const UPDATE_ACTIONS = ["apply"];
+// The acts the document's last_result may name: the updater still carries all of them out, whoever
+// asked, and the card tells what came of the last one.
+const UPDATE_RESULT_ACTIONS = ["apply", "restart", "set-window", "clear-window", "restart-now", "restart-later"];
 // The bounds a window in the document is read by (updateWindow).
 const WINDOW_MIN_MINUTES = 60;
 const WINDOW_MAX_MINUTES = 720;
@@ -2568,7 +2571,7 @@ function updatesView(doc: any = undefined, problem: any = undefined, boot_id: an
     switched_off: Array.isArray(doc.switched_off)
       ? doc.switched_off.filter((unit: any) => typeof unit === "string" && unit !== "").slice(0, 4).map(updateText) : [],
     last_result: lastRaw === null ? null : {
-      action: UPDATE_ACTIONS.includes(lastRaw.action) ? lastRaw.action : "",
+      action: UPDATE_RESULT_ACTIONS.includes(lastRaw.action) ? lastRaw.action : "",
       version: updateVersion(lastRaw.version),
       at: updateStamp(lastRaw.at),
       // "interrupted" is the root tool's own distinction for an attempt whose
@@ -7283,9 +7286,8 @@ export function updateReleaseFacts(view: any = undefined) {
  * WHAT MAKES AN ACTION A PRESS ON A PAGE OF bb's (main's condition, 2026-12-25): only the kinds
  * whose one control on this plugin's own card is a LINK to id.<alias>/pc-update/
  * (story-action.ts's "page" transport -- a boot chain's consent, a slice install, a hosted slice's
- * restart). The restart an own machine owes is the card's own TAP in bb ("tap"), which a page of
- * bb's cannot take for it and must never pretend to: no field is published for it, and that page
- * draws no press where the card draws a button. A kind neither list names is no press at all.
+ * restart). The restart an own machine owes ("restart") is a link on the card too, and no
+ * field is published for it. A kind neither list names is no press at all.
  *
  * THE SHAPE IS RE-READ, NOT TRUSTED (the discipline of every reader in this file): updateStoryView
  * is the one reader of the decider's story, so the action published here is the one that reader
