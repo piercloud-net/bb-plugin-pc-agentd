@@ -7221,9 +7221,26 @@ export function updateReleaseFacts(view: any = undefined) {
   // to say yet; a page with a settled account says it (the rule updateCheckAnswered already
   // keeps for a DATED check, one fact wider: the account is the answer too).
   const checking = source.checking === true && story.length === 0;
+  // A STATE THIS BUILD DOES NOT KNOW IS NOT A VERDICT (main, 2026-12-29; user walk RUN 472-C, tenant
+  // tutto). The document said state "up_to_date" while the slice's own story said "unchecked" -- the
+  // console's read had failed 32 minutes earlier -- and this projection published the DOCUMENT's word,
+  // so the card asserted "Your piercloud is up to date / nothing newer is offered" over a check that
+  // did not answer, while the page one URL away printed the story's own "Your piercloud runs version
+  // 0.3.260" and no verdict at all.
+  //
+  // THE STORY IS THE SLICE'S ONE DECIDER (pc-install's updateStoryFor), so its state is the word to
+  // publish wherever it has one; the document's state is the fallback for a document that carries no
+  // story (every build before the story existed). A story state this build does not know -- today
+  // "unchecked", and any word a later pc-tenant adds -- publishes NO state, and the story's own
+  // HEADLINE goes beside it so the page has something true to say: the words of the one composer
+  // instead of a verdict nobody formed.
+  const storyState = typeof source.story?.state === "string" ? source.story.state : "";
+  const storyHeadline = typeof source.story?.headline === "string" ? source.story.headline.trim() : "";
+  const knownStoryState = UPDATE_STATES.includes(storyState) ? storyState : "";
+  const state = storyState === "" ? (UPDATE_STATES.includes(source.state) ? source.state : "") : knownStoryState;
   const facts: any = {
     running: updateVersion(source.running),
-    state: UPDATE_STATES.includes(source.state) ? source.state : "",
+    state,
     // A CHECK THIS PAGE'S OWN OPEN ASKED FOR, and asked for less than ten seconds ago
     // (updateCheckAsk): the one fact a page draws as "checking" instead of the dated line it
     // already had. False for every page a slice is not currently checking for, which is what
@@ -7246,6 +7263,16 @@ export function updateReleaseFacts(view: any = undefined) {
   // before this one gave. A field that appears only when it has something to say is additive in the
   // strict sense, and a reader that does not know the word draws what it drew before.
   if (story.length > 0) facts.story = story;
+  // ... AND THE INSTANT OF THE RECORD'S LAST REAL ANSWER (main, 2026-12-29; RUN 472-C). The view's
+  // checked_at IS that instant and nothing else (updateDocumentLooked for a block that answered
+  // nothing, the console's own pair above it), and this projection did not publish it -- so a card
+  // with no date of ours wrote "Checked for a new piercloud version just now" over a check made 32
+  // minutes earlier. Absent, never guessed, where the record holds no instant.
+  if (typeof source.checked_at === "string" && source.checked_at !== "") facts.checked_at = source.checked_at;
+  // ... AND THE ONE COMPOSER'S OWN WORDS WHERE ITS STATE IS A WORD THIS BUILD DOES NOT KNOW: the
+  // card then says what the slice said ("Your piercloud runs version 0.3.260") instead of inventing
+  // a verdict. Absent wherever the state is known, so every page that draws none is unchanged.
+  if (storyState !== "" && knownStoryState === "" && storyHeadline !== "") facts.headline = storyHeadline;
   // THE POSITION THE SLICE DECIDED (NEW-238-A), and only where it decided one: a count over
   // the whole update where its total can be stood behind, the part in plain words where it
   // cannot ("part 2 of 2"), and the finished moment once it ended (NEW-240-A: {done, age}).
