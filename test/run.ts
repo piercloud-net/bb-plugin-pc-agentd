@@ -5519,7 +5519,10 @@ cases.app = async () => {
     install_pass: { at: "07:30", jitter_minutes: 30 } };
   const passLines = loaded.patchLines(passPatch, false, null);
   check("the package pass is its own sentence, with its own clock",
-    passLines.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later."),
+    passLines.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later. If your piercloud is off or asleep at that time, they install soon after it is back on."),
+    JSON.stringify(passLines));
+  check("... and says the pass catches up after the piercloud was off or asleep",
+    passLines.some((line: string) => line.endsWith("If your piercloud is off or asleep at that time, they install soon after it is back on.")),
     JSON.stringify(passLines));
   // 330-A (user walk 331, test 2026-12-24 17:45Z): the card printed the heading
   // "Security updates" and went straight to the kernel line. This is that card's own
@@ -5531,7 +5534,8 @@ cases.app = async () => {
     loaded.UPDATE_COPY.patchNone === "No security updates are waiting.", loaded.UPDATE_COPY.patchNone);
   check("... and with no timer this build can read it states the pass and no hour",
     loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes(loaded.UPDATE_COPY.patchSecondary)
-    && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("every day at"),
+    && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("every day at")
+    && !loaded.patchLines({ ...passPatch, install_pass: null }, false, null).join("\n").includes("off or asleep"),
     JSON.stringify(loaded.patchLines({ ...passPatch, install_pass: null }, false, null)));
   check("... and a pass systemd will not start is not promised to the waiting count",
     loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17, install_pass: null, install_pass_off: true }, false, null)
@@ -5540,7 +5544,7 @@ cases.app = async () => {
   const passWaiting = loaded.patchLines({ ...passPatch, pending: 68, pending_security: 17 }, false, null);
   check("... a waiting count and the pass are two sentences, never one promise",
     passWaiting.some((line: string) => /^17 security updates are waiting/.test(line))
-    && passWaiting.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later."),
+    && passWaiting.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later. If your piercloud is off or asleep at that time, they install soon after it is back on."),
     JSON.stringify(passWaiting));
   // NO SEVEN-DAY PROMISE IS LEFT ON THE CARD (main's ruling 2026-12-24, lane updates-words).
   // The cap is a projection the console turned into a quarantine date and nothing executes
@@ -10040,7 +10044,7 @@ cases.updatesClock = async () => {
       // never borrowed for it.
       const both = app.loaded.patchLines({ ...view.patch, install_pass: { at: "07:30", jitter_minutes: 30 } }, false, null);
       check("the pass's own clock stands beside an unknown run time and never for it",
-        both.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later.")
+        both.includes("System packages install by themselves every day at " + hourHere("07:30") + ", up to 30 minutes later. If your piercloud is off or asleep at that time, they install soon after it is back on.")
         && both.includes(unknown) && !/finished/.test(both.join(" ")), JSON.stringify(both));
       const legacy = app.loaded.patchLines({ ...view.patch, install_pass: null, last_success: "2217-04-03T07:05:30Z", last_success_untrusted: false }, false, null);
       check("a document carrying the wrapped instant gets no date out of this page either",
