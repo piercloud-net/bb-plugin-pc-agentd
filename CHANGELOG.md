@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.126] - 2026-12-29
+
+<!-- USER-EDITABLE SECTION START -->
+The update window and the restart are chosen on your piercloud's own update page. The buttons for them on the Updates
+page and the home card open that page, and the card still says which window is set and when a restart is due.
+
+The Updates card dates the piercloud's own check by the look it really made, not by the minute the page was opened. The
+system-package line says that a pass missed while the piercloud was off or asleep runs once it is back on, and it takes
+"today" or "tomorrow" from the timer's own next run. The provider's install link names the product page.
+<!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- The system-package line says a pass missed while off or asleep runs on return (closes #743)
+- The package pass line takes its day from the timer next run, so an open window says today (closes #745)
+- The provider's install link names the product page (closes #741)
+- The check line dates the look the piercloud recorded, never the write of its document (closes #747)
+- The Updates page's window and restart buttons open the update page (closes #749)
+
+
 ## [0.2.125] - 2026-12-29
 
 <!-- USER-EDITABLE SECTION START -->
