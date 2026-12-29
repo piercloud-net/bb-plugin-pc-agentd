@@ -2,11 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## [calver-released]
+## [0.2.127] - 2026-12-29
 
 <!-- USER-EDITABLE SECTION START -->
-<!-- Add your curated release notes here. -->
+Your card no longer calls a piercloud up to date on a check that never answered. It says the version you run and the last good backup, and says nothing about being current; where the check did answer, the claim stands and is dated by that check's own instant instead of the minute the page was opened. It is the sentence a person decides from, so it is said only when the piercloud's own record holds the answer.
 <!-- USER-EDITABLE SECTION END -->
+
+### 💼 Other
+
+- A verdict is said only when a finished check says it (closes #756)
 
 
 ## [0.2.126] - 2026-12-29
