@@ -192,9 +192,9 @@ function declaration() {
     strings: {
       signInHint: "Enter the model key in this plugin's settings.",
       expiredHint: "Your piercloud refused the key. Set a new one in this plugin's settings.",
-      // WHERE A PERSON GOES when bb says this provider needs installing. It used to
-      // name the author's own site, which is true of no piercloud's person: the product
-      // page answers for every piercloud (for-everybody, 2026-12-29).
+      // bb requires this string; its picker shows it only on "CLI not found",
+      // which this provider never answers (the agent runs on the piercloud).
+      // It names the product page, the same page for every piercloud.
       installUrl: "https://www.piercloud.net/",
       iconTint: { light: "#2F7D6E", dark: "#2F7D6E" },
     },
