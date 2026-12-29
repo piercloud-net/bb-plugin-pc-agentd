@@ -7021,20 +7021,16 @@ function handlers(bb: any = undefined) {
       // updateStoryVerdictBacked. One gate, after both composers and after the check line's own
       // instant, so the card, the settings page and every other surface read one answer.
       //
-      // THE CLAIM IS MADE IN TWO PLACES, AND BOTH ARE GATED: the story's words, and -- where a
-      // piercloud writes no story this build can read (an older pc-install, an unreadable file) --
-      // the document's own state word, which is what app.ts's up-to-date arm would draw instead.
-      // A piercloud in that shape gets the plain fact too, because a card with no story has nothing
-      // else to say.
-      const claimsVerdict = updateStoryClaimsVerdict((view as any).story)
-        || ((view as any).story === null && UPDATE_VERDICT_STATES.includes(view.state));
-      if (claimsVerdict && !updateStoryVerdictBacked(view, read.doc)) {
+      // THE STORY'S OWN CLAIM IS THE ONE GATED HERE, and a document with no story keeps every arm it
+      // had: the story is the decider's account, and app.ts's own up-to-date arm already asks the
+      // console whether it answered before it says anything (updateVersionLines).
+      if (updateStoryClaimsVerdict((view as any).story) && !updateStoryVerdictBacked(view, read.doc)) {
         (view as any).story = updateStoryPlainFact(view, sliceStory);
-        // ... AND THE LINE DATES THIS PIERCLOUD'S OWN LAST LOOK: a card that says what runs and
-        // nothing about being current says when THIS piercloud last looked, and its own record is
-        // the only clock for that. Another reader's answer is not this machine's look, and dating
-        // the line with it is what made a check 41 minutes old read as this minute's (RUN 472-C).
-        (view as any).checked_at = updateDocumentLooked(read.doc);
+        // ... AND WHERE NO CHECK ANSWERED AT ALL, THE LINE DATES THIS PIERCLOUD'S OWN LAST LOOK: a
+        // card that says what runs and nothing about being current says when THIS piercloud last
+        // looked, and its own record is the only clock for that. An answer that exists -- of any
+        // word -- keeps its own instant, which is what the line already draws.
+        if (!updateReleaseCheckAnswered(view, read.doc)) (view as any).checked_at = updateDocumentLooked(read.doc);
       }
       // AN ANSWER ENDS THE CHECKING WORD (user walk 229, NEW-229-A, 2026-12-23, tutto 07:43-07:55Z).
       // The card said "Checking for a new piercloud version…" for twelve minutes, one line above the
@@ -7287,6 +7283,19 @@ export function updateStoryVerdictBacked(view: any, doc: any) {
 }
 
 /**
+ * updateReleaseCheckAnswered is whether ANY check answered this page: the console's own answer where
+ * this page got one, or the record's block. It is not "the answer says nothing newer"
+ * (updateStoryVerdictBacked, which is the claim's question): it is "there is an instant on the page
+ * that a check made", which is what the card's own line dates.
+ */
+function updateReleaseCheckAnswered(view: any, doc: any) {
+  const live = view !== null && typeof view === "object" && view.platform !== null
+    && typeof view.platform === "object" ? view.platform.state : "";
+  if (typeof live === "string" && UPDATE_INTENT_ANSWERS.includes(live)) return true;
+  return updateDocumentOffer(doc) !== null;
+}
+
+/**
  * updateStoryPlainFact is the one story a card may draw where no check stands behind a claim (main,
  * 2026-12-29): the release this piercloud runs, the last good backup, and nothing else. It is the
  * decider's own word for a check that could not ask, composed here because the account on screen is
@@ -7383,7 +7392,14 @@ export function updateReleaseFacts(view: any = undefined) {
   const storyState = typeof source.story?.state === "string" ? source.story.state : "";
   const storyHeadline = typeof source.story?.headline === "string" ? source.story.headline.trim() : "";
   const knownStoryState = UPDATE_STATES.includes(storyState) ? storyState : "";
-  const state = storyState === "" ? (UPDATE_STATES.includes(source.state) ? source.state : "") : knownStoryState;
+  // ... AND A VERDICT IS NEVER PUBLISHED FROM THE DOCUMENT'S WORD ALONE (the reader's finding on this
+  // PR): this projection fed a page the claim its own card refuses, on a piercloud whose story file is
+  // missing or unreadable. Every other word is the document's -- a run under way, a stage, a failure --
+  // and only the claim needs a check behind it.
+  const documentState = UPDATE_STATES.includes(source.state) ? source.state : "";
+  const state = storyState === ""
+    ? (UPDATE_VERDICT_STATES.includes(documentState) ? "" : documentState)
+    : knownStoryState;
   const facts: any = {
     running: updateVersion(source.running),
     state,

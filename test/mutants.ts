@@ -4621,8 +4621,10 @@ const PROVENANCE_MUTANTS = [
     claim: RELEASE_ROUTE_CLAIM,
     name: "the reader's own word for an unreadable document reaches the page as a state",
     file: "src/server.ts",
-    from: '    state: UPDATE_STATES.includes(source.state) ? source.state : "",',
-    to: '    state: typeof source.state === "string" ? source.state : "",',
+    // The document's word is validated ONCE, where it is read (the projection asks the story first and
+    // this word second, so the line the claim is about moved here with it -- 2026-12-29).
+    from: '  const documentState = UPDATE_STATES.includes(source.state) ? source.state : "";',
+    to: '  const documentState = typeof source.state === "string" ? source.state : "";',
     case: "updatesReleaseRoute",
   },
   // --- NEW-119-A/C AND NEW-120: THE ONE STORY ---
