@@ -5239,17 +5239,41 @@ export function failedTryText(at: any = undefined, now: any = undefined, zone: a
 // 08:30 and 09:00". "" means this build cannot tell, and the caller then claims no hour.
 // The instants are UTC (systemd timers on a slice follow its clock, and a slice's is UTC);
 // only the WORDS are in the reader's zone, which is why the two are kept apart.
+//
+// WHICH DAY IS THE TIMER'S OWN NEXT RUN WHEN THE SERVER READ IT (install_pass.next, user walk
+// 444-B, 2026-12-29): the window's start has already passed inside an open 08:30-09:00 window
+// (tutto at 08:32), and a clock comparison alone moved the run to tomorrow while the timer
+// still had today's run pending. next is the timer's own next elapse; the window it belongs to
+// is that elapse's day, and only once the whole window is over is the next day's run the next.
 export function installNextText(installPass: any = undefined, now: any = undefined, zone: any = "") {
   if (installPass === null || typeof installPass !== "object") return "";
   const at = typeof installPass.at === "string" ? /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(installPass.at) : null;
   if (at === null) return "";
   const jitter = Number.isInteger(installPass.jitter_minutes) && installPass.jitter_minutes >= 0 ? installPass.jitter_minutes : 0;
   const clockNow = Number.isFinite(now) ? Number(now) : Date.now();
-  const current = new Date(clockNow);
-  let from = Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate(),
-    Number(at[1]), Number(at[2]), 0, 0);
-  // The pass runs once a day: today's instant has passed (or is passing) means tomorrow's.
-  if (from <= clockNow) from += 24 * 3600 * 1000;
+  const nextAt = typeof installPass.next === "string" && installPass.next !== "" ? Date.parse(installPass.next) : NaN;
+  let from = NaN;
+  if (Number.isFinite(nextAt) && nextAt > 0 && nextAt < 4102444800000) {
+    const nextDay = new Date(nextAt);
+    from = Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate(),
+      Number(at[1]), Number(at[2]), 0, 0);
+    // A window whose jitter crosses midnight belongs to the day it opens on.
+    if (from > nextAt) from -= 24 * 3600 * 1000;
+    // A RUN STILL AHEAD BUT OUTSIDE THE WINDOW IS A CATCH-UP (a Persistent=true timer that
+    // elapses when the piercloud is back on after being off or asleep through its window):
+    // the window's hours do not name when it runs, so claim no hour rather than moving a
+    // known next elapse to tomorrow.
+    if (nextAt > clockNow && nextAt > from + jitter * 60 * 1000) return "";
+    // "Until today's run has really happened or the window is over": a stale document whose
+    // whole window has passed is the following day's run.
+    while (clockNow > from + jitter * 60 * 1000) from += 24 * 3600 * 1000;
+  } else {
+    const current = new Date(clockNow);
+    from = Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate(),
+      Number(at[1]), Number(at[2]), 0, 0);
+    // The pass runs once a day: today's instant has passed (or is passing) means tomorrow's.
+    if (from <= clockNow) from += 24 * 3600 * 1000;
+  }
   // A daily pass is never more than a day out; a schedule further away is not the next run.
   if (from - clockNow > 25 * 3600 * 1000) return "";
   const to = from + jitter * 60 * 1000;
